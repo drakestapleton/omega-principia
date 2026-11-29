@@ -31,17 +31,28 @@
   - **Live Zenodo DOI (`v1.0.1`):** **`10.5281/zenodo.24660348`** (`https://zenodo.org/records/24660348`, HTTP 200; v1.0.0 `10.5281/zenodo.24660102`).
   - **Live alphaXiv:** `https://www.alphaxiv.org/abs/2611.omsc01-m7-trillion-graph-pnp-witt-barrier` (HTTP 200).
   - **Lean 4.36.0 `proofs/PnpWittBarrier.lean`:** `11/11` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted (explicitly establishing why $\mathrm{P}$ vs. $\mathrm{NP}$ remains open under top-degree / bounded-corank 2-adic Witt invariants).
+- **Paper #5 — 72-Quadrillion-Graph ($2^{56}$) $m=8$ Burnside-Orbit + Bilateral Collider, Connected Witt Cumulants & $\mathrm{NL}$ Strong-Connectivity Obstruction (`paper/pnp_quadrillion_cumulant.pdf`, `100 KiB`):**
+  - **20-Core Grace ARMv9 Dual-Oracle Sweep (`src/omsci_pnp_m8_20core.om`):** Eliminates vertex $7$ ($16,384\times$) via Bilateral Vertex Marginalization, factors vertex $6$ ($4,096\times$) via Held–Karp path-split + 64-lane Rademacher bit-packing, and compresses all $2^{30}$ $K_6$ cores via a 128-MiB $S_6 \times \mathbb{Z}_2$ bitmap sieve (`15.08 s`, `orbits=778084`, `sum_sizes=1073741824`):
+    - **Startup Self-Tests:** `m=5 (-6, 13 orbits)`, `m=6 (-456, 144 orbits)`, `m=7 (-15240, 5158 orbits)` all PASS.
+    - **Pass 1 (`canon`):** `c_{E(K_8)} = +487920`, `time_ms = 7,748 ms`, `9.300 Qgraphs/s`.
+    - **Pass 2 (`sym999` permuted+transposed):** `c_{E(K_8)} = +487920`, `time_ms = 7,565 ms`, **`9.525 Qgraphs/s`**.
+    - **Dual-Oracle Parity:** `PASS` across all `72,057,594,037,927,936` digraphs, discovering `c_{E(K_8)} = 2^4 * 3 * 5 * 19 * 107` (3-adic break: `6! ∤ c_{E(K_8)}`, `487920/720 = 2033/3`; 2-adic factorial valuation invariance $\nu_2(c_{E(K_m)}) = (0,0,1,1,3,3,4) = \nu_2((m-2)!)$ survives through $m=8$).
+  - **2-Node Cross-Silicon Capsule Parity:** `paper/pnp_quadrillion_cumulant.omp` (`672 B`, `SHA-256: a89369e31bfa493dbbe25654d8541beb8e3d057892666f12e7747fef36a3b584`, `x0=0xf150982d767d4726`, `root=0xb7e9d1ebc8a5626f`) bit-identical across MacBook and DGX Spark.
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_pnp_m8_cumulant_checks.md`](receipts/wolfram_pnp_m8_cumulant_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24661375`** (`https://zenodo.org/records/24661375`, HTTP 200).
+  - **Live alphaXiv:** `https://www.alphaxiv.org/abs/2611.omsc01-m8-quadrillion-graph-cumulant-nl-obstruction` (HTTP 200).
+  - **Lean 4.36.0 `proofs/PnpCumulantObstr.lean`:** `11/11` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 4
-  lean_files_total: 4
+  lean_files_passed: 5
+  lean_files_total: 5
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish tamper rc=61 + zenodo/alphaxiv rc=67 + vpvnp, collider & pnp_m7 controls + 12 Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish tamper rc=61 + zenodo/alphaxiv rc=67 + vpvnp, collider, pnp_m7 & pnp_m8 controls + 15 Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -55,4 +66,7 @@ audit_metadata:
     - { name: "neg_ctrl_even_witt_bound_refuted", refuted: true }
     - { name: "neg_ctrl_odd_witt_bound_refuted", refuted: true }
     - { name: "neg_ctrl_unsigned_marginalization_fails", refuted: true }
+    - { name: "neg_ctrl_cumulant_zero_refuted_by_maj3_in_P", refuted: true }
+    - { name: "neg_ctrl_raw_witt_nonzero_on_disjoint_product", refuted: true }
+    - { name: "neg_ctrl_broken_orbit_size_sum_mismatch", refuted: true }
 ```

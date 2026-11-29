@@ -33,9 +33,12 @@ compile_om "$ROOT/src/omsci_collider.om"         "$ROOT/build/omsci_collider"
 compile_om "$ROOT/src/omsci_collider_publish.om" "$ROOT/build/omsci_collider_publish"
 compile_om "$ROOT/src/omsci_pnp_m7.om"           "$ROOT/build/omsci_pnp_m7"
 compile_om "$ROOT/src/omsci_pnp_publish.om"      "$ROOT/build/omsci_pnp_publish"
+compile_om "$ROOT/src/omsci_pnp_m8.om"           "$ROOT/build/omsci_pnp_m8"
+compile_om "$ROOT/src/omsci_pnp_m8_publish.om"   "$ROOT/build/omsci_pnp_m8_publish"
 if [ "$OS" = "Linux" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
   compile_om "$ROOT/src/omsci_pnp_m7_20core.om"   "$ROOT/build/omsci_pnp_m7_20core"
+  compile_om "$ROOT/src/omsci_pnp_m8_20core.om"   "$ROOT/build/omsci_pnp_m8_20core"
 fi
 
 echo "[2/6] Running OMSC01 core epistemic engine + 6 adversarial negative controls..."
@@ -53,6 +56,9 @@ printf 'CAPS' | "$ROOT/build/omsci_collider" > "$ROOT/paper/silicon_collider.omp
 "$ROOT/build/omsci_pnp_m7" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_pnp_m7" > "$ROOT/paper/pnp_witt_frontier.omp"
 { printf 'VERI'; cat "$ROOT/paper/pnp_witt_frontier.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_pnp_m8" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_pnp_m8" > "$ROOT/paper/pnp_quadrillion_cumulant.omp"
+{ printf 'VERI'; cat "$ROOT/paper/pnp_quadrillion_cumulant.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -64,6 +70,8 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'ZEN1'; cat "$ROOT/paper/silicon_collider.omp"; } | "$ROOT/build/omsci_collider_publish" > "$ROOT/paper/silicon_collider.zenodo.json"
 { printf 'TEX1'; cat "$ROOT/paper/pnp_witt_frontier.omp"; } | "$ROOT/build/omsci_pnp_publish" > "$ROOT/paper/pnp_witt_frontier.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/pnp_witt_frontier.omp"; } | "$ROOT/build/omsci_pnp_publish" > "$ROOT/paper/pnp_witt_frontier.zenodo.json"
+{ printf 'TEX1'; cat "$ROOT/paper/pnp_quadrillion_cumulant.omp"; } | "$ROOT/build/omsci_pnp_m8_publish" > "$ROOT/paper/pnp_quadrillion_cumulant.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/pnp_quadrillion_cumulant.omp"; } | "$ROOT/build/omsci_pnp_m8_publish" > "$ROOT/paper/pnp_quadrillion_cumulant.zenodo.json"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -105,8 +113,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_publish PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null)
-  echo "  tectonic_pdf PASS paper.pdf=$(ls -lh "$ROOT/paper/paper.pdf" | awk '{print $5}') vpvnp_audit.pdf=$(ls -lh "$ROOT/paper/vpvnp_audit.pdf" | awk '{print $5}') silicon_collider.pdf=$(ls -lh "$ROOT/paper/silicon_collider.pdf" | awk '{print $5}') pnp_witt_frontier.pdf=$(ls -lh "$ROOT/paper/pnp_witt_frontier.pdf" | awk '{print $5}')"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null)
+  echo "  tectonic_pdf PASS paper.pdf=$(ls -lh "$ROOT/paper/paper.pdf" | awk '{print $5}') vpvnp_audit.pdf=$(ls -lh "$ROOT/paper/vpvnp_audit.pdf" | awk '{print $5}') silicon_collider.pdf=$(ls -lh "$ROOT/paper/silicon_collider.pdf" | awk '{print $5}') pnp_witt_frontier.pdf=$(ls -lh "$ROOT/paper/pnp_witt_frontier.pdf" | awk '{print $5}') pnp_quadrillion_cumulant.pdf=$(ls -lh "$ROOT/paper/pnp_quadrillion_cumulant.pdf" | awk '{print $5}')"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -119,13 +127,15 @@ fi
     src/omsci_vpvnp_audit.om src/omsci_vpvnp_publish.om \
     src/omsci_collider.om src/omsci_collider_20core.om src/omsci_collider_publish.om \
     src/omsci_pnp_m7.om src/omsci_pnp_m7_20core.om src/omsci_pnp_publish.om \
-    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean \
-    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md \
+    src/omsci_pnp_m8.om src/omsci_pnp_m8_20core.om src/omsci_pnp_m8_publish.om \
+    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean \
+    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md \
     gate.sh publish_zenodo.sh publish_bundle.sh alphaxiv_bridge.sh \
     paper/inaugural.omp paper/paper.tex paper/.zenodo.json paper/CITATION.cff \
     paper/vpvnp_audit.omp paper/vpvnp_audit.tex paper/vpvnp_audit.zenodo.json \
     paper/silicon_collider.omp paper/silicon_collider.tex paper/silicon_collider.zenodo.json \
     paper/pnp_witt_frontier.omp paper/pnp_witt_frontier.tex paper/pnp_witt_frontier.zenodo.json \
+    paper/pnp_quadrillion_cumulant.omp paper/pnp_quadrillion_cumulant.tex paper/pnp_quadrillion_cumulant.zenodo.json \
     > SHA256SUMS.txt
 )
 shasum -a 256 -c "$ROOT/SHA256SUMS.txt" >/dev/null

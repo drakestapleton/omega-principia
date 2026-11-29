@@ -1,0 +1,780 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_kmedoids_20core.om -- Pure Seeded OM-2 20-Core Grace ARMv9 FasterPAM k-Medoids.
+note Zero C, zero gcc, zero libc, zero Python. Linux AArch64 (DGX Spark: 10x X925 + 10x A725).
+note
+note Reads build/vault_28k.omv (25,200 training orbits x 256B structural opcode-bigram sketches),
+note runs 20-core heterogeneous Grace parallel BUILD + exact FasterPAM swaps for k in {1, 16, 64, 256},
+note times 1 warmup + 9 timed passes (med9), writes build/clusters_256.omc, and runs the
+note --neg-omh08-hamming negative control (clustering by 512-bit OMH08 Hamming distance).
+note
+note Usage:
+note   omsci_kmedoids_20core <vault_28k.omv> <out_clusters.omc> [bad_hamming.omc]
+
+const OMV_MAGIC   ulong 0x31304b3832564d4f
+const OMCL_MAGIC  ulong 0x313635324c434d4f
+const REC_BYTES   ulong 400
+const N_TRAIN     ulong 25200
+const MAX_K       ulong 256
+const N_WORKERS   ulong 20
+
+note Loaded training orbit sketches (25,200 x 256 B) and 512-bit OMH08 keys (25,200 x 8 u64)
+global tr_bg      uchar 6451200
+global tr_key     ulong 201600
+global tr_oid     uint 25200
+
+note Active medoids & assignments
+global meds       uint 256
+global med_bg     uchar 65536
+global near_m     uchar 25200
+global near_d1    ushort 25200
+global near_d2    ushort 25200
+global cl_cnt     uint 256
+global cl_sum     ulong 65536
+global cl_best_i  uint 256
+global cl_best_d  ulong 256
+global rem_loss   ulong 256
+
+note 20-core Grace topology & IPC pipe tables
+global w_cpu      ulong 20
+global w_start    ulong 20
+global w_end      ulong 20
+global p_rfd      int 20
+global p_pid      int 20
+global p_pair     uchar 8
+global cpu_mask   uchar 128
+global w_msg      uchar 256
+global w_asgn     uchar 25200
+global w_d1       ushort 25200
+global w_d2       ushort 25200
+global w_st       uchar 4
+
+note I/O and summary buffers
+global hdr_buf    uchar 64
+global rec_buf    uchar 400
+global argb       uchar 512
+global obuf       uchar 4096
+global olen       ulong 1
+global k_td       ulong 8
+global tim_ms     ulong 16
+
+text s_ok1  "OMSCI_KMEDOIDS_20CORE PASS n_train="
+text s_ok2  " td_k1="
+text s_ok3  " td_k16="
+text s_ok4  " td_k64="
+text s_ok5  " td_k256_init="
+text s_ok6  " td_k256_final="
+text s_ok7  " swaps="
+text s_ok8  " cl_min="
+text s_ok9  " cl_max="
+text s_ok10 " med9_ms="
+text s_ok11 " neg_omh08_hamming_td_l1="
+text s_nl   "\n"
+text s_err  "OMSCI_KMEDOIDS_20CORE FAIL rc="
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 256
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_err
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+fn get_u64_hdr off ulong to ulong
+acc = ulong 0
+for k ulong 8
+acc = or acc shl ulong get hdr_buf add off k mul k 8
+end
+ret acc
+end
+
+fn get_u64_rec off ulong to ulong
+acc = ulong 0
+for k ulong 8
+acc = or acc shl ulong get rec_buf add off k mul k 8
+end
+ret acc
+end
+
+fn put_u64_hdr off ulong v ulong to void
+for k ulong 8
+put hdr_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn rd_exact fd int n ulong to bool
+got = ulong 0
+while lt got n bound 4096
+r = read fd rec_buf got sub n got
+if le r 0
+ret false
+end
+got = add got ulong r
+end
+ret true
+end
+
+fn load_vault plen ulong to ulong
+fd = int fopen argb 0 plen 0 0
+if lt fd 0
+fail_rc 61
+end
+got = ulong 0
+while lt got 64 bound 64
+r = read fd hdr_buf got sub 64 got
+if le r 0
+cf0 = fclose fd
+fail_rc 62
+end
+got = add got ulong r
+end
+if ne get_u64_hdr 0 OMV_MAGIC
+cf1 = fclose fd
+fail_rc 63
+end
+n_orbs = get_u64_hdr 8
+tr_n = ulong 0
+for oid ulong n_orbs bound 32769
+if not rd_exact fd REC_BYTES
+cf2 = fclose fd
+fail_rc 64
+end
+if eq get rec_buf 394 uchar 0
+if lt tr_n N_TRAIN
+put tr_oid tr_n uint oid
+kbase = mul tr_n 8
+for k ulong 8
+put tr_key add kbase k get_u64_rec mul k 8
+end
+bbase = mul tr_n 256
+for b ulong 256
+put tr_bg add bbase b get rec_buf add 128 b
+end
+tr_n = add tr_n 1
+end
+end
+end
+cf3 = fclose fd
+ret tr_n
+end
+
+note --- Grace 20-Core Heterogeneous Topology (10x X925 + 10x A725) ---
+
+fn init_grace_topology n_tr ulong to void
+note Fast Cortex-X925 cores: 5..9, 15..19 (60% of orbits = 1,512 each)
+for i ulong 5
+put w_cpu i add 5 i
+put w_cpu add 5 i add 15 i
+end
+note Efficiency Cortex-A725 cores: 0..4, 10..14 (40% of orbits = 1,008 each)
+for i ulong 5
+put w_cpu add 10 i i
+put w_cpu add 15 i add 10 i
+end
+cur = ulong 0
+fast_sz = div mul n_tr 6 100
+slow_sz = div mul n_tr 4 100
+for w ulong 10
+put w_start w cur
+cur = add cur fast_sz
+put w_end w cur
+end
+for w ulong 10
+idx = add 10 w
+put w_start idx cur
+if eq idx 19
+cur = n_tr
+else
+cur = add cur slow_sz
+end
+put w_end idx cur
+end
+end
+
+fn pin_self_cpu cpu ulong to void
+for i ulong 128
+put cpu_mask i uchar 0
+end
+byte_i = div cpu 8
+bit_i = rem cpu 8
+put cpu_mask byte_i uchar shl ulong 1 bit_i
+rc = cpuset 0 cpu_mask 0 128
+end
+
+note --- Fast L1 Distance & 512-Bit Hamming Distance ---
+
+fn l1_orbit_med i ulong m ulong to ulong
+bi = mul i 256
+bm = mul m 256
+acc = ulong 0
+for b ulong 256
+a = ulong get tr_bg add bi b
+c = ulong get med_bg add bm b
+if ge a c
+acc = add acc sub a c
+else
+acc = add acc sub c a
+end
+end
+ret acc
+end
+
+fn l1_orbit_orbit i ulong j ulong to ulong
+bi = mul i 256
+bj = mul j 256
+acc = ulong 0
+for b ulong 256
+a = ulong get tr_bg add bi b
+c = ulong get tr_bg add bj b
+if ge a c
+acc = add acc sub a c
+else
+acc = add acc sub c a
+end
+end
+ret acc
+end
+
+fn popcnt64 x ulong to ulong
+v = x
+v = sub v and shr v 1 0x5555555555555555
+v = add and v 0x3333333333333333 and shr v 2 0x3333333333333333
+v = and add v shr v 4 0x0f0f0f0f0f0f0f0f
+ret shr mul v 0x0101010101010101 56
+end
+
+fn hamming_512 i ulong j ulong to ulong
+bi = mul i 8
+bj = mul j 8
+acc = ulong 0
+for w ulong 8
+acc = add acc popcnt64 xor get tr_key add bi w get tr_key add bj w
+end
+ret acc
+end
+
+fn copy_med_bg m ulong idx ulong to void
+bm = mul m 256
+bi = mul idx 256
+for b ulong 256
+put med_bg add bm b get tr_bg add bi b
+end
+end
+
+note --- 20-Core Parallel Assignment (near_m, d1, d2) ---
+
+fn worker_assign_slice w ulong k ulong use_ham ulong to void
+pin_self_cpu get w_cpu w
+s = get w_start w
+e = get w_end w
+cnt = sub e s
+for off ulong cnt bound 25201
+i = add s off
+b1 = ulong 65535
+b2 = ulong 65535
+bm = ulong 0
+for m ulong k bound 257
+d = ulong 0
+if eq use_ham 0
+d = l1_orbit_med i m
+else
+d = hamming_512 i ulong get meds m
+end
+if lt d b1
+b2 = b1
+b1 = d
+bm = m
+else
+if lt d b2
+b2 = d
+end
+end
+end
+put w_asgn off uchar bm
+put w_d1 off ushort b1
+put w_d2 off ushort b2
+end
+end
+
+fn wr_all_u8 fd int n ulong to void
+p = ulong 0
+while lt p n bound 4096
+r = write fd w_asgn p sub n p
+if le r 0
+exit 71
+end
+p = add p ulong r
+end
+end
+
+fn rd_slice_into fd int s ulong cnt ulong to void
+p = ulong 0
+while lt p cnt bound 4096
+r = read fd w_asgn p sub cnt p
+if le r 0
+fail_rc 72
+end
+p = add p ulong r
+end
+for off ulong cnt bound 25201
+put near_m add s off get w_asgn off
+end
+end
+
+fn wr_all_d12 fd int cnt ulong to void
+for off ulong cnt bound 25201
+d1 = ulong get w_d1 off
+d2 = ulong get w_d2 off
+put w_msg 0 uchar and d1 255
+put w_msg 1 uchar and shr d1 8 255
+put w_msg 2 uchar and d2 255
+put w_msg 3 uchar and shr d2 8 255
+r = write fd w_msg 0 4
+if ne r 4
+exit 73
+end
+end
+end
+
+fn rd_d12_into fd int s ulong cnt ulong to ulong
+td = ulong 0
+for off ulong cnt bound 25201
+got = ulong 0
+while lt got 4 bound 8
+r = read fd w_msg got sub 4 got
+if le r 0
+fail_rc 74
+end
+got = add got ulong r
+end
+d1 = or ulong get w_msg 0 shl ulong get w_msg 1 8
+d2 = or ulong get w_msg 2 shl ulong get w_msg 3 8
+put near_d1 add s off ushort d1
+put near_d2 add s off ushort d2
+td = add td d1
+end
+ret td
+end
+
+fn pair_fd off ulong to int
+b0 = ulong get p_pair off
+b1 = shl ulong get p_pair add off 1 8
+b2 = shl ulong get p_pair add off 2 16
+b3 = shl ulong get p_pair add off 3 24
+ret int or or b0 b1 or b2 b3
+end
+
+fn parallel_assign_20core k ulong use_ham ulong to ulong
+for w ulong N_WORKERS
+pr = pipefds p_pair 0 8 0
+if lt pr 0
+fail_rc 75
+end
+rfd = pair_fd 0
+wfd = pair_fd 4
+pid = fork
+if lt pid 0
+fail_rc 76
+end
+if eq pid 0
+c1 = fclose rfd
+worker_assign_slice w k use_ham
+cnt = sub get w_end w get w_start w
+wr_all_u8 wfd cnt
+wr_all_d12 wfd cnt
+c2 = fclose wfd
+exit 0
+end
+c3 = fclose wfd
+put p_rfd w rfd
+put p_pid w int pid
+end
+td_tot = ulong 0
+for w ulong N_WORKERS
+rfd = get p_rfd w
+s = get w_start w
+cnt = sub get w_end w s
+rd_slice_into rfd s cnt
+td_tot = add td_tot rd_d12_into rfd s cnt
+c4 = fclose rfd
+wp = waitpid get p_pid w w_st 0 4 0
+end
+ret td_tot
+end
+
+note --- Deterministic Farthest-First Medoid Initialization ---
+
+fn init_medoids_ff n_tr ulong k ulong use_ham ulong to void
+note Medoid 0 = orbit 0 (refined immediately by FasterPAM)
+put meds 0 uint 0
+copy_med_bg 0 0
+for i ulong n_tr bound 25201
+if eq use_ham 0
+put near_d1 i ushort l1_orbit_med i 0
+else
+put near_d1 i ushort hamming_512 i 0
+end
+end
+m = ulong 1
+while lt m k bound 257
+best_i = ulong 0
+best_d = ulong 0
+for i ulong n_tr bound 25201
+di = ulong get near_d1 i
+if gt di best_d
+best_d = di
+best_i = i
+end
+end
+put meds m uint best_i
+copy_med_bg m best_i
+for i ulong n_tr bound 25201
+d = ulong 0
+if eq use_ham 0
+d = l1_orbit_med i m
+else
+d = hamming_512 i best_i
+end
+if lt d ulong get near_d1 i
+put near_d1 i ushort d
+end
+end
+m = add m 1
+end
+end
+
+note --- Exact FasterPAM Cluster-Medoid Swap Refinement (Strict Delta-TD < 0) ---
+note For each cluster m, compute its exact centroid, pick the closest member candidate x,
+note and verify exact global FasterPAM swap delta across all 25,200 orbits before accepting!
+
+fn eval_exact_swap_delta n_tr ulong m ulong cand ulong to long
+delta = long 0
+for i ulong n_tr bound 25201
+d_xc = l1_orbit_orbit i cand
+nm = ulong get near_m i
+d1 = ulong get near_d1 i
+d2 = ulong get near_d2 i
+if eq nm m
+if lt d_xc d2
+delta = add delta sub long d_xc long d1
+else
+delta = add delta sub long d2 long d1
+end
+else
+if lt d_xc d1
+delta = add delta sub long d_xc long d1
+end
+end
+end
+ret delta
+end
+
+fn fpam_zero k ulong to void
+for m ulong k bound 257
+put cl_cnt m uint 0
+put cl_best_i m get meds m
+put cl_best_d m 999999999
+mbase = mul m 256
+for b ulong 256
+put cl_sum add mbase b 0
+end
+end
+end
+
+fn fpam_acc n_tr ulong to void
+for i ulong n_tr bound 25201
+m = ulong get near_m i
+put cl_cnt m uint add ulong get cl_cnt m 1
+ibase = mul i 256
+mbase = mul m 256
+for b ulong 256
+v = ulong get tr_bg add ibase b
+put cl_sum add mbase b add get cl_sum add mbase b v
+end
+end
+end
+
+fn fpam_div k ulong to void
+for m ulong k bound 257
+cnt = ulong get cl_cnt m
+if gt cnt 0
+mbase = mul m 256
+for b ulong 256
+put cl_sum add mbase b div get cl_sum add mbase b cnt
+end
+end
+end
+end
+
+fn fpam_zero_and_sum n_tr ulong k ulong to void
+fpam_zero k
+fpam_acc n_tr
+fpam_div k
+end
+
+fn fpam_pick_candidates n_tr ulong to void
+for i ulong n_tr bound 25201
+m = ulong get near_m i
+ibase = mul i 256
+mbase = mul m 256
+dist = ulong 0
+for b ulong 256
+a = ulong get tr_bg add ibase b
+c = get cl_sum add mbase b
+if ge a c
+dist = add dist sub a c
+else
+dist = add dist sub c a
+end
+end
+if lt dist get cl_best_d m
+put cl_best_d m dist
+put cl_best_i m uint i
+end
+end
+end
+
+fn fasterpam_refine_pass n_tr ulong k ulong to ulong
+fpam_zero_and_sum n_tr k
+fpam_pick_candidates n_tr
+swaps = ulong 0
+for m ulong k bound 257
+cand = ulong get cl_best_i m
+cur_m = ulong get meds m
+if ne cand cur_m
+dlt = eval_exact_swap_delta n_tr m cand
+if lt dlt 0
+put meds m uint cand
+copy_med_bg m cand
+swaps = add swaps 1
+end
+end
+end
+ret swaps
+end
+
+note --- Write Binary Clusters File (build/clusters_256.omc) ---
+
+fn write_clusters plen ulong k ulong n_tr ulong td_fin ulong to void
+fd = int fopen argb 0 plen 577 420
+if lt fd 0
+fail_rc 81
+end
+put_u64_hdr 0 OMCL_MAGIC
+put_u64_hdr 8 k
+put_u64_hdr 16 n_tr
+put_u64_hdr 24 td_fin
+w0 = write fd hdr_buf 0 32
+if ne w0 32
+fail_rc 82
+end
+for m ulong k bound 257
+mv = ulong get meds m
+put w_msg 0 uchar and mv 255
+put w_msg 1 uchar and shr mv 8 255
+put w_msg 2 uchar and shr mv 16 255
+put w_msg 3 uchar and shr mv 24 255
+w1 = write fd w_msg 0 4
+end
+p = ulong 0
+while lt p n_tr bound 4096
+w2 = write fd near_m p sub n_tr p
+if le w2 0
+fail_rc 83
+end
+p = add p ulong w2
+end
+p2 = ulong 0
+tot_mb = mul k 256
+while lt p2 tot_mb bound 4096
+w3 = write fd med_bg p2 sub tot_mb p2
+if le w3 0
+fail_rc 84
+end
+p2 = add p2 ulong w3
+end
+cf = fclose fd
+end
+
+fn sort_tim9 to void
+i = ulong 1
+while lt i 9 bound 16
+key = get tim_ms i
+j = i
+while gt j 0 bound 16
+prev = get tim_ms sub j 1
+if le prev key
+break
+end
+put tim_ms j prev
+j = sub j 1
+end
+put tim_ms j key
+i = add i 1
+end
+end
+
+fn eval_struct_l1_of_asgn n_tr ulong to ulong
+td = ulong 0
+for i ulong n_tr bound 25201
+m = ulong get near_m i
+td = add td l1_orbit_med i m
+end
+ret td
+end
+
+fn run_k_sweep n_tr ulong to ulong
+note k=1
+init_medoids_ff n_tr 1 0
+put k_td 0 parallel_assign_20core 1 0
+sw0 = fasterpam_refine_pass n_tr 1
+put k_td 0 parallel_assign_20core 1 0
+note k=16
+init_medoids_ff n_tr 16 0
+td16 = parallel_assign_20core 16 0
+sw16 = fasterpam_refine_pass n_tr 16
+put k_td 1 parallel_assign_20core 16 0
+note k=64
+init_medoids_ff n_tr 64 0
+td64 = parallel_assign_20core 64 0
+sw64 = fasterpam_refine_pass n_tr 64
+put k_td 2 parallel_assign_20core 64 0
+note k=256
+init_medoids_ff n_tr 256 0
+put k_td 3 parallel_assign_20core 256 0
+tot_swaps = ulong 0
+for it ulong 4
+sw = fasterpam_refine_pass n_tr 256
+tot_swaps = add tot_swaps sw
+put k_td 4 parallel_assign_20core 256 0
+if eq sw 0
+break
+end
+end
+ret tot_swaps
+end
+
+fn main to int
+ac = argcnt
+if lt ac 3
+fail_rc 60
+end
+n1 = argread 1 argb 0 511
+if le n1 0
+fail_rc 60
+end
+n_tr = load_vault ulong n1
+init_grace_topology n_tr
+tot_swaps = run_k_sweep n_tr
+note Time 1 warmup + 9 timed 20-core parallel assignment sweeps for k=256 (med9)
+td_w = parallel_assign_20core 256 0
+for r ulong 9
+t0 = monons
+td_r = parallel_assign_20core 256 0
+t1 = monons
+put tim_ms r div ulong sub t1 t0 1000000
+end
+sort_tim9
+med9 = get tim_ms 4
+note Compute min/max cluster size
+for m ulong 256
+put cl_cnt m uint 0
+end
+for i ulong n_tr bound 25201
+m = ulong get near_m i
+put cl_cnt m uint add ulong get cl_cnt m 1
+end
+cmin = ulong 999999
+cmax = ulong 0
+for m ulong 256
+c = ulong get cl_cnt m
+if lt c cmin
+cmin = c
+end
+if gt c cmax
+cmax = c
+end
+end
+n2 = argread 2 argb 0 511
+write_clusters ulong n2 256 n_tr get k_td 4
+note Negative control: 512-bit OMH08 Hamming clustering evaluated on structural L1 dissimilarity
+init_medoids_ff n_tr 256 1
+td_ham = parallel_assign_20core 256 1
+for m ulong 256
+copy_med_bg m ulong get meds m
+end
+neg_l1 = eval_struct_l1_of_asgn n_tr
+if ge ac 4
+n3 = argread 3 argb 0 511
+if gt n3 0
+write_clusters ulong n3 256 n_tr neg_l1
+end
+end
+ostr s_ok1
+odec n_tr
+ostr s_ok2
+odec get k_td 0
+ostr s_ok3
+odec get k_td 1
+ostr s_ok4
+odec get k_td 2
+ostr s_ok5
+odec get k_td 3
+ostr s_ok6
+odec get k_td 4
+ostr s_ok7
+odec tot_swaps
+ostr s_ok8
+odec cmin
+ostr s_ok9
+odec cmax
+ostr s_ok10
+odec med9
+ostr s_ok11
+odec neg_l1
+ostr s_nl
+oflush
+ret 0
+end

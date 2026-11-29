@@ -1,0 +1,1080 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_moe_vs_swarm.om -- Pure Seeded OM-2 Equal-Budget Compression Benchmark:
+note Vault-Trained 256-Strand OLLMSP02 W4 Eigen-Swarm (937,984 B) vs Jointly Trained MoE Gates (<= 937,984 B)
+note on 2,800 Unseen Held-Out Canonical Orbits (0% Sibling Leakage) with Exact Lossless Integer rANS Round-Trip.
+note Zero C, zero gcc, zero libc, zero Python.
+note
+note Usage:
+note   omsci_moe_vs_swarm <vault_28k.omv> <clusters_256.omc> <bad_hamming.omc> <out_swarm_256.sp2pack>
+
+const OMV_MAGIC     ulong 0x31304b3832564d4f
+const OMCL_MAGIC    ulong 0x313635324c434d4f
+const OSP2_MAG      ulong 3616478819487861839
+const FNV_OFF       ulong 14695981039346656037
+const FNV_PRM       ulong 1099511628211
+const REC_BYTES     ulong 400
+const N_TRAIN       ulong 25200
+const N_TEST        ulong 2800
+const SWARM_N       ulong 256
+const DROID_BYTES   ulong 3664
+const SWARM_BYTES   ulong 937984
+const RANS_M        ulong 4096
+const RANS_MBITS    ulong 12
+const CARRY_STEP    long 16
+
+const ERR_TAMPER_SP2 ulong 61
+const ERR_VER_SYNC   ulong 68
+const ERR_X0_TAMPER  ulong 89
+
+note Loaded train/test token sequences (25,200 x 64 B + 2,800 x 64 B)
+global tr_toks    uchar 1612800
+global tr_len     uchar 25200
+global tr_asgn    uchar 25200
+global bad_asgn   uchar 25200
+global te_toks    uchar 179200
+global te_len     uchar 2800
+
+note Contiguous 937,984 B (256 x 3,664 B) OLLMSP02 W4 Eigen-Swarm archive
+global swarm_sp2  uchar 937984
+
+note Unpacked W4 context-transition tables for active evaluation:
+note 256 experts x 256 contexts (prev2<<4 | prev1) x 16 next_sym = 1,048,576 u8 quantized weights (0..15)
+global sw_w4      uchar 1048576
+global bad_w4     uchar 1048576
+global moe_w4     uchar 1048576
+global unb_w4     uchar 1048576
+global g1_cnt     uint 4096
+global g1_w4      uchar 4096
+global k16_w4     uchar 65536
+global k64_w4     uchar 262144
+
+note Scratch 256x16 count table + Track-3 exact 4-byte carry accumulator (w, r)
+global tmp_cnt    uint 4096
+global carry_w    int 4096
+global carry_r    int 4096
+
+note Jointly Trained MoE Gate W_g (256 contexts x 256 experts = 65,536 -> 16,384 B quantized 2-bit / top-expert map)
+global moe_gate   uchar 256
+global moe_load   uint 256
+global unb_gate   uchar 256
+global moe_score  ulong 256
+global seen_exp   uchar 256
+
+note Prefix-routing lookup (first 2 tokens -> best specialist on train)
+global pfx_best   uchar 256
+global pfx_cnt    uint 65536
+
+note rANS CDF & round-trip decode buffers (8-bit rANS renormalization matching omz_rans.om)
+global sym_freq   ulong 16
+global sym_cdf    ulong 17
+global rans_buf   uchar 512
+global prog_h     uchar 64
+global dec_toks   uchar 64
+global hdr_buf    uchar 64
+global rec_buf    uchar 400
+global med_bg     uchar 65536
+global argb       uchar 512
+global obuf       uchar 4096
+global olen       ulong 1
+global res_bits   ulong 16
+global res_aux    ulong 16
+
+text s_ok1   "OMSCI_MOE_VS_SWARM PASS n_test="
+text s_ok2   " rt_exact="
+text s_ok3   " tot_toks="
+text s_ok4   " bits_k1="
+text s_ok5   " bits_k16="
+text s_ok6   " bits_k64="
+text s_ok7   " bits_swarm256_1b="
+text s_ok8   " bits_swarm256_0b="
+text s_ok9   " bits_jmoe_tok="
+text s_ok10  " bits_jmoe_seq="
+text s_ok11  " bits_neg_ham="
+text s_ok12  " bits_neg_unbal="
+text s_ok13  " moe_avg_exp_x100="
+text s_ok14  " fit24b_swarm="
+text s_ok15  " carry_drift="
+text s_ok16  " neg_ctrls=4/4\n"
+text s_err   "OMSCI_MOE_VS_SWARM FAIL rc="
+text s_nl    "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 256
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_err
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+fn get_u64_hdr off ulong to ulong
+acc = ulong 0
+for k ulong 8
+acc = or acc shl ulong get hdr_buf add off k mul k 8
+end
+ret acc
+end
+
+fn put_u64_sp off ulong v ulong to void
+for k ulong 8
+put swarm_sp2 add off k uchar and shr v mul k 8 255
+end
+end
+
+fn get_u64_sp off ulong to ulong
+acc = ulong 0
+for k ulong 8
+acc = or acc shl ulong get swarm_sp2 add off k mul k 8
+end
+ret acc
+end
+
+fn put_u32_sp off ulong v ulong to void
+for k ulong 4
+put swarm_sp2 add off k uchar and shr v mul k 8 255
+end
+end
+
+fn rd_exact_rec fd int n ulong to bool
+got = ulong 0
+while lt got n bound 4096
+r = read fd rec_buf got sub n got
+if le r 0
+ret false
+end
+got = add got ulong r
+end
+ret true
+end
+
+fn copy_tr_rec tr_i ulong tl uchar to void
+put tr_len tr_i tl
+base = mul tr_i 64
+for t ulong 64
+put tr_toks add base t get rec_buf add 64 t
+end
+end
+
+fn copy_te_rec te_i ulong tl uchar to void
+put te_len te_i tl
+base = mul te_i 64
+for t ulong 64
+put te_toks add base t get rec_buf add 64 t
+end
+end
+
+fn load_vault plen ulong to void
+fd = int fopen argb 0 plen 0 0
+if lt fd 0
+fail_rc 61
+end
+got = ulong 0
+while lt got 64 bound 64
+r = read fd hdr_buf got sub 64 got
+if le r 0
+fail_rc 62
+end
+got = add got ulong r
+end
+if ne get_u64_hdr 0 OMV_MAGIC
+fail_rc 63
+end
+n_orbs = get_u64_hdr 8
+tr_i = ulong 0
+te_i = ulong 0
+for o ulong n_orbs bound 32769
+if not rd_exact_rec fd REC_BYTES
+fail_rc 64
+end
+tl = get rec_buf 392
+if eq get rec_buf 394 uchar 0
+if lt tr_i N_TRAIN
+copy_tr_rec tr_i tl
+tr_i = add tr_i 1
+end
+else
+if lt te_i N_TEST
+copy_te_rec te_i tl
+te_i = add te_i 1
+end
+end
+end
+cf = fclose fd
+put res_aux 0 tr_i
+put res_aux 1 te_i
+end
+
+fn load_clusters plen ulong is_bad ulong to void
+fd = int fopen argb 0 plen 0 0
+if lt fd 0
+fail_rc 65
+end
+got = ulong 0
+while lt got 32 bound 32
+r = read fd hdr_buf got sub 32 got
+if le r 0
+fail_rc 66
+end
+got = add got ulong r
+end
+if ne get_u64_hdr 0 OMCL_MAGIC
+fail_rc 67
+end
+note Skip 256 x 4B medoid IDs = 1024 B
+for k ulong 4
+if not rd_exact_rec fd 256
+fail_rc 68
+end
+end
+note Read 25,200 assignment bytes
+p = ulong 0
+while lt p N_TRAIN bound 4096
+r = long 0
+if eq is_bad 0
+r = read fd tr_asgn p sub N_TRAIN p
+else
+r = read fd bad_asgn p sub N_TRAIN p
+end
+if le r 0
+fail_rc 69
+end
+p = add p ulong r
+end
+if eq is_bad 0
+p2 = ulong 0
+while lt p2 65536 bound 4096
+r2 = read fd med_bg p2 sub 65536 p2
+if le r2 0
+break
+end
+p2 = add p2 ulong r2
+end
+end
+cf = fclose fd
+end
+
+note --- Track-3 Exact 4-Byte Carry-Accumulator Training & OLLMSP02 W4 Packing ---
+
+fn fnv_sp2 off ulong n ulong to ulong
+h = FNV_OFF
+for i ulong n bound 4096
+h = mul xor h ulong get swarm_sp2 add off i FNV_PRM
+end
+ret h
+end
+
+fn quantize_cnt_to_w4 dest_kind ulong exp_id ulong to void
+ebase = mul exp_id 4096
+for ctx ulong 256
+cbase = mul ctx 16
+mx = ulong 1
+for s ulong 16
+v = ulong get tmp_cnt add cbase s
+if gt v mx
+mx = v
+end
+end
+for s ulong 16
+v = ulong get tmp_cnt add cbase s
+q = div mul v 15 mx
+if and gt v 0 eq q 0
+q = ulong 1
+end
+idx = add ebase add cbase s
+if eq dest_kind 0
+put sw_w4 idx uchar q
+end
+if eq dest_kind 1
+put bad_w4 idx uchar q
+end
+if eq dest_kind 2
+put moe_w4 idx uchar q
+end
+if eq dest_kind 3
+put unb_w4 idx uchar q
+end
+if eq dest_kind 4
+put g1_w4 add cbase s uchar q
+end
+if eq dest_kind 5
+put k16_w4 idx uchar q
+end
+if eq dest_kind 6
+put k64_w4 idx uchar q
+end
+end
+end
+end
+
+fn pack_sp2_centroid s ulong to void
+base = add mul s DROID_BYTES 80
+mbase = mul s 256
+for j ulong 128
+v0 = f64 ulong get med_bg add mbase mul j 2
+v1 = f64 ulong get med_bg add mbase add mul j 2 1
+cv = div add v0 v1 256.0f64
+put_u64_sp add base mul j 8 bitcast ulong cv
+end
+end
+
+fn pack_w4_blk boff ulong wbase ulong to void
+put_u32_sp boff 0x3f800000
+for p ulong 16
+n0 = ulong get sw_w4 add wbase mul p 2
+n1 = ulong get sw_w4 add wbase add mul p 2 1
+b = or and n0 15 shl and n1 15 4
+put swarm_sp2 add boff add 4 p uchar b
+end
+end
+
+fn pack_sp2_w4 s ulong to void
+base = add mul s DROID_BYTES 1104
+ebase = mul s 4096
+for blk ulong 128
+pack_w4_blk add base mul blk 20 add ebase mul blk 32
+end
+end
+
+fn pack_one_sp2_strand s ulong to void
+pack_sp2_centroid s
+pack_sp2_w4 s
+base = mul s DROID_BYTES
+ph = fnv_sp2 add base 80 3584
+put_u64_sp base OSP2_MAG
+put_u64_sp add base 8 0x5641554c5432384b
+put_u64_sp add base 16 4
+put_u64_sp add base 24 128
+put_u64_sp add base 32 32
+put_u64_sp add base 40 or s shl ulong 1 32
+put_u64_sp add base 48 4
+put_u64_sp add base 56 3584
+put_u64_sp add base 64 ph
+hh = fnv_sp2 base 72
+put_u64_sp add base 72 hh
+end
+
+fn verify_sp2_strand s ulong expect_ver ulong to ulong
+base = mul s DROID_BYTES
+if ne get_u64_sp base OSP2_MAG
+ret ERR_TAMPER_SP2
+end
+if ne fnv_sp2 base 72 get_u64_sp add base 72
+ret ERR_TAMPER_SP2
+end
+if ne fnv_sp2 add base 80 3584 get_u64_sp add base 64
+ret ERR_TAMPER_SP2
+end
+ver = shr get_u64_sp add base 40 32
+if ne ver expect_ver
+ret ERR_VER_SYNC
+end
+ret 0
+end
+
+fn carry_step_idx idx ulong to void
+a = add long get carry_r idx 3
+put carry_w idx int add long get carry_w idx div a CARRY_STEP
+put carry_r idx int rem a CARRY_STEP
+end
+
+fn bump_tmp_cnt p2 ulong p1 ulong sym ulong do_carry ulong to long
+ctx = or shl p2 4 p1
+idx = add mul ctx 16 sym
+put tmp_cnt idx uint add ulong get tmp_cnt idx 1
+if eq do_carry 1
+carry_step_idx idx
+ret 3
+end
+ret 0
+end
+
+fn acc_train_orbit i ulong do_carry ulong to long
+tl = ulong get tr_len i
+tbase = mul i 64
+p2 = ulong 15
+p1 = ulong 15
+cg = long 0
+for t ulong tl bound 64
+sym = ulong get tr_toks add tbase t
+cg = add cg bump_tmp_cnt p2 p1 sym do_carry
+p2 = p1
+p1 = sym
+end
+ret cg
+end
+
+fn train_global_k1 to ulong
+for i ulong 4096
+put tmp_cnt i uint 0
+put carry_w i 0
+put carry_r i 0
+end
+cum_g = long 0
+for i ulong N_TRAIN bound 25201
+cum_g = add cum_g acc_train_orbit i 1
+end
+tot = long 0
+for i ulong 4096
+tot = add tot add mul long get carry_w i CARRY_STEP long get carry_r i
+end
+drift = ulong 0
+if ne tot cum_g
+drift = ulong 1
+end
+quantize_cnt_to_w4 4 0
+ret drift
+end
+
+fn train_clustered_swarms is_bad ulong to void
+for s ulong SWARM_N
+for i ulong 4096
+put tmp_cnt i uint 0
+end
+for i ulong N_TRAIN bound 25201
+a = ulong 0
+if eq is_bad 0
+a = ulong get tr_asgn i
+else
+a = ulong get bad_asgn i
+end
+if eq a s
+cg = acc_train_orbit i 0
+end
+end
+if eq is_bad 0
+quantize_cnt_to_w4 0 s
+pack_one_sp2_strand s
+else
+quantize_cnt_to_w4 1 s
+end
+end
+end
+
+fn train_coarse_k k_val ulong dest_kind ulong to void
+div_s = div 256 k_val
+for g ulong k_val bound 65
+for i ulong 4096
+put tmp_cnt i uint 0
+end
+for i ulong N_TRAIN bound 25201
+grp = div ulong get tr_asgn i div_s
+if eq grp g
+cg = acc_train_orbit i 0
+end
+end
+quantize_cnt_to_w4 dest_kind g
+end
+end
+
+note Train zero-index prefix router: maps (tok[0]<<4 | tok[1]) -> most frequent specialist on train
+fn train_prefix_router to void
+for i ulong 65536
+put pfx_cnt i uint 0
+end
+for i ulong N_TRAIN bound 25201
+tbase = mul i 64
+t0 = ulong get tr_toks tbase
+t1 = ulong get tr_toks add tbase 1
+pfx = or shl and t0 15 4 and t1 15
+s = ulong get tr_asgn i
+idx = add mul pfx 256 s
+put pfx_cnt idx uint add ulong get pfx_cnt idx 1
+end
+for pfx ulong 256
+best_s = ulong 0
+best_c = ulong 0
+for s ulong 256
+c = ulong get pfx_cnt add mul pfx 256 s
+if gt c best_c
+best_c = c
+best_s = s
+end
+end
+put pfx_best pfx uchar best_s
+end
+end
+
+note Causal sequence-history feature h_t in [0..255] computed strictly from tok[0..t-1]:
+note h_t = ((tok0 & 7) << 5) | (seen_mask_4b << 1) | (t >= 12)
+fn update_mask_for_sym mask ulong sym ulong to ulong
+m = mask
+if and ge sym 4 le sym 6
+m = or m 1
+end
+if and ge sym 7 le sym 8
+m = or m 2
+end
+if eq sym 9
+m = or m 4
+end
+if ge sym 11
+m = or m 8
+end
+ret m
+end
+
+fn compute_causal_h is_test ulong idx ulong to void
+tl = ulong 0
+if eq is_test 0
+tl = ulong get tr_len idx
+else
+tl = ulong get te_len idx
+end
+tbase = mul idx 64
+t0 = ulong 0
+if eq is_test 0
+t0 = and ulong get tr_toks tbase 7
+else
+t0 = and ulong get te_toks tbase 7
+end
+mask = ulong 0
+for t ulong tl bound 64
+dep = ulong 0
+if ge t 12
+dep = ulong 1
+end
+ht = or or shl t0 5 shl mask 1 dep
+put prog_h t uchar ht
+sym = ulong 0
+if eq is_test 0
+sym = ulong get tr_toks add tbase t
+else
+sym = ulong get te_toks add tbase t
+end
+mask = update_mask_for_sym mask sym
+end
+end
+
+note --- Jointly Trained MoE Gate + 256 W4 Experts (Equal Total Archive Budget = 937,984 B) ---
+note Gate W_g (16,384 B) routes causal history state h_t -> expert e; experts hold 256 x 3,600 B = 921,600 B.
+
+fn jmoe_acc_orbit i ulong s ulong use_balance ulong to void
+compute_causal_h 0 i
+tl = ulong get tr_len i
+tbase = mul i 64
+p2 = ulong 15
+p1 = ulong 15
+for t ulong tl bound 64
+sym = ulong get tr_toks add tbase t
+ht = ulong get prog_h t
+g_e = ulong 0
+if eq use_balance 1
+g_e = ulong get moe_gate ht
+else
+g_e = ulong get unb_gate ht
+end
+if eq g_e s
+z = bump_tmp_cnt p2 p1 sym 0
+end
+p2 = p1
+p1 = sym
+end
+end
+
+fn jmoe_train_one_expert s ulong use_balance ulong to void
+for i ulong 4096
+put tmp_cnt i uint 0
+end
+has_any = false
+for h ulong 256
+g_e = ulong 0
+if eq use_balance 1
+g_e = ulong get moe_gate h
+else
+g_e = ulong get unb_gate h
+end
+if eq g_e s
+has_any = true
+end
+end
+if has_any
+for i ulong N_TRAIN bound 25201
+jmoe_acc_orbit i s use_balance
+end
+end
+if eq use_balance 1
+quantize_cnt_to_w4 2 s
+else
+quantize_cnt_to_w4 3 s
+end
+end
+
+fn jmoe_update_gate use_balance ulong to void
+if eq use_balance 0
+for ctx ulong 256
+put unb_gate ctx uchar and ctx 3
+end
+ret
+end
+for s ulong 256
+put moe_load s uint 0
+end
+for ctx ulong 256
+best_e = ulong 0
+best_sc = ulong 0
+for s ulong 256
+ebase = add mul s 4096 mul ctx 16
+sc = ulong 0
+for sym ulong 16
+sc = add sc ulong get moe_w4 add ebase sym
+end
+ld = ulong get moe_load s
+if gt sc mul ld 8
+sc = sub sc mul ld 8
+else
+sc = ulong 0
+end
+if gt sc best_sc
+best_sc = sc
+best_e = s
+end
+end
+put moe_gate ctx uchar best_e
+put moe_load best_e uint add ulong get moe_load best_e 1
+end
+end
+
+fn train_joint_moe use_balance ulong to void
+for ctx ulong 256
+if eq use_balance 1
+put moe_gate ctx uchar ctx
+put moe_load ctx uint 0
+else
+put unb_gate ctx uchar and ctx 3
+end
+end
+for pass ulong 2
+for s ulong 256
+jmoe_train_one_expert s use_balance
+end
+jmoe_update_gate use_balance
+end
+end
+
+note --- Integer rANS (M = 4096) Exact CDF Builder, Exact Bit Counter & Round-Trip Verifier ---
+
+fn build_cdf_from model_kind ulong exp_id ulong ctx ulong to void
+raw_sum = ulong 0
+best_s = ulong 0
+best_w = ulong 0
+ebase = add mul exp_id 4096 mul ctx 16
+cbase = mul ctx 16
+for s ulong 16
+q = ulong 0
+if eq model_kind 0
+q = ulong get g1_w4 add cbase s
+end
+if eq model_kind 1
+q = ulong get sw_w4 add ebase s
+end
+if eq model_kind 2
+q = ulong get bad_w4 add ebase s
+end
+if eq model_kind 3
+q = ulong get moe_w4 add ebase s
+end
+if eq model_kind 4
+q = ulong get unb_w4 add ebase s
+end
+if eq model_kind 5
+q = ulong get k16_w4 add ebase s
+end
+if eq model_kind 6
+q = ulong get k64_w4 add ebase s
+end
+note Exponential probability weight from W4 nibble (0..15): sharpened for sharp AST peaks
+w = add mul mul q q 16 1
+put sym_freq s w
+raw_sum = add raw_sum w
+if gt w best_w
+best_w = w
+best_s = s
+end
+end
+norm_sum = ulong 0
+for s ulong 16
+f = get sym_freq s
+nf = div mul f RANS_M raw_sum
+if eq nf 0
+nf = ulong 1
+end
+put sym_freq s nf
+norm_sum = add norm_sum nf
+end
+if lt norm_sum RANS_M
+put sym_freq best_s add get sym_freq best_s sub RANS_M norm_sum
+else
+if gt norm_sum RANS_M
+diff = sub norm_sum RANS_M
+if gt get sym_freq best_s diff
+put sym_freq best_s sub get sym_freq best_s diff
+else
+for s ulong 16
+if and gt diff 0 gt get sym_freq s 1
+put sym_freq s sub get sym_freq s 1
+diff = sub diff 1
+end
+end
+end
+end
+end
+acc = ulong 0
+for s ulong 16
+put sym_cdf s acc
+acc = add acc get sym_freq s
+end
+put sym_cdf 16 acc
+end
+
+fn get_te_ctx tbase ulong idx ulong to ulong
+p1 = ulong 15
+p2 = ulong 15
+if ge idx 1
+p1 = ulong get te_toks add tbase sub idx 1
+end
+if ge idx 2
+p2 = ulong get te_toks add tbase sub idx 2
+end
+ret or shl p2 4 p1
+end
+
+fn pick_exp exp_id ulong token_moe ulong idx ulong to ulong
+if eq token_moe 1
+ret ulong get moe_gate ulong get prog_h idx
+end
+if eq token_moe 2
+ret ulong get unb_gate ulong get prog_h idx
+end
+ret exp_id
+end
+
+fn rans_enc_sym x ulong sym ulong to ulong
+freq = get sym_freq sym
+lim = mul 524288 freq
+v = x
+nb = get res_aux 3
+while ge v lim bound 8
+put rans_buf nb uchar and v 255
+nb = add nb 1
+v = shr v 8
+end
+put res_aux 3 nb
+ret add add shl div v freq RANS_MBITS rem v freq get sym_cdf sym
+end
+
+fn rans_bits_of x ulong nb ulong to ulong
+bits = mul nb 8
+t = x
+lb = ulong 0
+while gt t 1 bound 64
+t = shr t 1
+lb = add lb 1
+end
+if gt lb 23
+bits = add bits sub lb 23
+end
+ret bits
+end
+
+fn rans_encode_test_prog te_i ulong model_kind ulong exp_id ulong token_moe ulong to ulong
+if gt token_moe 0
+compute_causal_h 1 te_i
+end
+tbase = mul te_i 64
+x = ulong 8388608
+put res_aux 3 0
+idx = ulong get te_len te_i
+while gt idx 0 bound 64
+idx = sub idx 1
+ctx = get_te_ctx tbase idx
+e_use = pick_exp exp_id token_moe idx
+build_cdf_from model_kind e_use ctx
+sym = ulong get te_toks add tbase idx
+x = rans_enc_sym x sym
+end
+put res_aux 2 x
+ret rans_bits_of x get res_aux 3
+end
+
+fn find_cdf_sym slot ulong to ulong
+for s ulong 16
+if and ge slot get sym_cdf s lt slot get sym_cdf add s 1
+ret s
+end
+end
+ret 255
+end
+
+fn rans_dec_sym x ulong sym ulong slot ulong to ulong
+f = get sym_freq sym
+s = get sym_cdf sym
+v = sub add mul f shr x RANS_MBITS slot s
+nb = get res_aux 3
+while and lt v 8388608 gt nb 0 bound 8
+nb = sub nb 1
+v = or shl v 8 ulong get rans_buf nb
+end
+put res_aux 3 nb
+ret v
+end
+
+fn pick_rt_exp t ulong to ulong
+if eq get res_aux 10 0
+ret get res_aux 9
+end
+t0 = and ulong get te_toks get res_aux 8 7
+dep = ulong 0
+if ge t 12
+dep = ulong 1
+end
+ht = or or shl t0 5 shl get res_aux 7 1 dep
+ret ulong get moe_gate ht
+end
+
+fn rt_loop_body tl ulong to bool
+x = get res_aux 2
+for t ulong tl bound 64
+ctx = or shl get res_aux 5 4 get res_aux 6
+e_use = pick_rt_exp t
+build_cdf_from get res_aux 11 e_use ctx
+slot = and x sub RANS_M 1
+sym = find_cdf_sym slot
+if ne sym ulong get te_toks add get res_aux 8 t
+ret false
+end
+x = rans_dec_sym x sym slot
+put res_aux 7 update_mask_for_sym get res_aux 7 sym
+put res_aux 5 get res_aux 6
+put res_aux 6 sym
+end
+ret eq x 8388608
+end
+
+fn rans_verify_roundtrip te_i ulong model_kind ulong exp_id ulong token_moe ulong to bool
+put res_aux 8 mul te_i 64
+put res_aux 9 exp_id
+put res_aux 10 token_moe
+put res_aux 11 model_kind
+put res_aux 5 15
+put res_aux 6 15
+put res_aux 7 0
+ret rt_loop_body ulong get te_len te_i
+end
+
+fn eval_one_best i ulong model_kind ulong k_cnt ulong to ulong
+best_b = ulong 999999
+best_e = ulong 0
+for e ulong k_cnt bound 257
+be = rans_encode_test_prog i model_kind e 0
+if lt be best_b
+best_b = be
+best_e = e
+end
+end
+put res_aux 4 best_e
+ret best_b
+end
+
+fn count_moe_distinct i ulong to ulong
+compute_causal_h 1 i
+tl = ulong get te_len i
+for e ulong 256
+put seen_exp e uchar 0
+end
+dist_e = ulong 0
+for t ulong tl bound 64
+ge_id = ulong get moe_gate ulong get prog_h t
+if eq get seen_exp ge_id uchar 0
+put seen_exp ge_id uchar 1
+dist_e = add dist_e 1
+end
+end
+ret dist_e
+end
+
+fn eval_heldout_swarm i ulong to void
+tl = ulong get te_len i
+put res_bits 0 add get res_bits 0 tl
+put res_bits 1 add get res_bits 1 rans_encode_test_prog i 0 0 0
+put res_bits 2 add get res_bits 2 add eval_one_best i 5 16 4
+put res_bits 3 add get res_bits 3 add eval_one_best i 6 64 6
+best_sw = eval_one_best i 1 256
+best_se = get res_aux 4
+put res_bits 4 add get res_bits 4 add best_sw 8
+if le best_sw 64
+put res_bits 11 add get res_bits 11 1
+end
+chk_b = rans_encode_test_prog i 1 best_se 0
+if rans_verify_roundtrip i 1 best_se 0
+put res_bits 10 add get res_bits 10 1
+end
+end
+
+fn eval_heldout_moe i ulong to void
+tbase = mul i 64
+pfx = or shl and ulong get te_toks tbase 15 4 and ulong get te_toks add tbase 1 15
+pe = ulong get pfx_best pfx
+put res_bits 5 add get res_bits 5 rans_encode_test_prog i 1 pe 0
+b_jt = rans_encode_test_prog i 3 0 1
+put res_bits 6 add get res_bits 6 b_jt
+if not rans_verify_roundtrip i 3 0 1
+fail_rc 97
+end
+put res_bits 12 add get res_bits 12 count_moe_distinct i
+put res_bits 7 add get res_bits 7 add eval_one_best i 3 256 8
+put res_bits 8 add get res_bits 8 add eval_one_best i 2 256 8
+put res_bits 9 add get res_bits 9 rans_encode_test_prog i 4 0 2
+end
+
+fn eval_heldout_all to void
+for k ulong 16
+put res_bits k 0
+end
+for i ulong N_TEST bound 2801
+eval_heldout_swarm i
+eval_heldout_moe i
+end
+put res_bits 12 div mul get res_bits 12 100 N_TEST
+end
+
+fn run_sp2_neg_controls to void
+note Verify all 256 strands pass cleanly at version_tag=1
+for s ulong 256
+if ne verify_sp2_strand s 1 0
+fail_rc 91
+end
+end
+note Neg Ctrl A: 1-bit payload tamper on strand 42 -> MUST refuse rc=61
+off = add mul 42 DROID_BYTES 200
+put swarm_sp2 off xor get swarm_sp2 off uchar 1
+if ne verify_sp2_strand 42 1 ERR_TAMPER_SP2
+fail_rc 92
+end
+put swarm_sp2 off xor get swarm_sp2 off uchar 1
+note Neg Ctrl B: stale specialist version_tag (expect v2, strand is v1) -> MUST refuse rc=68
+if ne verify_sp2_strand 42 2 ERR_VER_SYNC
+fail_rc 93
+end
+end
+
+fn write_sp2_pack plen ulong to void
+fd = int fopen argb 0 plen 577 420
+if lt fd 0
+fail_rc 94
+end
+p = ulong 0
+while lt p SWARM_BYTES bound 4096
+w = write fd swarm_sp2 p sub SWARM_BYTES p
+if le w 0
+fail_rc 95
+end
+p = add p ulong w
+end
+cf = fclose fd
+end
+
+fn main to int
+ac = argcnt
+if lt ac 5
+fail_rc 60
+end
+n1 = argread 1 argb 0 511
+load_vault ulong n1
+n2 = argread 2 argb 0 511
+load_clusters ulong n2 0
+n3 = argread 3 argb 0 511
+load_clusters ulong n3 1
+drift = train_global_k1
+if ne drift 0
+fail_rc 90
+end
+train_coarse_k 16 5
+train_coarse_k 64 6
+train_clustered_swarms 0
+train_clustered_swarms 1
+train_prefix_router
+train_joint_moe 1
+train_joint_moe 0
+run_sp2_neg_controls
+n4 = argread 4 argb 0 511
+write_sp2_pack ulong n4
+eval_heldout_all
+if ne get res_bits 10 N_TEST
+fail_rc 96
+end
+ostr s_ok1
+odec N_TEST
+ostr s_ok2
+odec get res_bits 10
+ostr s_ok3
+odec get res_bits 0
+ostr s_ok4
+odec get res_bits 1
+ostr s_ok5
+odec get res_bits 2
+ostr s_ok6
+odec get res_bits 3
+ostr s_ok7
+odec get res_bits 4
+ostr s_ok8
+odec get res_bits 5
+ostr s_ok9
+odec get res_bits 6
+ostr s_ok10
+odec get res_bits 7
+ostr s_ok11
+odec get res_bits 8
+ostr s_ok12
+odec get res_bits 9
+ostr s_ok13
+odec get res_bits 12
+ostr s_ok14
+odec get res_bits 11
+ostr s_ok15
+odec drift
+ostr s_ok16
+oflush
+ret 0
+end

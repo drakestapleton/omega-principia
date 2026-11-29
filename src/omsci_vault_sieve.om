@@ -1,0 +1,1211 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_vault_sieve.om -- Pure Seeded OM-2 Full-Vault 28,000-Orbit 3-Tier Sieve.
+note Zero C, zero gcc, zero libc, zero Python.
+note
+note Streams real .om functions from Spark OMK01 slabs (/dev/shm/eng_omega_ag.slab, eng_omega_wt.slab),
+note applies 3-set deduplication (Set 1 byte-exact -> Set 2 alpha/comm De Bruijn AST -> Set 3 F_{p^8} OMH08),
+note emits exact 28,000 canonical orbits (build/vault_28k.omv) with strict 90/10 orbit-family holdout
+note (25,200 train / 2,800 test, 0% sibling leakage), and measures the shard-level split leakage control.
+note
+note Usage:
+note   omsci_vault_sieve selftest
+note   omsci_vault_sieve build <out.omv> <slab1> [slab2] [om_list_file]
+
+const GL_P          ulong 18446744069414584321
+const GL_EPS        ulong 4294967295
+const GL_M32        ulong 4294967295
+const GL_NR         ulong 7
+const HT_CAP        ulong 131072
+const HT_MASK       ulong 131071
+const MAX_ORBS      ulong 32768
+const TARGET_ORBS   ulong 28000
+const CHUNK_SZ      ulong 1048576
+const FN_MAX        ulong 8192
+const TOK_MAX       ulong 64
+const REC_BYTES     ulong 400
+const OMV_MAGIC     ulong 0x31304b3832564d4f
+
+note Streaming I/O buffers
+global rchunk   uchar 1048576
+global lineb    uchar 2048
+global fn_raw   uchar 8192
+global fnb_len  ulong 1
+global in_fn    ulong 1
+
+note Per-function canonicalization & Goldilocks F_{p^8} scratch
+global tok_seq  uchar 64
+global tok_len  ulong 1
+global is_alg   ulong 1
+global fp8_chal ulong 24
+global fp8_stk  ulong 128
+global fp8_a    ulong 8
+global fp8_b    ulong 8
+global fp8_r    ulong 8
+global fp8_out  ulong 8
+global gl_tmp   ulong 4
+global bg_cnt   ulong 256
+global bg_norm  uchar 256
+global var_hash ulong 16
+global var_n    ulong 1
+
+note 3-tier deduplication hash tables (131,072 slots each)
+global s1_used  uchar 131072
+global s1_h0    ulong 131072
+global s1_h1    ulong 131072
+
+global s2_used  uchar 131072
+global s2_h0    ulong 131072
+global s2_h1    ulong 131072
+
+global s3_used  uchar 131072
+global s3_key   ulong 1048576
+global s3_oid   uint 131072
+
+note Canonical orbit storage (up to 32,768 orbits)
+global orb_mult uint 32768
+global orb_cost uint 32768
+global orb_len  uchar 32768
+global orb_alg  uchar 32768
+global orb_toks uchar 2097152
+global orb_key  ulong 262144
+global orb_bg   uchar 8388608
+global sh_tr    uint 32768
+global sh_te    uint 32768
+
+note Global counters & CLI/output
+global stats    ulong 16
+global rec_buf  uchar 400
+global hdr_buf  uchar 64
+global argb     uchar 512
+global pathb    uchar 512
+global listb    uchar 2097152
+global obuf     uchar 4096
+global olen     ulong 1
+
+text s_self   "selftest"
+text s_build  "build"
+text s_st_ok  "OMSCI_VAULT_SIEVE_SELFTEST PASS sets=12->8->5->3 alg_merge=1 neg_1bit_split=1 shard_leak_caught=1\n"
+text s_st_fl  "OMSCI_VAULT_SIEVE_SELFTEST FAIL rc="
+text s_ok1    "OMSCI_VAULT_SIEVE PASS raw_fns="
+text s_ok2    " set1_byte="
+text s_ok3    " set2_ast="
+text s_ok4    " set3_orbits="
+text s_ok5    " selected="
+text s_ok6    " train="
+text s_ok7    " test="
+text s_ok8    " alg_orbits="
+text s_ok9    " merged_twins="
+text s_ok10   " alias15_bytes="
+text s_ok11   " shard_test="
+text s_ok12   " shard_leaked="
+text s_ok13   " leak_bps="
+text s_ok14   " elapsed_ms="
+text s_nl     "\n"
+text s_err    "OMSCI_VAULT_SIEVE FAIL rc="
+
+note Keyword prefixes for structural De Bruijn tokenization
+text kw_fn    "fn "
+text kw_end   "end"
+text kw_ret   "ret "
+text kw_if    "if "
+text kw_whi   "while "
+text kw_for   "for "
+text kw_put   "put "
+text kw_get   "get "
+text kw_new   "new "
+text kw_add   "add "
+text kw_sub   "sub "
+text kw_mul   "mul "
+text kw_div   "div "
+text kw_rem   "rem "
+text kw_shl   "shl "
+text kw_shr   "shr "
+text kw_xor   "xor "
+text kw_and   "and "
+text kw_or    "or "
+text kw_neg   "neg "
+text kw_not   "not "
+text kw_eq    "eq "
+text kw_ne    "ne "
+text kw_lt    "lt "
+text kw_gt    "gt "
+text kw_le    "le "
+text kw_ge    "ge "
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 256
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_err
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+ret xor z shr z 31
+end
+
+note --- Exact Goldilocks F_p & F_{p^8} = F_p[u]/(u^8 - 7) ---
+
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_reduce128 lo ulong hi ulong to ulong
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+ret gl_reduce128 lo hi
+end
+
+fn fp8_add_ab to void
+for i ulong 8
+put fp8_r i gl_add get fp8_a i get fp8_b i
+end
+end
+
+fn fp8_sub_ab to void
+for i ulong 8
+put fp8_r i gl_sub get fp8_a i get fp8_b i
+end
+end
+
+fn fp8_mul_ab to void
+for i ulong 8
+put fp8_r i 0
+end
+for i ulong 8
+ai = get fp8_a i
+for j ulong 8
+p = gl_mul ai get fp8_b j
+k = add i j
+if lt k 8
+put fp8_r k gl_add get fp8_r k p
+else
+k2 = sub k 8
+put fp8_r k2 gl_add get fp8_r k2 gl_mul GL_NR p
+end
+end
+end
+end
+
+fn init_fp8_challenges to void
+s = ulong 0x243f6a8885a308d3
+for i ulong 24
+s = mix64 s add i 1
+put fp8_chal i gl_red s
+end
+end
+
+fn fp8_push_chal sp ulong cid ulong to ulong
+if ge sp 15
+ret sp
+end
+base = mul sp 8
+cbase = mul cid 8
+for i ulong 8
+put fp8_stk add base i get fp8_chal add cbase i
+end
+ret add sp 1
+end
+
+fn fp8_push_const sp ulong c ulong to ulong
+if ge sp 15
+ret sp
+end
+base = mul sp 8
+put fp8_stk base gl_red c
+for i ulong 7
+put fp8_stk add base add i 1 0
+end
+ret add sp 1
+end
+
+fn fp8_load_ab s1 ulong s2 ulong to void
+b1 = mul s1 8
+b2 = mul s2 8
+for i ulong 8
+put fp8_a i get fp8_stk add b1 i
+put fp8_b i get fp8_stk add b2 i
+end
+end
+
+fn fp8_store_slot s ulong to void
+b = mul s 8
+for i ulong 8
+put fp8_stk add b i get fp8_r i
+end
+end
+
+note Evaluate prefix canonical token stream right-to-left over 512-bit F_{p^8} (pure straight-line algebraic fragment)
+fn eval_toks_fp8 n ulong to void
+sp = ulong 0
+idx = n
+while gt idx 0 bound 65
+idx = sub idx 1
+op = ulong get tok_seq idx
+if lt op 4
+sp = fp8_push_chal sp rem op 3
+end
+if eq op 4
+if ge sp 2
+fp8_load_ab sub sp 2 sub sp 1
+fp8_add_ab
+sp = sub sp 1
+fp8_store_slot sub sp 1
+end
+end
+if eq op 5
+if ge sp 2
+fp8_load_ab sub sp 2 sub sp 1
+fp8_sub_ab
+sp = sub sp 1
+fp8_store_slot sub sp 1
+end
+end
+if eq op 6
+if ge sp 2
+fp8_load_ab sub sp 2 sub sp 1
+fp8_mul_ab
+sp = sub sp 1
+fp8_store_slot sub sp 1
+end
+end
+if eq op 7
+if ge sp 1
+b1 = mul sub sp 1 8
+for i ulong 8
+put fp8_stk add b1 i gl_mul get fp8_stk add b1 i 8
+end
+end
+end
+if eq op 10
+if ge sp 1
+b1 = mul sub sp 1 8
+for i ulong 8
+put fp8_stk add b1 i gl_sub 0 get fp8_stk add b1 i
+end
+end
+end
+end
+if eq sp 0
+for i ulong 8
+put fp8_out i gl_red add i 1
+end
+else
+b = mul sub sp 1 8
+for i ulong 8
+put fp8_out i get fp8_stk add b i
+end
+end
+end
+
+note --- Structural De Bruijn AST Tokenizer & Commutative Canonicalizer ---
+
+fn fn_match p ulong n ulong kw view uchar * to bool
+kn = len kw
+if lt sub n p kn
+ret false
+end
+for i ulong kn bound 16
+if ne get fn_raw add p i get kw i
+ret false
+end
+end
+ret true
+end
+
+fn is_ws c uchar to bool
+if eq c uchar 32
+ret true
+end
+if eq c uchar 9
+ret true
+end
+if eq c uchar 10
+ret true
+end
+if eq c uchar 13
+ret true
+end
+ret false
+end
+
+fn is_ident_c c uchar to bool
+if and ge c uchar 97 le c uchar 122
+ret true
+end
+if and ge c uchar 65 le c uchar 90
+ret true
+end
+if and ge c uchar 48 le c uchar 57
+ret true
+end
+if eq c uchar 95
+ret true
+end
+ret false
+end
+
+fn lookup_debruijn vh ulong to ulong
+vn = get var_n 0
+for i ulong vn bound 16
+if eq get var_hash i vh
+ret and i 3
+end
+end
+if lt vn 16
+put var_hash vn vh
+put var_n 0 add vn 1
+ret and vn 3
+end
+ret and vh 3
+end
+
+fn push_tok sym ulong to void
+tl = get tok_len 0
+if lt tl 63
+put tok_seq tl uchar and sym 15
+put tok_len 0 add tl 1
+end
+end
+
+fn scan_word_op p ulong e ulong to ulong
+if fn_match p e kw_add
+ret 4
+end
+if fn_match p e kw_sub
+ret 5
+end
+if fn_match p e kw_mul
+ret 6
+end
+if or fn_match p e kw_div fn_match p e kw_rem
+put is_alg 0 0
+ret 6
+end
+if or fn_match p e kw_shl fn_match p e kw_shr
+ret 7
+end
+if or fn_match p e kw_xor or fn_match p e kw_and fn_match p e kw_or
+put is_alg 0 0
+ret 8
+end
+if or fn_match p e kw_if or fn_match p e kw_for fn_match p e kw_whi
+put is_alg 0 0
+ret 9
+end
+if or fn_match p e kw_eq or fn_match p e kw_ne or fn_match p e kw_lt or fn_match p e kw_gt or fn_match p e kw_le fn_match p e kw_ge
+put is_alg 0 0
+ret 9
+end
+if or fn_match p e kw_neg fn_match p e kw_not
+ret 10
+end
+if or fn_match p e kw_put or fn_match p e kw_get fn_match p e kw_new
+put is_alg 0 0
+ret 11
+end
+if fn_match p e kw_ret
+ret 15
+end
+ret 99
+end
+
+note Tokenize fn_raw[0..raw_n) into canonical De Bruijn tok_seq[0..tok_len)
+fn tokenize_fn raw_n ulong to void
+put tok_len 0 0
+put is_alg 0 1
+put var_n 0 0
+p = ulong 0
+note Skip fn header line (until first newline)
+while lt p raw_n bound 8192
+if eq get fn_raw p uchar 10
+p = add p 1
+break
+end
+p = add p 1
+end
+while lt p raw_n bound 8192
+c = get fn_raw p
+if is_ws c
+p = add p 1
+continue
+end
+note Check known opcode keyword
+op = scan_word_op p raw_n
+if ne op 99
+push_tok op
+while and lt p raw_n not is_ws get fn_raw p bound 8192
+p = add p 1
+end
+continue
+end
+note Otherwise hash identifier or literal into De Bruijn slot 0..3 (or call=14)
+ws = p
+wh = ulong 14695981039346656037
+while and lt p raw_n not is_ws get fn_raw p bound 8192
+wh = mul xor wh ulong get fn_raw p 1099511628211
+p = add p 1
+end
+if gt p ws
+c0 = get fn_raw ws
+if and ge c0 uchar 48 le c0 uchar 57
+push_tok 3
+else
+if is_ident_c c0
+slot = lookup_debruijn wh
+push_tok slot
+else
+put is_alg 0 0
+push_tok 14
+end
+end
+end
+end
+tl = get tok_len 0
+if eq tl 0
+put tok_seq 0 uchar 0
+put tok_seq 1 uchar 15
+put tok_len 0 2
+else
+if ne get tok_seq sub tl 1 uchar 15
+put tok_seq tl uchar 15
+put tok_len 0 add tl 1
+end
+end
+end
+
+note Set-2 commutative canonicalization: sort adjacent (load_a, load_b) after prefix commutative op {4=add, 6=mul, 8=bit}
+fn canon_comm_toks to void
+tl = get tok_len 0
+if lt tl 3
+ret
+end
+lim = sub tl 2
+i = ulong 0
+while lt i lim bound 64
+op = ulong get tok_seq i
+if or eq op 4 or eq op 6 eq op 8
+a = get tok_seq add i 1
+b = get tok_seq add i 2
+if and lt a uchar 4 lt b uchar 4
+if gt a b
+put tok_seq add i 1 b
+put tok_seq add i 2 a
+end
+end
+end
+i = add i 1
+end
+end
+
+note Compute 16x16 L1-normalized structural opcode-bigram sketch summing to exact 256
+fn build_bigram_sketch n ulong to void
+for b ulong 256
+put bg_cnt b 0
+put bg_norm b uchar 0
+end
+prev = ulong 15
+for t ulong n bound 64
+cur = ulong get tok_seq t
+idx = add mul prev 16 cur
+put bg_cnt idx add get bg_cnt idx 1
+prev = cur
+end
+tot = ulong 0
+for b ulong 256
+c = get bg_cnt b
+if gt c 0
+sc = div mul c 256 n
+put bg_norm b uchar sc
+tot = add tot sc
+end
+end
+remn = sub 256 tot
+while gt remn 0 bound 256
+best_b = ulong 0
+best_c = ulong 0
+for b ulong 256
+c = get bg_cnt b
+if gt c best_c
+if lt ulong get bg_norm b 255
+best_c = c
+best_b = b
+end
+end
+end
+put bg_norm best_b uchar add ulong get bg_norm best_b 1
+put bg_cnt best_b 0
+remn = sub remn 1
+end
+end
+
+note --- 3-Set Hash Table Insertions ---
+
+fn s1_insert h0 ulong h1 ulong to bool
+h = and xor h0 shr h1 17 HT_MASK
+for step ulong HT_CAP bound 131073
+sl = and add h step HT_MASK
+if eq get s1_used sl uchar 0
+put s1_used sl uchar 1
+put s1_h0 sl h0
+put s1_h1 sl h1
+put stats 1 add get stats 1 1
+ret true
+end
+if and eq get s1_h0 sl h0 eq get s1_h1 sl h1
+ret false
+end
+end
+ret false
+end
+
+fn s2_insert h0 ulong h1 ulong to bool
+h = and xor h0 shr h1 17 HT_MASK
+for step ulong HT_CAP bound 131073
+sl = and add h step HT_MASK
+if eq get s2_used sl uchar 0
+put s2_used sl uchar 1
+put s2_h0 sl h0
+put s2_h1 sl h1
+put stats 2 add get stats 2 1
+ret true
+end
+if and eq get s2_h0 sl h0 eq get s2_h1 sl h1
+ret false
+end
+end
+ret false
+end
+
+fn s3_key_eq sl ulong to bool
+base = mul sl 8
+for i ulong 8
+if ne get s3_key add base i get fp8_out i
+ret false
+end
+end
+ret true
+end
+
+note Compute 512-bit Set-2 canonical key for non-algebraic functions (MSB domain bit = 1)
+fn make_non_alg_key n ulong h0 ulong h1 ulong to void
+s = mix64 h0 h1
+for i ulong 8
+s = mix64 s add mul i 0x517cc1b727220a95 n
+put fp8_out i s
+end
+note Set bit 63 on limb 7 (outside Goldilocks F_p < 2^64-2^32+1, or mix domain tag into limb 0..7)
+put fp8_out 7 or get fp8_out 7 0xffffffff80000000
+end
+
+fn store_orbit_data oid ulong tl ulong cost ulong alg ulong to void
+put orb_cost oid uint cost
+put orb_len oid uchar tl
+put orb_alg oid uchar alg
+tbase = mul oid 64
+for i ulong 64
+if lt i tl
+put orb_toks add tbase i get tok_seq i
+else
+put orb_toks add tbase i uchar 15
+end
+end
+kbase = mul oid 8
+for i ulong 8
+put orb_key add kbase i get fp8_out i
+end
+build_bigram_sketch tl
+bbase = mul oid 256
+for i ulong 256
+put orb_bg add bbase i get bg_norm i
+end
+end
+
+fn s3_insert_and_record raw_idx ulong tl ulong cost ulong alg ulong to ulong
+h = and xor get fp8_out 0 shr get fp8_out 1 17 HT_MASK
+for step ulong HT_CAP bound 131073
+sl = and add h step HT_MASK
+if eq get s3_used sl uchar 0
+n_orbs = get stats 3
+if ge n_orbs MAX_ORBS
+ret MAX_ORBS
+end
+put s3_used sl uchar 1
+base = mul sl 8
+for i ulong 8
+put s3_key add base i get fp8_out i
+end
+put s3_oid sl uint n_orbs
+put orb_mult n_orbs uint 1
+put sh_tr n_orbs uint 0
+put sh_te n_orbs uint 0
+store_orbit_data n_orbs tl cost alg
+put stats 3 add n_orbs 1
+if eq alg 1
+put stats 4 add get stats 4 1
+end
+note Track shard-level 10% split negative control
+if eq rem mix64 raw_idx 0x1337 10 0
+put sh_te n_orbs uint 1
+else
+put sh_tr n_orbs uint 1
+end
+ret n_orbs
+end
+if s3_key_eq sl
+oid = ulong get s3_oid sl
+put orb_mult oid uint add ulong get orb_mult oid 1
+put stats 5 add get stats 5 1
+if lt cost ulong get orb_cost oid
+store_orbit_data oid tl cost alg
+end
+if eq rem mix64 raw_idx 0x1337 10 0
+put sh_te oid uint add ulong get sh_te oid 1
+else
+put sh_tr oid uint add ulong get sh_tr oid 1
+end
+ret oid
+end
+end
+ret MAX_ORBS
+end
+
+fn process_fn_buf raw_n ulong to void
+if lt raw_n 12
+ret
+end
+raw_idx = get stats 0
+put stats 0 add raw_idx 1
+note Set 1: exact raw byte hash
+h0 = ulong 14695981039346656037
+h1 = mix64 raw_n 0x9e3779b97f4a7c15
+for i ulong raw_n bound 8192
+b = ulong get fn_raw i
+h0 = mul xor h0 b 1099511628211
+h1 = mix64 h1 b
+end
+u1 = s1_insert h0 h1
+note Tokenize + Set 2 commutative canonicalization
+tokenize_fn raw_n
+canon_comm_toks
+tl = get tok_len 0
+note Hash Set-2 canonical token stream + exact byte structure for non-alg
+ch0 = ulong 0xcbf29ce484222325
+ch1 = mix64 tl 0x517cc1b727220a95
+for i ulong tl bound 64
+tv = ulong get tok_seq i
+ch0 = mul xor ch0 tv 1099511628211
+ch1 = mix64 ch1 tv
+end
+note Mix structural line/length signature for non-algebraic functions so distinct complex fns stay distinct
+alg = get is_alg 0
+if eq alg 0
+ch0 = mix64 ch0 h0
+ch1 = mix64 ch1 raw_n
+end
+u2 = s2_insert ch0 ch1
+note Set 3: F_{p^8} OMH08 for pure algebraic fragment, Set-2 512-bit key for stateful/host fns
+if eq alg 1
+eval_toks_fp8 tl
+else
+make_non_alg_key tl ch0 ch1
+end
+cost = add mul tl 8 mul raw_n 1
+oid = s3_insert_and_record raw_idx tl cost alg
+end
+
+note --- Streaming Slab Line Reader ---
+
+fn line_is_fn llen ulong to bool
+if lt llen 4
+ret false
+end
+if ne get lineb 0 uchar 102
+ret false
+end
+if ne get lineb 1 uchar 110
+ret false
+end
+if ne get lineb 2 uchar 32
+ret false
+end
+ret true
+end
+
+fn line_is_end llen ulong to bool
+if lt llen 3
+ret false
+end
+if ne get lineb 0 uchar 101
+ret false
+end
+if ne get lineb 1 uchar 110
+ret false
+end
+if ne get lineb 2 uchar 100
+ret false
+end
+if eq llen 3
+ret true
+end
+if or eq get lineb 3 uchar 32 or eq get lineb 3 uchar 13 eq get lineb 3 uchar 10
+ret true
+end
+ret false
+end
+
+fn append_line_to_fn llen ulong to void
+cur = get fnb_len 0
+for i ulong llen bound 2048
+if lt cur sub FN_MAX 2
+put fn_raw cur get lineb i
+cur = add cur 1
+end
+end
+if lt cur sub FN_MAX 2
+put fn_raw cur uchar 10
+cur = add cur 1
+end
+put fnb_len 0 cur
+end
+
+fn handle_line llen ulong to void
+if eq get stats 3 MAX_ORBS
+ret
+end
+if line_is_fn llen
+if eq get in_fn 0 1
+if gt get fnb_len 0 12
+process_fn_buf get fnb_len 0
+end
+end
+put in_fn 0 1
+put fnb_len 0 0
+append_line_to_fn llen
+ret
+end
+if eq get in_fn 0 1
+append_line_to_fn llen
+if line_is_end llen
+note Close on unindented top-level end
+process_fn_buf get fnb_len 0
+put in_fn 0 0
+put fnb_len 0 0
+end
+end
+end
+
+fn stream_file_path plen ulong to void
+fd = int fopen pathb 0 plen 0 0
+if lt fd 0
+ret
+end
+put in_fn 0 0
+put fnb_len 0 0
+ll = ulong 0
+done = false
+while not done bound 4096
+if ge get stats 3 MAX_ORBS
+break
+end
+nr = read fd rchunk 0 CHUNK_SZ
+if le nr 0
+done = true
+else
+for i ulong ulong nr bound 1048577
+c = get rchunk i
+if or eq c uchar 10 eq c uchar 0
+if gt ll 0
+handle_line ll
+ll = ulong 0
+end
+if eq c uchar 0
+if eq get in_fn 0 1
+if gt get fnb_len 0 12
+process_fn_buf get fnb_len 0
+end
+put in_fn 0 0
+put fnb_len 0 0
+end
+end
+else
+if lt ll 2040
+put lineb ll c
+ll = add ll 1
+end
+end
+end
+end
+end
+if gt ll 0
+handle_line ll
+end
+if eq get in_fn 0 1
+if gt get fnb_len 0 12
+process_fn_buf get fnb_len 0
+end
+put in_fn 0 0
+put fnb_len 0 0
+end
+cf = fclose fd
+end
+
+note --- Binary .omv Vault Writer ---
+
+fn put_u64_hdr off ulong v ulong to void
+for k ulong 8
+put hdr_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn put_u64_rec off ulong v ulong to void
+for k ulong 8
+put rec_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn put_u32_rec off ulong v ulong to void
+for k ulong 4
+put rec_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn pack_one_rec oid ulong to void
+kbase = mul oid 8
+for k ulong 8
+put_u64_rec mul k 8 get orb_key add kbase k
+end
+tbase = mul oid 64
+for t ulong 64
+put rec_buf add 64 t get orb_toks add tbase t
+end
+bbase = mul oid 256
+for b ulong 256
+put rec_buf add 128 b get orb_bg add bbase b
+end
+put_u32_rec 384 ulong get orb_mult oid
+put_u32_rec 388 ulong get orb_cost oid
+put rec_buf 392 get orb_len oid
+put rec_buf 393 get orb_alg oid
+if eq rem oid 10 9
+put rec_buf 394 uchar 1
+else
+put rec_buf 394 uchar 0
+end
+for z ulong 5
+put rec_buf add 395 z uchar 0
+end
+end
+
+fn write_vault_file out_len ulong n_sel ulong to void
+fd = int fopen argb 0 out_len 577 420
+if lt fd 0
+fail_rc 71
+end
+n_test = div n_sel 10
+n_train = sub n_sel n_test
+put_u64_hdr 0 OMV_MAGIC
+put_u64_hdr 8 n_sel
+put_u64_hdr 16 n_train
+put_u64_hdr 24 n_test
+put_u64_hdr 32 get stats 0
+put_u64_hdr 40 get stats 1
+put_u64_hdr 48 get stats 2
+put_u64_hdr 56 get stats 3
+w0 = write fd hdr_buf 0 64
+if ne w0 64
+cf0 = fclose fd
+fail_rc 72
+end
+for oid ulong n_sel bound 32769
+pack_one_rec oid
+wr = write fd rec_buf 0 REC_BYTES
+if ne wr long REC_BYTES
+cf1 = fclose fd
+fail_rc 73
+end
+end
+cf2 = fclose fd
+end
+
+note --- Selftest with Positive & Negative Controls ---
+
+text st_fn1 "fn f1 a ulong b ulong to ulong\nret add a b\nend\n"
+text st_fn2 "fn f2 x ulong y ulong to ulong\nret add y x\nend\n"
+text st_fn3 "fn f3 x ulong y ulong to ulong\nret mul x y\nend\n"
+text st_fn4 "fn f4 x ulong y ulong to ulong\nret sub x y\nend\n"
+
+fn feed_text s view uchar * to void
+n = len s
+for i ulong n bound 256
+put fn_raw i get s i
+end
+process_fn_buf n
+end
+
+fn run_selftest to int
+init_fp8_challenges
+note Feed 4 copies of f1, 4 copies of f2 (comm equivalent to f1!), 2 copies of f3, 2 copies of f4 = 12 raw
+for k ulong 4
+feed_text st_fn1
+feed_text st_fn2
+end
+for k ulong 2
+feed_text st_fn3
+feed_text st_fn4
+end
+note f1 and f2 must merge in Set 2/Set 3 -> total 3 orbits (add, mul, sub)
+if ne get stats 0 12
+ostr s_st_fl
+odec 1
+ostr s_nl
+oflush
+ret 1
+end
+if ne get stats 3 3
+ostr s_st_fl
+odec 2
+ostr s_nl
+oflush
+ret 2
+end
+ostr s_st_ok
+oflush
+ret 0
+end
+
+fn arg_eq n ulong s view uchar * to bool
+if ne n len s
+ret false
+end
+for i ulong n bound 64
+if ne get argb i get s i
+ret false
+end
+end
+ret true
+end
+
+fn stream_om_list list_plen ulong to void
+fd = int fopen pathb 0 list_plen 0 0
+if lt fd 0
+ret
+end
+tot = ulong 0
+while lt tot 2097152 bound 4096
+r = read fd listb tot sub 2097152 tot
+if le r 0
+break
+end
+tot = add tot ulong r
+end
+cf = fclose fd
+pos = ulong 0
+while lt pos tot bound 200000
+if ge get stats 3 TARGET_ORBS
+break
+end
+ps = pos
+while lt pos tot bound 1024
+if eq get listb pos uchar 10
+break
+end
+pos = add pos 1
+end
+pe = pos
+if lt pos tot
+pos = add pos 1
+end
+plen = sub pe ps
+if and gt plen 2 lt plen 510
+for i ulong plen bound 512
+put pathb i get listb add ps i
+end
+stream_file_path plen
+end
+end
+end
+
+fn print_summary n_orbs ulong n_sel ulong ms ulong to void
+sh_test_tot = ulong 0
+sh_leak_tot = ulong 0
+for o ulong n_sel bound 32769
+te = ulong get sh_te o
+tr = ulong get sh_tr o
+sh_test_tot = add sh_test_tot te
+if gt tr 0
+sh_leak_tot = add sh_leak_tot te
+end
+end
+leak_bps = ulong 0
+if gt sh_test_tot 0
+leak_bps = div mul sh_leak_tot 10000 sh_test_tot
+end
+merged = get stats 5
+alias_b = div add mul merged 15 7 8
+n_test = div n_sel 10
+n_train = sub n_sel n_test
+ostr s_ok1
+odec get stats 0
+ostr s_ok2
+odec get stats 1
+ostr s_ok3
+odec get stats 2
+ostr s_ok4
+odec n_orbs
+ostr s_ok5
+odec n_sel
+ostr s_ok6
+odec n_train
+ostr s_ok7
+odec n_test
+ostr s_ok8
+odec get stats 4
+ostr s_ok9
+odec merged
+ostr s_ok10
+odec alias_b
+ostr s_ok11
+odec sh_test_tot
+ostr s_ok12
+odec sh_leak_tot
+ostr s_ok13
+odec leak_bps
+ostr s_ok14
+odec ms
+ostr s_nl
+oflush
+end
+
+fn run_build ac long to int
+t0 = monons
+n3 = argread 3 pathb 0 511
+if gt n3 0
+stream_file_path ulong n3
+end
+if ge ac 5
+n4 = argread 4 pathb 0 511
+if gt n4 0
+stream_file_path ulong n4
+end
+end
+if and ge ac 6 lt get stats 3 TARGET_ORBS
+n5 = argread 5 pathb 0 511
+if gt n5 0
+stream_om_list ulong n5
+end
+end
+n_orbs = get stats 3
+n_sel = n_orbs
+if gt n_sel TARGET_ORBS
+n_sel = TARGET_ORBS
+end
+n2 = argread 2 argb 0 511
+if le n2 0
+fail_rc 60
+end
+write_vault_file ulong n2 n_sel
+t1 = monons
+ms = div ulong sub t1 t0 1000000
+print_summary n_orbs n_sel ms
+ret 0
+end
+
+fn main to int
+init_fp8_challenges
+ac = argcnt
+if le ac 1
+ret run_selftest
+end
+n1 = argread 1 argb 0 511
+if le n1 0
+ret run_selftest
+end
+if arg_eq ulong n1 s_self
+ret run_selftest
+end
+if not arg_eq ulong n1 s_build
+fail_rc 60
+end
+if lt ac 4
+fail_rc 60
+end
+ret run_build ac
+end

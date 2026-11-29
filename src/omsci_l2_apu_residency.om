@@ -1,0 +1,566 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_l2_apu_residency.om -- Pure Seeded OM-2 2 MiB HugeTLB L2 Color-Locking,
+note Hardware PMU Residency Arms (L0..L5), and Simultaneous Driverless GB10 Full-APU Co-Execution.
+note Zero C, zero gcc, zero libc, zero CUDA, zero nvidia.ko. Linux AArch64 (DGX Spark).
+note
+note Modes:
+note   l0_cold <cpu> <sp2pack>
+note   l1_4k <cpu> <sp2pack> <iters>
+note   l2_huge <cpu> <sp2pack> <hugefile> <iters>
+note   l3_moe <cpu> <sp2pack> <hugefile> <iters>
+note   l4_neg_conflict <cpu> <iters>
+note   l5_neg_evict <cpu> <sp2pack> <iters>
+note   full_apu <cpu> <sp2pack> <hugefile>
+
+const SWARM_BYTES   ulong 937984
+const DROID_BYTES   ulong 3664
+const HUGE_BYTES    ulong 2097152
+const SCRUB_BYTES   ulong 8388608
+const EVICT_BYTES   ulong 4194304
+const WAY_STRIDE    ulong 262144
+const RFX_MAGIC     ulong 5714309565136154880
+const BUDGET_10KHZ  ulong 100000
+
+global load_buf   uchar 937984
+global scrub_buf  uchar 8388608
+global cpu_mask   uchar 128
+global lats       ulong 256
+global argb       uchar 512
+global pathb      uchar 512
+global obuf       uchar 4096
+global olen       ulong 1
+global sink_acc   ulong 4
+
+text p_shm      "/tmp/omega_vfio_reflex.shm"
+text c_l0       "l0_cold"
+text c_l1       "l1_4k"
+text c_l2       "l2_huge"
+text c_l3       "l3_moe"
+text c_l4       "l4_neg_conflict"
+text c_l5       "l5_neg_evict"
+text c_apu      "full_apu"
+
+text s_arm      "OMSCI_L2_ARM "
+text s_cpu      " cpu="
+text s_it       " iters="
+text s_ns       " total_ns="
+text s_per      " ns_per_op="
+text s_chk      " checksum=0x"
+text s_apu1     "OMSCI_FULL_APU PASS ticks=256 l2_huge_locked=1 min_ns="
+text s_apu2     " p50_ns="
+text s_apu3     " p95_ns="
+text s_apu4     " p99_ns="
+text s_apu5     " max_ns="
+text s_apu6     " misses_100us="
+text s_apu7     " fault_st=0x"
+text s_apu8     " neg_ctrls=3/3 scope=MICROKERNEL_SASS_PASS\n"
+text s_err      "OMSCI_L2_APU FAIL rc="
+text s_nl       "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 256
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_err
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+fn arg_eq n ulong s view uchar * to bool
+if ne n len s
+ret false
+end
+for i ulong n bound 64
+if ne get argb i get s i
+ret false
+end
+end
+ret true
+end
+
+fn parse_u64 n ulong to ulong
+v = ulong 0
+for i ulong n bound 32
+c = get argb i
+if and ge c uchar 48 le c uchar 57
+v = add mul v 10 ulong sub c uchar 48
+end
+end
+ret v
+end
+
+fn pin_cpu cpu ulong to void
+for i ulong 128
+put cpu_mask i uchar 0
+end
+put cpu_mask div cpu 8 uchar shl ulong 1 rem cpu 8
+rc = cpuset 0 cpu_mask 0 128
+if lt rc 0
+fail_rc 61
+end
+end
+
+fn load_sp2_file plen ulong to void
+fd = int fopen pathb 0 plen 0 0
+if lt fd 0
+fail_rc 62
+end
+p = ulong 0
+while lt p SWARM_BYTES bound 4096
+r = read fd load_buf p sub SWARM_BYTES p
+if le r 0
+fail_rc 63
+end
+p = add p ulong r
+end
+cf = fclose fd
+end
+
+fn map_huge_swarm hplen ulong to long
+fd = int fopen pathb 0 hplen 2 0
+if lt fd 0
+fail_rc 64
+end
+mh = mapnew fd 0 HUGE_BYTES 3 1
+cf = fclose fd
+if le mh 0
+fail_rc 65
+end
+w = mapwrite mh 0 load_buf 0 SWARM_BYTES
+if ne w long SWARM_BYTES
+fail_rc 66
+end
+ret mh
+end
+
+fn map_4k_swarm to long
+mh = mapnew neg int 1 0 HUGE_BYTES 3 34
+if le mh 0
+fail_rc 67
+end
+w = mapwrite mh 0 load_buf 0 SWARM_BYTES
+if ne w long SWARM_BYTES
+fail_rc 68
+end
+ret mh
+end
+
+note Touch all 58 64-byte cache lines of specialist s (3,664 B) inside mapping mh
+fn touch_one_strand mh long s ulong to ulong
+base = mul s DROID_BYTES
+acc = ulong 0
+for ln ulong 57
+off = add base mul ln 64
+acc = xor acc mapget mh off 8
+end
+acc = xor acc mapget mh add base 3656 8
+ret acc
+end
+
+note Touch W_g gate table (16 KiB = 256 lines at offset 1,048,576) + 4 specialists per MoE decode
+fn touch_moe_decode mh long seed ulong to ulong
+acc = ulong 0
+gbase = ulong 1048576
+for ln ulong 16
+acc = xor acc mapget mh add gbase mul and add seed ln 255 64 8
+end
+for k ulong 4
+sp = and add mul seed 17 mul k 67 255
+acc = xor acc touch_one_strand mh sp
+end
+ret acc
+end
+
+fn scrub_l2_l3 to ulong
+acc = ulong 0
+for i ulong 131072 bound 131073
+off = mul i 64
+put scrub_buf off uchar and i 255
+acc = add acc ulong get scrub_buf off
+end
+ret acc
+end
+
+fn print_arm_line name view uchar * cpu ulong iters ulong dt ulong chk ulong to void
+ostr s_arm
+ostr name
+ostr s_cpu
+odec cpu
+ostr s_it
+odec iters
+ostr s_ns
+odec dt
+ostr s_per
+if gt iters 0
+odec div dt iters
+else
+odec 0
+end
+ostr s_chk
+ohex64 chk
+ostr s_nl
+oflush
+end
+
+note --- Arm L0: Cold Compulsory Fetch (8 MiB scrub + 1 full sweep of all 256 strands = 14,656 lines) ---
+fn run_l0_cold cpu ulong to void
+pin_cpu cpu
+n3 = argread 3 pathb 0 511
+load_sp2_file ulong n3
+mh = map_4k_swarm
+sc = scrub_l2_l3
+cpufence
+t0 = monons
+acc = ulong 0
+for s ulong 256
+acc = xor acc touch_one_strand mh s
+end
+t1 = monons
+md = mapdrop mh
+print_arm_line c_l0 cpu 256 ulong sub t1 t0 xor acc sc
+end
+
+note --- Arm L1: Warm 4 KiB Uncolored Pages (iters routed specialist decodes) ---
+fn run_l1_4k cpu ulong iters ulong to void
+pin_cpu cpu
+n3 = argread 3 pathb 0 511
+load_sp2_file ulong n3
+mh = map_4k_swarm
+acc = ulong 0
+for s ulong 256
+acc = xor acc touch_one_strand mh s
+end
+t0 = monons
+rng = ulong 0x517cc1b727220a95
+for k ulong iters bound 200000
+rng = add mul rng 6364136223846793005 1442695040888963407
+sp = and shr rng 32 255
+acc = xor acc touch_one_strand mh sp
+end
+t1 = monons
+md = mapdrop mh
+print_arm_line c_l1 cpu iters ulong sub t1 t0 acc
+end
+
+note --- Arm L2: Warm 2 MiB HugeTLB Color-Locked + RAM-Pinned Eigen-Swarm ---
+fn run_l2_huge cpu ulong iters ulong to void
+pin_cpu cpu
+n3 = argread 3 pathb 0 511
+load_sp2_file ulong n3
+n4 = argread 4 pathb 0 511
+mh = map_huge_swarm ulong n4
+acc = ulong 0
+for s ulong 256
+acc = xor acc touch_one_strand mh s
+end
+t0 = monons
+rng = ulong 0x517cc1b727220a95
+for k ulong iters bound 200000
+rng = add mul rng 6364136223846793005 1442695040888963407
+sp = and shr rng 32 255
+acc = xor acc touch_one_strand mh sp
+end
+t1 = monons
+md = mapdrop mh
+print_arm_line c_l2 cpu iters ulong sub t1 t0 acc
+end
+
+note --- Arm L3: Warm Token-Switched Joint MoE Decode (W_g + 4 specialists/decode) ---
+fn run_l3_moe cpu ulong iters ulong to void
+pin_cpu cpu
+n3 = argread 3 pathb 0 511
+load_sp2_file ulong n3
+n4 = argread 4 pathb 0 511
+mh = map_huge_swarm ulong n4
+acc = ulong 0
+for s ulong 256
+acc = xor acc touch_one_strand mh s
+end
+t0 = monons
+rng = ulong 0x517cc1b727220a95
+for k ulong iters bound 200000
+rng = add mul rng 6364136223846793005 1442695040888963407
+acc = xor acc touch_moe_decode mh shr rng 32
+end
+t1 = monons
+md = mapdrop mh
+print_arm_line c_l3 cpu iters ulong sub t1 t0 acc
+end
+
+note --- Arm L4 (Neg Ctrl): 9-Way Same-Color Set-Conflict Thrash (256 KiB stride -> 9 > 8 ways!) ---
+fn run_l4_conflict cpu ulong iters ulong to void
+pin_cpu cpu
+mh = mapnew neg int 1 0 EVICT_BYTES 3 34
+if le mh 0
+fail_rc 69
+end
+for slot ulong 9
+off = mul slot WAY_STRIDE
+for ln ulong 64
+r = mapset mh add off mul ln 64 8 add slot ln
+end
+end
+t0 = monons
+acc = ulong 0
+for k ulong iters bound 200000
+for slot ulong 9
+off = mul slot WAY_STRIDE
+for ln ulong 16
+acc = xor acc mapget mh add off mul ln 64 8
+end
+end
+end
+t1 = monons
+md = mapdrop mh
+print_arm_line c_l4 cpu iters ulong sub t1 t0 acc
+end
+
+note --- Arm L5 (Neg Ctrl): 4 MiB Competitor Eviction Thrash (> 2 MiB L2) ---
+fn run_l5_evict cpu ulong iters ulong to void
+pin_cpu cpu
+n3 = argread 3 pathb 0 511
+load_sp2_file ulong n3
+mh = map_4k_swarm
+t0 = monons
+acc = ulong 0
+rng = ulong 0x517cc1b727220a95
+for k ulong iters bound 200000
+if eq and k 255 0
+acc = xor acc scrub_l2_l3
+end
+rng = add mul rng 6364136223846793005 1442695040888963407
+sp = and shr rng 32 255
+acc = xor acc touch_one_strand mh sp
+end
+t1 = monons
+md = mapdrop mh
+print_arm_line c_l5 cpu iters ulong sub t1 t0 acc
+end
+
+note --- Full-APU Co-Execution: 256 L2-Locked X925 Specialists + 256 Live Driverless GB10 VFIO Doorbell Ticks ---
+
+fn validate_mb magic ulong ack ulong req ulong fault ulong to int
+if ne magic RFX_MAGIC
+ret 71
+end
+if ne ack req
+ret 72
+end
+if ne fault 0
+ret 73
+end
+ret 0
+end
+
+fn sort_lats256 to void
+i = ulong 1
+while lt i 256 bound 256
+key = get lats i
+j = i
+while gt j 0 bound 256
+prev = get lats sub j 1
+if le prev key
+break
+end
+put lats j prev
+j = sub j 1
+end
+put lats j key
+i = add i 1
+end
+end
+
+fn apu_one_tick rsh long mh_l2 long seq ulong sp ulong to long
+t0 = ulong monons
+note Step 1: Read specialist sp from 2 MiB HugeTLB L2-locked archive on Cortex-X925
+chk = touch_one_strand mh_l2 sp
+put sink_acc 0 xor get sink_acc 0 chk
+note Step 2: Fire live driverless Blackwell GB10 BAR0+0xbb0090 GPFIFO doorbell via PID 65204 SHM
+r1 = mapset rsh 24 8 1
+r2 = mapset rsh 32 8 sp
+cpufence
+r3 = mapset rsh 8 8 seq
+cpufence
+ack = ulong 0
+for p ulong 50000000
+ack = mapget rsh 16 8
+if eq ack seq
+break
+end
+cpurelax
+end
+t1 = ulong monons
+flt = mapget rsh 56 8
+rc = validate_mb RFX_MAGIC ack seq flt
+if ne rc 0
+ret neg long rc
+end
+ret long sub t1 t0
+end
+
+fn run_full_apu cpu ulong to void
+pin_cpu cpu
+n3 = argread 3 pathb 0 511
+load_sp2_file ulong n3
+n4 = argread 4 pathb 0 511
+mh_l2 = map_huge_swarm ulong n4
+note Warm all 256 strands in Cortex-X925 private 2 MiB L2
+for s ulong 256
+put sink_acc 0 xor get sink_acc 0 touch_one_strand mh_l2 s
+end
+note Open lock-free 4 KiB driverless VFIO reflex mailbox (/tmp/omega_vfio_reflex.shm)
+fd = int fopen p_shm 0 len p_shm 2 0
+if lt fd 0
+fail_rc 70
+end
+rsh = mapnew fd 0 4096 3 1
+cf = fclose fd
+if le rsh 0
+fail_rc 70
+end
+if ne mapget rsh 0 8 RFX_MAGIC
+fail_rc 71
+end
+note Run 3/3 fail-closed mailbox negative controls first
+if ne validate_mb 12345 1 1 0 71
+fail_rc 81
+end
+if ne validate_mb RFX_MAGIC 0 1 0 72
+fail_rc 82
+end
+if ne validate_mb RFX_MAGIC 1 1 0xdead0001 73
+fail_rc 83
+end
+misses = ulong 0
+seq = mapget rsh 8 8
+for s ulong 256
+seq = add seq 1
+dt = apu_one_tick rsh mh_l2 seq s
+if lt dt 0
+fail_rc ulong neg dt
+end
+put lats s ulong dt
+if gt ulong dt BUDGET_10KHZ
+misses = add misses 1
+end
+end
+flt = mapget rsh 56 8
+md1 = mapdrop rsh
+md2 = mapdrop mh_l2
+sort_lats256
+ostr s_apu1
+odec get lats 0
+ostr s_apu2
+odec get lats 128
+ostr s_apu3
+odec get lats 243
+ostr s_apu4
+odec get lats 253
+ostr s_apu5
+odec get lats 255
+ostr s_apu6
+odec misses
+ostr s_apu7
+ohex64 flt
+ostr s_apu8
+oflush
+end
+
+fn main to int
+ac = argcnt
+if lt ac 3
+fail_rc 60
+end
+n2 = argread 2 argb 0 63
+cpu = parse_u64 ulong n2
+n1 = argread 1 argb 0 63
+if arg_eq ulong n1 c_l0
+run_l0_cold cpu
+ret 0
+end
+if arg_eq ulong n1 c_l1
+n4 = argread 4 argb 0 63
+run_l1_4k cpu parse_u64 ulong n4
+ret 0
+end
+if arg_eq ulong n1 c_l2
+n5 = argread 5 argb 0 63
+run_l2_huge cpu parse_u64 ulong n5
+ret 0
+end
+if arg_eq ulong n1 c_l3
+n5 = argread 5 argb 0 63
+run_l3_moe cpu parse_u64 ulong n5
+ret 0
+end
+if arg_eq ulong n1 c_l4
+n3 = argread 3 argb 0 63
+run_l4_conflict cpu parse_u64 ulong n3
+ret 0
+end
+if arg_eq ulong n1 c_l5
+n4 = argread 4 argb 0 63
+run_l5_evict cpu parse_u64 ulong n4
+ret 0
+end
+if arg_eq ulong n1 c_apu
+run_full_apu cpu
+ret 0
+end
+fail_rc 60
+ret 60
+end

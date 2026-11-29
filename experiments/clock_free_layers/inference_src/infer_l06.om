@@ -1,0 +1,685 @@
+om2
+note Layer 6 Blind Inference: Map Recovery from RTT Signals + Metric-Equivalent Competing Maps in pure OM-2
+
+text p_6a1 "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_06/probes_6A1.tsv"
+text h_6a1 "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_06/heldout_6A1.tsv"
+text p_6a2 "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_06/probes_6A2.tsv"
+text h_6a2 "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_06/heldout_6A2.tsv"
+text p_6b "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_06/probes_6B.tsv"
+text h_6b "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_06/heldout_6B.tsv"
+
+text hdr_ed "regime\tmap_id\tnode_u\tnode_v\tweight\n"
+text hdr_di "regime\tmap_id\tnode_u\tnode_v\tpred_dist\n"
+
+text r_6a1 "6A1"
+text r_6a2 "6A2"
+text r_6b "6B"
+
+text m_6a1 "M_6A1"
+text m_6a2_min "M_6A2_min"
+text m_6a2_alt "M_6A2_alt"
+text m_6b_min "M_6B_min"
+text m_6b_alt "M_6B_alt"
+
+text d_6a1 "6A1_edges="
+text d_6a2_obs "6A2_obs_unit_edges="
+text d_6a2_for "6A2_forced_edge="
+text d_6a2_red "6A2_redundant_chord="
+text d_6a2_min "6A2_min_edges="
+text d_6a2_alt "6A2_alt_edges="
+text d_6b_min "6B_min_edges="
+text d_6b_alt "6B_alt_edges="
+text d_6b_tie "6B_tie_chord="
+text d_mis " mismatches="
+
+global rbuf uchar 32768
+global wbuf uchar 131072
+global wpos ulong 1
+
+note 14x14 matrices (196 entries)
+global obs_d ulong 196
+global adj_w ulong 196
+global adj_alt ulong 196
+global fw_d ulong 196
+
+note heldout pairs (up to 32)
+global ho_u ulong 32
+global ho_v ulong 32
+global ho_n ulong 1
+
+note mode: 0=diag, 1=edges, 2=dist
+global emit_mode ulong 1
+
+fn wb_ch ch uchar to void
+p = get wpos 0
+if lt p ulong 131072
+put wbuf p ch
+put wpos 0 add p ulong 1
+end
+ret
+end
+
+fn wb_txt s view uchar * to void
+n = len s
+for i ulong n bound 256
+wb_ch get s i
+end
+ret
+end
+
+fn wb_u64 v ulong to void
+if eq v ulong 0
+wb_ch uchar 48
+ret
+end
+dig = new uchar 24 uchar 0
+nd = ulong 0
+x = v
+while gt x ulong 0 bound 24
+q = div x ulong 10
+r = rem x ulong 10
+put dig nd uchar add r ulong 48
+nd = add nd ulong 1
+x = q
+end
+while gt nd ulong 0 bound 24
+nd = sub nd ulong 1
+wb_ch get dig nd
+end
+ret
+end
+
+fn wb_node id ulong to void
+wb_ch uchar 78
+if lt id ulong 10
+wb_ch uchar 48
+end
+wb_u64 id
+ret
+end
+
+fn wb_flush to void
+n = get wpos 0
+off = ulong 0
+while lt off n bound 1024
+remn = sub n off
+k = write int 1 wbuf off remn
+if le k long 0
+break
+end
+off = add off ulong k
+end
+put wpos 0 ulong 0
+ret
+end
+
+fn read_all_path p view uchar * to ulong
+fd = fopen p ulong 0 len p int 0 int 0
+if lt fd long 0
+ret ulong 0
+end
+tot = ulong 0
+done = ulong 0
+while eq done ulong 0 bound 256
+if ge tot ulong 32768
+break
+end
+want = sub ulong 32768 tot
+k = read int fd rbuf tot want
+if le k long 0
+done = ulong 1
+else
+tot = add tot ulong k
+end
+end
+cl = fclose int fd
+ret tot
+end
+
+fn skip_line pos ulong n ulong to ulong
+p = pos
+while lt p n bound 32768
+c = get rbuf p
+p = add p ulong 1
+if eq c uchar 10
+break
+end
+end
+ret p
+end
+
+fn parse_node pos ulong n ulong to ulong
+note parses Ndd and returns (next_pos << 16) | id
+p = pos
+if lt p n
+if eq get rbuf p uchar 78
+p = add p ulong 1
+end
+end
+val = ulong 0
+while lt p n bound 16
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+p = add p ulong 1
+break
+end
+if ge c uchar 48
+if le c uchar 57
+val = add mul val ulong 10 ulong sub c uchar 48
+end
+end
+p = add p ulong 1
+end
+ret or shl p ulong 16 and val ulong 65535
+end
+
+fn parse_u64_col pos ulong n ulong to ulong
+p = pos
+val = ulong 0
+while lt p n bound 32
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+p = add p ulong 1
+break
+end
+if ge c uchar 48
+if le c uchar 57
+val = add mul val ulong 10 ulong sub c uchar 48
+end
+end
+p = add p ulong 1
+end
+ret or shl p ulong 32 and val ulong 4294967295
+end
+
+fn clear_mat to void
+for i ulong 196
+put obs_d i ulong 999999
+put adj_w i ulong 999999
+put adj_alt i ulong 999999
+end
+for i ulong 14
+put obs_d add mul i ulong 14 i ulong 0
+put adj_w add mul i ulong 14 i ulong 0
+put adj_alt add mul i ulong 14 i ulong 0
+end
+ret
+end
+
+fn load_probes_3col p view uchar * to void
+clear_mat
+n = read_all_path p
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+while lt pos n bound 256
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_node pos n
+u = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_node pos n
+v = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_u64_col pos n
+rtt = and pk ulong 4294967295
+pos = shr pk ulong 32
+d = div rtt ulong 2
+put obs_d add mul u ulong 14 v d
+put obs_d add mul v ulong 14 u d
+end
+ret
+end
+
+fn load_probes_4col p view uchar * to void
+clear_mat
+n = read_all_path p
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+while lt pos n bound 1024
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_node pos n
+u = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_node pos n
+v = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_u64_col pos n
+pos = shr pk ulong 32
+pk = parse_u64_col pos n
+rtt = and pk ulong 4294967295
+pos = shr pk ulong 32
+d = div rtt ulong 2
+idx1 = add mul u ulong 14 v
+if lt d get obs_d idx1
+put obs_d idx1 d
+put obs_d add mul v ulong 14 u d
+end
+end
+ret
+end
+
+fn load_heldout p view uchar * to void
+n = read_all_path p
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+cnt = ulong 0
+while lt pos n bound 64
+if ge cnt ulong 32
+break
+end
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_node pos n
+u = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_node pos n
+v = and pk ulong 65535
+pos = shr pk ulong 16
+put ho_u cnt u
+put ho_v cnt v
+cnt = add cnt ulong 1
+end
+put ho_n 0 cnt
+ret
+end
+
+fn run_fw_from_adj to void
+for i ulong 196
+put fw_d i get adj_w i
+end
+for k ulong 14
+for i ulong 14
+dik = get fw_d add mul i ulong 14 k
+for j ulong 14
+s = add dik get fw_d add mul k ulong 14 j
+idx = add mul i ulong 14 j
+if lt s get fw_d idx
+put fw_d idx s
+end
+end
+end
+end
+ret
+end
+
+fn run_fw_from_alt to void
+for i ulong 196
+put fw_d i get adj_alt i
+end
+for k ulong 14
+for i ulong 14
+dik = get fw_d add mul i ulong 14 k
+for j ulong 14
+s = add dik get fw_d add mul k ulong 14 j
+idx = add mul i ulong 14 j
+if lt s get fw_d idx
+put fw_d idx s
+end
+end
+end
+end
+ret
+end
+
+fn count_obs_mismatches to ulong
+mis = ulong 0
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+od = get obs_d add mul u ulong 14 v
+if lt od ulong 999999
+if ne get fw_d add mul u ulong 14 v od
+mis = add mis ulong 1
+end
+end
+v = add v ulong 1
+end
+end
+ret mis
+end
+
+fn count_edges_adj to ulong
+ec = ulong 0
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+if lt get adj_w add mul u ulong 14 v ulong 999999
+ec = add ec ulong 1
+end
+v = add v ulong 1
+end
+end
+ret ec
+end
+
+fn count_edges_alt to ulong
+ec = ulong 0
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+if lt get adj_alt add mul u ulong 14 v ulong 999999
+ec = add ec ulong 1
+end
+v = add v ulong 1
+end
+end
+ret ec
+end
+
+fn emit_edge_rows rname view uchar * mname view uchar * use_alt ulong to void
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+idx = add mul u ulong 14 v
+w = get adj_w idx
+if eq use_alt ulong 1
+w = get adj_alt idx
+end
+if lt w ulong 999999
+wb_txt rname
+wb_ch uchar 9
+wb_txt mname
+wb_ch uchar 9
+wb_node u
+wb_ch uchar 9
+wb_node v
+wb_ch uchar 9
+wb_u64 w
+wb_ch uchar 10
+end
+v = add v ulong 1
+end
+end
+ret
+end
+
+fn emit_dist_rows rname view uchar * mname view uchar * to void
+hn = get ho_n 0
+for i ulong hn bound 32
+u = get ho_u i
+v = get ho_v i
+wb_txt rname
+wb_ch uchar 9
+wb_txt mname
+wb_ch uchar 9
+wb_node u
+wb_ch uchar 9
+wb_node v
+wb_ch uchar 9
+wb_u64 get fw_d add mul u ulong 14 v
+wb_ch uchar 10
+end
+ret
+end
+
+fn solve_6a1 to void
+load_probes_3col view p_6a1
+load_heldout view h_6a1
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+idx = add mul u ulong 14 v
+if eq get obs_d idx ulong 1
+put adj_w idx ulong 1
+put adj_w add mul v ulong 14 u ulong 1
+end
+v = add v ulong 1
+end
+end
+run_fw_from_adj
+em = get emit_mode 0
+if eq em ulong 0
+wb_txt view d_6a1
+wb_u64 count_edges_adj
+wb_txt view d_mis
+wb_u64 count_obs_mismatches
+wb_ch uchar 10
+else
+if eq em ulong 1
+emit_edge_rows view r_6a1 view m_6a1 ulong 0
+else
+emit_dist_rows view r_6a1 view m_6a1
+end
+end
+ret
+end
+
+fn solve_6a2 to void
+load_probes_3col view p_6a2
+load_heldout view h_6a2
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+idx = add mul u ulong 14 v
+if eq get obs_d idx ulong 1
+put adj_w idx ulong 1
+put adj_w add mul v ulong 14 u ulong 1
+end
+v = add v ulong 1
+end
+end
+em = get emit_mode 0
+if eq em ulong 0
+wb_txt view d_6a2_obs
+wb_u64 count_edges_adj
+wb_ch uchar 10
+end
+note find forced heldout unit edges that resolve mismatches
+hn = get ho_n 0
+for i ulong hn bound 32
+u = get ho_u i
+v = get ho_v i
+put adj_w add mul u ulong 14 v ulong 1
+put adj_w add mul v ulong 14 u ulong 1
+run_fw_from_adj
+if eq count_obs_mismatches ulong 0
+if eq em ulong 0
+wb_txt view d_6a2_for
+wb_node u
+wb_ch uchar 45
+wb_node v
+wb_ch uchar 10
+end
+break
+else
+put adj_w add mul u ulong 14 v ulong 999999
+put adj_w add mul v ulong 14 u ulong 999999
+end
+end
+note copy M_6A2_min to adj_alt and test remaining heldout pairs for redundant chords
+for k ulong 196
+put adj_alt k get adj_w k
+end
+for i ulong hn bound 32
+u = get ho_u i
+v = get ho_v i
+idx = add mul u ulong 14 v
+if eq get adj_alt idx ulong 999999
+put adj_alt idx ulong 1
+put adj_alt add mul v ulong 14 u ulong 1
+run_fw_from_alt
+if eq count_obs_mismatches ulong 0
+if eq em ulong 0
+wb_txt view d_6a2_red
+wb_node u
+wb_ch uchar 45
+wb_node v
+wb_ch uchar 10
+end
+else
+put adj_alt idx ulong 999999
+put adj_alt add mul v ulong 14 u ulong 999999
+end
+end
+end
+if eq em ulong 0
+run_fw_from_adj
+wb_txt view d_6a2_min
+wb_u64 count_edges_adj
+wb_txt view d_mis
+wb_u64 count_obs_mismatches
+wb_ch uchar 10
+run_fw_from_alt
+wb_txt view d_6a2_alt
+wb_u64 count_edges_alt
+wb_txt view d_mis
+wb_u64 count_obs_mismatches
+wb_ch uchar 10
+else
+if eq em ulong 1
+emit_edge_rows view r_6a2 view m_6a2_min ulong 0
+emit_edge_rows view r_6a2 view m_6a2_alt ulong 1
+else
+run_fw_from_adj
+emit_dist_rows view r_6a2 view m_6a2_min
+run_fw_from_alt
+emit_dist_rows view r_6a2 view m_6a2_alt
+end
+end
+ret
+end
+
+fn is_transitive_obs u ulong v ulong d ulong to ulong
+for z ulong 14
+if ne z u
+if ne z v
+duz = get obs_d add mul u ulong 14 z
+dzv = get obs_d add mul z ulong 14 v
+if lt duz ulong 999999
+if lt dzv ulong 999999
+if eq add duz dzv d
+ret ulong 1
+end
+end
+end
+end
+end
+end
+ret ulong 0
+end
+
+fn solve_6b to void
+load_probes_4col view p_6b
+load_heldout view h_6b
+note transitive reduction -> M_6B_min
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+d = get obs_d add mul u ulong 14 v
+if lt d ulong 999999
+if eq is_transitive_obs u v d ulong 0
+put adj_w add mul u ulong 14 v d
+put adj_w add mul v ulong 14 u d
+end
+end
+v = add v ulong 1
+end
+end
+run_fw_from_adj
+note build M_6B_alt by adding candidate tie/slack chords with weight <= 4 (matching SPEC w in {1..4})
+for k ulong 196
+put adj_alt k get adj_w k
+end
+em = get emit_mode 0
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+idx = add mul u ulong 14 v
+if eq get adj_w idx ulong 999999
+d = get fw_d idx
+if le d ulong 4
+put adj_alt idx d
+put adj_alt add mul v ulong 14 u d
+if eq em ulong 0
+wb_txt view d_6b_tie
+wb_node u
+wb_ch uchar 45
+wb_node v
+wb_ch uchar 61
+wb_u64 d
+wb_ch uchar 10
+end
+end
+end
+v = add v ulong 1
+end
+end
+if eq em ulong 0
+run_fw_from_adj
+wb_txt view d_6b_min
+wb_u64 count_edges_adj
+wb_txt view d_mis
+wb_u64 count_obs_mismatches
+wb_ch uchar 10
+run_fw_from_alt
+wb_txt view d_6b_alt
+wb_u64 count_edges_alt
+wb_txt view d_mis
+wb_u64 count_obs_mismatches
+wb_ch uchar 10
+else
+if eq em ulong 1
+emit_edge_rows view r_6b view m_6b_min ulong 0
+emit_edge_rows view r_6b view m_6b_alt ulong 1
+else
+run_fw_from_adj
+emit_dist_rows view r_6b view m_6b_min
+run_fw_from_alt
+emit_dist_rows view r_6b view m_6b_alt
+end
+end
+ret
+end
+
+fn main to int
+abuf = new uchar 32 uchar 0
+put emit_mode 0 ulong 0
+ac = argcnt
+if ge ac long 2
+al = argread ulong 1 abuf ulong 0 ulong 32
+if gt al long 0
+c0 = get abuf 0
+if eq c0 uchar 101
+put emit_mode 0 ulong 1
+else
+if eq c0 uchar 100
+put emit_mode 0 ulong 2
+end
+end
+end
+end
+em = get emit_mode 0
+if eq em ulong 1
+wb_txt view hdr_ed
+else
+if eq em ulong 2
+wb_txt view hdr_di
+end
+end
+solve_6a1
+solve_6a2
+solve_6b
+wb_flush
+ret int 0
+end

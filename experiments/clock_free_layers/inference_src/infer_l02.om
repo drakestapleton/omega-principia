@@ -1,0 +1,761 @@
+om2
+note Layer 2 Phase 1: Happens-Before DAG, Cycle Control, and Step 5A Redacted-ID Ablation in pure OM-2
+
+text p_std "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_02/traces_standard.tsv"
+text p_ho "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_02/traces_heldout.tsv"
+text p_cyc "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_02/trace_cycle_control.tsv"
+text p_ab "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_02/step5_ablation_no_ids.tsv"
+
+text hdr_l2 "run_id\tmode\tevent_u\tevent_v\trelation\n"
+text m_std "standard"
+text m_ho "heldout"
+text m_cyc "cycle_control"
+text m_ab "step5_no_ids"
+text m_ab_p "step5_M"
+
+text rel_uv "U_BEFORE_V"
+text rel_vu "V_BEFORE_U"
+text rel_eo "EITHER_ORDER"
+text rel_inc "INCONSISTENT_TRACE"
+
+text d_mode "mode="
+text d_uv " U_BEFORE_V="
+text d_vu " V_BEFORE_U="
+text d_eo " EITHER_ORDER="
+text d_inc " INCONSISTENT_TRACE="
+text d_match "step5_matching_M"
+text d_arrow " -> "
+text d_ambig "newly_ambiguous_pair="
+text d_forced "cross_worker_forced_pair="
+
+global rbuf uchar 65536
+global wbuf uchar 262144
+global wpos ulong 1
+
+global ev_run uchar 1024
+global ev_run_len ulong 128
+global ev_wk ulong 128
+global ev_seq ulong 128
+global ev_id uchar 1024
+global ev_id_len ulong 128
+global ev_kind ulong 128
+global ev_msg ulong 128
+global ev_cnt ulong 1
+
+global ord_idx ulong 32
+global adj ulong 1024
+global inter_adj ulong 1024
+global m_adj ulong 8192
+global red_s ulong 16
+global red_r ulong 16
+global m_send ulong 8
+global m_recv ulong 8
+
+note counters: 0=uv, 1=vu, 2=eo, 3=inc
+global cnts ulong 4
+global emit_mode ulong 1
+
+fn wb_ch ch uchar to void
+p = get wpos 0
+if lt p ulong 262144
+put wbuf p ch
+put wpos 0 add p ulong 1
+end
+ret
+end
+
+fn wb_txt s view uchar * to void
+n = len s
+for i ulong n bound 256
+wb_ch get s i
+end
+ret
+end
+
+fn wb_u64 v ulong to void
+if eq v ulong 0
+wb_ch uchar 48
+ret
+end
+dig = new uchar 24 uchar 0
+nd = ulong 0
+x = v
+while gt x ulong 0 bound 24
+q = div x ulong 10
+r = rem x ulong 10
+put dig nd uchar add r ulong 48
+nd = add nd ulong 1
+x = q
+end
+while gt nd ulong 0 bound 24
+nd = sub nd ulong 1
+wb_ch get dig nd
+end
+ret
+end
+
+fn wb_flush to void
+n = get wpos 0
+off = ulong 0
+while lt off n bound 1024
+remn = sub n off
+k = write int 1 wbuf off remn
+if le k long 0
+break
+end
+off = add off ulong k
+end
+put wpos 0 ulong 0
+ret
+end
+
+fn wb_ev_run idx ulong to void
+ln = get ev_run_len idx
+base = mul idx ulong 8
+for i ulong ln bound 8
+wb_ch get ev_run add base i
+end
+ret
+end
+
+fn wb_ev_id idx ulong to void
+ln = get ev_id_len idx
+base = mul idx ulong 8
+for i ulong ln bound 8
+wb_ch get ev_id add base i
+end
+ret
+end
+
+fn read_all_path p view uchar * to ulong
+fd = fopen p ulong 0 len p int 0 int 0
+if lt fd long 0
+ret ulong 0
+end
+tot = ulong 0
+done = ulong 0
+while eq done ulong 0 bound 256
+if ge tot ulong 65536
+break
+end
+want = sub ulong 65536 tot
+k = read int fd rbuf tot want
+if le k long 0
+done = ulong 1
+else
+tot = add tot ulong k
+end
+end
+cl = fclose int fd
+ret tot
+end
+
+fn skip_line pos ulong n ulong to ulong
+p = pos
+while lt p n bound 65536
+c = get rbuf p
+p = add p ulong 1
+if eq c uchar 10
+break
+end
+end
+ret p
+end
+
+fn parse_field_run pos ulong n ulong idx ulong to ulong
+p = pos
+base = mul idx ulong 8
+k = ulong 0
+while lt p n bound 64
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+break
+end
+if lt k ulong 8
+put ev_run add base k c
+k = add k ulong 1
+end
+p = add p ulong 1
+end
+put ev_run_len idx k
+ret p
+end
+
+fn parse_field_id pos ulong n ulong idx ulong to ulong
+p = pos
+base = mul idx ulong 8
+k = ulong 0
+while lt p n bound 64
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+break
+end
+if lt k ulong 8
+put ev_id add base k c
+k = add k ulong 1
+end
+p = add p ulong 1
+end
+put ev_id_len idx k
+ret p
+end
+
+fn parse_field_uint pos ulong n ulong to ulong
+p = pos
+val = ulong 0
+while lt p n bound 32
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+break
+end
+if ge c uchar 48
+if le c uchar 57
+val = add mul val ulong 10 ulong sub c uchar 48
+end
+end
+p = add p ulong 1
+end
+ret or shl p ulong 16 and val ulong 65535
+end
+
+fn parse_field_kind pos ulong n ulong idx ulong to ulong
+p = pos
+c0 = get rbuf p
+kind = ulong 0
+if eq c0 uchar 83
+kind = ulong 1
+else
+if eq c0 uchar 82
+kind = ulong 2
+end
+end
+put ev_kind idx kind
+while lt p n bound 64
+c = get rbuf p
+p = add p ulong 1
+if eq c uchar 9
+break
+end
+if eq c uchar 10
+break
+end
+end
+ret p
+end
+
+fn parse_field_msg pos ulong n ulong idx ulong to ulong
+p = pos
+c0 = get rbuf p
+mv = ulong 0
+if eq c0 uchar 82
+mv = ulong 999
+else
+if eq c0 uchar 109
+p = add p ulong 1
+while lt p n bound 16
+c = get rbuf p
+if ge c uchar 48
+if le c uchar 57
+mv = add mul mv ulong 10 ulong sub c uchar 48
+p = add p ulong 1
+else
+break
+end
+else
+break
+end
+end
+end
+end
+put ev_msg idx mv
+p = skip_line p n
+ret p
+end
+
+fn load_trace p view uchar * to void
+n = read_all_path p
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+cnt = ulong 0
+while lt pos n bound 256
+if ge cnt ulong 128
+break
+end
+c = get rbuf pos
+if eq c uchar 10
+pos = add pos ulong 1
+continue
+end
+pos = parse_field_run pos n cnt
+wk = get rbuf pos
+if eq wk uchar 65
+put ev_wk cnt ulong 0
+else
+put ev_wk cnt ulong 1
+end
+pos = add pos ulong 2
+pk = parse_field_uint pos n
+put ev_seq cnt and pk ulong 65535
+pos = shr pk ulong 16
+pos = parse_field_id pos n cnt
+pos = parse_field_kind pos n cnt
+pos = parse_field_msg pos n cnt
+cnt = add cnt ulong 1
+end
+put ev_cnt 0 cnt
+ret
+end
+
+fn same_run a ulong b ulong to ulong
+la = get ev_run_len a
+lb = get ev_run_len b
+if ne la lb
+ret ulong 0
+end
+ba = mul a ulong 8
+bb = mul b ulong 8
+for i ulong la bound 8
+if ne get ev_run add ba i get ev_run add bb i
+ret ulong 0
+end
+end
+ret ulong 1
+end
+
+fn id_gt a ulong b ulong to ulong
+la = get ev_id_len a
+lb = get ev_id_len b
+ml = la
+if lt lb ml
+ml = lb
+end
+ba = mul a ulong 8
+bb = mul b ulong 8
+for i ulong ml bound 8
+ca = get ev_id add ba i
+cb = get ev_id add bb i
+if gt ca cb
+ret ulong 1
+end
+if lt ca cb
+ret ulong 0
+end
+end
+if gt la lb
+ret ulong 1
+end
+ret ulong 0
+end
+
+fn sort_run_indices start ulong rcnt ulong to void
+for i ulong rcnt bound 32
+put ord_idx i add start i
+end
+i = ulong 1
+while lt i rcnt bound 32
+j = i
+while gt j ulong 0 bound 32
+jm = sub j ulong 1
+a = get ord_idx jm
+b = get ord_idx j
+if eq id_gt a b ulong 1
+put ord_idx jm b
+put ord_idx j a
+j = jm
+else
+break
+end
+end
+i = add i ulong 1
+end
+ret
+end
+
+fn clear_adj to void
+for i ulong 1024
+put adj i ulong 0
+end
+ret
+end
+
+fn build_base_edges rcnt ulong add_msg ulong to void
+clear_adj
+for i ulong rcnt bound 32
+u = get ord_idx i
+for j ulong rcnt bound 32
+if ne i j
+v = get ord_idx j
+if eq get ev_wk u get ev_wk v
+if eq add get ev_seq u ulong 1 get ev_seq v
+put adj add mul i ulong 32 j ulong 1
+end
+end
+if eq add_msg ulong 1
+if eq get ev_kind u ulong 1
+if eq get ev_kind v ulong 2
+mu = get ev_msg u
+if gt mu ulong 0
+if lt mu ulong 999
+if eq mu get ev_msg v
+put adj add mul i ulong 32 j ulong 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+ret
+end
+
+fn warshall rcnt ulong to ulong
+for k ulong rcnt bound 32
+for i ulong rcnt bound 32
+if eq get adj add mul i ulong 32 k ulong 1
+for j ulong rcnt bound 32
+if eq get adj add mul k ulong 32 j ulong 1
+put adj add mul i ulong 32 j ulong 1
+end
+end
+end
+end
+end
+for i ulong rcnt bound 32
+if eq get adj add mul i ulong 32 i ulong 1
+ret ulong 1
+end
+end
+ret ulong 0
+end
+
+fn emit_rel_row ridx ulong mname view uchar * u ulong v ulong to void
+wb_ev_run ridx
+wb_ch uchar 9
+wb_txt mname
+wb_ch uchar 9
+wb_ev_id u
+wb_ch uchar 9
+wb_ev_id v
+wb_ch uchar 9
+ret
+end
+
+fn classify_pair i ulong j ulong cyc ulong to ulong
+if eq cyc ulong 1
+ret ulong 3
+end
+if eq get adj add mul i ulong 32 j ulong 1
+ret ulong 0
+end
+if eq get adj add mul j ulong 32 i ulong 1
+ret ulong 1
+end
+ret ulong 2
+end
+
+fn wb_rel rel ulong to void
+if eq rel ulong 0
+wb_txt view rel_uv
+else
+if eq rel ulong 1
+wb_txt view rel_vu
+else
+if eq rel ulong 2
+wb_txt view rel_eo
+else
+wb_txt view rel_inc
+end
+end
+end
+wb_ch uchar 10
+ret
+end
+
+fn emit_pairs_from_adj rcnt ulong cyc ulong mname view uchar * to void
+for i ulong rcnt bound 32
+j = add i ulong 1
+while lt j rcnt bound 32
+rel = classify_pair i j cyc
+put cnts rel add get cnts rel ulong 1
+if eq get emit_mode 0 ulong 1
+emit_rel_row get ord_idx 0 mname get ord_idx i get ord_idx j
+wb_rel rel
+end
+j = add j ulong 1
+end
+end
+ret
+end
+
+fn reset_cnts to void
+for i ulong 4
+put cnts i ulong 0
+end
+ret
+end
+
+fn print_mode_summary mname view uchar * to void
+wb_txt view d_mode
+wb_txt mname
+wb_txt view d_uv
+wb_u64 get cnts 0
+wb_txt view d_vu
+wb_u64 get cnts 1
+wb_txt view d_eo
+wb_u64 get cnts 2
+wb_txt view d_inc
+wb_u64 get cnts 3
+wb_ch uchar 10
+ret
+end
+
+fn process_standard_file p view uchar * mname view uchar * to void
+load_trace p
+reset_cnts
+tot = get ev_cnt 0
+pos = ulong 0
+while lt pos tot bound 128
+endp = add pos ulong 1
+while lt endp tot bound 128
+if eq same_run pos endp ulong 1
+endp = add endp ulong 1
+else
+break
+end
+end
+rcnt = sub endp pos
+sort_run_indices pos rcnt
+build_base_edges rcnt ulong 1
+cyc = warshall rcnt
+emit_pairs_from_adj rcnt cyc mname
+pos = endp
+end
+if eq get emit_mode 0 ulong 0
+print_mode_summary mname
+end
+ret
+end
+
+fn emit_ab_matching_row r0 ulong mid ulong u ulong v ulong to void
+wb_ev_run r0
+wb_ch uchar 9
+wb_txt view m_ab_p
+wb_u64 mid
+wb_ch uchar 9
+wb_ev_id u
+wb_ch uchar 9
+wb_ev_id v
+wb_ch uchar 9
+ret
+end
+
+fn classify_m_pair base ulong i ulong j ulong to ulong
+if eq get m_adj add base add mul i ulong 32 j ulong 1
+ret ulong 0
+end
+if eq get m_adj add base add mul j ulong 32 i ulong 1
+ret ulong 1
+end
+ret ulong 2
+end
+
+fn emit_pairs_matching rcnt ulong mi ulong to void
+base = mul mi ulong 1024
+reset_cnts
+for i ulong rcnt bound 32
+j = add i ulong 1
+while lt j rcnt bound 32
+rel = classify_m_pair base i j
+put cnts rel add get cnts rel ulong 1
+if eq get emit_mode 0 ulong 1
+emit_ab_matching_row get ord_idx 0 add mi ulong 1 get ord_idx i get ord_idx j
+wb_rel rel
+end
+j = add j ulong 1
+end
+end
+if eq get emit_mode 0 ulong 0
+wb_txt view d_mode
+wb_txt view m_ab_p
+wb_u64 add mi ulong 1
+wb_txt view d_uv
+wb_u64 get cnts 0
+wb_txt view d_vu
+wb_u64 get cnts 1
+wb_txt view d_eo
+wb_u64 get cnts 2
+wb_txt view d_inc
+wb_u64 get cnts 3
+wb_ch uchar 10
+end
+ret
+end
+
+fn compute_intersection nm ulong to void
+for k ulong 1024
+all1 = ulong 1
+for mi ulong nm bound 8
+if eq get m_adj add mul mi ulong 1024 k ulong 0
+all1 = ulong 0
+break
+end
+end
+put adj k all1
+end
+ret
+end
+
+fn pair_in_any_matching i ulong j ulong nm ulong to ulong
+off = add mul i ulong 32 j
+for mi ulong nm bound 8
+if eq get m_adj add mul mi ulong 1024 off ulong 1
+ret ulong 1
+end
+end
+ret ulong 0
+end
+
+fn emit_ab_diag rcnt ulong nm ulong to void
+for i ulong rcnt bound 32
+u = get ord_idx i
+j = add i ulong 1
+while lt j rcnt bound 32
+v = get ord_idx j
+if ne get ev_wk u get ev_wk v
+in_all = get adj add mul i ulong 32 j
+if eq in_all ulong 1
+wb_txt view d_forced
+wb_ev_id u
+wb_ch uchar 44
+wb_ev_id v
+wb_ch uchar 10
+else
+if eq pair_in_any_matching i j nm ulong 1
+wb_txt view d_ambig
+wb_ev_id u
+wb_ch uchar 44
+wb_ev_id v
+wb_ch uchar 10
+end
+end
+end
+j = add j ulong 1
+end
+end
+ret
+end
+
+fn copy_adj_to_m nm ulong to void
+base = mul nm ulong 1024
+for k ulong 1024
+put m_adj add base k get adj k
+end
+ret
+end
+
+fn try_matchings rcnt ulong ns ulong nr ulong to ulong
+nm = ulong 0
+if eq nr ulong 1
+ri = get red_r 0
+rv = get ord_idx ri
+for s ulong ns bound 16
+si = get red_s s
+sv = get ord_idx si
+if ne get ev_wk sv get ev_wk rv
+build_base_edges rcnt ulong 0
+put adj add mul si ulong 32 ri ulong 1
+if eq warshall rcnt ulong 0
+copy_adj_to_m nm
+put m_send nm sv
+put m_recv nm rv
+nm = add nm ulong 1
+end
+end
+end
+end
+ret nm
+end
+
+fn process_step5_ablation to void
+load_trace view p_ab
+rcnt = get ev_cnt 0
+sort_run_indices ulong 0 rcnt
+ns = ulong 0
+nr = ulong 0
+for i ulong rcnt bound 32
+idx = get ord_idx i
+if eq get ev_msg idx ulong 999
+if eq get ev_kind idx ulong 1
+put red_s ns i
+ns = add ns ulong 1
+else
+if eq get ev_kind idx ulong 2
+put red_r nr i
+nr = add nr ulong 1
+end
+end
+end
+end
+nm = try_matchings rcnt ns nr
+compute_intersection nm
+reset_cnts
+emit_pairs_from_adj rcnt ulong 0 view m_ab
+if eq get emit_mode 0 ulong 0
+print_mode_summary view m_ab
+for mi ulong nm bound 8
+wb_txt view d_match
+wb_u64 add mi ulong 1
+wb_ch uchar 61
+wb_ev_id get m_send mi
+wb_txt view d_arrow
+wb_ev_id get m_recv mi
+wb_ch uchar 10
+end
+end
+for mi ulong nm bound 8
+emit_pairs_matching rcnt mi
+end
+if eq get emit_mode 0 ulong 0
+emit_ab_diag rcnt nm
+end
+ret
+end
+
+fn main to int
+abuf = new uchar 32 uchar 0
+put emit_mode 0 ulong 0
+ac = argcnt
+if ge ac long 2
+al = argread ulong 1 abuf ulong 0 ulong 32
+if gt al long 0
+if eq get abuf 0 uchar 112
+put emit_mode 0 ulong 1
+end
+end
+end
+if eq get emit_mode 0 ulong 1
+wb_txt view hdr_l2
+end
+process_standard_file view p_std view m_std
+process_standard_file view p_ho view m_ho
+process_standard_file view p_cyc view m_cyc
+process_step5_ablation
+wb_flush
+ret int 0
+end

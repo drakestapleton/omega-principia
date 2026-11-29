@@ -1,0 +1,664 @@
+om2
+note Layer 9 Phase 1 Blind Change Detection & Minimal Distinguishing Probe Proposal in pure OM-2
+
+text p_base "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_09/baseline_edges.tsv"
+text p_aft "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_09/after_probes.tsv"
+text p_ho "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_09/heldout_untouched_pairs.tsv"
+
+text hdr_tr "trial_id\tcondition\tedge_u\tedge_v\tnew_w\tdistinguishing_probe\n"
+text hdr_ho "trial_id\tnode_u\tnode_v\tpred_after_rtt\n"
+
+text lbl_tr "trial_0"
+text c_none "NO_CHANGE"
+text c_rem "EDGE_REMOVED"
+text c_add "EDGE_ADDED"
+text c_del "LINK_DELAYED"
+text c_amb "AMBIGUOUS_REMOVED_OR_DELAYED_GT_WINDOW"
+text s_none "NONE"
+text s_gt5 ">5"
+text s_prb1 "HOP_RELAY "
+text s_prb2 " 1"
+text s_to "TIMEOUT"
+
+global rbuf uchar 65536
+global wbuf uchar 65536
+global wpos ulong 1
+
+note baseline 14x14 weighted adjacency (INF=999999)
+global base_w ulong 196
+global cur_w ulong 196
+global cur_h ulong 196
+global fw_w ulong 196
+global fw_h ulong 196
+
+note per-trial observed after_probes (8 trials x 196 pairs; 0=unobserved, 1..10=rtt, 999=TIMEOUT)
+global aft_rtt ulong 1568
+note per-trial observed hop (8 trials x 196 pairs; 0=unobserved, 1..20=hop)
+global aft_hop ulong 1568
+
+note trial results (8 trials): cond (0=NO_CHANGE,1=REM,2=ADD,3=DEL,4=AMB), eu, ev, nw
+global res_c ulong 8
+global res_u ulong 8
+global res_v ulong 8
+global res_w ulong 8
+
+note mode: 0=diag, 1=trials, 2=heldout
+global emit_mode ulong 1
+
+fn wb_ch ch uchar to void
+p = get wpos 0
+if lt p ulong 65536
+put wbuf p ch
+put wpos 0 add p ulong 1
+end
+ret
+end
+
+fn wb_txt s view uchar * to void
+n = len s
+for i ulong n bound 256
+wb_ch get s i
+end
+ret
+end
+
+fn wb_u64 v ulong to void
+if eq v ulong 0
+wb_ch uchar 48
+ret
+end
+dig = new uchar 24 uchar 0
+nd = ulong 0
+x = v
+while gt x ulong 0 bound 24
+q = div x ulong 10
+r = rem x ulong 10
+put dig nd uchar add r ulong 48
+nd = add nd ulong 1
+x = q
+end
+while gt nd ulong 0 bound 24
+nd = sub nd ulong 1
+wb_ch get dig nd
+end
+ret
+end
+
+fn wb_node id ulong to void
+wb_ch uchar 78
+if lt id ulong 10
+wb_ch uchar 48
+end
+wb_u64 id
+ret
+end
+
+fn wb_flush to void
+n = get wpos 0
+off = ulong 0
+while lt off n bound 1024
+remn = sub n off
+k = write int 1 wbuf off remn
+if le k long 0
+break
+end
+off = add off ulong k
+end
+put wpos 0 ulong 0
+ret
+end
+
+fn read_all_path p view uchar * to ulong
+fd = fopen p ulong 0 len p int 0 int 0
+if lt fd long 0
+ret ulong 0
+end
+tot = ulong 0
+done = ulong 0
+while eq done ulong 0 bound 256
+if ge tot ulong 65536
+break
+end
+want = sub ulong 65536 tot
+k = read int fd rbuf tot want
+if le k long 0
+done = ulong 1
+else
+tot = add tot ulong k
+end
+end
+cl = fclose int fd
+ret tot
+end
+
+fn skip_line pos ulong n ulong to ulong
+p = pos
+while lt p n bound 65536
+c = get rbuf p
+p = add p ulong 1
+if eq c uchar 10
+break
+end
+end
+ret p
+end
+
+fn skip_col pos ulong n ulong to ulong
+p = pos
+while lt p n bound 64
+c = get rbuf p
+p = add p ulong 1
+if eq c uchar 9
+break
+end
+if eq c uchar 10
+break
+end
+end
+ret p
+end
+
+fn parse_node pos ulong n ulong to ulong
+p = pos
+if lt p n
+if eq get rbuf p uchar 78
+p = add p ulong 1
+end
+end
+val = ulong 0
+while lt p n bound 16
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+p = add p ulong 1
+break
+end
+if ge c uchar 48
+if le c uchar 57
+val = add mul val ulong 10 ulong sub c uchar 48
+end
+end
+p = add p ulong 1
+end
+ret or shl p ulong 16 and val ulong 65535
+end
+
+fn parse_u64_col pos ulong n ulong to ulong
+p = pos
+val = ulong 0
+while lt p n bound 32
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+p = add p ulong 1
+break
+end
+if ge c uchar 48
+if le c uchar 57
+val = add mul val ulong 10 ulong sub c uchar 48
+end
+end
+p = add p ulong 1
+end
+ret or shl p ulong 32 and val ulong 4294967295
+end
+
+fn parse_trial_id pos ulong n ulong to ulong
+note parses trial_0k -> returns (next_pos << 16) | (k - 1)
+p = pos
+val = ulong 0
+while lt p n bound 32
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+p = add p ulong 1
+break
+end
+if ge c uchar 48
+if le c uchar 57
+val = add mul val ulong 10 ulong sub c uchar 48
+end
+end
+p = add p ulong 1
+end
+if gt val ulong 0
+val = sub val ulong 1
+end
+ret or shl p ulong 16 and val ulong 65535
+end
+
+fn load_baseline to void
+for i ulong 196
+put base_w i ulong 999999
+end
+for i ulong 14
+put base_w add mul i ulong 14 i ulong 0
+end
+n = read_all_path view p_base
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+while lt pos n bound 64
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_node pos n
+u = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_node pos n
+v = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_u64_col pos n
+w = and pk ulong 4294967295
+pos = shr pk ulong 32
+put base_w add mul u ulong 14 v w
+put base_w add mul v ulong 14 u w
+end
+ret
+end
+
+fn load_after to void
+n = read_all_path view p_aft
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+while lt pos n bound 2048
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_trial_id pos n
+tid = and pk ulong 65535
+pos = shr pk ulong 16
+is_rtt = ulong 0
+if eq get rbuf pos uchar 114
+is_rtt = ulong 1
+end
+pos = skip_col pos n
+pk = parse_node pos n
+u = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_node pos n
+v = and pk ulong 65535
+pos = shr pk ulong 16
+val = ulong 999
+if ne get rbuf pos uchar 84
+pk = parse_u64_col pos n
+val = and pk ulong 4294967295
+pos = shr pk ulong 32
+else
+pos = skip_line pos n
+end
+base = mul tid ulong 196
+if eq is_rtt ulong 1
+put aft_rtt add base add mul u ulong 14 v val
+put aft_rtt add base add mul v ulong 14 u val
+else
+put aft_hop add base add mul u ulong 14 v val
+put aft_hop add base add mul v ulong 14 u val
+end
+end
+ret
+end
+
+fn init_cur_from_base to void
+for i ulong 196
+w = get base_w i
+put cur_w i w
+if eq w ulong 0
+put cur_h i ulong 0
+else
+if lt w ulong 999999
+put cur_h i ulong 1
+else
+put cur_h i ulong 999999
+end
+end
+end
+ret
+end
+
+fn run_fw_both to void
+for i ulong 196
+put fw_w i get cur_w i
+put fw_h i get cur_h i
+end
+for k ulong 14
+for i ulong 14
+dw = get fw_w add mul i ulong 14 k
+dh = get fw_h add mul i ulong 14 k
+for j ulong 14
+idx = add mul i ulong 14 j
+sw = add dw get fw_w add mul k ulong 14 j
+if lt sw get fw_w idx
+put fw_w idx sw
+end
+sh = add dh get fw_h add mul k ulong 14 j
+if lt sh get fw_h idx
+put fw_h idx sh
+end
+end
+end
+end
+ret
+end
+
+fn check_trial_match tid ulong to ulong
+note returns 1 if fw_w and fw_h match 100% of after_probes for tid, else 0
+base = mul tid ulong 196
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+off = add mul u ulong 14 v
+obs_r = get aft_rtt add base off
+if gt obs_r ulong 0
+pred_r = mul get fw_w off ulong 2
+if gt pred_r ulong 10
+if ne obs_r ulong 999
+ret ulong 0
+end
+else
+if ne obs_r pred_r
+ret ulong 0
+end
+obs_h = get aft_hop add base off
+if gt obs_h ulong 0
+if ne obs_h get fw_h off
+ret ulong 0
+end
+end
+end
+end
+v = add v ulong 1
+end
+end
+ret ulong 1
+end
+
+fn set_trial_graph tid ulong to void
+init_cur_from_base
+c = get res_c tid
+u = get res_u tid
+v = get res_v tid
+w = get res_w tid
+if eq c ulong 1
+put cur_w add mul u ulong 14 v ulong 999999
+put cur_w add mul v ulong 14 u ulong 999999
+put cur_h add mul u ulong 14 v ulong 999999
+put cur_h add mul v ulong 14 u ulong 999999
+else
+if eq c ulong 2
+put cur_w add mul u ulong 14 v ulong 1
+put cur_w add mul v ulong 14 u ulong 1
+put cur_h add mul u ulong 14 v ulong 1
+put cur_h add mul v ulong 14 u ulong 1
+else
+if eq c ulong 3
+put cur_w add mul u ulong 14 v w
+put cur_w add mul v ulong 14 u w
+else
+if eq c ulong 4
+note for censored ambiguous, both removal and w>5 give identical censored RTTs; use removal (w=999999) for detour
+put cur_w add mul u ulong 14 v ulong 999999
+put cur_w add mul v ulong 14 u ulong 999999
+put cur_h add mul u ulong 14 v ulong 999999
+put cur_h add mul v ulong 14 u ulong 999999
+end
+end
+end
+end
+run_fw_both
+ret
+end
+
+fn test_delay_edge tid ulong u ulong v ulong to ulong
+note returns smallest new_w in (orig_w+1..12) that matches tid, or 0 if none
+orig_w = get base_w add mul u ulong 14 v
+nw = add orig_w ulong 1
+while le nw ulong 12 bound 16
+init_cur_from_base
+put cur_w add mul u ulong 14 v nw
+put cur_w add mul v ulong 14 u nw
+run_fw_both
+if eq check_trial_match tid ulong 1
+ret nw
+end
+nw = add nw ulong 1
+end
+ret ulong 0
+end
+
+fn solve_trial tid ulong to void
+note 1. check NO_CHANGE
+init_cur_from_base
+run_fw_both
+if eq check_trial_match tid ulong 1
+put res_c tid ulong 0
+put res_u tid ulong 99
+put res_v tid ulong 99
+put res_w tid ulong 0
+ret
+end
+note 2. check baseline edges for REMOVAL and/or DELAY
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+orig_w = get base_w add mul u ulong 14 v
+if lt orig_w ulong 999999
+init_cur_from_base
+put cur_w add mul u ulong 14 v ulong 999999
+put cur_w add mul v ulong 14 u ulong 999999
+put cur_h add mul u ulong 14 v ulong 999999
+put cur_h add mul v ulong 14 u ulong 999999
+run_fw_both
+rem_ok = check_trial_match tid
+del_w = test_delay_edge tid u v
+if eq rem_ok ulong 1
+if gt del_w ulong 0
+put res_c tid ulong 4
+put res_u tid u
+put res_v tid v
+put res_w tid del_w
+ret
+else
+put res_c tid ulong 1
+put res_u tid u
+put res_v tid v
+put res_w tid ulong 0
+ret
+end
+else
+if gt del_w ulong 0
+put res_c tid ulong 3
+put res_u tid u
+put res_v tid v
+put res_w tid del_w
+ret
+end
+end
+end
+v = add v ulong 1
+end
+end
+note 3. check non-edges for EDGE_ADDED (w=1)
+for u ulong 14
+v = add u ulong 1
+while lt v ulong 14 bound 14
+if eq get base_w add mul u ulong 14 v ulong 999999
+init_cur_from_base
+put cur_w add mul u ulong 14 v ulong 1
+put cur_w add mul v ulong 14 u ulong 1
+put cur_h add mul u ulong 14 v ulong 1
+put cur_h add mul v ulong 14 u ulong 1
+run_fw_both
+if eq check_trial_match tid ulong 1
+put res_c tid ulong 2
+put res_u tid u
+put res_v tid v
+put res_w tid ulong 1
+ret
+end
+end
+v = add v ulong 1
+end
+end
+ret
+end
+
+fn emit_trials to void
+wb_txt view hdr_tr
+for tid ulong 8
+wb_txt view lbl_tr
+wb_u64 add tid ulong 1
+wb_ch uchar 9
+c = get res_c tid
+u = get res_u tid
+v = get res_v tid
+w = get res_w tid
+if eq c ulong 0
+wb_txt view c_none
+wb_ch uchar 9
+wb_txt view s_none
+wb_ch uchar 9
+wb_txt view s_none
+wb_ch uchar 9
+wb_u64 ulong 0
+wb_ch uchar 9
+wb_txt view s_none
+else
+if eq c ulong 1
+wb_txt view c_rem
+wb_ch uchar 9
+wb_node u
+wb_ch uchar 9
+wb_node v
+wb_ch uchar 9
+wb_u64 ulong 0
+wb_ch uchar 9
+wb_txt view s_none
+else
+if eq c ulong 2
+wb_txt view c_add
+wb_ch uchar 9
+wb_node u
+wb_ch uchar 9
+wb_node v
+wb_ch uchar 9
+wb_u64 ulong 1
+wb_ch uchar 9
+wb_txt view s_none
+else
+if eq c ulong 3
+wb_txt view c_del
+wb_ch uchar 9
+wb_node u
+wb_ch uchar 9
+wb_node v
+wb_ch uchar 9
+wb_u64 w
+wb_ch uchar 9
+wb_txt view s_none
+else
+wb_txt view c_amb
+wb_ch uchar 9
+wb_node u
+wb_ch uchar 9
+wb_node v
+wb_ch uchar 9
+wb_txt view s_gt5
+wb_ch uchar 9
+wb_txt view s_prb1
+wb_node u
+wb_ch uchar 32
+wb_node v
+wb_txt view s_prb2
+end
+end
+end
+end
+wb_ch uchar 10
+end
+ret
+end
+
+fn emit_heldout to void
+wb_txt view hdr_ho
+n = read_all_path view p_ho
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+cur_tid = ulong 99
+while lt pos n bound 256
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_trial_id pos n
+tid = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_node pos n
+u = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_node pos n
+v = and pk ulong 65535
+pos = shr pk ulong 16
+if ne tid cur_tid
+set_trial_graph tid
+cur_tid = tid
+end
+pr = mul get fw_w add mul u ulong 14 v ulong 2
+wb_txt view lbl_tr
+wb_u64 add tid ulong 1
+wb_ch uchar 9
+wb_node u
+wb_ch uchar 9
+wb_node v
+wb_ch uchar 9
+wb_u64 pr
+wb_ch uchar 10
+end
+ret
+end
+
+fn main to int
+abuf = new uchar 32 uchar 0
+put emit_mode 0 ulong 0
+ac = argcnt
+if ge ac long 2
+al = argread ulong 1 abuf ulong 0 ulong 32
+if gt al long 0
+if eq get abuf 0 uchar 104
+put emit_mode 0 ulong 2
+else
+if eq get abuf 0 uchar 116
+put emit_mode 0 ulong 1
+end
+end
+end
+end
+load_baseline
+load_after
+for tid ulong 8
+solve_trial tid
+end
+if eq get emit_mode 0 ulong 2
+emit_heldout
+else
+emit_trials
+end
+wb_flush
+ret int 0
+end

@@ -1,0 +1,631 @@
+om2
+note Layer 10 Blind Model Freeze, Predictive Rollout (f_A and carried-forward f_B_inv), and Lookup Table in pure OM-2
+
+text p_ed "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/frozen/layer_06_edges.tsv"
+text p_ht "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_10/history_traces.tsv"
+text p_hi "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_10/history_inputs.tsv"
+text p_hs "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_10/heldout_starts.tsv"
+text p_hu "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_10/heldout_inputs.tsv"
+
+text d_efa "hist_errors_fA="
+text d_efb "hist_errors_fBinv="
+text d_tot "hist_total_node_steps="
+text d_mb "model_bytes="
+text d_mbi "model_bits="
+text d_lk1 "lookup_local_unique_keys="
+text d_lk1h "lookup_local_ho_hits="
+text d_lk2 "lookup_node_unique_keys="
+text d_lk2h "lookup_node_ho_hits="
+text d_hop "ho_total_node_steps="
+
+text hdr_lk "metric\tvalue\n"
+
+global rbuf uchar 262144
+global wbuf uchar 65536
+global wpos ulong 1
+
+note M_6A1 adjacency (14x14) and edge list (20 edges)
+global adj ulong 196
+global ed_u ulong 32
+global ed_v ulong 32
+global ed_cnt ulong 1
+
+note history traces: 8 runs x 65 steps x 14 nodes = 7280
+global h_st ulong 8192
+note history inputs: 8 runs x 64 steps x 14 nodes = 7168
+global h_in ulong 8192
+
+note heldout starts: 16 runs x 14 nodes = 224
+global ho_st ulong 256
+note heldout inputs: 16 runs x 64 steps x 14 nodes = 14336
+global ho_in ulong 16384
+
+note current and next 14-node buffers for rollout
+global cur_s ulong 16
+global nxt_s ulong 16
+
+note packed binary output (16128 bytes)
+global pbin uchar 16384
+note model binary output (36 bytes)
+global mbin uchar 64
+
+note lookup tables from history:
+note 1) local_key = (s << 1) | (c ^ ext) in 0..1023
+global lk1_seen ulong 1024
+global lk1_val ulong 1024
+note 2) node_key = (node << 11) | (s << 2) | (c << 1) | ext in 0..28671
+global lk2_seen ulong 32768
+global lk2_val ulong 32768
+
+note stats: 0=err_fA, 1=err_fBinv, 2=lk1_uniq, 3=lk1_hits, 4=lk2_uniq, 5=lk2_hits
+global stats ulong 8
+
+fn wb_ch ch uchar to void
+p = get wpos 0
+if lt p ulong 65536
+put wbuf p ch
+put wpos 0 add p ulong 1
+end
+ret
+end
+
+fn wb_txt s view uchar * to void
+n = len s
+for i ulong n bound 256
+wb_ch get s i
+end
+ret
+end
+
+fn wb_u64 v ulong to void
+if eq v ulong 0
+wb_ch uchar 48
+ret
+end
+dig = new uchar 24 uchar 0
+nd = ulong 0
+x = v
+while gt x ulong 0 bound 24
+q = div x ulong 10
+r = rem x ulong 10
+put dig nd uchar add r ulong 48
+nd = add nd ulong 1
+x = q
+end
+while gt nd ulong 0 bound 24
+nd = sub nd ulong 1
+wb_ch get dig nd
+end
+ret
+end
+
+fn write_exact_wbuf to void
+n = get wpos 0
+off = ulong 0
+while lt off n bound 1024
+remn = sub n off
+k = write int 1 wbuf off remn
+if le k long 0
+break
+end
+off = add off ulong k
+end
+put wpos 0 ulong 0
+ret
+end
+
+fn write_exact_pbin n ulong to void
+off = ulong 0
+while lt off n bound 1024
+remn = sub n off
+k = write int 1 pbin off remn
+if le k long 0
+break
+end
+off = add off ulong k
+end
+ret
+end
+
+fn write_exact_mbin n ulong to void
+off = ulong 0
+while lt off n bound 64
+remn = sub n off
+k = write int 1 mbin off remn
+if le k long 0
+break
+end
+off = add off ulong k
+end
+ret
+end
+
+fn read_all_path p view uchar * to ulong
+fd = fopen p ulong 0 len p int 0 int 0
+if lt fd long 0
+ret ulong 0
+end
+tot = ulong 0
+done = ulong 0
+while eq done ulong 0 bound 512
+if ge tot ulong 262144
+break
+end
+want = sub ulong 262144 tot
+k = read int fd rbuf tot want
+if le k long 0
+done = ulong 1
+else
+tot = add tot ulong k
+end
+end
+cl = fclose int fd
+ret tot
+end
+
+fn skip_line pos ulong n ulong to ulong
+p = pos
+while lt p n bound 262144
+c = get rbuf p
+p = add p ulong 1
+if eq c uchar 10
+break
+end
+end
+ret p
+end
+
+fn skip_col pos ulong n ulong to ulong
+p = pos
+while lt p n bound 64
+c = get rbuf p
+p = add p ulong 1
+if eq c uchar 9
+break
+end
+if eq c uchar 10
+break
+end
+end
+ret p
+end
+
+fn parse_trailing_u64 pos ulong n ulong to ulong
+note parses digits inside a column like hist_03 or ho_12 or N09 -> (next_pos << 16) | val
+p = pos
+val = ulong 0
+while lt p n bound 32
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+p = add p ulong 1
+break
+end
+if ge c uchar 48
+if le c uchar 57
+val = add mul val ulong 10 ulong sub c uchar 48
+end
+end
+p = add p ulong 1
+end
+ret or shl p ulong 16 and val ulong 65535
+end
+
+fn load_m6a1 to void
+n = read_all_path view p_ed
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+ec = ulong 0
+while lt pos n bound 512
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+note check regime == 6A1 (char 0 == '6', char 1 == 'A', char 2 == '1')
+is_6a1 = ulong 0
+if lt add pos ulong 2 n
+if eq get rbuf pos uchar 54
+if eq get rbuf add pos ulong 2 uchar 49
+is_6a1 = ulong 1
+end
+end
+end
+pos = skip_col pos n
+pos = skip_col pos n
+pk = parse_trailing_u64 pos n
+u = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n
+v = and pk ulong 65535
+pos = shr pk ulong 16
+pos = skip_line pos n
+if eq is_6a1 ulong 1
+put adj add mul u ulong 14 v ulong 1
+put adj add mul v ulong 14 u ulong 1
+put ed_u ec u
+put ed_v ec v
+ec = add ec ulong 1
+end
+end
+put ed_cnt 0 ec
+ret
+end
+
+fn load_history to void
+n = read_all_path view p_ht
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+while lt pos n bound 16384
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_trailing_u64 pos n
+rid = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n
+stp = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n
+nd = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n
+sv = and pk ulong 65535
+pos = shr pk ulong 16
+idx = add mul add mul rid ulong 65 stp ulong 14 nd
+put h_st idx sv
+end
+n2 = read_all_path view p_hi
+if eq n2 ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n2
+while lt pos n2 bound 256
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_trailing_u64 pos n2
+rid = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n2
+stp = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n2
+nd = and pk ulong 65535
+pos = shr pk ulong 16
+pos = skip_line pos n2
+idx = add mul add mul rid ulong 64 stp ulong 14 nd
+put h_in idx ulong 1
+end
+ret
+end
+
+fn load_heldout to void
+n = read_all_path view p_hs
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+while lt pos n bound 512
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_trailing_u64 pos n
+rid = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n
+nd = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n
+sv = and pk ulong 65535
+pos = shr pk ulong 16
+put ho_st add mul rid ulong 14 nd sv
+end
+n2 = read_all_path view p_hu
+if eq n2 ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n2
+while lt pos n2 bound 512
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pk = parse_trailing_u64 pos n2
+rid = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n2
+stp = and pk ulong 65535
+pos = shr pk ulong 16
+pk = parse_trailing_u64 pos n2
+nd = and pk ulong 65535
+pos = shr pk ulong 16
+pos = skip_line pos n2
+idx = add mul add mul rid ulong 64 stp ulong 14 nd
+put ho_in idx ulong 1
+end
+ret
+end
+
+fn step_rule_fa r0 ulong r1 ulong m_in ulong to ulong
+note f_A = (0, 10, 15, 0, 5, 9, 2, 0) Reg-then-Mode
+u0 = ulong 0
+u1 = ulong 0
+if eq m_in ulong 0
+u0 = and add r0 ulong 10 ulong 15
+u1 = xor r1 ulong 15
+else
+u0 = and add r0 ulong 5 ulong 15
+u1 = xor r1 ulong 9
+end
+pr = xor and u0 ulong 1 and u1 ulong 1
+m1 = xor m_in pr
+ret or shl m1 ulong 8 or shl u1 ulong 4 u0
+end
+
+fn step_rule_fbinv r0 ulong r1 ulong m_in ulong to ulong
+note f_B_inv = (0, 6, 15, 0, 11, 9, 2, 1) Mode-then-Reg
+pr = xor and r0 ulong 1 and r1 ulong 1
+m1 = xor m_in pr
+u0 = ulong 0
+u1 = ulong 0
+if eq m1 ulong 0
+u0 = and add r0 ulong 6 ulong 15
+u1 = xor r1 ulong 15
+else
+u0 = and add r0 ulong 11 ulong 15
+u1 = xor r1 ulong 9
+end
+ret or shl m1 ulong 8 or shl u1 ulong 4 u0
+end
+
+fn nbr_parity v ulong to ulong
+note computes XOR_{u in N(v)} (cur_s[u] & 1)
+c = ulong 0
+row = mul v ulong 14
+for u ulong 14
+if eq get adj add row u ulong 1
+c = xor c and get cur_s u ulong 1
+end
+end
+ret c
+end
+
+fn record_hist_node v ulong ev ulong tru ulong to void
+sv = get cur_s v
+cv = nbr_parity v
+minv = xor and shr sv ulong 8 ulong 1 xor cv ev
+r0 = and sv ulong 15
+r1 = and shr sv ulong 4 ulong 15
+if ne step_rule_fa r0 r1 minv tru
+put stats 0 add get stats 0 ulong 1
+end
+if ne step_rule_fbinv r0 r1 minv tru
+put stats 1 add get stats 1 ulong 1
+end
+k1 = or shl sv ulong 1 xor cv ev
+if eq get lk1_seen k1 ulong 0
+put lk1_seen k1 ulong 1
+put lk1_val k1 tru
+put stats 2 add get stats 2 ulong 1
+end
+k2 = or shl v ulong 11 or shl sv ulong 2 or shl cv ulong 1 ev
+if eq get lk2_seen k2 ulong 0
+put lk2_seen k2 ulong 1
+put lk2_val k2 tru
+put stats 4 add get stats 4 ulong 1
+end
+ret
+end
+
+fn verify_history_and_build_lookup to void
+for rid ulong 8
+for stp ulong 64
+b0 = mul add mul rid ulong 65 stp ulong 14
+b1 = mul add mul rid ulong 65 add stp ulong 1 ulong 14
+bi = mul add mul rid ulong 64 stp ulong 14
+for v ulong 14
+put cur_s v get h_st add b0 v
+end
+for v ulong 14
+record_hist_node v get h_in add bi v get h_st add b1 v
+end
+end
+end
+ret
+end
+
+fn pack_state_bits g_idx ulong sv ulong to void
+note packs 9 LSB-first bits of sv starting at global bit index g_idx*9 into pbin
+base_b = mul g_idx ulong 9
+for k ulong 9
+bit = and shr sv k ulong 1
+if eq bit ulong 1
+b = add base_b k
+by = shr b ulong 3
+bp = and b ulong 7
+curb = ulong get pbin by
+put pbin by uchar or curb shl ulong 1 bp
+end
+end
+ret
+end
+
+fn rollout_node v ulong ev ulong use_inv ulong track_lk ulong to ulong
+sv = get cur_s v
+cv = nbr_parity v
+minv = xor and shr sv ulong 8 ulong 1 xor cv ev
+ns = ulong 0
+if eq use_inv ulong 0
+ns = step_rule_fa and sv ulong 15 and shr sv ulong 4 ulong 15 minv
+else
+ns = step_rule_fbinv and sv ulong 15 and shr sv ulong 4 ulong 15 minv
+end
+if eq track_lk ulong 1
+k1 = or shl sv ulong 1 xor cv ev
+if eq get lk1_seen k1 ulong 1
+if eq get lk1_val k1 ns
+put stats 3 add get stats 3 ulong 1
+end
+end
+k2 = or shl v ulong 11 or shl sv ulong 2 or shl cv ulong 1 ev
+if eq get lk2_seen k2 ulong 1
+if eq get lk2_val k2 ns
+put stats 5 add get stats 5 ulong 1
+end
+end
+end
+ret ns
+end
+
+fn rollout_heldout use_inv ulong track_lk ulong to void
+for i ulong 16128
+put pbin i uchar 0
+end
+gidx = ulong 0
+for rid ulong 16
+bs = mul rid ulong 14
+for v ulong 14
+put cur_s v get ho_st add bs v
+end
+for stp ulong 64
+bi = mul add mul rid ulong 64 stp ulong 14
+for v ulong 14
+ns = rollout_node v get ho_in add bi v use_inv track_lk
+put nxt_s v ns
+pack_state_bits gidx ns
+gidx = add gidx ulong 1
+end
+for v ulong 14
+put cur_s v get nxt_s v
+end
+end
+end
+ret
+end
+
+fn build_model_bin to void
+note 36 bytes: "OML0" + n_nodes(14) + n_edges(20) + coup(1) + fA(8) + 20 packed edges + xor_csum(1)
+put mbin 0 uchar 79
+put mbin 1 uchar 77
+put mbin 2 uchar 76
+put mbin 3 uchar 48
+put mbin 4 uchar 14
+put mbin 5 uchar 20
+put mbin 6 uchar 1
+put mbin 7 uchar 0
+put mbin 8 uchar 10
+put mbin 9 uchar 15
+put mbin 10 uchar 0
+put mbin 11 uchar 5
+put mbin 12 uchar 9
+put mbin 13 uchar 2
+put mbin 14 uchar 0
+for i ulong 20
+u = get ed_u i
+v = get ed_v i
+put mbin add ulong 15 i uchar or shl u ulong 4 v
+end
+cs = ulong 0
+for i ulong 35
+cs = xor cs ulong get mbin i
+end
+put mbin 35 uchar cs
+ret
+end
+
+fn emit_diag_or_lookup is_tsv ulong to void
+if eq is_tsv ulong 1
+wb_txt view hdr_lk
+end
+wb_txt view d_efa
+wb_u64 get stats 0
+wb_ch uchar 10
+wb_txt view d_efb
+wb_u64 get stats 1
+wb_ch uchar 10
+wb_txt view d_tot
+wb_u64 ulong 7168
+wb_ch uchar 10
+wb_txt view d_mb
+wb_u64 ulong 36
+wb_ch uchar 10
+wb_txt view d_mbi
+wb_u64 ulong 288
+wb_ch uchar 10
+wb_txt view d_lk1
+wb_u64 get stats 2
+wb_ch uchar 10
+wb_txt view d_lk1h
+wb_u64 get stats 3
+wb_ch uchar 10
+wb_txt view d_lk2
+wb_u64 get stats 4
+wb_ch uchar 10
+wb_txt view d_lk2h
+wb_u64 get stats 5
+wb_ch uchar 10
+wb_txt view d_hop
+wb_u64 ulong 14336
+wb_ch uchar 10
+write_exact_wbuf
+ret
+end
+
+fn main to int
+abuf = new uchar 32 uchar 0
+mode = ulong 0
+ac = argcnt
+if ge ac long 2
+al = argread ulong 1 abuf ulong 0 ulong 32
+if gt al long 0
+c0 = get abuf 0
+if eq c0 uchar 109
+mode = ulong 1
+else
+if eq c0 uchar 97
+mode = ulong 2
+else
+if eq c0 uchar 98
+mode = ulong 3
+else
+if eq c0 uchar 108
+mode = ulong 4
+end
+end
+end
+end
+end
+end
+load_m6a1
+load_history
+load_heldout
+verify_history_and_build_lookup
+build_model_bin
+if eq mode ulong 1
+write_exact_mbin ulong 36
+else
+if eq mode ulong 2
+rollout_heldout ulong 0 ulong 1
+write_exact_pbin ulong 16128
+else
+if eq mode ulong 3
+rollout_heldout ulong 1 ulong 0
+write_exact_pbin ulong 16128
+else
+rollout_heldout ulong 0 ulong 1
+emit_diag_or_lookup ulong 0
+end
+end
+end
+ret int 0
+end

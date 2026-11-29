@@ -1,0 +1,281 @@
+om2
+note Layer 3 Blind Inference: Internal Relative-Rate Calibration & Fixed-Count Baseline in pure OM-2
+
+text p_tr "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_03/train_3A.tsv"
+text p_3a "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_03/heldout_3A_A_only.tsv"
+text p_3b "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_03/heldout_3B_shift_A_only.tsv"
+
+text hdr_l3 "regime\tinterval_id\tcount_A\tpred_B_rate\tpred_B_fixed\n"
+text reg_3a "heldout_3A"
+text reg_3b "heldout_3B_shift"
+
+text d_n "train_n="
+text d_sa "sum_A="
+text d_sb "sum_B="
+text d_mb "mean_B="
+text d_r "r_BA_x1e9="
+
+global rbuf uchar 16384
+global wbuf uchar 65536
+global wpos ulong 1
+
+global id_buf uchar 32
+global id_len ulong 1
+
+global sum_a ulong 1
+global sum_b ulong 1
+global n_tr ulong 1
+global mean_b ulong 1
+global emit_mode ulong 1
+
+fn wb_ch ch uchar to void
+p = get wpos 0
+if lt p ulong 65536
+put wbuf p ch
+put wpos 0 add p ulong 1
+end
+ret
+end
+
+fn wb_txt s view uchar * to void
+n = len s
+for i ulong n bound 256
+wb_ch get s i
+end
+ret
+end
+
+fn wb_u64 v ulong to void
+if eq v ulong 0
+wb_ch uchar 48
+ret
+end
+dig = new uchar 24 uchar 0
+nd = ulong 0
+x = v
+while gt x ulong 0 bound 24
+q = div x ulong 10
+r = rem x ulong 10
+put dig nd uchar add r ulong 48
+nd = add nd ulong 1
+x = q
+end
+while gt nd ulong 0 bound 24
+nd = sub nd ulong 1
+wb_ch get dig nd
+end
+ret
+end
+
+fn wb_id to void
+n = get id_len 0
+for i ulong n bound 32
+wb_ch get id_buf i
+end
+ret
+end
+
+fn wb_flush to void
+n = get wpos 0
+off = ulong 0
+while lt off n bound 1024
+remn = sub n off
+k = write int 1 wbuf off remn
+if le k long 0
+break
+end
+off = add off ulong k
+end
+put wpos 0 ulong 0
+ret
+end
+
+fn read_all_path p view uchar * to ulong
+fd = fopen p ulong 0 len p int 0 int 0
+if lt fd long 0
+ret ulong 0
+end
+tot = ulong 0
+done = ulong 0
+while eq done ulong 0 bound 256
+if ge tot ulong 16384
+break
+end
+want = sub ulong 16384 tot
+k = read int fd rbuf tot want
+if le k long 0
+done = ulong 1
+else
+tot = add tot ulong k
+end
+end
+cl = fclose int fd
+ret tot
+end
+
+fn skip_line pos ulong n ulong to ulong
+p = pos
+while lt p n bound 16384
+c = get rbuf p
+p = add p ulong 1
+if eq c uchar 10
+break
+end
+end
+ret p
+end
+
+fn parse_id_col pos ulong n ulong to ulong
+p = pos
+k = ulong 0
+while lt p n bound 64
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+break
+end
+if lt k ulong 32
+put id_buf k c
+k = add k ulong 1
+end
+p = add p ulong 1
+end
+put id_len 0 k
+ret p
+end
+
+fn parse_u64_col pos ulong n ulong to ulong
+note returns next_pos; writes value into global mean_b? No, pack into (pos << 32) | val
+p = pos
+val = ulong 0
+while lt p n bound 32
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+p = add p ulong 1
+break
+end
+if ge c uchar 48
+if le c uchar 57
+val = add mul val ulong 10 ulong sub c uchar 48
+end
+end
+p = add p ulong 1
+end
+ret or shl p ulong 32 and val ulong 4294967295
+end
+
+fn fit_train to void
+n = read_all_path view p_tr
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+sa = ulong 0
+sb = ulong 0
+cnt = ulong 0
+while lt pos n bound 256
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pos = parse_id_col pos n
+pk = parse_u64_col pos n
+ca = and pk ulong 4294967295
+pos = shr pk ulong 32
+pk = parse_u64_col pos n
+cb = and pk ulong 4294967295
+pos = shr pk ulong 32
+sa = add sa ca
+sb = add sb cb
+cnt = add cnt ulong 1
+end
+put sum_a 0 sa
+put sum_b 0 sb
+put n_tr 0 cnt
+mb = div add sb div cnt ulong 2 cnt
+put mean_b 0 mb
+ret
+end
+
+fn predict_file p view uchar * rname view uchar * to void
+n = read_all_path p
+if eq n ulong 0
+trap 8
+end
+sa = get sum_a 0
+sb = get sum_b 0
+mb = get mean_b 0
+half_sa = div sa ulong 2
+pos = skip_line ulong 0 n
+while lt pos n bound 256
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pos = parse_id_col pos n
+pk = parse_u64_col pos n
+ca = and pk ulong 4294967295
+pos = shr pk ulong 32
+pr = div add mul ca sb half_sa sa
+if eq get emit_mode 0 ulong 1
+wb_txt rname
+wb_ch uchar 9
+wb_id
+wb_ch uchar 9
+wb_u64 ca
+wb_ch uchar 9
+wb_u64 pr
+wb_ch uchar 9
+wb_u64 mb
+wb_ch uchar 10
+end
+end
+ret
+end
+
+fn main to int
+abuf = new uchar 32 uchar 0
+put emit_mode 0 ulong 0
+ac = argcnt
+if ge ac long 2
+al = argread ulong 1 abuf ulong 0 ulong 32
+if gt al long 0
+if eq get abuf 0 uchar 112
+put emit_mode 0 ulong 1
+end
+end
+end
+fit_train
+if eq get emit_mode 0 ulong 1
+wb_txt view hdr_l3
+predict_file view p_3a view reg_3a
+predict_file view p_3b view reg_3b
+else
+sa = get sum_a 0
+sb = get sum_b 0
+wb_txt view d_n
+wb_u64 get n_tr 0
+wb_ch uchar 10
+wb_txt view d_sa
+wb_u64 sa
+wb_ch uchar 10
+wb_txt view d_sb
+wb_u64 sb
+wb_ch uchar 10
+wb_txt view d_mb
+wb_u64 get mean_b 0
+wb_ch uchar 10
+wb_txt view d_r
+wb_u64 div add mul sb ulong 1000000000 div sa ulong 2 sa
+wb_ch uchar 10
+end
+wb_flush
+ret int 0
+end

@@ -1,0 +1,461 @@
+om2
+note Layer 5 Blind Inference: Clock Synchronization Intervals (Exact, Quant+Rate Widened, Blind Integrity) in pure OM-2
+
+text p_l5 "/Users/drakestapleton/workspace/zenodo/experiments/clock_free_layers/public_obs/layer_05/exchanges_l05.tsv"
+text hdr_l5 "session_id\tregime\tmode\tstatus\tlo\thi\twidth\ttheta_sym_minrtt\ttheta_sym_med\n"
+
+text m_exact "exact"
+text m_naive "naive"
+text m_wide "widened"
+
+text st_ok "FEASIBLE"
+text st_bad "EMPTY_INTERSECTION_ASSUMPTION_VIOLATED"
+
+text d_conf "conflict_session="
+text d_ex " first_conflict_exch="
+
+global rbuf uchar 32768
+global wbuf uchar 65536
+global wpos ulong 1
+
+note up to 256 rows
+global r_sid uchar 2048
+global r_sid_len ulong 256
+global r_reg uchar 4096
+global r_reg_len ulong 256
+global r_exch ulong 256
+global r_a1 long 256
+global r_b2 long 256
+global r_b3 long 256
+global r_a4 long 256
+global r_cnt ulong 1
+
+note per-session scratch (up to 64 exchanges)
+global s_sym long 64
+global ses long 8
+global emit_mode ulong 1
+
+fn wb_ch ch uchar to void
+p = get wpos 0
+if lt p ulong 65536
+put wbuf p ch
+put wpos 0 add p ulong 1
+end
+ret
+end
+
+fn wb_txt s view uchar * to void
+n = len s
+for i ulong n bound 256
+wb_ch get s i
+end
+ret
+end
+
+fn wb_u64 v ulong to void
+if eq v ulong 0
+wb_ch uchar 48
+ret
+end
+dig = new uchar 24 uchar 0
+nd = ulong 0
+x = v
+while gt x ulong 0 bound 24
+q = div x ulong 10
+r = rem x ulong 10
+put dig nd uchar add r ulong 48
+nd = add nd ulong 1
+x = q
+end
+while gt nd ulong 0 bound 24
+nd = sub nd ulong 1
+wb_ch get dig nd
+end
+ret
+end
+
+fn wb_i64 v long to void
+if lt v long 0
+wb_ch uchar 45
+wb_u64 ulong neg v
+else
+wb_u64 ulong v
+end
+ret
+end
+
+fn wb_half v long to void
+note prints v / 2 as exact decimal (e.g. -520 or -520.5)
+negf = ulong 0
+av = v
+if lt av long 0
+negf = ulong 1
+av = neg av
+end
+if eq negf ulong 1
+if gt av long 0
+wb_ch uchar 45
+end
+end
+q = div av long 2
+r = rem av long 2
+wb_u64 ulong q
+if ne r long 0
+wb_ch uchar 46
+wb_ch uchar 53
+end
+ret
+end
+
+fn wb_sid idx ulong to void
+ln = get r_sid_len idx
+base = mul idx ulong 8
+for i ulong ln bound 8
+wb_ch get r_sid add base i
+end
+ret
+end
+
+fn wb_reg idx ulong to void
+ln = get r_reg_len idx
+base = mul idx ulong 16
+for i ulong ln bound 16
+wb_ch get r_reg add base i
+end
+ret
+end
+
+fn wb_flush to void
+n = get wpos 0
+off = ulong 0
+while lt off n bound 1024
+remn = sub n off
+k = write int 1 wbuf off remn
+if le k long 0
+break
+end
+off = add off ulong k
+end
+put wpos 0 ulong 0
+ret
+end
+
+fn read_all_path p view uchar * to ulong
+fd = fopen p ulong 0 len p int 0 int 0
+if lt fd long 0
+ret ulong 0
+end
+tot = ulong 0
+done = ulong 0
+while eq done ulong 0 bound 256
+if ge tot ulong 32768
+break
+end
+want = sub ulong 32768 tot
+k = read int fd rbuf tot want
+if le k long 0
+done = ulong 1
+else
+tot = add tot ulong k
+end
+end
+cl = fclose int fd
+ret tot
+end
+
+fn skip_line pos ulong n ulong to ulong
+p = pos
+while lt p n bound 32768
+c = get rbuf p
+p = add p ulong 1
+if eq c uchar 10
+break
+end
+end
+ret p
+end
+
+fn parse_sid pos ulong n ulong idx ulong to ulong
+p = pos
+base = mul idx ulong 8
+k = ulong 0
+while lt p n bound 64
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+break
+end
+if lt k ulong 8
+put r_sid add base k c
+k = add k ulong 1
+end
+p = add p ulong 1
+end
+put r_sid_len idx k
+ret p
+end
+
+fn parse_reg pos ulong n ulong idx ulong to ulong
+p = pos
+base = mul idx ulong 16
+k = ulong 0
+while lt p n bound 64
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+break
+end
+if lt k ulong 16
+put r_reg add base k c
+k = add k ulong 1
+end
+p = add p ulong 1
+end
+put r_reg_len idx k
+ret p
+end
+
+fn parse_u64_col pos ulong n ulong to ulong
+p = pos
+val = ulong 0
+while lt p n bound 32
+c = get rbuf p
+if eq c uchar 9
+p = add p ulong 1
+break
+end
+if eq c uchar 10
+p = add p ulong 1
+break
+end
+if ge c uchar 48
+if le c uchar 57
+val = add mul val ulong 10 ulong sub c uchar 48
+end
+end
+p = add p ulong 1
+end
+ret or shl p ulong 32 and val ulong 4294967295
+end
+
+fn load_l5 to void
+n = read_all_path view p_l5
+if eq n ulong 0
+trap 8
+end
+pos = skip_line ulong 0 n
+cnt = ulong 0
+while lt pos n bound 512
+if ge cnt ulong 256
+break
+end
+if eq get rbuf pos uchar 10
+pos = add pos ulong 1
+continue
+end
+pos = parse_sid pos n cnt
+pos = parse_reg pos n cnt
+pk = parse_u64_col pos n
+put r_exch cnt and pk ulong 4294967295
+pos = shr pk ulong 32
+pk = parse_u64_col pos n
+put r_a1 cnt long and pk ulong 4294967295
+pos = shr pk ulong 32
+pk = parse_u64_col pos n
+put r_b2 cnt long and pk ulong 4294967295
+pos = shr pk ulong 32
+pk = parse_u64_col pos n
+put r_b3 cnt long and pk ulong 4294967295
+pos = shr pk ulong 32
+pk = parse_u64_col pos n
+put r_a4 cnt long and pk ulong 4294967295
+pos = shr pk ulong 32
+cnt = add cnt ulong 1
+end
+put r_cnt 0 cnt
+ret
+end
+
+fn same_sid a ulong b ulong to ulong
+la = get r_sid_len a
+lb = get r_sid_len b
+if ne la lb
+ret ulong 0
+end
+ba = mul a ulong 8
+bb = mul b ulong 8
+for i ulong la bound 8
+if ne get r_sid add ba i get r_sid add bb i
+ret ulong 0
+end
+end
+ret ulong 1
+end
+
+fn is_quant_rate idx ulong to ulong
+if eq get r_reg_len idx ulong 10
+if eq get r_reg mul idx ulong 16 uchar 113
+ret ulong 1
+end
+end
+ret ulong 0
+end
+
+fn sort_sym cnt ulong to void
+i = ulong 1
+while lt i cnt bound 64
+j = i
+while gt j ulong 0 bound 64
+jm = sub j ulong 1
+a = get s_sym jm
+b = get s_sym j
+if gt a b
+put s_sym jm b
+put s_sym j a
+j = jm
+else
+break
+end
+end
+i = add i ulong 1
+end
+ret
+end
+
+fn update_ses_exch idx ulong a1_0 long widen ulong to void
+lk = sub get r_b3 idx get r_a4 idx
+uk = sub get r_b2 idx get r_a1 idx
+rtt = sub uk lk
+sym2 = add lk uk
+if lt rtt get ses 2
+put ses 2 rtt
+put ses 3 sym2
+end
+if eq widen ulong 1
+span = sub get r_a4 idx a1_0
+if lt span long 0
+span = long 0
+end
+pad = add long 3 div add span long 99 long 100
+lk = sub lk pad
+uk = add uk pad
+end
+if gt lk get ses 0
+put ses 0 lk
+end
+if lt uk get ses 1
+put ses 1 uk
+end
+if gt get ses 0 get ses 1
+if eq get ses 4 long 999
+put ses 4 long get r_exch idx
+end
+end
+ret
+end
+
+fn eval_session start ulong cnt ulong widen ulong mname view uchar * to void
+put ses 0 long -1000000000
+put ses 1 long 1000000000
+put ses 2 long 1000000000
+put ses 3 long 0
+put ses 4 long 999
+a1_0 = get r_a1 start
+for k ulong cnt bound 64
+idx = add start k
+lk = sub get r_b3 idx get r_a4 idx
+uk = sub get r_b2 idx get r_a1 idx
+put s_sym k add lk uk
+update_ses_exch idx a1_0 widen
+end
+sort_sym cnt
+mid = div cnt ulong 2
+med2 = get s_sym mid
+if eq rem cnt ulong 2 ulong 0
+med2 = div add get s_sym sub mid ulong 1 get s_sym mid long 2
+end
+lo = get ses 0
+hi = get ses 1
+wb_sid start
+wb_ch uchar 9
+wb_reg start
+wb_ch uchar 9
+wb_txt mname
+wb_ch uchar 9
+if le lo hi
+wb_txt view st_ok
+wb_ch uchar 9
+wb_i64 lo
+wb_ch uchar 9
+wb_i64 hi
+wb_ch uchar 9
+wb_i64 sub hi lo
+else
+wb_txt view st_bad
+wb_ch uchar 9
+wb_i64 lo
+wb_ch uchar 9
+wb_i64 hi
+wb_ch uchar 9
+wb_i64 long 0
+end
+wb_ch uchar 9
+wb_half get ses 3
+wb_ch uchar 9
+wb_half med2
+wb_ch uchar 10
+if eq get emit_mode 0 ulong 0
+if ne get ses 4 long 999
+wb_txt view d_conf
+wb_sid start
+wb_txt view d_ex
+wb_i64 get ses 4
+wb_ch uchar 10
+end
+end
+ret
+end
+
+fn main to int
+abuf = new uchar 32 uchar 0
+put emit_mode 0 ulong 0
+ac = argcnt
+if ge ac long 2
+al = argread ulong 1 abuf ulong 0 ulong 32
+if gt al long 0
+if eq get abuf 0 uchar 112
+put emit_mode 0 ulong 1
+end
+end
+end
+load_l5
+wb_txt view hdr_l5
+tot = get r_cnt 0
+pos = ulong 0
+while lt pos tot bound 256
+endp = add pos ulong 1
+while lt endp tot bound 256
+if eq same_sid pos endp ulong 1
+endp = add endp ulong 1
+else
+break
+end
+end
+cnt = sub endp pos
+if eq is_quant_rate pos ulong 1
+eval_session pos cnt ulong 0 view m_naive
+eval_session pos cnt ulong 1 view m_wide
+else
+eval_session pos cnt ulong 0 view m_exact
+end
+pos = endp
+end
+wb_flush
+ret int 0
+end

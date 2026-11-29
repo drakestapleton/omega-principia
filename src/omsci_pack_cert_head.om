@@ -1,0 +1,518 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_pack_cert_head.om -- 100% Pure Seeded-OM-2 Parallel Weight Packer
+note Zero C, zero gcc, zero Python. Packs real safetensors BF16 or OLLMCK FP64 lm_head/wte
+note into bit-packed OMCH6W01 (.omch6) and OMDH4W01 (.omdh4) weight files with 16 forked workers.
+note
+note Usage:
+note   omega-pack-cert-head <src> <V> <D> <G> <data_off> <kind:0=bf16|1=f64> <dst_omch6> <dst_omdh4>
+
+const MAGIC_CH6 ulong 0x3130573648434d4f
+const MAGIC_DH4 ulong 0x3130573448444d4f
+const FNV_BASIS ulong 14695981039346656037
+const FNV_PRIME ulong 1099511628211
+const N_WORKERS ulong 16
+
+global g_cfg ulong 16
+global g_src_p uchar 1024
+global g_c6_p uchar 1024
+global g_d4_p uchar 1024
+global g_raw uchar 65536
+global g_w f32 5120
+global g_row6 uchar 4096
+global g_row4 uchar 4096
+global g_qtmp uchar 128
+global g_hdr uchar 64
+global g_acc f64 4
+global g_pids long 32
+global g_wst uchar 8
+global g_io uchar 65536
+
+text t_usage "usage: omega-pack-cert-head <src> <V> <D> <G> <data_off> <kind:0|1> <dst.omch6> <dst.omdh4>\n"
+text t_ok1 "PACK_CERT_HEAD_OK V="
+text t_ok2 " D="
+text t_ok3 " G="
+text t_ok4 " ch6_bytes="
+text t_ok5 " dh4_bytes="
+text t_ok6 " ch6_fnv=0x"
+text t_ok7 " dh4_fnv=0x"
+text t_ok8 " ms="
+text t_nl "\n"
+text t_hex "0123456789abcdef"
+
+fn say s view uchar * to void
+  r = write 1 s 0 len s
+end
+
+fn say_u x ulong to void
+  b = new uchar 24 0
+  p = ulong 24
+  v = x
+  while true bound 24
+    p = sub p 1
+    put b p uchar add 48 rem v 10
+    v = div v 10
+    if eq v 0
+      break
+    end
+  end
+  r = write 1 b p sub 24 p
+end
+
+fn say_hex64 x ulong to void
+  b = new uchar 16 0
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr x sh 15
+    put b i get t_hex nib
+  end
+  r = write 1 b 0 16
+end
+
+fn parse_u a view uchar * n ulong to ulong
+  if eq n 0
+    exit 2
+  end
+  v = ulong 0
+  for i ulong n bound 32
+    c = get a i
+    if or lt c 48 gt c 57
+      exit 2
+    end
+    v = add mul v 10 sub ulong c 48
+  end
+  ret v
+end
+
+fn arg_u idx ulong to ulong
+  b = new uchar 32 0
+  n = argread idx b 0 32
+  if le n 0
+    exit 2
+  end
+  ret parse_u view b ulong n
+end
+
+fn put_u16_r6 off ulong v ulong to void
+  put g_row6 off uchar and v 255
+  put g_row6 add off 1 uchar and shr v 8 255
+end
+
+fn put_u32_r6 off ulong v ulong to void
+  put g_row6 off uchar and v 255
+  put g_row6 add off 1 uchar and shr v 8 255
+  put g_row6 add off 2 uchar and shr v 16 255
+  put g_row6 add off 3 uchar and shr v 24 255
+end
+
+fn put_u16_r4 off ulong v ulong to void
+  put g_row4 off uchar and v 255
+  put g_row4 add off 1 uchar and shr v 8 255
+end
+
+fn put_u64_hdr off ulong v ulong to void
+  for k ulong 8
+    put g_hdr add off k uchar and shr v mul k 8 255
+  end
+end
+
+fn pread_exact fd int pos ulong n ulong to void
+  got = ulong 0
+  while lt got n bound 1024
+    r = pread fd g_raw got sub n got long add pos got
+    if le r 0
+      exit 21
+    end
+    got = add got ulong r
+  end
+end
+
+fn pwrite_r6 fd int pos ulong n ulong to void
+  sent = ulong 0
+  while lt sent n bound 1024
+    w = pwrite fd g_row6 sent sub n sent long add pos sent
+    if le w 0
+      exit 22
+    end
+    sent = add sent ulong w
+  end
+end
+
+fn pwrite_r4 fd int pos ulong n ulong to void
+  sent = ulong 0
+  while lt sent n bound 1024
+    w = pwrite fd g_row4 sent sub n sent long add pos sent
+    if le w 0
+      exit 23
+    end
+    sent = add sent ulong w
+  end
+end
+
+fn load_row_w fd int r ulong to void
+  d = get g_cfg 1
+  off = get g_cfg 3
+  kind = get g_cfg 4
+  if eq kind 0
+    nbytes = mul d 2
+    pread_exact fd add off mul r nbytes nbytes
+    for j ulong d bound 5120
+      b0 = ulong get g_raw mul j 2
+      b1 = ulong get g_raw add mul j 2 1
+      u = shl or b0 shl b1 8 16
+      put g_w j bitcast f32 uint u
+    end
+  else
+    nbytes = mul d 8
+    pread_exact fd add off mul r nbytes nbytes
+    for j ulong d bound 5120
+      p = mul j 8
+      u = ulong 0
+      for k ulong 8
+        u = or u shl ulong get g_raw add p k mul k 8
+      end
+      put g_w j f32 bitcast f64 u
+    end
+  end
+end
+
+fn round_bf16_u16 x f32 to ulong
+  bits = ulong bitcast uint x
+  rb = add add bits 32767 and shr bits 16 1
+  ret and shr rb 16 65535
+end
+
+fn quant_i6_code w f32 inv_s f32 to uchar
+  v = mul w inv_s
+  qi = int 0
+  if ge v 0.0f32
+    qi = int add v 0.5f32
+  else
+    qi = int sub v 0.5f32
+  end
+  if gt qi 31
+    qi = int 31
+  end
+  if lt qi -31
+    qi = int -31
+  end
+  ret uchar add qi 32
+end
+
+fn quant_i4_code w f32 inv_s f32 to uchar
+  v = mul w inv_s
+  qi = int 0
+  if ge v 0.0f32
+    qi = int add v 0.5f32
+  else
+    qi = int sub v 0.5f32
+  end
+  if gt qi 7
+    qi = int 7
+  end
+  if lt qi -7
+    qi = int -7
+  end
+  ret uchar add qi 8
+end
+
+fn accum_err wv f32 qv f32 to void
+  wf = f64 wv
+  qf = f64 qv
+  df = sub wf qf
+  put g_acc 0 add get g_acc 0 mul df df
+  put g_acc 1 add get g_acc 1 mul wf wf
+  put g_acc 2 add get g_acc 2 mul qf qf
+end
+
+fn pack_4_into_3 pb ulong j0 ulong to void
+  u0 = ulong get g_qtmp j0
+  u1 = ulong get g_qtmp add j0 1
+  u2 = ulong get g_qtmp add j0 2
+  u3 = ulong get g_qtmp add j0 3
+  b0 = or u0 shl and u1 3 6
+  b1 = or shr u1 2 shl and u2 15 4
+  b2 = or shr u2 4 shl u3 2
+  put g_row6 pb uchar and b0 255
+  put g_row6 add pb 1 uchar and b1 255
+  put g_row6 add pb 2 uchar and b2 255
+end
+
+fn pack_6bit_bytes p0 ulong g ulong to void
+  nt = div g 4
+  for t ulong nt bound 32
+    pack_4_into_3 add p0 mul t 3 mul t 4
+  end
+end
+
+fn pack_grp_ch6 gi ulong g ulong qbytes ulong to void
+  base = mul gi g
+  amax = 0.0f32
+  for j ulong g bound 128
+    av = fabs get g_w add base j
+    if gt av amax
+      amax = av
+    end
+  end
+  u16s = round_bf16_u16 div amax 31.0f32
+  put_u16_r6 add qbytes mul gi 2 u16s
+  sb = bitcast f32 uint shl u16s 16
+  inv_s = 0.0f32
+  if gt sb 0.0f32
+    inv_s = div 1.0f32 sb
+  end
+  for j ulong g bound 128
+    wv = get g_w add base j
+    u = uchar 32
+    if gt sb 0.0f32
+      u = quant_i6_code wv inv_s
+    end
+    put g_qtmp j u
+    accum_err wv mul f32 sub int u 32 sb
+  end
+  pack_6bit_bytes div mul base 6 8 g
+end
+
+fn pack_row_ch6 to void
+  d = get g_cfg 1
+  g = get g_cfg 2
+  ng = div d g
+  qbytes = div mul d 6 8
+  put g_acc 0 0.0f64
+  put g_acc 1 0.0f64
+  put g_acc 2 0.0f64
+  for gi ulong ng bound 128
+    pack_grp_ch6 gi g qbytes
+  end
+  err_f = mul f32 fsqrt get g_acc 0 1.000002f32
+  wn_f = mul f32 add fsqrt get g_acc 1 fsqrt get g_acc 2 1.000002f32
+  meta_off = add qbytes mul ng 2
+  put_u32_r6 meta_off ulong bitcast uint err_f
+  put_u32_r6 add meta_off 4 ulong bitcast uint wn_f
+end
+
+fn pack_4bit_bytes p0 ulong g ulong to void
+  np = div g 2
+  for t ulong np bound 64
+    u0 = ulong get g_qtmp mul t 2
+    u1 = ulong get g_qtmp add mul t 2 1
+    b = or u0 shl u1 4
+    put g_row4 add p0 t uchar and b 255
+  end
+end
+
+fn pack_grp_dh4 gi ulong g ulong qbytes ulong to void
+  base = mul gi g
+  amax = 0.0f32
+  for j ulong g bound 128
+    av = fabs get g_w add base j
+    if gt av amax
+      amax = av
+    end
+  end
+  u16s = round_bf16_u16 div amax 7.0f32
+  put_u16_r4 add qbytes mul gi 2 u16s
+  sb = bitcast f32 uint shl u16s 16
+  inv_s = 0.0f32
+  if gt sb 0.0f32
+    inv_s = div 1.0f32 sb
+  end
+  for j ulong g bound 128
+    wv = get g_w add base j
+    u = uchar 8
+    if gt sb 0.0f32
+      u = quant_i4_code wv inv_s
+    end
+    put g_qtmp j u
+  end
+  pack_4bit_bytes div base 2 g
+end
+
+fn pack_row_dh4 to void
+  d = get g_cfg 1
+  g = get g_cfg 2
+  ng = div d g
+  qbytes = div d 2
+  for gi ulong ng bound 128
+    pack_grp_dh4 gi g qbytes
+  end
+end
+
+fn worker_run fd_s int fd_6 int fd_4 int r0 ulong r1 ulong to void
+  rb6 = get g_cfg 5
+  rb4 = get g_cfg 6
+  cnt = sub r1 r0
+  for i ulong cnt bound 262144
+    r = add r0 i
+    load_row_w fd_s r
+    pack_row_ch6
+    pack_row_dh4
+    pwrite_r6 fd_6 add 64 mul r rb6 rb6
+    pwrite_r4 fd_4 add 64 mul r rb4 rb4
+  end
+end
+
+fn hash_file_payload fd int pay ulong to ulong
+  h = FNV_BASIS
+  pos = ulong 0
+  while lt pos pay bound 262144
+    rem_b = sub pay pos
+    chunk = ulong 65536
+    if lt rem_b chunk
+      chunk = rem_b
+    end
+    got = ulong 0
+    while lt got chunk bound 1024
+      r = pread fd g_io got sub chunk got long add add 64 pos got
+      if le r 0
+        exit 25
+      end
+      got = add got ulong r
+    end
+    for i ulong chunk bound 65536
+      h = mul xor h ulong get g_io i FNV_PRIME
+    end
+    pos = add pos chunk
+  end
+  ret h
+end
+
+fn write_hdr fd int magic ulong pay ulong fnv ulong off ulong kind ulong to void
+  put_u64_hdr 0 magic
+  put_u64_hdr 8 get g_cfg 0
+  put_u64_hdr 16 get g_cfg 1
+  put_u64_hdr 24 get g_cfg 2
+  put_u64_hdr 32 pay
+  put_u64_hdr 40 fnv
+  put_u64_hdr 48 off
+  put_u64_hdr 56 kind
+  sent = ulong 0
+  while lt sent 64 bound 64
+    w = pwrite fd g_hdr sent sub 64 sent long sent
+    if le w 0
+      exit 26
+    end
+    sent = add sent ulong w
+  end
+  rs = fsync fd
+  if lt rs 0
+    exit 27
+  end
+end
+
+fn run_pack fd_s int fd_6 int fd_4 int to void
+  v = get g_cfg 0
+  pay6 = get g_cfg 7
+  pay4 = get g_cfg 8
+  for w ulong N_WORKERS
+    r0 = div mul v w N_WORKERS
+    r1 = div mul v add w 1 N_WORKERS
+    pid = fork
+    if lt pid 0
+      exit 6
+    end
+    if eq pid 0
+      worker_run fd_s fd_6 fd_4 r0 r1
+      exit 0
+    end
+    put g_pids w pid
+  end
+  for w ulong N_WORKERS
+    wp = waitpid int get g_pids w g_wst 0 4 0
+    if lt wp 0
+      exit 7
+    end
+    st = or ulong get g_wst 0 shl ulong get g_wst 1 8
+    if ne st 0
+      exit 8
+    end
+  end
+  fnv6 = hash_file_payload fd_6 pay6
+  fnv4 = hash_file_payload fd_4 pay4
+  write_hdr fd_6 MAGIC_CH6 pay6 fnv6 get g_cfg 3 get g_cfg 4
+  write_hdr fd_4 MAGIC_DH4 pay4 fnv4 0 0
+  put g_cfg 9 fnv6
+  put g_cfg 10 fnv4
+end
+
+fn print_summary to void
+  dt_ms = div sub ulong monons get g_cfg 11 1000000
+  say view t_ok1
+  say_u get g_cfg 0
+  say view t_ok2
+  say_u get g_cfg 1
+  say view t_ok3
+  say_u get g_cfg 2
+  say view t_ok4
+  say_u add 64 get g_cfg 7
+  say view t_ok5
+  say_u add 64 get g_cfg 8
+  say view t_ok6
+  say_hex64 get g_cfg 9
+  say view t_ok7
+  say_hex64 get g_cfg 10
+  say view t_ok8
+  say_u dt_ms
+  say view t_nl
+end
+
+fn parse_args to void
+  sn = argread 1 g_src_p 0 1023
+  c6n = argread 7 g_c6_p 0 1023
+  d4n = argread 8 g_d4_p 0 1023
+  if or le sn 0 or le c6n 0 le d4n 0
+    exit 2
+  end
+  v = arg_u 2
+  d = arg_u 3
+  g = arg_u 4
+  if or eq v 0 gt d 5120
+    exit 3
+  end
+  if or eq g 0 ne rem d g 0
+    exit 3
+  end
+  if ne rem g 16 0
+    exit 3
+  end
+  rb6 = add add div mul d 6 8 mul div d g 2 8
+  rb4 = add div d 2 mul div d g 2
+  put g_cfg 0 v
+  put g_cfg 1 d
+  put g_cfg 2 g
+  put g_cfg 3 arg_u 5
+  put g_cfg 4 arg_u 6
+  put g_cfg 5 rb6
+  put g_cfg 6 rb4
+  put g_cfg 7 mul v rb6
+  put g_cfg 8 mul v rb4
+  put g_cfg 12 ulong sn
+  put g_cfg 13 ulong c6n
+  put g_cfg 14 ulong d4n
+end
+
+fn main to int
+  if ne argcnt 9
+    say view t_usage
+    ret 2
+  end
+  put g_cfg 11 ulong monons
+  parse_args
+  fd_s = int fopen g_src_p 0 get g_cfg 12 0 0
+  fd_6 = int fopen g_c6_p 0 get g_cfg 13 578 420
+  fd_4 = int fopen g_d4_p 0 get g_cfg 14 578 420
+  if or lt fd_s 0 or lt fd_6 0 lt fd_4 0
+    ret 4
+  end
+  r6 = ftrunc fd_6 long add 64 get g_cfg 7
+  r4 = ftrunc fd_4 long add 64 get g_cfg 8
+  if or lt r6 0 lt r4 0
+    ret 5
+  end
+  run_pack fd_s fd_6 fd_4
+  cs = fclose fd_s
+  c6 = fclose fd_6
+  c4 = fclose fd_4
+  print_summary
+  ret 0
+end

@@ -1,0 +1,809 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_cert_head_ng_coord.om -- 100% Pure Seeded-OM-2 20-Core Grace Coordinator & Daemon
+note Spawns 20 pinned Omega NG 128-bit NEON SIMD workers (10x Cortex-X925 + 10x Cortex-A725).
+note Modes:
+note   omega-cert-head-ng bench  <omch6> <omdh4> <safetensors> <h_bundle.bin>
+note   omega-cert-head-ng daemon <omch6> <omdh4> <safetensors> <flags:1|3|4|7>
+
+const MAGIC_CH6 ulong 0x3130573648434d4f
+const MAGIC_DH4 ulong 0x3130573448444d4f
+const FNV_BASIS ulong 14695981039346656037
+const FNV_PRIME ulong 1099511628211
+const NW        ulong 20
+
+global g_cfg    ulong 16
+global g_p6     uchar 1024
+global g_p4     uchar 1024
+global g_ps     uchar 1024
+global g_ph     uchar 1024
+global g_mode   uchar 32
+global g_hdr    uchar 64
+global g_io     uchar 65536
+global g_h      f32 5120
+global g_hbytes uchar 20480
+global g_h8     uchar 163840
+global g_bfrow  uchar 10240
+global g_cands  uint 262144
+global g_pids   long 24
+global g_wfd    int 24
+global g_rfd    int 24
+global g_rbeg   ulong 24
+global g_rnum   ulong 24
+global g_cpu    ulong 24
+global g_pfd    uchar 8
+global g_pfd2   uchar 8
+global g_mask   uchar 8
+global g_wst    uchar 8
+global g_pkt    uchar 96
+global g_argv   uchar 128
+global g_times  ulong 16
+global g_res    ulong 8
+
+text t_wbin "/home/drakestapleton/.local/bin/omega-cert-head-ng-worker"
+text t_hex  "0123456789abcdef"
+text t_use  "usage: omega-cert-head-ng <bench|daemon> <omch6> <omdh4> <safetensors> <h_bundle|flags>\n"
+text t_p1   "  step="
+text t_p2   " bf16_id="
+text t_p3   " cert6_id="
+text t_p4   " cands="
+text t_p5   " draft4_id="
+text t_p6   " PARITY="
+text t_pok  "EXACT\n"
+text t_pbad "MISMATCH\n"
+text t_b1   "NG20_BENCH V="
+text t_b2   " D="
+text t_b3   " G="
+text t_b4   " parity="
+text t_b5   "/8 bf16_med9_us="
+text t_b6   " cert6_med9_us="
+text t_b7   " cert6_pread_us="
+text t_b8   " draft4_med9_us="
+text t_b9   " bf16_min_us="
+text t_b10  " cert6_min_us="
+text t_b11  " draft4_min_us="
+text t_nl   "\n"
+
+fn say s view uchar * to void
+  r = write 1 s 0 len s
+end
+
+fn say_u x ulong to void
+  b = new uchar 24 0
+  p = ulong 24
+  v = x
+  while true bound 24
+    p = sub p 1
+    put b p uchar add 48 rem v 10
+    v = div v 10
+    if eq v 0
+      break
+    end
+  end
+  r = write 1 b p sub 24 p
+end
+
+fn u32_pkt off ulong to uint
+  b0 = ulong get g_pkt off
+  b1 = ulong get g_pkt add off 1
+  b2 = ulong get g_pkt add off 2
+  b3 = ulong get g_pkt add off 3
+  ret uint or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn u32_pfd off ulong to uint
+  b0 = ulong get g_pfd off
+  b1 = ulong get g_pfd add off 1
+  b2 = ulong get g_pfd add off 2
+  b3 = ulong get g_pfd add off 3
+  ret uint or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn u32_pfd2 off ulong to uint
+  b0 = ulong get g_pfd2 off
+  b1 = ulong get g_pfd2 add off 1
+  b2 = ulong get g_pfd2 add off 2
+  b3 = ulong get g_pfd2 add off 3
+  ret uint or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn u32_hb off ulong to uint
+  b0 = ulong get g_hbytes off
+  b1 = ulong get g_hbytes add off 1
+  b2 = ulong get g_hbytes add off 2
+  b3 = ulong get g_hbytes add off 3
+  ret uint or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn get_u64_hdr off ulong to ulong
+  v = ulong 0
+  for k ulong 8
+    v = or v shl ulong get g_hdr add off k mul k 8
+  end
+  ret v
+end
+
+fn put_u32_pkt off ulong v uint to void
+  u = ulong v
+  put g_pkt off uchar and u 255
+  put g_pkt add off 1 uchar and shr u 8 255
+  put g_pkt add off 2 uchar and shr u 16 255
+  put g_pkt add off 3 uchar and shr u 24 255
+end
+
+fn put_u64_pkt off ulong v ulong to void
+  for k ulong 8
+    put g_pkt add off k uchar and shr v mul k 8 255
+  end
+end
+
+fn wr_exact_pkt fd int n ulong to void
+  p = ulong 0
+  while lt p n bound 1024
+    w = write fd g_pkt p sub n p
+    if le w 0
+      exit 31
+    end
+    p = add p ulong w
+  end
+end
+
+fn rd_exact_pkt fd int n ulong to void
+  p = ulong 0
+  while lt p n bound 1024
+    r = read fd g_pkt p sub n p
+    if le r 0
+      exit 32
+    end
+    p = add p ulong r
+  end
+end
+
+fn wr_exact_h fd int n ulong to void
+  p = ulong 0
+  while lt p n bound 1024
+    w = write fd g_hbytes p sub n p
+    if le w 0
+      exit 33
+    end
+    p = add p ulong w
+  end
+end
+
+fn rd_exact_h fd int n ulong to void
+  p = ulong 0
+  while lt p n bound 1024
+    r = read fd g_hbytes p sub n p
+    if le r 0
+      exit 34
+    end
+    p = add p ulong r
+  end
+end
+
+fn pread_to_io fd int pos ulong n ulong to void
+  p = ulong 0
+  while lt p n bound 1024
+    r = pread fd g_io p sub n p long add pos p
+    if le r 0
+      exit 35
+    end
+    p = add p ulong r
+  end
+end
+
+fn wr_exact_io fd int n ulong to void
+  p = ulong 0
+  while lt p n bound 1024
+    w = write fd g_io p sub n p
+    if le w 0
+      exit 36
+    end
+    p = add p ulong w
+  end
+end
+
+fn stream_file_slice fd_src int pos ulong nbytes ulong fd_dst int to void
+  sent = ulong 0
+  while lt sent nbytes bound 262144
+    rem_b = sub nbytes sent
+    ch = ulong 65536
+    if lt rem_b ch
+      ch = rem_b
+    end
+    pread_to_io fd_src add pos sent ch
+    wr_exact_io fd_dst ch
+    sent = add sent ch
+  end
+end
+
+fn hash_verify_payload fd int pay ulong exp_fnv ulong to void
+  h = FNV_BASIS
+  pos = ulong 0
+  while lt pos pay bound 262144
+    rem_b = sub pay pos
+    ch = ulong 65536
+    if lt rem_b ch
+      ch = rem_b
+    end
+    pread_to_io fd add 64 pos ch
+    for i ulong ch bound 65536
+      h = mul xor h ulong get g_io i FNV_PRIME
+    end
+    pos = add pos ch
+  end
+  if ne h exp_fnv
+    exit 68
+  end
+end
+
+fn verify_om_file fd int magic ulong is_ch6 bool to void
+  p = ulong 0
+  while lt p 64 bound 64
+    r = pread fd g_hdr p sub 64 p long p
+    if le r 0
+      exit 68
+    end
+    p = add p ulong r
+  end
+  if ne get_u64_hdr 0 magic
+    exit 68
+  end
+  v = get_u64_hdr 8
+  d = get_u64_hdr 16
+  g = get_u64_hdr 24
+  pay = get_u64_hdr 32
+  if is_ch6
+    put g_cfg 0 v
+    put g_cfg 1 d
+    put g_cfg 2 g
+    put g_cfg 3 get_u64_hdr 48
+    q6 = div mul d 6 8
+    sc = mul div d g 2
+    rb6 = add add q6 sc 8
+    if ne pay mul v rb6
+      exit 68
+    end
+    put g_cfg 4 rb6
+  else
+    if ne v get g_cfg 0
+      exit 68
+    end
+    if ne d get g_cfg 1
+      exit 68
+    end
+    if ne g get g_cfg 2
+      exit 68
+    end
+    rb4 = add div d 2 mul div d g 2
+    if ne pay mul v rb4
+      exit 68
+    end
+    put g_cfg 5 rb4
+  end
+  hash_verify_payload fd pay get_u64_hdr 40
+end
+
+fn init_topology to void
+  put g_cpu 0 5
+  put g_cpu 1 6
+  put g_cpu 2 7
+  put g_cpu 3 8
+  put g_cpu 4 9
+  put g_cpu 5 15
+  put g_cpu 6 16
+  put g_cpu 7 17
+  put g_cpu 8 18
+  put g_cpu 9 19
+  put g_cpu 10 0
+  put g_cpu 11 1
+  put g_cpu 12 2
+  put g_cpu 13 3
+  put g_cpu 14 4
+  put g_cpu 15 10
+  put g_cpu 16 11
+  put g_cpu 17 12
+  put g_cpu 18 13
+  put g_cpu 19 14
+  v = get g_cfg 0
+  x_each = div mul v 5235 100000
+  if eq v 248320
+    x_each = ulong 13000
+  end
+  cur = ulong 0
+  for w ulong 10
+    put g_rbeg w cur
+    put g_rnum w x_each
+    cur = add cur x_each
+  end
+  rem_v = sub v cur
+  for w ulong 10
+    r0 = div mul rem_v w 10
+    r1 = div mul rem_v add w 1 10
+    put g_rbeg add 10 w add cur r0
+    put g_rnum add 10 w sub r1 r0
+  end
+end
+
+fn child_exec w ulong c_in int c_out int p_wr int p_rd int to void
+  for k ulong w bound 24
+    rc = fclose get g_wfd k
+    rc = fclose get g_rfd k
+  end
+  rc = fclose p_wr
+  rc = fclose p_rd
+  if lt dupfd c_in 0 0 0
+    exit 43
+  end
+  if lt dupfd c_out 1 0 0
+    exit 44
+  end
+  rc = fclose c_in
+  rc = fclose c_out
+  m = shl ulong 1 get g_cpu w
+  for b ulong 8
+    put g_mask b uchar and shr m mul b 8 255
+  end
+  rc = cpuset 0 g_mask 0 8
+  wl = len t_wbin
+  put g_argv 0 1
+  put g_argv 1 0
+  put g_argv 2 uchar and wl 255
+  put g_argv 3 uchar and shr wl 8 255
+  for i ulong wl bound 120
+    put g_argv add 4 i get t_wbin i
+  end
+  rc = execprog g_argv 0 add 4 wl
+  exit 45
+end
+
+fn spawn_one w ulong to void
+  if lt pipefds g_pfd 0 8 0 0
+    exit 40
+  end
+  if lt pipefds g_pfd2 0 8 0 0
+    exit 41
+  end
+  c_in = int u32_pfd 0
+  p_wr = int u32_pfd 4
+  p_rd = int u32_pfd2 0
+  c_out = int u32_pfd2 4
+  pid = fork
+  if lt pid 0
+    exit 42
+  end
+  if eq pid 0
+    child_exec w c_in c_out p_wr p_rd
+  end
+  rc = fclose c_in
+  rc = fclose c_out
+  put g_pids w pid
+  put g_wfd w p_wr
+  put g_rfd w p_rd
+end
+
+fn init_one_worker w ulong fd6 int fd4 int fds int flags ulong to void
+  wfd = get g_wfd w
+  rbeg = get g_rbeg w
+  rnum = get g_rnum w
+  d = get g_cfg 1
+  rb6 = get g_cfg 4
+  rb4 = get g_cfg 5
+  rbf = mul d 2
+  put_u32_pkt 0 uint 1
+  wr_exact_pkt wfd 4
+  put_u64_pkt 0 rbeg
+  put_u64_pkt 8 rnum
+  put_u64_pkt 16 get g_cfg 0
+  put_u64_pkt 24 d
+  put_u64_pkt 32 get g_cfg 2
+  put_u64_pkt 40 flags
+  put_u64_pkt 48 div rb6 4
+  put_u64_pkt 56 div rb4 4
+  put_u64_pkt 64 div rbf 4
+  put_u64_pkt 72 div d get g_cfg 2
+  wr_exact_pkt wfd 80
+  if ne and flags 1 0
+    stream_file_slice fd6 add 64 mul rbeg rb6 mul rnum rb6 wfd
+  end
+  if ne and flags 2 0
+    stream_file_slice fd4 add 64 mul rbeg rb4 mul rnum rb4 wfd
+  end
+  if ne and flags 4 0
+    stream_file_slice fds add get g_cfg 3 mul rbeg rbf mul rnum rbf wfd
+  end
+end
+
+fn init_workers fd6 int fd4 int fds int flags ulong to void
+  for w ulong NW
+    spawn_one w
+  end
+  for w ulong NW
+    init_one_worker w fd6 fd4 fds flags
+  end
+  for w ulong NW
+    rd_exact_pkt get g_rfd w 8
+    if ne u32_pkt 0 uint 0x4f4b3031
+      exit 46
+    end
+  end
+end
+
+fn unpack_h_and_norm to f32
+  d = get g_cfg 1
+  s = 0.0f64
+  for j ulong d bound 5120
+    hv = bitcast f32 u32_hb mul j 4
+    put g_h j hv
+    hf = f64 hv
+    s = add s mul hf hf
+  end
+  ret f32 fsqrt s
+end
+
+fn pread_bfrow fds int pos ulong nb ulong to void
+  p = ulong 0
+  while lt p nb bound 64
+    r = pread fds g_bfrow p sub nb p long add pos p
+    if le r 0
+      exit 50
+    end
+    p = add p ulong r
+  end
+end
+
+fn exact_bf16_row fds int gid ulong to f32
+  d = get g_cfg 1
+  nb = mul d 2
+  pread_bfrow fds add get g_cfg 3 mul gid nb nb
+  acc = 0.0f32
+  for j ulong d bound 5120
+    b0 = ulong get g_bfrow mul j 2
+    b1 = ulong get g_bfrow add mul j 2 1
+    u = shl or b0 shl b1 8 16
+    acc = fma bitcast f32 uint u get g_h j acc
+  end
+  ret acc
+end
+
+fn rescore_cands fds int nc ulong t0 long to void
+  tp0 = monons
+  bid = ulong 0
+  bv = bitcast f32 uint 4286578688
+  for i ulong nc bound 262144
+    gid = ulong get g_cands i
+    val = exact_bf16_row fds gid
+    if gt val bv
+      bv = val
+      bid = gid
+    end
+  end
+  t1 = monons
+  put g_res 0 bid
+  put g_res 1 ulong bitcast uint bv
+  put g_res 2 nc
+  put g_res 3 div sub ulong t1 ulong t0 1000
+  put g_res 4 div sub ulong t1 ulong tp0 1000
+end
+
+fn cert6_bcast_gather to ulong
+  glo = bitcast f32 uint 4286578688
+  for w ulong NW
+    rd_exact_pkt get g_rfd w 4
+    lo = bitcast f32 u32_pkt 0
+    if gt lo glo
+      glo = lo
+    end
+  end
+  put_u32_pkt 0 bitcast uint glo
+  for w ulong NW
+    wr_exact_pkt get g_wfd w 4
+  end
+  nc = ulong 0
+  for w ulong NW
+    rfd = get g_rfd w
+    rd_exact_pkt rfd 4
+    cnt = ulong u32_pkt 0
+    for i ulong cnt bound 16384
+      rd_exact_pkt rfd 4
+      if lt nc 262144
+        put g_cands nc u32_pkt 0
+        nc = add nc 1
+      end
+    end
+  end
+  ret nc
+end
+
+fn run_cert6 fds int to void
+  t0 = monons
+  d = get g_cfg 1
+  hn = unpack_h_and_norm
+  du = mul f64 d 0.000000059604644775390625f64
+  gam = f32 div du sub 1.0f64 du
+  hbytes = mul d 4
+  for w ulong NW
+    wfd = get g_wfd w
+    put_u32_pkt 0 uint 2
+    wr_exact_pkt wfd 4
+    wr_exact_h wfd hbytes
+    put_u32_pkt 0 bitcast uint hn
+    put_u32_pkt 4 bitcast uint gam
+    wr_exact_pkt wfd 8
+  end
+  nc = cert6_bcast_gather
+  rescore_cands fds nc t0
+end
+
+fn run_argmax_cmd cmd uint to void
+  t0 = monons
+  hbytes = mul get g_cfg 1 4
+  for w ulong NW
+    wfd = get g_wfd w
+    put_u32_pkt 0 cmd
+    wr_exact_pkt wfd 4
+    wr_exact_h wfd hbytes
+  end
+  bid = ulong 0
+  bv = bitcast f32 uint 4286578688
+  for w ulong NW
+    rd_exact_pkt get g_rfd w 8
+    id = ulong u32_pkt 0
+    val = bitcast f32 u32_pkt 4
+    if gt val bv
+      bv = val
+      bid = id
+    end
+  end
+  t1 = monons
+  put g_res 0 bid
+  put g_res 1 ulong bitcast uint bv
+  put g_res 2 0
+  put g_res 3 div sub ulong t1 ulong t0 1000
+  put g_res 4 0
+end
+
+fn shutdown_workers to void
+  for w ulong NW
+    put_u32_pkt 0 uint 0
+    wr_exact_pkt get g_wfd w 4
+    x1 = fclose get g_wfd w
+    x2 = fclose get g_rfd w
+  end
+  for w ulong NW
+    wp = waitpid int get g_pids w g_wst 0 4 0
+  end
+end
+
+fn sort9 to void
+  for i ulong 9
+    for j ulong sub 8 i bound 9
+      a = get g_times j
+      b = get g_times add j 1
+      if gt a b
+        put g_times j b
+        put g_times add j 1 a
+      end
+    end
+  end
+end
+
+fn load_h_step s ulong to void
+  hb = mul get g_cfg 1 4
+  off = mul s hb
+  for i ulong hb bound 20480
+    put g_hbytes i get g_h8 add off i
+  end
+end
+
+fn bench_parity fds int to ulong
+  par = ulong 0
+  for s ulong 8
+    load_h_step s
+    run_argmax_cmd uint 4
+    bf_id = get g_res 0
+    run_cert6 fds
+    c6_id = get g_res 0
+    nc = get g_res 2
+    run_argmax_cmd uint 3
+    d4_id = get g_res 0
+    say view t_p1
+    say_u s
+    say view t_p2
+    say_u bf_id
+    say view t_p3
+    say_u c6_id
+    say view t_p4
+    say_u nc
+    say view t_p5
+    say_u d4_id
+    say view t_p6
+    if eq bf_id c6_id
+      par = add par 1
+      say view t_pok
+    else
+      say view t_pbad
+    end
+  end
+  ret par
+end
+
+fn run_bench fds int to void
+  hb = mul get g_cfg 1 4
+  tot = mul hb 8
+  fdh = int fopen g_ph 0 get g_cfg 10 0 0
+  if lt fdh 0
+    exit 55
+  end
+  p = ulong 0
+  while lt p tot bound 4096
+    r = read fdh g_h8 p sub tot p
+    if le r 0
+      exit 56
+    end
+    p = add p ulong r
+  end
+  rc = fclose fdh
+  par = bench_parity fds
+  load_h_step 0
+  run_argmax_cmd uint 4
+  for k ulong 9
+    run_argmax_cmd uint 4
+    put g_times k get g_res 3
+  end
+  sort9
+  put g_cfg 11 get g_times 0
+  put g_cfg 12 get g_times 4
+  run_cert6 fds
+  c6_pr = ulong 0
+  for k ulong 9
+    run_cert6 fds
+    put g_times k get g_res 3
+    c6_pr = add c6_pr get g_res 4
+  end
+  sort9
+  put g_cfg 13 get g_times 0
+  put g_cfg 14 get g_times 4
+  run_argmax_cmd uint 3
+  for k ulong 9
+    run_argmax_cmd uint 3
+    put g_times k get g_res 3
+  end
+  sort9
+  say view t_b1
+  say_u get g_cfg 0
+  say view t_b2
+  say_u get g_cfg 1
+  say view t_b3
+  say_u get g_cfg 2
+  say view t_b4
+  say_u par
+  say view t_b5
+  say_u get g_cfg 12
+  say view t_b6
+  say_u get g_cfg 14
+  say view t_b7
+  say_u div c6_pr 9
+  say view t_b8
+  say_u get g_times 4
+  say view t_b9
+  say_u get g_cfg 11
+  say view t_b10
+  say_u get g_cfg 13
+  say view t_b11
+  say_u get g_times 0
+  say view t_nl
+  if ne par 8
+    exit 69
+  end
+end
+
+fn run_daemon fds int to void
+  d = get g_cfg 1
+  hb = mul d 4
+  while true bound 1000000
+    rd_exact_pkt 0 8
+    op = u32_pkt 0
+    if eq op uint 0
+      break
+    end
+    req_d = ulong u32_pkt 4
+    if ne req_d d
+      exit 61
+    end
+    rd_exact_h 0 hb
+    if eq op uint 2
+      run_cert6 fds
+    else
+      if eq op uint 3
+        run_argmax_cmd uint 3
+      else
+        if eq op uint 4
+          run_argmax_cmd uint 4
+        else
+          exit 62
+        end
+      end
+    end
+    put_u32_pkt 0 uint get g_res 0
+    put_u32_pkt 4 uint get g_res 1
+    put_u32_pkt 8 uint get g_res 2
+    put_u32_pkt 12 uint get g_res 3
+    wr_exact_pkt 1 16
+  end
+end
+
+fn parse_u_buf n ulong to ulong
+  v = ulong 0
+  for i ulong n bound 16
+    c = get g_ph i
+    if or lt c 48 gt c 57
+      exit 2
+    end
+    v = add mul v 10 sub ulong c 48
+  end
+  ret v
+end
+
+fn parse_cli to ulong
+  mn = argread 1 g_mode 0 31
+  n6 = argread 2 g_p6 0 1023
+  n4 = argread 3 g_p4 0 1023
+  ns = argread 4 g_ps 0 1023
+  n5 = argread 5 g_ph 0 1023
+  if or le mn 0 le n6 0
+    exit 2
+  end
+  if or le n4 0 le ns 0
+    exit 2
+  end
+  if le n5 0
+    exit 2
+  end
+  put g_cfg 7 ulong n6
+  put g_cfg 8 ulong n4
+  put g_cfg 9 ulong ns
+  put g_cfg 10 ulong n5
+  if eq get g_mode 0 98
+    ret 7
+  end
+  ret parse_u_buf ulong n5
+end
+
+fn main to int
+  if ne argcnt 6
+    say view t_use
+    ret 2
+  end
+  flags = parse_cli
+  is_bench = eq get g_mode 0 98
+  fd6 = int fopen g_p6 0 get g_cfg 7 0 0
+  fd4 = int fopen g_p4 0 get g_cfg 8 0 0
+  fds = int fopen g_ps 0 get g_cfg 9 0 0
+  if or lt fd6 0 lt fd4 0
+    ret 4
+  end
+  if lt fds 0
+    ret 4
+  end
+  verify_om_file fd6 MAGIC_CH6 true
+  if ne and flags 2 0
+    verify_om_file fd4 MAGIC_DH4 false
+  else
+    d = get g_cfg 1
+    g = get g_cfg 2
+    put g_cfg 5 add div d 2 mul div d g 2
+  end
+  init_topology
+  init_workers fd6 fd4 fds flags
+  if is_bench
+    run_bench fds
+  else
+    run_daemon fds
+  end
+  shutdown_workers
+  c1 = fclose fd6
+  c2 = fclose fd4
+  c3 = fclose fds
+  ret 0
+end

@@ -83,20 +83,27 @@
   - **3-Node Cross-Silicon Capsule Parity:** `paper/wave_particle_loop.omp` (`672 B`, `SHA-256: 8fa76f1db9006950aeaedc9078cd1fc940463aa768731b1bc74f319ebd56fb98`, `x0=0xc0278824fdff7d38`, `root=0x685421d1f94b543d`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_wave_particle_loop_checks.md`](receipts/wolfram_wave_particle_loop_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24664692`** (`https://zenodo.org/records/24664692`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
-  - **Lean 4.36.0 `proofs/WaveParticleLoop.lean`:** `14/14` theorems PASS (`124/124` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`35/35` suite total).
+  - **Lean 4.36.0 `proofs/WaveParticleLoop.lean`:** `14/14` theorems PASS (`124/124` cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`35/35` cumulative).
+- **Paper #12 — *Bell Correlation Compression, C-Bootstrap ELF Forensics, Marginal-Shuffle Expansion, and the PR-Box Complexity Firewall* (`paper/bell_compression_collider.pdf`, `82 KiB`, `0` Overfull `\hbox`):**
+  - **C-Bootstrap ELF Forensics & 3-Node Native Execution (`src/omsci_bell_compression.om`):** Shipped C-bootstrapped `bell_compression_spark` (`7,724 B`) silently fails on live DGX Spark ARM64 Linux (`strace`: `read(0, NULL, 0) = 0; exit(0)`, `0` stdout bytes). Native pure-`OM-2` seeded `omc` compilation reproduces exact 12-line outputs bit-for-bit across MacBook, DGX Spark, and Raspberry Pi 5 `hub` (`Mode 0: 8193/8708/8194 B`, `Mode 1: 8193/6145/7531 B`, `Mode 2: 8193/7920/7003 B`, $S=+2.8187$).
+  - **Live Blind `Mode 3` External Pipes (`src/omsci_bell_collider.om`):** Seed-`822781` within-cell Bob shuffle preserves per-cell marginals identically yet collapses $S = -0.0526$ (`wins = 4104,4108,3985,3972`) and expands frozen `V=255` angle archive to `8,738 B` (`copy = 8,713 B`); super-quantum $S=4$ PR-box hits exact `6,146 B` floor (`copy = 7,530 B`, `32,768/32,768` wins) vs. classical LHV `7,554 B` mean floor.
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/bell_compression_collider.omp` (`672 B`, `SHA-256: 5dd1384feb30192e586d57a07e9c39dc6e58f5a4cef5f8d9c1a835804f683e87`, `x0=0xf378d3266671c854`, `root=0x5e7f49d9593d136b`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_bell_compression_checks.md`](receipts/wolfram_bell_compression_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24665066`** (`https://zenodo.org/records/24665066`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/BellCompression.lean`:** `12/12` theorems PASS (`136/136` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`39/39` suite total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 11 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 12 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 11
-  lean_files_total: 11
+  lean_files_passed: 12
+  lean_files_total: 12
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree closed-loop rc=4 + 11 paper engines + 35 Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree closed-loop rc=4 + bell mode3 shuffle/prbox + 12 paper engines + 39 Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -133,4 +140,8 @@ audit_metadata:
     - { name: "neg_ctrl_unquantized_wave_ignores_photon_floor", refuted: true }
     - { name: "neg_ctrl_closed_causal_loop_and_unlabeled_sends", refuted: true }
     - { name: "neg_ctrl_eq_k_rank_and_petersen_1vertex_trap", refuted: true }
+    - { name: "neg_ctrl_shipped_zero_stdout_false_pass", refuted: true }
+    - { name: "neg_ctrl_copy_compression_without_chsh_check", refuted: true }
+    - { name: "neg_ctrl_frozen_v255_on_shuffled_expands", refuted: true }
+    - { name: "neg_ctrl_undersampled_cell_inconclusive", refuted: true }
 ```

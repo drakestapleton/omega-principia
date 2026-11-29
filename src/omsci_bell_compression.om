@@ -1,0 +1,261 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Bell correlation compression. See EXPERIMENT.md for wire format, frozen models and verdict rules.
+note All angles in the test set are labeled by x,y. At x=y=1 the target parity is one.
+global incoming uchar 1
+global stream uchar 16384
+global setting uchar 32768
+global leftbit uchar 32768
+global rightbit uchar 32768
+global draws ulong 2
+global counts ulong 4
+global wins ulong 4
+global cursor ulong 1
+global decimal uchar 32
+
+fn bytein to ulong
+k = read 0 incoming 0 1
+if ne k 1
+exit 2
+end
+ret ulong get incoming 0
+end
+
+fn number n ulong to void
+i = ulong 30
+put decimal i 10
+while ge n 10 bound 20
+i = sub i 1
+put decimal i uchar add 48 rem n 10
+n = div n 10
+end
+i = sub i 1
+put decimal i uchar add 48 n
+while lt i 31 bound 31
+k = write 1 decimal i sub ulong 31 i
+if le k 0
+exit 3
+end
+i = add i ulong k
+end
+ret
+end
+
+fn randval lane ulong to ulong
+v = rem mul get draws lane 48271 2147483647
+put draws lane v
+ret v
+end
+
+fn addbit bit ulong to void
+p = get cursor 0
+i = div p 8
+off = rem p 8
+if eq off 0
+put stream i 0
+end
+put stream i uchar or ulong get stream i shl bit off
+put cursor 0 add p 1
+ret
+end
+
+fn takebit to ulong
+p = get cursor 0
+put cursor 0 add p 1
+ret and shr ulong get stream div p 8 rem p 8 1
+end
+
+fn flagnum v bool to ulong
+if v
+ret 1
+end
+ret 0
+end
+
+fn predicted id ulong j ulong to ulong
+if eq id 2
+ret flagnum eq get setting j 3
+end
+ret ulong 0
+end
+
+fn residue id ulong j ulong to ulong
+v = xor ulong get leftbit j ulong get rightbit j
+ret xor v predicted id j
+end
+
+fn encode2 id ulong packed ulong j ulong to void
+h = add j 1
+addbit ulong get leftbit j
+addbit ulong get leftbit h
+e = residue id j
+f = residue id h
+if eq packed 0
+addbit e
+addbit f
+else
+if eq or e f 0
+addbit 0
+else
+addbit 1
+addbit e
+if ne e 0
+addbit f
+end
+end
+end
+ret
+end
+
+fn verify id ulong j ulong a ulong e ulong to void
+b = xor xor a e predicted id j
+if ne a ulong get leftbit j
+exit 4
+end
+if ne b ulong get rightbit j
+exit 4
+end
+ret
+end
+
+fn decode2 decid ulong usecode ulong j ulong to void
+h = add j 1
+a = takebit
+b = takebit
+e = ulong 0
+f = ulong 0
+if eq usecode 0
+e = takebit
+f = takebit
+else
+flag = takebit
+if ne flag 0
+e = takebit
+f = ulong 1
+if ne e 0
+f = takebit
+end
+end
+end
+verify decid j a e
+verify decid h b f
+ret
+end
+
+fn codec id ulong vis ulong to ulong
+note Header is one literal byte for the shared codec ID and a second byte for the fitted model parameter.
+put stream 0 uchar id
+base = ulong 8
+if eq id 2
+put stream 1 uchar vis
+base = ulong 16
+end
+put cursor 0 base
+note Use the prefix code when expected error at the test angle is below 3/8 (conservative switch).
+note With visibility v/255 the mismatch is (1 - v/(255 sqrt(2)))/2. Switch at v >= 91.
+packed = flagnum eq id 1
+if and eq id 2 ge vis 91
+packed = ulong 1
+end
+for i ulong 16384 bound 16384
+encode2 id packed mul i 2
+end
+total = get cursor 0
+note Decode using serialized header only, plus the public ordered setting list.
+decid = ulong get stream 0
+put cursor 0 8
+usecode = flagnum eq decid 1
+if eq decid 2
+put cursor 0 16
+usecode = flagnum ge get stream 1 91
+end
+for i ulong 16384 bound 16384
+decode2 decid usecode mul i 2
+end
+if ne get cursor 0 total
+exit 4
+end
+ret div add total 7 8
+end
+
+fn trial mode ulong to ulong
+v = ulong 0
+if eq mode 3
+v = bytein
+if gt v 15
+exit 2
+end
+else
+x = flagnum gt randval 0 1073741823
+y = flagnum gt randval 0 1073741823
+a = flagnum gt randval 1 1073741823
+b = a
+if eq mode 0
+b = flagnum gt randval 1 1073741823
+end
+if eq mode 2
+loss = flagnum gt randval 1 1832991947
+b = xor xor a and x y loss
+end
+v = add add mul x 8 mul y 4 add mul a 2 b
+end
+ret v
+end
+
+fn main to int
+mode = bytein
+if or lt mode 48 gt mode 51
+exit 2
+end
+mode = sub mode 48
+note Synthetic fixture streams use distinct fixed seeds and deterministic generators for repeatable software checks.
+put draws 0 312457
+put draws 1 917531
+agree = ulong 0
+for i ulong 4096 bound 4096
+v = ulong 0
+if eq mode 3
+v = bytein
+if gt v 3
+exit 2
+end
+else
+a = flagnum gt randval 1 1073741823
+b = a
+if eq mode 0
+b = flagnum gt randval 1 1073741823
+end
+v = add mul a 2 b
+end
+if or eq v 0 eq v 3
+agree = add agree 1
+end
+end
+vis = ulong 0
+if gt agree 2048
+vis = div add mul sub mul 2 agree 4096 255 2048 4096
+end
+note Emit calibration commitment before reading any test outcome. Stdout writes are unbuffered.
+number vis
+for i ulong 32768 bound 32768
+v = trial mode
+c = shr v 2
+a = and shr v 1 1
+b = and v 1
+put setting i uchar c
+put leftbit i uchar a
+put rightbit i uchar b
+put counts c add get counts c 1
+if eq xor a b flagnum eq c 3
+put wins c add get wins c 1
+end
+end
+for c ulong 4 bound 4
+number get counts c
+number get wins c
+end
+for id ulong 3 bound 3
+number codec id vis
+end
+ret 0
+end

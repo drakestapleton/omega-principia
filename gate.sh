@@ -49,6 +49,9 @@ compile_om "$ROOT/src/omsci_clockfree_ctrl.om"   "$ROOT/build/omsci_clockfree_ct
 compile_om "$ROOT/src/omsci_clockfree_pipe_test.om" "$ROOT/build/omsci_clockfree_pipe_test"
 compile_om "$ROOT/src/omsci_wave_particle_loop.om" "$ROOT/build/omsci_wave_particle_loop"
 compile_om "$ROOT/src/omsci_wave_particle_loop_publish.om" "$ROOT/build/omsci_wave_particle_loop_publish"
+compile_om "$ROOT/src/omsci_bell_compression.om" "$ROOT/build/omsci_bell_compression"
+compile_om "$ROOT/src/omsci_bell_collider.om"    "$ROOT/build/omsci_bell_collider"
+compile_om "$ROOT/src/omsci_bell_collider_publish.om" "$ROOT/build/omsci_bell_collider_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -105,6 +108,17 @@ echo "  clockfree_ctrl_pipe PASS pos_20op=ok neg_ctrl_closed_loop_rc=4"
 "$ROOT/build/omsci_wave_particle_loop" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_wave_particle_loop" > "$ROOT/paper/wave_particle_loop.omp"
 { printf 'VERI'; cat "$ROOT/paper/wave_particle_loop.omp"; } | "$ROOT/build/omsci_core"
+BELL_M2="$(printf '2' | "$ROOT/build/omsci_bell_compression" | tail -n 1)"
+BELL_SHUF="$(printf 'SHUF' | "$ROOT/build/omsci_bell_collider" | "$ROOT/build/omsci_bell_compression" | tail -n 1)"
+BELL_PRBX="$(printf 'PRBX' | "$ROOT/build/omsci_bell_collider" | "$ROOT/build/omsci_bell_compression" | tail -n 1)"
+if [ "$BELL_M2" != "7003" ] || [ "$BELL_SHUF" != "8738" ] || [ "$BELL_PRBX" != "6146" ]; then
+  echo "FAIL: bell live mode-3 pipe mismatch (m2=$BELL_M2 shuf=$BELL_SHUF prbx=$BELL_PRBX)" >&2
+  exit 1
+fi
+echo "  bell_mode3_live_pipes PASS bell=7003 shuf_822781=8738 prbox_s4=6146"
+"$ROOT/build/omsci_bell_collider" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_bell_collider" > "$ROOT/paper/bell_compression_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/bell_compression_collider.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -136,6 +150,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/wave_particle_loop.omp"; } | "$ROOT/build/omsci_wave_particle_loop_publish" > "$ROOT/paper/wave_particle_loop.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/wave_particle_loop.omp"; } | "$ROOT/build/omsci_wave_particle_loop_publish" > "$ROOT/paper/wave_particle_loop.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/wave_particle_loop.omp"; } | "$ROOT/build/omsci_wave_particle_loop_publish" > "$ROOT/paper/wave_particle_loop.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/bell_compression_collider.omp"; } | "$ROOT/build/omsci_bell_collider_publish" > "$ROOT/paper/bell_compression_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/bell_compression_collider.omp"; } | "$ROOT/build/omsci_bell_collider_publish" > "$ROOT/paper/bell_compression_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/bell_compression_collider.omp"; } | "$ROOT/build/omsci_bell_collider_publish" > "$ROOT/paper/bell_compression_collider.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -152,15 +169,15 @@ fi
 rm -f "$ROOT/build/tampered.tex"
 echo "  publish_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0"
 
-# Generate Cosmic Nocturnal Owl Library of Wisdom from all 11 verified capsules + tamper negative control
+# Generate Cosmic Nocturnal Owl Library of Wisdom from all 12 verified capsules + tamper negative control
 sh "$ROOT/sync_library.sh"
-cat "$ROOT/paper/inaugural.omp" "$ROOT/paper/vpvnp_audit.omp" "$ROOT/paper/silicon_collider.omp" "$ROOT/paper/pnp_witt_frontier.omp" "$ROOT/paper/pnp_quadrillion_cumulant.omp" "$ROOT/paper/omega_principia.omp" "$ROOT/paper/continuation_collider.omp" "$ROOT/paper/zero_c_edge_tls13.omp" "$ROOT/paper/driverless_smmu_vfio_gb10.omp" "$ROOT/paper/non_english_om2_droids.omp" "$ROOT/paper/wave_particle_loop.omp" > "$ROOT/build/all11_tampered.bin"
-printf '\377' | dd of="$ROOT/build/all11_tampered.bin" bs=1 seek=4200 count=1 conv=notrunc 2>/dev/null
+cat "$ROOT/paper/inaugural.omp" "$ROOT/paper/vpvnp_audit.omp" "$ROOT/paper/silicon_collider.omp" "$ROOT/paper/pnp_witt_frontier.omp" "$ROOT/paper/pnp_quadrillion_cumulant.omp" "$ROOT/paper/omega_principia.omp" "$ROOT/paper/continuation_collider.omp" "$ROOT/paper/zero_c_edge_tls13.omp" "$ROOT/paper/driverless_smmu_vfio_gb10.omp" "$ROOT/paper/non_english_om2_droids.omp" "$ROOT/paper/wave_particle_loop.omp" "$ROOT/paper/bell_compression_collider.omp" > "$ROOT/build/all12_tampered.bin"
+printf '\377' | dd of="$ROOT/build/all12_tampered.bin" bs=1 seek=4200 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all11_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all12_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all11_tampered.bin"
+rm -f "$ROOT/build/all12_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
   echo "FAIL: tampered library capsule was not refused cleanly (rc=$LBRC)" >&2
   exit 1
@@ -204,8 +221,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null)
-  echo "  tectonic_pdf PASS (11/11 PDFs built: wave_particle_loop=$(ls -lh "$ROOT/paper/wave_particle_loop.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null)
+  echo "  tectonic_pdf PASS (12/12 PDFs built: bell_compression_collider=$(ls -lh "$ROOT/paper/bell_compression_collider.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -226,10 +243,11 @@ fi
     src/omsci_droids_om2.om src/omsci_droids_om2_publish.om \
     src/omsci_clockfree_ctrl.om src/omsci_clockfree_pipe_test.om \
     src/omsci_wave_particle_loop.om src/omsci_wave_particle_loop_publish.om \
+    src/omsci_bell_compression.om src/omsci_bell_collider.om src/omsci_bell_collider_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
-    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean \
-    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md receipts/wolfram_omega_principia_checks.md receipts/wolfram_continuation_collider_checks.md receipts/wolfram_retrospective_inventions_checks.md receipts/wolfram_wave_particle_loop_checks.md \
+    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean \
+    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md receipts/wolfram_omega_principia_checks.md receipts/wolfram_continuation_collider_checks.md receipts/wolfram_retrospective_inventions_checks.md receipts/wolfram_wave_particle_loop_checks.md receipts/wolfram_bell_compression_checks.md \
     gate.sh publish_zenodo.sh publish_bundle.sh alphaxiv_bridge.sh \
     paper/inaugural.omp paper/paper.tex paper/.zenodo.json paper/CITATION.cff \
     paper/vpvnp_audit.omp paper/vpvnp_audit.tex paper/vpvnp_audit.zenodo.json \
@@ -242,6 +260,7 @@ fi
     paper/driverless_smmu_vfio_gb10.omp paper/driverless_smmu_vfio_gb10.tex paper/driverless_smmu_vfio_gb10.zenodo.json paper/driverless_smmu_vfio_gb10.cff \
     paper/non_english_om2_droids.omp paper/non_english_om2_droids.tex paper/non_english_om2_droids.zenodo.json paper/non_english_om2_droids.cff \
     paper/wave_particle_loop.omp paper/wave_particle_loop.tex paper/wave_particle_loop.zenodo.json paper/wave_particle_loop.cff \
+    paper/bell_compression_collider.omp paper/bell_compression_collider.tex paper/bell_compression_collider.zenodo.json paper/bell_compression_collider.cff \
     > SHA256SUMS.txt
 )
 shasum -a 256 -c "$ROOT/SHA256SUMS.txt" >/dev/null

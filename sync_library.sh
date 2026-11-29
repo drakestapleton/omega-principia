@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# sync_library.sh -- Generate Drake's Owl Library of Wisdom from 11 verified .omp capsules
+# sync_library.sh -- Generate Drake's Owl Library of Wisdom from 12 verified .omp capsules
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -18,6 +18,7 @@ $ROOT/paper/zero_c_edge_tls13.omp
 $ROOT/paper/driverless_smmu_vfio_gb10.omp
 $ROOT/paper/non_english_om2_droids.omp
 $ROOT/paper/wave_particle_loop.omp
+$ROOT/paper/bell_compression_collider.omp
 "
 
 for c in $CAPSULES; do

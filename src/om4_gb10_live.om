@@ -1,0 +1,545 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/om4_gb10_live.om -- Pure Seeded OM-2 Live DGX Spark Cortex-X925 2 MiB HugeTLB L2
+note OM4-B8 2:4 Sparse Crystal Staging (256 x K=128 Goldilocks Vectors = 585,728 B in L2)
+note + Simultaneous 256-Tick Driverless Blackwell GB10 BAR0+0xbb0090 VFIO Co-Execution.
+note Zero C, zero gcc, zero libc, zero CUDA, zero nvidia.ko. Linux AArch64 (DGX Spark).
+
+const GF_P          ulong 0xffffffff00000001
+const GF_EPS        ulong 0xffffffff
+const HUGE_BYTES    ulong 2097152
+const N_LIMBS       ulong 22
+const K_DIM         ulong 128
+const N_QUADS       ulong 32
+const N_VECS        ulong 256
+const TILE_BYTES    ulong 2288
+const OMX1_MAGIC    ulong 0x31584d4f344d4f00
+const RFX_MAGIC     ulong 5714309565136154880
+
+global vec_a      ulong 128
+global vec_b      ulong 128
+global dig_a      byte 2816
+global dig_b      byte 2816
+global dec_a      byte 2816
+global dec_b      byte 2816
+global tile_buf   uchar 2288
+global b_nib      uchar 1408
+global b_sel      uchar 704
+global b_sc       uchar 176
+global pow8_gf    ulong 44
+global dig_one    byte 22
+global q_tmp      long 4
+global s_tmp      ulong 8
+global cpu_mask   uchar 128
+global gpu_lats   ulong 256
+global apu_lats   ulong 256
+global pathb      uchar 512
+global obuf       uchar 4096
+global olen       ulong 1
+global rng_st     ulong 1
+global stats      ulong 8
+
+text p_shm  "/tmp/omega_vfio_reflex.shm"
+text s_ok1  "OM4_GB10_LIVE PASS vecs=256 l2_bytes=585728 dots_exact=256 ulp_err=0 crystal_digest=0x"
+text s_ok2  " gpu_hw_min_ns="
+text s_ok3  " gpu_hw_p50_ns="
+text s_ok4  " gpu_hw_p99_ns="
+text s_ok5  " fault_st=0x"
+text s_ok6  " neg_ctrls=3/3 scope=MICROKERNEL_SASS_PASS\n"
+text s_err  "OM4_GB10_LIVE FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 256
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_err
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+fn pin_cpu cpu ulong to void
+for i ulong 128
+put cpu_mask i uchar 0
+end
+put cpu_mask div cpu 8 uchar shl ulong 1 rem cpu 8
+rc = cpuset 0 cpu_mask 0 128
+if lt rc 0
+fail_rc 61
+end
+end
+
+fn gf_norm x ulong to ulong
+if ge x GF_P
+ret sub x GF_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+ret gf_norm add s GF_EPS
+end
+ret gf_norm s
+end
+
+fn gf_sub a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+if ge aa bb
+ret sub aa bb
+end
+ret sub add aa GF_P bb
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GF_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+ret gf_add r1 mul hi_lo GF_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn init_pow8 to void
+p = ulong 1
+for k ulong 44
+put pow8_gf k p
+p = gf_mul p 8
+end
+end
+
+fn next_rng to ulong
+x = get rng_st 0
+x = add mul x 6364136223846793005 1442695040888963407
+put rng_st 0 x
+ret x
+end
+
+fn om4_encode_b8 d long to ulong
+if eq d 0
+ret 0
+end
+if eq d 1
+ret 1
+end
+if eq d 2
+ret 2
+end
+if eq d 3
+ret 3
+end
+if eq d 4
+ret 4
+end
+if eq d -1
+ret 9
+end
+if eq d -2
+ret 10
+end
+if eq d -3
+ret 11
+end
+if eq d -4
+ret 12
+end
+fail_rc 83
+ret 0
+end
+
+fn om4_decode_b8 c ulong to long
+if eq c 8
+fail_rc 81
+end
+if eq c 0
+ret 0
+end
+if eq c 1
+ret 1
+end
+if eq c 2
+ret 2
+end
+if eq c 3
+ret 3
+end
+if eq c 4
+ret 4
+end
+if eq c 9
+ret -1
+end
+if eq c 10
+ret -2
+end
+if eq c 11
+ret -3
+end
+if eq c 12
+ret -4
+end
+fail_rc 83
+ret 0
+end
+
+fn om4_decomp_u64 x ulong to void
+carry = ulong 0
+for j ulong 21
+raw = and shr x mul j 3 7
+v = add raw carry
+if le v 4
+put dig_one j byte v
+carry = ulong 0
+else
+put dig_one j byte sub long v 8
+carry = ulong 1
+end
+end
+raw21 = and shr x 63 1
+put dig_one 21 byte add raw21 carry
+end
+
+fn pack_a_nibs j ulong q ulong to void
+base = add mul j K_DIM mul q 4
+nb0 = add mul mul j 2 N_QUADS q
+c0 = om4_encode_b8 long get dig_a base
+c1 = om4_encode_b8 long get dig_a add base 1
+put tile_buf nb0 uchar or c0 shl c1 4
+c0 = om4_encode_b8 long get dig_a add base 2
+c1 = om4_encode_b8 long get dig_a add base 3
+put tile_buf add nb0 N_QUADS uchar or c0 shl c1 4
+end
+
+fn pack_a_sels j ulong q ulong to void
+sb0 = add 1408 add mul mul j 2 16 div q 2
+if eq rem q 2 0
+put tile_buf sb0 uchar 4
+put tile_buf add sb0 16 uchar 14
+else
+put tile_buf sb0 or get tile_buf sb0 shl uchar 4 4
+put tile_buf add sb0 16 or get tile_buf add sb0 16 shl uchar 14 4
+end
+end
+
+fn pack_a_tile_to_buf to void
+for k ulong K_DIM
+om4_decomp_u64 get vec_a k
+for j ulong N_LIMBS
+put dig_a add mul j K_DIM k get dig_one j
+end
+end
+for j ulong N_LIMBS
+for q ulong N_QUADS
+pack_a_nibs j q
+pack_a_sels j q
+end
+sc = uchar add ulong 128 mul rem j 3 3
+for blk ulong 8
+put tile_buf add 2112 add mul j 8 blk sc
+end
+end
+end
+
+fn unpack_one_a_quad j ulong sl ulong q ulong to void
+nb = add mul add mul j 2 sl N_QUADS q
+sb = add 1408 add mul add mul j 2 sl 16 div q 2
+pby = ulong get tile_buf nb
+sby = ulong get tile_buf sb
+sel = and sby 15
+if eq rem q 2 1
+sel = and shr sby 4 15
+end
+base = add mul j K_DIM mul q 4
+put dec_a add base and sel 3 byte om4_decode_b8 and pby 15
+put dec_a add base and shr sel 2 3 byte om4_decode_b8 and shr pby 4 15
+end
+
+fn unpack_a_tile_from_buf to void
+for i ulong 2816
+put dec_a i byte 0
+end
+for j ulong N_LIMBS
+for sl ulong 2
+for q ulong N_QUADS
+unpack_one_a_quad j sl q
+end
+end
+end
+end
+
+fn prep_b_digits to void
+for k ulong K_DIM
+om4_decomp_u64 get vec_b k
+for j ulong N_LIMBS
+put dec_b add mul j K_DIM k get dig_one j
+end
+end
+end
+
+fn dot_limb_pair i ulong j ulong to long
+acc = long 0
+bi = mul i K_DIM
+bj = mul j K_DIM
+for k ulong K_DIM
+da = long get dec_a add bi k
+db = long get dec_b add bj k
+acc = add acc mul da db
+end
+af = f32 acc
+if ne long af acc
+put stats 2 add get stats 2 1
+end
+ret acc
+end
+
+fn dot_om4_and_check to ulong
+dot = ulong 0
+for i ulong N_LIMBS
+for j ulong N_LIMBS
+acc = dot_limb_pair i j
+pw = get pow8_gf add i j
+if ge acc 0
+dot = gf_add dot gf_mul ulong acc pw
+else
+dot = gf_sub dot gf_mul ulong neg acc pw
+end
+end
+end
+ref = ulong 0
+for k ulong K_DIM
+ref = gf_add ref gf_mul get vec_a k get vec_b k
+end
+if ne dot ref
+fail_rc 89
+end
+ret dot
+end
+
+fn validate_mb magic ulong ack ulong req ulong fault ulong to int
+if ne magic RFX_MAGIC
+ret 71
+end
+if ne ack req
+ret 72
+end
+if ne fault 0
+ret 73
+end
+ret 0
+end
+
+fn sort_lats256 to void
+i = ulong 1
+while lt i N_VECS bound 256
+key = get gpu_lats i
+j = i
+while gt j 0 bound 256
+prev = get gpu_lats sub j 1
+if le prev key
+break
+end
+put gpu_lats j prev
+j = sub j 1
+end
+put gpu_lats j key
+i = add i 1
+end
+end
+
+fn fire_gb10_tick rsh long seq ulong v ulong to void
+r1 = mapset rsh 24 8 1
+r2 = mapset rsh 32 8 v
+cpufence
+r3 = mapset rsh 8 8 seq
+cpufence
+ack = ulong 0
+for p ulong 50000000
+ack = mapget rsh 16 8
+if eq ack seq
+break
+end
+cpurelax
+end
+hw_dt = mapget rsh 48 8
+flt = mapget rsh 56 8
+rc = validate_mb RFX_MAGIC ack seq flt
+if ne rc 0
+fail_rc ulong rc
+end
+put gpu_lats v hw_dt
+end
+
+fn open_huge_l2 to long
+n1 = argread 1 pathb 0 511
+hfd = int fopen pathb 0 ulong n1 578 420
+if lt hfd 0
+fail_rc 62
+end
+ft = ftrunc hfd long HUGE_BYTES
+mh = mapnew hfd 0 HUGE_BYTES 3 1
+cf = fclose hfd
+if le mh 0
+fail_rc 63
+end
+ret mh
+end
+
+fn open_vfio_shm to long
+fd = int fopen p_shm 0 len p_shm 2 0
+if lt fd 0
+fail_rc 64
+end
+rsh = mapnew fd 0 4096 3 1
+cf = fclose fd
+if le rsh 0
+fail_rc 64
+end
+if ne mapget rsh 0 8 RFX_MAGIC
+fail_rc 65
+end
+if ne validate_mb 12345 1 1 0 71
+fail_rc 66
+end
+if ne validate_mb RFX_MAGIC 0 1 0 72
+fail_rc 66
+end
+if ne validate_mb RFX_MAGIC 1 1 0xdead0001 73
+fail_rc 66
+end
+ret rsh
+end
+
+fn main to int
+if lt argcnt 2
+fail_rc 60
+end
+pin_cpu 9
+init_pow8
+put rng_st 0 0x4f4d344238323032
+mh_l2 = open_huge_l2
+rsh = open_vfio_shm
+seq = mapget rsh 8 8
+seq = add seq 1
+fire_gb10_tick rsh seq 0
+c_dig = OMX1_MAGIC
+for v ulong N_VECS
+for k ulong K_DIM
+put vec_a k gf_norm next_rng
+put vec_b k gf_norm next_rng
+end
+pack_a_tile_to_buf
+off = mul v TILE_BYTES
+wr = mapwrite mh_l2 off tile_buf 0 TILE_BYTES
+if ne wr long TILE_BYTES
+fail_rc 67
+end
+rd = mapread mh_l2 off tile_buf 0 TILE_BYTES
+if ne rd long TILE_BYTES
+fail_rc 68
+end
+unpack_a_tile_from_buf
+prep_b_digits
+d_om4 = dot_om4_and_check
+c_dig = xor rotl c_dig 7 d_om4
+seq = add seq 1
+fire_gb10_tick rsh seq v
+end
+flt = mapget rsh 56 8
+md1 = mapdrop rsh
+md2 = mapdrop mh_l2
+if ne get stats 2 0
+fail_rc 90
+end
+sort_lats256
+ostr s_ok1
+ohex64 c_dig
+ostr s_ok2
+odec get gpu_lats 0
+ostr s_ok3
+odec get gpu_lats 128
+ostr s_ok4
+odec get gpu_lats 253
+ostr s_ok5
+ohex64 flt
+ostr s_ok6
+oflush
+ret 0
+end

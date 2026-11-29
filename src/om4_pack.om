@@ -1,0 +1,753 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/om4_pack.om -- Pure Seeded OM-2 OM4-B8 2:4 Sparse Blackwell GB10 Tile Packer,
+note Decoder, UE8M0 Shift-Fusion Scheduler, and Exact 0-ULP Goldilocks Dot-Product Verifier.
+note Zero C, zero gcc, zero libc, zero Python, zero DIT (ARMv8.2-safe).
+note Portable across Apple Silicon macOS (target a64macos), DGX Spark (Linux/aarch64), and Pi 5.
+
+const GF_P            ulong 0xffffffff00000001
+const GF_EPS          ulong 0xffffffff
+const FP32_INT_MAX    ulong 16777216
+const N_LIMBS         ulong 22
+const K_DIM           ulong 128
+const N_QUADS         ulong 32
+const N_VECS          ulong 256
+const OMX1_MAGIC      ulong 0x31584d4f344d4f00
+
+const ERR_NEG_ZERO    long 81
+const ERR_FP32_HORIZ  long 82
+const ERR_BAD_DIGIT   long 83
+const ERR_BAD_SEL     long 84
+const ERR_BAD_UE8M0   long 85
+const ERR_DENSE_QUAD  long 86
+
+note Goldilocks vector pair (K=128) + 22-limb signed digit planes (22 x 128 = 2816)
+global vec_a      ulong 128
+global vec_b      ulong 128
+global dig_a      byte 2816
+global dig_b      byte 2816
+global dec_a      byte 2816
+global dec_b      byte 2816
+
+note Packed Blackwell SM121 OMMA.SF.SP.168128 2:4 sparse tiles (22 limbs x 2 slices x 32B nibbles, 16B selectors, 8B UE8M0)
+global a_nib      uchar 1408
+global a_sel      uchar 704
+global a_sc       uchar 176
+global b_nib      uchar 1408
+global b_sel      uchar 704
+global b_sc       uchar 176
+
+note Precomputed 8^k mod GF_P for k = 0..43 + temporary quad & I/O buffers
+global pow8_gf    ulong 44
+global q_tmp      long 4
+global s_tmp      ulong 8
+global dig_one    byte 22
+global obuf       uchar 4096
+global olen       ulong 1
+global rng_st     ulong 1
+global stats      ulong 8
+
+text s_ok1  "OM4_PACK PASS vecs=256 k=128 elems_rt="
+text s_ok2  " dots_exact="
+text s_ok3  " ulp_err="
+text s_ok4  " edge_u64_ok=4/4 neg_ctrls=6/6 crystal_digest=0x"
+text s_err  "OM4_PACK FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 256
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_err
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks F_p Arithmetic ---
+fn gf_norm x ulong to ulong
+if ge x GF_P
+ret sub x GF_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+ret gf_norm add s GF_EPS
+end
+ret gf_norm s
+end
+
+fn gf_sub a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+if ge aa bb
+ret sub aa bb
+end
+ret sub add aa GF_P bb
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GF_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+ret gf_add r1 mul hi_lo GF_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn init_pow8 to void
+p = ulong 1
+for k ulong 44
+put pow8_gf k p
+p = gf_mul p 8
+end
+end
+
+fn next_rng to ulong
+x = get rng_st 0
+x = add mul x 6364136223846793005 1442695040888963407
+put rng_st 0 x
+ret x
+end
+
+note --- Canonical OM4 Nibble Codec (Rejects 0x8 = -0.0) ---
+fn om4_encode_b8 d long to long
+if eq d 0
+ret 0
+end
+if eq d 1
+ret 1
+end
+if eq d 2
+ret 2
+end
+if eq d 3
+ret 3
+end
+if eq d 4
+ret 4
+end
+if eq d -1
+ret 9
+end
+if eq d -2
+ret 10
+end
+if eq d -3
+ret 11
+end
+if eq d -4
+ret 12
+end
+ret neg ERR_BAD_DIGIT
+end
+
+fn om4_decode_nib c ulong b8_only bool to long
+if eq c 8
+ret neg ERR_NEG_ZERO
+end
+if ge c 16
+ret neg ERR_BAD_DIGIT
+end
+v = long 0
+if eq c 0
+v = long 0
+end
+if eq c 1
+v = long 1
+end
+if eq c 2
+v = long 2
+end
+if eq c 3
+v = long 3
+end
+if eq c 4
+v = long 4
+end
+if eq c 5
+v = long 6
+end
+if eq c 6
+v = long 8
+end
+if eq c 7
+v = long 12
+end
+if eq c 9
+v = long -1
+end
+if eq c 10
+v = long -2
+end
+if eq c 11
+v = long -3
+end
+if eq c 12
+v = long -4
+end
+if eq c 13
+v = long -6
+end
+if eq c 14
+v = long -8
+end
+if eq c 15
+v = long -12
+end
+if b8_only
+if or lt v -4 gt v 4
+ret neg ERR_BAD_DIGIT
+end
+end
+ret v
+end
+
+note --- Carry-Centered 22-Digit Balanced Base-8 Decomposer & Reconstructor ---
+fn om4_decomp_u64_one x ulong to void
+carry = ulong 0
+for j ulong 21
+raw = and shr x mul j 3 7
+v = add raw carry
+if le v 4
+put dig_one j byte v
+carry = ulong 0
+else
+put dig_one j byte sub long v 8
+carry = ulong 1
+end
+end
+raw21 = and shr x 63 1
+put dig_one 21 byte add raw21 carry
+end
+
+fn om4_recomp_u64_one to ulong
+acc = ulong 0
+for j ulong 22
+d = long get dig_one j
+sh = mul j 3
+if lt sh 64
+if ge d 0
+acc = add acc shl ulong d sh
+else
+acc = sub acc shl ulong neg d sh
+end
+end
+end
+ret acc
+end
+
+note --- Canonical Blackwell SM121 2:4 Sparse Selector & UE8M0 & FP32 Horizon Gates ---
+fn is_valid_2to4_sel sel ulong to bool
+if ge sel 16
+ret false
+end
+i0 = and sel 3
+i1 = and shr sel 2 3
+ret lt i0 i1
+end
+
+fn check_ue8m0_byte sc ulong to long
+if or eq sc 0 ge sc 255
+ret neg ERR_BAD_UE8M0
+end
+ret 0
+end
+
+fn check_fp32_horizon tiles ulong k_act ulong d_max ulong s_shift ulong to long
+if ge s_shift 25
+ret neg ERR_FP32_HORIZ
+end
+tot = mul mul mul tiles k_act mul d_max d_max shl ulong 1 s_shift
+if gt tot FP32_INT_MAX
+ret neg ERR_FP32_HORIZ
+end
+ret 0
+end
+
+note Pack 4 signed OM4-B8 digits in q_tmp[0..3] strictly into 1 slice (nnz <= 2)
+fn pack_quad_strict to long
+nz = ulong 0
+i0 = ulong 0
+i1 = ulong 1
+c0 = ulong 0
+c1 = ulong 0
+for k ulong 4
+d = get q_tmp k
+if ne d 0
+c = om4_encode_b8 d
+if lt c 0
+ret c
+end
+if eq nz 0
+i0 = k
+c0 = ulong c
+else
+if eq nz 1
+i1 = k
+c1 = ulong c
+else
+ret neg ERR_DENSE_QUAD
+end
+end
+nz = add nz 1
+end
+end
+if eq nz 0
+i0 = ulong 0
+i1 = ulong 1
+end
+if eq nz 1
+if lt i0 3
+i1 = add i0 1
+c1 = ulong 0
+else
+i1 = ulong 3
+c1 = c0
+i0 = ulong 0
+c0 = ulong 0
+end
+end
+sel = or i0 shl i1 2
+if not is_valid_2to4_sel sel
+ret neg ERR_BAD_SEL
+end
+put s_tmp 0 or c0 shl c1 4
+put s_tmp 1 sel
+ret 0
+end
+
+note Lossless Dual-Slice 2:4 Packer for arbitrary 4-element OM4-B8 quad q_tmp[0..3]
+fn pack_quad_dual to void
+c0 = om4_encode_b8 get q_tmp 0
+c1 = om4_encode_b8 get q_tmp 1
+c2 = om4_encode_b8 get q_tmp 2
+c3 = om4_encode_b8 get q_tmp 3
+if or lt c0 0 or lt c1 0 or lt c2 0 lt c3 0
+fail_rc 83
+end
+note Slice 0: positions (0, 1) -> SM121 selector 0x4; Slice 1: positions (2, 3) -> selector 0xE
+put s_tmp 0 or ulong c0 shl ulong c1 4
+put s_tmp 1 4
+put s_tmp 2 or ulong c2 shl ulong c3 4
+put s_tmp 3 14
+end
+
+fn pack_limb_plane is_b ulong j ulong to void
+for q ulong N_QUADS
+for lane ulong 4
+k = add mul q 4 lane
+idx = add mul j K_DIM k
+if eq is_b 0
+put q_tmp lane long get dig_a idx
+else
+put q_tmp lane long get dig_b idx
+end
+end
+pack_quad_dual
+nb0 = add mul mul j 2 N_QUADS q
+nb1 = add nb0 N_QUADS
+sb0 = add mul mul j 2 16 div q 2
+sb1 = add sb0 16
+if eq is_b 0
+put a_nib nb0 uchar get s_tmp 0
+put a_nib nb1 uchar get s_tmp 2
+if eq rem q 2 0
+put a_sel sb0 uchar get s_tmp 1
+put a_sel sb1 uchar get s_tmp 3
+else
+put a_sel sb0 or get a_sel sb0 shl uchar get s_tmp 1 4
+put a_sel sb1 or get a_sel sb1 shl uchar get s_tmp 3 4
+end
+else
+put b_nib nb0 uchar get s_tmp 0
+put b_nib nb1 uchar get s_tmp 2
+if eq rem q 2 0
+put b_sel sb0 uchar get s_tmp 1
+put b_sel sb1 uchar get s_tmp 3
+else
+put b_sel sb0 or get b_sel sb0 shl uchar get s_tmp 1 4
+put b_sel sb1 or get b_sel sb1 shl uchar get s_tmp 3 4
+end
+end
+end
+note Write 8 UE8M0 block scale bytes (128 + 3*(j mod 3) in [128, 134])
+sc = add ulong 128 mul rem j 3 3
+if lt check_ue8m0_byte sc 0
+fail_rc 85
+end
+for blk ulong 8
+if eq is_b 0
+put a_sc add mul j 8 blk uchar sc
+else
+put b_sc add mul j 8 blk uchar sc
+end
+end
+end
+
+fn pack_vec_to_om4 is_b ulong to void
+for k ulong K_DIM
+x = ulong 0
+if eq is_b 0
+x = get vec_a k
+else
+x = get vec_b k
+end
+om4_decomp_u64_one x
+for j ulong N_LIMBS
+idx = add mul j K_DIM k
+if eq is_b 0
+put dig_a idx get dig_one j
+else
+put dig_b idx get dig_one j
+end
+end
+end
+for j ulong N_LIMBS
+pack_limb_plane is_b j
+end
+end
+
+fn add_dec_lane is_b ulong idx ulong v long to void
+if eq is_b 0
+put dec_a idx byte add long get dec_a idx v
+else
+put dec_b idx byte add long get dec_b idx v
+end
+end
+
+fn unpack_one_slice_quad is_b ulong j ulong sl ulong q ulong to void
+nb = add mul add mul j 2 sl N_QUADS q
+sb = add mul add mul j 2 sl 16 div q 2
+pby = ulong 0
+sby = ulong 0
+if eq is_b 0
+pby = ulong get a_nib nb
+sby = ulong get a_sel sb
+else
+pby = ulong get b_nib nb
+sby = ulong get b_sel sb
+end
+sel = and sby 15
+if eq rem q 2 1
+sel = and shr sby 4 15
+end
+if not is_valid_2to4_sel sel
+fail_rc 84
+end
+v0 = om4_decode_nib and pby 15 true
+v1 = om4_decode_nib and shr pby 4 15 true
+if lt v0 -4
+fail_rc 81
+end
+if lt v1 -4
+fail_rc 81
+end
+base = add mul j K_DIM mul q 4
+add_dec_lane is_b add base and sel 3 v0
+add_dec_lane is_b add base and shr sel 2 3 v1
+end
+
+fn unpack_om4_to_dec is_b ulong to void
+for i ulong 2816
+if eq is_b 0
+put dec_a i byte 0
+else
+put dec_b i byte 0
+end
+end
+for j ulong N_LIMBS
+for blk ulong 8
+sc = ulong 0
+if eq is_b 0
+sc = ulong get a_sc add mul j 8 blk
+else
+sc = ulong get b_sc add mul j 8 blk
+end
+if lt check_ue8m0_byte sc 0
+fail_rc 85
+end
+end
+for sl ulong 2
+for q ulong N_QUADS
+unpack_one_slice_quad is_b j sl q
+end
+end
+end
+end
+
+fn verify_vec_roundtrip is_b ulong to ulong
+ok = ulong 0
+for k ulong K_DIM
+for j ulong N_LIMBS
+idx = add mul j K_DIM k
+if eq is_b 0
+put dig_one j get dec_a idx
+else
+put dig_one j get dec_b idx
+end
+end
+got = om4_recomp_u64_one
+exp = ulong 0
+if eq is_b 0
+exp = get vec_a k
+else
+exp = get vec_b k
+end
+if eq got exp
+ok = add ok 1
+end
+end
+ret ok
+end
+
+fn dot_limb_pair i ulong j ulong to long
+acc = long 0
+bi = mul i K_DIM
+bj = mul j K_DIM
+for k ulong K_DIM
+da = long get dec_a add bi k
+db = long get dec_b add bj k
+acc = add acc mul da db
+end
+af = f32 acc
+if ne long af acc
+put stats 2 add get stats 2 1
+end
+ret acc
+end
+
+fn dot_om4_goldilocks to ulong
+dot = ulong 0
+for i ulong N_LIMBS
+for j ulong N_LIMBS
+acc = dot_limb_pair i j
+pw = get pow8_gf add i j
+if ge acc 0
+dot = gf_add dot gf_mul ulong acc pw
+else
+dot = gf_sub dot gf_mul ulong neg acc pw
+end
+end
+end
+ret dot
+end
+
+fn dot_ref_goldilocks to ulong
+dot = ulong 0
+for k ulong K_DIM
+dot = gf_add dot gf_mul get vec_a k get vec_b k
+end
+ret dot
+end
+
+fn run_edge_and_neg_controls to void
+note 4 edge u64 round-trips: 0, 1, GF_P-1, UINT64_MAX
+e0 = ulong 0
+e1 = ulong 1
+e2 = sub GF_P 1
+e3 = ulong 0xffffffffffffffff
+om4_decomp_u64_one e0
+if ne om4_recomp_u64_one e0
+fail_rc 91
+end
+om4_decomp_u64_one e1
+if ne om4_recomp_u64_one e1
+fail_rc 91
+end
+om4_decomp_u64_one e2
+if ne om4_recomp_u64_one e2
+fail_rc 91
+end
+om4_decomp_u64_one e3
+if ne om4_recomp_u64_one e3
+fail_rc 91
+end
+note 6 positive FP32 2^24 horizon modes
+if ne check_fp32_horizon 910 128 12 0 0
+fail_rc 92
+end
+if ne check_fp32_horizon 1820 64 12 0 0
+fail_rc 92
+end
+if ne check_fp32_horizon 1 64 12 10 0
+fail_rc 92
+end
+if ne check_fp32_horizon 8192 128 4 0 0
+fail_rc 92
+end
+if ne check_fp32_horizon 16384 64 4 0 0
+fail_rc 92
+end
+if ne check_fp32_horizon 64 64 4 8 0
+fail_rc 92
+end
+note Neg 1: 0x8 (-0.0) MUST be rejected with -81
+if ne om4_decode_nib 8 false neg ERR_NEG_ZERO
+fail_rc 93
+end
+note Neg 2: FP32 horizon overflow (911 dense OM4-Full, 65 shift-8 OM4-B8, 2 shift-10 OM4-Full) -> -82
+if ne check_fp32_horizon 911 128 12 0 neg ERR_FP32_HORIZ
+fail_rc 94
+end
+if ne check_fp32_horizon 65 64 4 8 neg ERR_FP32_HORIZ
+fail_rc 94
+end
+if ne check_fp32_horizon 2 64 12 10 neg ERR_FP32_HORIZ
+fail_rc 94
+end
+note Neg 3: Out-of-lattice digit (+5 / -5 / 0x5 in B8-only) -> -83
+if ne om4_encode_b8 5 neg ERR_BAD_DIGIT
+fail_rc 95
+end
+if ne om4_encode_b8 -5 neg ERR_BAD_DIGIT
+fail_rc 95
+end
+if ne om4_decode_nib 5 true neg ERR_BAD_DIGIT
+fail_rc 95
+end
+note Neg 4: Non-canonical 2:4 selectors (0x0, 0x1, 0xF where i0 >= i1) -> false
+if or is_valid_2to4_sel 0 or is_valid_2to4_sel 1 is_valid_2to4_sel 15
+fail_rc 96
+end
+note Neg 5: UE8M0 0x00 and 0xFF (NaN) -> -85
+if ne check_ue8m0_byte 0 neg ERR_BAD_UE8M0
+fail_rc 97
+end
+if ne check_ue8m0_byte 255 neg ERR_BAD_UE8M0
+fail_rc 97
+end
+note Neg 6: Strict 1-slice operator mode given nnz=3 quad -> -86
+put q_tmp 0 1
+put q_tmp 1 -2
+put q_tmp 2 3
+put q_tmp 3 0
+if ne pack_quad_strict neg ERR_DENSE_QUAD
+fail_rc 98
+end
+end
+
+fn main to int
+init_pow8
+put rng_st 0 0x4f4d344238323032
+run_edge_and_neg_controls
+rt_tot = ulong 0
+dots_ok = ulong 0
+c_dig = OMX1_MAGIC
+for v ulong N_VECS
+for k ulong K_DIM
+put vec_a k gf_norm next_rng
+put vec_b k gf_norm next_rng
+end
+pack_vec_to_om4 0
+pack_vec_to_om4 1
+unpack_om4_to_dec 0
+unpack_om4_to_dec 1
+rt_tot = add rt_tot verify_vec_roundtrip 0
+rt_tot = add rt_tot verify_vec_roundtrip 1
+d_om4 = dot_om4_goldilocks
+d_ref = dot_ref_goldilocks
+if eq d_om4 d_ref
+dots_ok = add dots_ok 1
+end
+c_dig = xor rotl c_dig 7 d_om4
+end
+if ne rt_tot mul mul N_VECS K_DIM 2
+fail_rc 88
+end
+if ne dots_ok N_VECS
+fail_rc 89
+end
+if ne get stats 2 0
+fail_rc 90
+end
+ostr s_ok1
+odec rt_tot
+ostr s_ok2
+odec dots_ok
+ostr s_ok3
+odec get stats 2
+ostr s_ok4
+ohex64 c_dig
+ostr s_nl
+oflush
+ret 0
+end

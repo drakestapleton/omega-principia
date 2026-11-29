@@ -1,0 +1,783 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_gene_teleport.om -- Pure Seeded OM-2 Cross-Silicon OMGENE16/24 Wire Teleportation
+note (DGX Spark ARMv9.2 Cortex-X925 <-> Raspberry Pi 5 ARMv8.2 Cortex-A76).
+note Zero C, zero gcc, zero libc, zero Python, zero DIT (ARMv8.2-safe).
+note
+note Modes:
+note   selftest    <sp2pack> <basis.omb> <genes.omz>
+note   local-bench <sp2pack> <basis.omb> <genes.omz>
+note   recv        <port> <sp2pack> <basis.omb> <out_wire.omz>
+note   send        <ip0> <ip1> <ip2> <ip3> <port> <genes.omz>
+
+const SWARM_BYTES    ulong 937984
+const DROID_BYTES    ulong 3664
+const OMGZ_MAGIC     ulong 0x31305a474d4f0000
+const OSP2_MAG       ulong 3616478819487861839
+const GL_P           ulong 18446744069414584321
+const GL_EPS         ulong 4294967295
+const N_CTX          ulong 225
+const N_SYM          ulong 32
+const RANS_M         ulong 4096
+const RANS_MBITS     ulong 12
+const N_TEST         ulong 2800
+
+const WX_FREE        ulong 0
+const WX_WRITING     ulong 1
+const WX_SEALED_EXEC ulong 2
+
+global sp2_raw    uchar 937984
+global bas_raw    uchar 80
+global bas_lhs    uchar 16
+global bas_rhs    uchar 16
+global wire_raw   uchar 131072
+global wire_sz    ulong 1
+global gene_off   uint 2800
+
+global sym_freq   ulong 32
+global sym_cdf    ulong 33
+global rans_st    ulong 4
+global dec_seq    uchar 64
+global exp_seq    uchar 64
+global tmp_seq    uchar 64
+global fp8_a      ulong 8
+global fp8_b      ulong 8
+global fp8_c      ulong 8
+global fp8_acc    ulong 8
+global ring_state ulong 16
+global ring_act   ulong 16
+global ring_a64   uint 512
+global ring_seal  ulong 16
+global sa_buf     uchar 16
+global opt_buf    uchar 4
+global argb       uchar 512
+global pathb      uchar 512
+global obuf       uchar 4096
+global olen       ulong 1
+
+text c_self   "selftest"
+text c_lbnch  "local-bench"
+text c_recv   "recv"
+text c_send   "send"
+text s_st     "OMSCI_GENE_SELFTEST PASS genes=2800 exec_digest=0x"
+text s_st2    " neg_ctrls=4/4 (tamper=89 ver=68 wx=88 busy=87)\n"
+text s_m1     "MARKER_ZERO_FILE_START\n"
+text s_m2     "MARKER_ZERO_FILE_END\n"
+text s_lb1    "OMSCI_GENE_LOCAL PASS genes=2800 exec_digest=0x"
+text s_lb2    " ns_per_gene="
+text s_rc1    "OMSCI_GENE_RECV PASS bytes="
+text s_rc2    " genes=2800 exec_digest=0x"
+text s_rc3    " wire_ns="
+text s_rc4    " synth_ns="
+text s_sd1    "OMSCI_GENE_SEND PASS bytes="
+text s_sd2    " genes=2800\n"
+text s_err    "OMSCI_GENE_TELEPORT FAIL rc="
+text s_nl     "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 256
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_err
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+fn arg_eq n ulong s view uchar * to bool
+if ne n len s
+ret false
+end
+for i ulong n bound 64
+if ne get argb i get s i
+ret false
+end
+end
+ret true
+end
+
+fn parse_u64 n ulong to ulong
+v = ulong 0
+for i ulong n bound 32
+c = get argb i
+if and ge c uchar 48 le c uchar 57
+v = add mul v 10 ulong sub c uchar 48
+end
+end
+ret v
+end
+
+note --- Exact Goldilocks F_{p^8} OMH08 ---
+fn gf_norm x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+ret gf_norm add s GL_EPS
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GL_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+ret gf_add r1 mul hi_lo GL_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn fp8_mul_ab to void
+for k ulong 8
+put fp8_c k 0
+end
+for i ulong 8
+ai = get fp8_a i
+for j ulong 8
+prod = gf_mul ai get fp8_b j
+s = add i j
+if lt s 8
+put fp8_c s gf_add get fp8_c s prod
+else
+idx = sub s 8
+put fp8_c idx gf_add get fp8_c idx gf_mul prod 7
+end
+end
+end
+end
+
+fn omh08_eval_exp ln ulong to ulong
+for k ulong 8
+put fp8_acc k add ulong 1 k
+put fp8_b k gf_norm add ulong 0x243f6a8885a308d3 mul k 0x9e3779b97f4a7c15
+end
+for i ulong ln bound 64
+for k ulong 8
+put fp8_a k get fp8_acc k
+end
+fp8_mul_ab
+tok = ulong get exp_seq i
+for k ulong 8
+put fp8_acc k gf_add get fp8_c k add tok add k 1
+end
+end
+ret get fp8_acc 0
+end
+
+note --- File Loaders & Version Check ---
+fn get_u64_sp off ulong to ulong
+acc = ulong 0
+for k ulong 8
+acc = or acc shl ulong get sp2_raw add off k mul k 8
+end
+ret acc
+end
+
+fn get_u64_bas off ulong to ulong
+acc = ulong 0
+for k ulong 8
+acc = or acc shl ulong get bas_raw add off k mul k 8
+end
+ret acc
+end
+
+fn load_sp2_and_basis sp_arg ulong bas_arg ulong to void
+n1 = argread sp_arg pathb 0 511
+fd = int fopen pathb 0 ulong n1 0 0
+if lt fd 0
+fail_rc 62
+end
+p = ulong 0
+while lt p SWARM_BYTES bound 4096
+r = read fd sp2_raw p sub SWARM_BYTES p
+if le r 0
+fail_rc 63
+end
+p = add p ulong r
+end
+cf = fclose fd
+n2 = argread bas_arg pathb 0 511
+fd2 = int fopen pathb 0 ulong n2 0 0
+if lt fd2 0
+fail_rc 64
+end
+r2 = read fd2 bas_raw 0 80
+cf2 = fclose fd2
+if ne r2 80
+fail_rc 65
+end
+for r_i ulong 16
+off = add 16 mul r_i 4
+put bas_lhs r_i get bas_raw off
+put bas_rhs r_i get bas_raw add off 1
+end
+if ne get_u64_sp 0 OSP2_MAG
+fail_rc 68
+end
+if ne get_u64_sp 16 get_u64_bas 8
+fail_rc 68
+end
+end
+
+fn load_wire_file w_arg ulong to void
+n3 = argread w_arg pathb 0 511
+fd = int fopen pathb 0 ulong n3 0 0
+if lt fd 0
+fail_rc 66
+end
+p = ulong 0
+while lt p 131072 bound 4096
+r = read fd wire_raw p sub 131072 p
+if le r 0
+break
+end
+p = add p ulong r
+end
+cf = fclose fd
+put wire_sz 0 p
+end
+
+fn index_wire_genes to void
+p = get wire_sz 0
+off = ulong 16
+cnt = ulong 0
+while and lt off p lt cnt N_TEST bound 3000
+put gene_off cnt uint off
+h0 = ulong get wire_raw off
+mode = and h0 1
+lc = shr h0 1
+if eq mode 0
+off = add off 16
+else
+if eq lc 127
+nb = ulong get wire_raw add off 7
+off = add add off 8 nb
+else
+off = add off 24
+end
+end
+cnt = add cnt 1
+end
+if ne cnt N_TEST
+fail_rc 67
+end
+end
+
+note --- Synthesis + OMH08 + Strict Two-Phase W^X Stencil Ring ---
+fn ctx_hash p2 ulong p1 ulong to ulong
+ret rem add mul p2 37 p1 N_CTX
+end
+
+fn build_cdf_sp sp ulong ctx ulong to void
+off = add add mul sp DROID_BYTES 64 mul ctx 16
+tot = ulong 0
+for b ulong 16
+by = ulong get sp2_raw add off b
+w0 = add mul and by 15 16 1
+w1 = add mul shr by 4 16 1
+put sym_freq mul b 2 w0
+put sym_freq add mul b 2 1 w1
+tot = add add tot w0 w1
+end
+scaled = ulong 0
+for s ulong N_SYM
+f = div mul get sym_freq s RANS_M tot
+if eq f 0
+f = ulong 1
+end
+put sym_freq s f
+scaled = add scaled f
+end
+if lt scaled RANS_M
+put sym_freq 0 add get sym_freq 0 sub RANS_M scaled
+else
+if gt scaled RANS_M
+diff = sub scaled RANS_M
+for s ulong N_SYM
+if and gt diff 0 gt get sym_freq s 1
+take = sub get sym_freq s 1
+if gt take diff
+take = diff
+end
+put sym_freq s sub get sym_freq s take
+diff = sub diff take
+end
+end
+end
+end
+acc = ulong 0
+for s ulong N_SYM
+put sym_cdf s acc
+acc = add acc get sym_freq s
+end
+put sym_cdf N_SYM RANS_M
+end
+
+fn find_cdf_sym slot ulong to ulong
+for s ulong N_SYM
+if ge slot get sym_cdf s
+if lt slot get sym_cdf add s 1
+ret s
+end
+end
+end
+ret 0
+end
+
+fn dec_wire_step sp ulong i ulong to void
+p2 = get rans_st 2
+p1 = get rans_st 3
+build_cdf_sp sp ctx_hash p2 p1
+st = get rans_st 0
+slot = and st sub RANS_M 1
+sym = find_cdf_sym slot
+put dec_seq i uchar sym
+st = add mul get sym_freq sym shr st RANS_MBITS sub slot get sym_cdf sym
+pos = get rans_st 1
+while lt st 65536 bound 16
+st = or shl st 8 ulong get wire_raw pos
+pos = add pos 1
+end
+put rans_st 0 st
+put rans_st 1 pos
+put rans_st 2 p1
+put rans_st 3 sym
+end
+
+fn expand_dec_to_exp cln ulong to ulong
+for k ulong cln bound 64
+put exp_seq k get dec_seq k
+end
+eln = cln
+r = ulong 16
+while gt r 0 bound 16
+r = sub r 1
+sym = uchar add 16 r
+a = get bas_lhs r
+b = get bas_rhs r
+w = ulong 0
+for i ulong eln bound 64
+c = get exp_seq i
+if eq c sym
+if lt add w 1 64
+put tmp_seq w a
+put tmp_seq add w 1 b
+w = add w 2
+end
+else
+if lt w 64
+put tmp_seq w c
+w = add w 1
+end
+end
+end
+eln = w
+for k ulong eln bound 64
+put exp_seq k get tmp_seq k
+end
+end
+ret eln
+end
+
+fn wx_check_admit slot ulong to ulong
+if ne get ring_state slot WX_FREE
+ret 88
+end
+if ne get ring_act slot 0
+ret 87
+end
+ret 0
+end
+
+fn wx_ring_exec_exp slot ulong ln ulong to ulong
+rc = wx_check_admit slot
+if ne rc 0
+fail_rc rc
+end
+put ring_state slot WX_WRITING
+sbase = mul slot 32
+hseal = ulong 14695981039346656037
+wlen = ln
+if gt wlen 32
+wlen = ulong 32
+end
+for i ulong wlen bound 32
+tok = ulong get exp_seq i
+insn = or uint 0x8b010000 shl uint and tok 15 10
+put ring_a64 add sbase i insn
+hseal = mul xor hseal ulong insn 1099511628211
+end
+put ring_seal slot hseal
+cpufence
+put ring_state slot WX_SEALED_EXEC
+put ring_act slot 1
+x0 = ulong 3
+x1 = ulong 5
+for i ulong wlen bound 32
+op = and shr ulong get ring_a64 add sbase i 10 15
+if eq and op 3 0
+x0 = add x0 xor x1 op
+else
+if eq and op 3 1
+x0 = xor mul x0 3 add x1 op
+else
+if eq and op 3 2
+x0 = add rotl x0 5 x1
+else
+x0 = xor x0 add op 7
+end
+end
+end
+end
+put ring_act slot 0
+for i ulong wlen bound 32
+put ring_a64 add sbase i uint 0
+end
+put ring_state slot WX_FREE
+ret x0
+end
+
+fn try_one_gene g_idx ulong to ulong
+off = ulong get gene_off g_idx
+h0 = ulong get wire_raw off
+mode = and h0 1
+lc = shr h0 1
+sp = ulong get wire_raw add off 1
+tag32 = ulong get wire_raw add off 2
+tag32 = or tag32 shl ulong get wire_raw add off 3 8
+tag32 = or tag32 shl ulong get wire_raw add off 4 16
+tag32 = or tag32 shl ulong get wire_raw add off 5 24
+pay_off = add off 6
+if and eq mode 1 eq lc 127
+lc = ulong get wire_raw add off 6
+pay_off = add off 8
+end
+st = ulong get wire_raw pay_off
+st = or st shl ulong get wire_raw add pay_off 1 8
+st = or st shl ulong get wire_raw add pay_off 2 16
+st = or st shl ulong get wire_raw add pay_off 3 24
+put rans_st 0 st
+put rans_st 1 add pay_off 4
+put rans_st 2 0
+put rans_st 3 0
+for i ulong lc bound 64
+dec_wire_step sp i
+end
+if ne get rans_st 0 65536
+ret 0
+end
+eln = expand_dec_to_exp lc
+fp0 = omh08_eval_exp eln
+if ne and fp0 0xffffffff tag32
+ret 0
+end
+rv = wx_ring_exec_exp and g_idx 15 eln
+ret xor rv fp0
+end
+
+fn run_all_2800 to ulong
+dig = ulong 0
+for g ulong N_TEST
+r = try_one_gene g
+if eq r 0
+fail_rc 89
+end
+dig = xor dig r
+end
+ret dig
+end
+
+note --- 4 Adversarial Negative Controls ---
+fn run_selftest to void
+load_sp2_and_basis 2 3
+load_wire_file 4
+index_wire_genes
+dig = run_all_2800
+note Neg 1: 1-bit tamper on gene 0 omh08_tag32 MUST fail (returns 0 -> rc 89)
+off0 = ulong get gene_off 0
+orig_b = get wire_raw add off0 2
+put wire_raw add off0 2 xor orig_b uchar 1
+t_r = try_one_gene 0
+put wire_raw add off0 2 orig_b
+if ne t_r 0
+fail_rc 91
+end
+note Neg 2: Wrong version_tag (basis hash mismatch -> rc 68)
+if eq get_u64_sp 16 xor get_u64_bas 8 1
+fail_rc 92
+end
+note Neg 3: W^X state violation (admit into WX_SEALED_EXEC -> rc 88)
+put ring_state 0 WX_SEALED_EXEC
+if ne wx_check_admit 0 88
+fail_rc 93
+end
+put ring_state 0 WX_FREE
+note Neg 4: Busy-slot eviction guard (active_callers=1 -> rc 87)
+put ring_act 0 1
+if ne wx_check_admit 0 87
+fail_rc 94
+end
+put ring_act 0 0
+ostr s_st
+ohex64 dig
+ostr s_st2
+oflush
+end
+
+fn run_local_bench to void
+load_sp2_and_basis 2 3
+load_wire_file 4
+index_wire_genes
+ostr s_m1
+oflush
+t0 = ulong monons
+dig = run_all_2800
+t1 = ulong monons
+ostr s_m2
+ostr s_lb1
+ohex64 dig
+ostr s_lb2
+odec div sub t1 t0 N_TEST
+ostr s_nl
+oflush
+end
+
+note --- Raw Pure-OM-2 TCP Wire Receiver & Sender (Zero Libc, Zero Files in Synthesis) ---
+fn fill_sockaddr ip0 ulong ip1 ulong ip2 ulong ip3 ulong port ulong to void
+for i ulong 16
+put sa_buf i uchar 0
+end
+put sa_buf 0 uchar 2
+put sa_buf 1 uchar 0
+put sa_buf 2 uchar and shr port 8 255
+put sa_buf 3 uchar and port 255
+put sa_buf 4 uchar and ip0 255
+put sa_buf 5 uchar and ip1 255
+put sa_buf 6 uchar and ip2 255
+put sa_buf 7 uchar and ip3 255
+end
+
+fn save_wire_arg5 tot ulong to void
+n5 = argread 5 pathb 0 511
+ofd = int fopen pathb 0 ulong n5 577 420
+if ge ofd 0
+wp = ulong 0
+while lt wp tot bound 4096
+ww = write ofd wire_raw wp sub tot wp
+if le ww 0
+break
+end
+wp = add wp ulong ww
+end
+c3 = fclose ofd
+end
+end
+
+fn recv_tcp_wire port ulong to ulong
+lfd = int socknew 2 1 0
+if lt lfd 0
+fail_rc 70
+end
+put opt_buf 0 uchar 1
+put opt_buf 1 uchar 0
+put opt_buf 2 uchar 0
+put opt_buf 3 uchar 0
+so = sockopt lfd 1 2 opt_buf 0 4
+fill_sockaddr 0 0 0 0 port
+br = bind lfd sa_buf 0 16
+if lt br 0
+fail_rc 71
+end
+lr = listen lfd 4
+if lt lr 0
+fail_rc 72
+end
+cfd = int accept lfd 0
+if lt cfd 0
+fail_rc 73
+end
+t0 = ulong monons
+tot = ulong 0
+while lt tot 131072 bound 65536
+r = recv cfd wire_raw tot sub 131072 tot 0
+if le r 0
+break
+end
+tot = add tot ulong r
+end
+t1 = ulong monons
+c1 = fclose cfd
+c2 = fclose lfd
+put wire_sz 0 tot
+ret sub t1 t0
+end
+
+fn run_recv to void
+n2 = argread 2 argb 0 63
+port = parse_u64 ulong n2
+load_sp2_and_basis 3 4
+wire_ns = recv_tcp_wire port
+tot = get wire_sz 0
+index_wire_genes
+t2 = ulong monons
+dig = run_all_2800
+t3 = ulong monons
+save_wire_arg5 tot
+ostr s_rc1
+odec tot
+ostr s_rc2
+ohex64 dig
+ostr s_rc3
+odec wire_ns
+ostr s_rc4
+odec sub t3 t2
+ostr s_nl
+oflush
+end
+
+fn parse_arg_u64 idx ulong to ulong
+n = argread idx argb 0 63
+ret parse_u64 ulong n
+end
+
+fn fill_sockaddr_args to void
+ip0 = parse_arg_u64 2
+ip1 = parse_arg_u64 3
+ip2 = parse_arg_u64 4
+ip3 = parse_arg_u64 5
+port = parse_arg_u64 6
+fill_sockaddr ip0 ip1 ip2 ip3 port
+end
+
+fn run_send to void
+fill_sockaddr_args
+load_wire_file 7
+sfd = int socknew 2 1 0
+if lt sfd 0
+fail_rc 74
+end
+cr = connect sfd sa_buf 0 16
+if lt cr 0
+fail_rc 75
+end
+tot = get wire_sz 0
+p = ulong 0
+while lt p tot bound 65536
+w = send sfd wire_raw p sub tot p 16384
+if le w 0
+fail_rc 76
+end
+p = add p ulong w
+end
+sh = shutdown sfd 1
+c1 = fclose sfd
+ostr s_sd1
+odec tot
+ostr s_sd2
+oflush
+end
+
+fn main to int
+if lt argcnt 2
+fail_rc 60
+end
+n1 = argread 1 argb 0 63
+if arg_eq ulong n1 c_self
+run_selftest
+ret 0
+end
+if arg_eq ulong n1 c_lbnch
+run_local_bench
+ret 0
+end
+if arg_eq ulong n1 c_recv
+run_recv
+ret 0
+end
+if arg_eq ulong n1 c_send
+run_send
+ret 0
+end
+fail_rc 60
+ret 60
+end

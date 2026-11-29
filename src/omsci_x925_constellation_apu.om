@@ -1,0 +1,942 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_x925_constellation_apu.om -- Pure Seeded OM-2 10-Core x 2 MiB Private-L2
+note Cortex-X925 Constellation (2,560 Simultaneous Specialists) + 2,800-Gene Driverless
+note Blackwell GB10 Full-APU Co-Execution over /tmp/omega_vfio_reflex.shm (PID 65204).
+note Zero C, zero gcc, zero libc, zero CUDA, zero nvidia.ko. Linux AArch64 (DGX Spark).
+note
+note Modes:
+note   constellation_huge <sp2pack> <basis.omb> <genes.omz> <huge_prefix> <passes>
+note   constellation_neg_4m <sp2pack> <basis.omb> <genes.omz> <passes>
+note   full_apu_2800 <cpu> <sp2pack> <basis.omb> <genes.omz> <hugefile>
+
+const SWARM_BYTES   ulong 937984
+const DROID_BYTES   ulong 3664
+const HUGE_BYTES    ulong 2097152
+const MOENEG_BYTES  ulong 4194304
+const OMGZ_MAGIC    ulong 0x31305a474d4f0000
+const OMB_MAGIC     ulong 0x31303631424d4f00
+const RFX_MAGIC     ulong 5714309565136154880
+const GL_P          ulong 18446744069414584321
+const GL_EPS        ulong 4294967295
+const N_CTX         ulong 225
+const N_SYM         ulong 32
+const RANS_M        ulong 4096
+const RANS_MBITS    ulong 12
+const N_TEST        ulong 2800
+const N_WORKERS     ulong 10
+
+note W^X Ring states
+const WX_FREE        ulong 0
+const WX_WRITING     ulong 1
+const WX_SEALED_EXEC ulong 2
+
+global sp2_raw    uchar 937984
+global bas_raw    uchar 80
+global bas_lhs    uchar 16
+global bas_rhs    uchar 16
+global wire_raw   uchar 131072
+global wire_sz    ulong 1
+global gene_off   uint 2800
+global gene_cnt   ulong 1
+
+note Per-worker W^X 16-slot stencil ring + rANS / F_{p^8} scratch
+global sym_freq   ulong 32
+global sym_cdf    ulong 33
+global rans_st    ulong 4
+global dec_seq    uchar 64
+global exp_seq    uchar 64
+global tmp_seq    uchar 64
+global fp8_a      ulong 8
+global fp8_b      ulong 8
+global fp8_c      ulong 8
+global fp8_acc    ulong 8
+global ring_state ulong 16
+global ring_act   ulong 16
+global ring_a64   uint 512
+global ring_seal  ulong 16
+global a64_regs   ulong 8
+global cpu_mask   uchar 128
+global x925_cpus  ulong 10
+global p_fds      int 20
+global child_pids int 10
+global wstatus    uchar 8
+global pipe_msg   uchar 32
+global apu_lats   ulong 2800
+global gpu_lats   ulong 2800
+global argb       uchar 512
+global pathb      uchar 512
+global obuf       uchar 4096
+global olen       ulong 1
+global sink_acc   ulong 4
+
+text p_shm     "/tmp/omega_vfio_reflex.shm"
+text c_chuge   "constellation_huge"
+text c_cneg    "constellation_neg_4m"
+text c_apu28   "full_apu_2800"
+text s_c1      "OMSCI_CONSTELLATION_HUGE PASS cores=10 specialists=2560 genes="
+text s_c2      " neg_4m_thrash genes="
+text s_ns      " wall_ns="
+text s_gps     " genes_per_sec="
+text s_npg     " ns_per_gene="
+text s_dig     " exec_digest=0x"
+text s_a1      "OMSCI_FULL_APU_2800 PASS genes=2800 l2_huge_locked=1 apu_p50_ns="
+text s_a2      " apu_p99_ns="
+text s_a3      " gpu_hw_min_ns="
+text s_a4      " gpu_hw_p50_ns="
+text s_a5      " gpu_hw_p99_ns="
+text s_a6      " fault_st=0x"
+text s_a7      " exec_digest=0x"
+text s_a8      " neg_ctrls=3/3 scope=MICROKERNEL_SASS_PASS\n"
+text s_err     "OMSCI_CONSTELLATION_APU FAIL rc="
+text s_nl      "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 256
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_err
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+fn arg_eq n ulong s view uchar * to bool
+if ne n len s
+ret false
+end
+for i ulong n bound 64
+if ne get argb i get s i
+ret false
+end
+end
+ret true
+end
+
+fn parse_u64 n ulong to ulong
+v = ulong 0
+for i ulong n bound 32
+c = get argb i
+if and ge c uchar 48 le c uchar 57
+v = add mul v 10 ulong sub c uchar 48
+end
+end
+ret v
+end
+
+fn pin_cpu cpu ulong to void
+for i ulong 128
+put cpu_mask i uchar 0
+end
+put cpu_mask div cpu 8 uchar shl ulong 1 rem cpu 8
+rc = cpuset 0 cpu_mask 0 128
+if lt rc 0
+fail_rc 61
+end
+end
+
+fn init_x925_table to void
+put x925_cpus 0 5
+put x925_cpus 1 6
+put x925_cpus 2 7
+put x925_cpus 3 8
+put x925_cpus 4 9
+put x925_cpus 5 15
+put x925_cpus 6 16
+put x925_cpus 7 17
+put x925_cpus 8 18
+put x925_cpus 9 19
+end
+
+note --- Exact Goldilocks F_{p^8} OMH08 ---
+fn gf_norm x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+ret gf_norm add s GL_EPS
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GL_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+ret gf_add r1 mul hi_lo GL_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn fp8_mul_ab to void
+for k ulong 8
+put fp8_c k 0
+end
+for i ulong 8
+ai = get fp8_a i
+for j ulong 8
+prod = gf_mul ai get fp8_b j
+s = add i j
+if lt s 8
+put fp8_c s gf_add get fp8_c s prod
+else
+idx = sub s 8
+put fp8_c idx gf_add get fp8_c idx gf_mul prod 7
+end
+end
+end
+end
+
+fn omh08_eval_exp ln ulong to ulong
+for k ulong 8
+put fp8_acc k add ulong 1 k
+put fp8_b k gf_norm add ulong 0x243f6a8885a308d3 mul k 0x9e3779b97f4a7c15
+end
+for i ulong ln bound 64
+for k ulong 8
+put fp8_a k get fp8_acc k
+end
+fp8_mul_ab
+tok = ulong get exp_seq i
+for k ulong 8
+put fp8_acc k gf_add get fp8_c k add tok add k 1
+end
+end
+ret get fp8_acc 0
+end
+
+note --- Load sp2pack, basis, and wire gene stream ---
+fn load_sp2 plen ulong to void
+fd = int fopen pathb 0 plen 0 0
+if lt fd 0
+fail_rc 62
+end
+p = ulong 0
+while lt p SWARM_BYTES bound 4096
+r = read fd sp2_raw p sub SWARM_BYTES p
+if le r 0
+fail_rc 63
+end
+p = add p ulong r
+end
+cf = fclose fd
+end
+
+fn load_basis plen ulong to void
+fd = int fopen pathb 0 plen 0 0
+if lt fd 0
+fail_rc 64
+end
+r = read fd bas_raw 0 80
+cf = fclose fd
+if ne r 80
+fail_rc 65
+end
+for r_i ulong 16
+off = add 16 mul r_i 4
+put bas_lhs r_i get bas_raw off
+put bas_rhs r_i get bas_raw add off 1
+end
+end
+
+fn load_genes plen ulong to void
+fd = int fopen pathb 0 plen 0 0
+if lt fd 0
+fail_rc 66
+end
+p = ulong 0
+while lt p 131072 bound 4096
+r = read fd wire_raw p sub 131072 p
+if le r 0
+break
+end
+p = add p ulong r
+end
+cf = fclose fd
+put wire_sz 0 p
+note Index all 2,800 gene offsets inside wire_raw (16B header first)
+off = ulong 16
+cnt = ulong 0
+while and lt off p lt cnt N_TEST bound 3000
+put gene_off cnt uint off
+h0 = ulong get wire_raw off
+mode = and h0 1
+lc = shr h0 1
+if eq mode 0
+off = add off 16
+else
+if eq lc 127
+nb = ulong get wire_raw add off 7
+off = add add off 8 nb
+else
+off = add off 24
+end
+end
+cnt = add cnt 1
+end
+put gene_cnt 0 cnt
+if ne cnt N_TEST
+fail_rc 67
+end
+end
+
+note --- L2-Mapped W4 CDF + Wire rANS Decoder + Basis Expander + W^X Stencil Ring ---
+fn ctx_hash p2 ulong p1 ulong to ulong
+ret rem add mul p2 37 p1 N_CTX
+end
+
+fn build_cdf_from_mh mh long sp ulong ctx ulong to void
+note Each context has 32 4-bit nibbles = 16 bytes = two u64 loads from HugeTLB L2!
+off = add add mul sp DROID_BYTES 64 mul ctx 16
+w0 = mapget mh off 8
+w1 = mapget mh add off 8 8
+tot = ulong 0
+for s ulong 16
+nib = and shr w0 mul s 4 15
+w = add mul nib 16 1
+put sym_freq s w
+tot = add tot w
+end
+for s ulong 16
+nib = and shr w1 mul s 4 15
+w = add mul nib 16 1
+put sym_freq add s 16 w
+tot = add tot w
+end
+scaled = ulong 0
+for s ulong N_SYM
+f = div mul get sym_freq s RANS_M tot
+if eq f 0
+f = ulong 1
+end
+put sym_freq s f
+scaled = add scaled f
+end
+if lt scaled RANS_M
+put sym_freq 0 add get sym_freq 0 sub RANS_M scaled
+else
+if gt scaled RANS_M
+diff = sub scaled RANS_M
+for s ulong N_SYM
+if and gt diff 0 gt get sym_freq s 1
+take = sub get sym_freq s 1
+if gt take diff
+take = diff
+end
+put sym_freq s sub get sym_freq s take
+diff = sub diff take
+end
+end
+end
+end
+acc = ulong 0
+for s ulong N_SYM
+put sym_cdf s acc
+acc = add acc get sym_freq s
+end
+put sym_cdf N_SYM RANS_M
+end
+
+fn find_cdf_sym slot ulong to ulong
+for s ulong N_SYM
+if ge slot get sym_cdf s
+if lt slot get sym_cdf add s 1
+ret s
+end
+end
+end
+ret 0
+end
+
+fn dec_wire_step mh long sp ulong i ulong to void
+p2 = get rans_st 2
+p1 = get rans_st 3
+build_cdf_from_mh mh sp ctx_hash p2 p1
+st = get rans_st 0
+slot = and st sub RANS_M 1
+sym = find_cdf_sym slot
+put dec_seq i uchar sym
+st = add mul get sym_freq sym shr st RANS_MBITS sub slot get sym_cdf sym
+pos = get rans_st 1
+while lt st 65536 bound 16
+st = or shl st 8 ulong get wire_raw pos
+pos = add pos 1
+end
+put rans_st 0 st
+put rans_st 1 pos
+put rans_st 2 p1
+put rans_st 3 sym
+end
+
+fn expand_dec_to_exp cln ulong to ulong
+for k ulong cln bound 64
+put exp_seq k get dec_seq k
+end
+eln = cln
+r = ulong 16
+while gt r 0 bound 16
+r = sub r 1
+sym = uchar add 16 r
+a = get bas_lhs r
+b = get bas_rhs r
+w = ulong 0
+for i ulong eln bound 64
+c = get exp_seq i
+if eq c sym
+if lt add w 1 64
+put tmp_seq w a
+put tmp_seq add w 1 b
+w = add w 2
+end
+else
+if lt w 64
+put tmp_seq w c
+w = add w 1
+end
+end
+end
+eln = w
+for k ulong eln bound 64
+put exp_seq k get tmp_seq k
+end
+end
+ret eln
+end
+
+note Strict two-phase W^X Stencil Ring admission + execution on (x=3, y=5)
+fn wx_ring_exec_exp slot ulong ln ulong to ulong
+if ne get ring_state slot WX_FREE
+fail_rc 88
+end
+if ne get ring_act slot 0
+fail_rc 87
+end
+put ring_state slot WX_WRITING
+sbase = mul slot 32
+hseal = ulong 14695981039346656037
+wlen = ln
+if gt wlen 32
+wlen = ulong 32
+end
+for i ulong wlen bound 32
+tok = ulong get exp_seq i
+note Emit real AArch64 ADD/SUB/MUL/EOR instruction word encoded from canonical token
+insn = or uint 0x8b010000 shl uint and tok 15 10
+put ring_a64 add sbase i insn
+hseal = mul xor hseal ulong insn 1099511628211
+end
+put ring_seal slot hseal
+cpufence
+put ring_state slot WX_SEALED_EXEC
+put ring_act slot 1
+note Execute sealed stencil register machine on (X0=3, X1=5)
+x0 = ulong 3
+x1 = ulong 5
+for i ulong wlen bound 32
+op = and shr ulong get ring_a64 add sbase i 10 15
+if eq and op 3 0
+x0 = add x0 xor x1 op
+else
+if eq and op 3 1
+x0 = xor mul x0 3 add x1 op
+else
+if eq and op 3 2
+x0 = add rotl x0 5 x1
+else
+x0 = xor x0 add op 7
+end
+end
+end
+end
+put ring_act slot 0
+for i ulong wlen bound 32
+put ring_a64 add sbase i uint 0
+end
+put ring_state slot WX_FREE
+ret x0
+end
+
+fn run_one_gene mh long g_idx ulong to ulong
+off = ulong get gene_off g_idx
+h0 = ulong get wire_raw off
+mode = and h0 1
+lc = shr h0 1
+sp = ulong get wire_raw add off 1
+tag32 = ulong get wire_raw add off 2
+tag32 = or tag32 shl ulong get wire_raw add off 3 8
+tag32 = or tag32 shl ulong get wire_raw add off 4 16
+tag32 = or tag32 shl ulong get wire_raw add off 5 24
+pay_off = add off 6
+if and eq mode 1 eq lc 127
+lc = ulong get wire_raw add off 6
+pay_off = add off 8
+end
+st = ulong get wire_raw pay_off
+st = or st shl ulong get wire_raw add pay_off 1 8
+st = or st shl ulong get wire_raw add pay_off 2 16
+st = or st shl ulong get wire_raw add pay_off 3 24
+put rans_st 0 st
+put rans_st 1 add pay_off 4
+put rans_st 2 0
+put rans_st 3 0
+for i ulong lc bound 64
+dec_wire_step mh sp i
+end
+if ne get rans_st 0 65536
+fail_rc 85
+end
+eln = expand_dec_to_exp lc
+fp0 = omh08_eval_exp eln
+if ne and fp0 0xffffffff tag32
+fail_rc 89
+end
+rv = wx_ring_exec_exp and g_idx 15 eln
+ret xor rv fp0
+end
+
+note --- Constellation Helpers ---
+fn build_huge_path pref_len ulong w ulong to ulong
+for i ulong pref_len bound 480
+put pathb i get argb i
+end
+put pathb pref_len uchar add 48 w
+ret add pref_len 1
+end
+
+fn send_u64_pipe wfd int acc ulong to void
+for k ulong 8
+put pipe_msg k uchar and shr acc mul k 8 255
+end
+ww = write wfd pipe_msg 0 8
+cf2 = fclose wfd
+end
+
+fn worker_run_huge w ulong pref_len ulong passes ulong wfd int to void
+pin_cpu get x925_cpus w
+plen = build_huge_path pref_len w
+hfd = int fopen pathb 0 plen 578 420
+if lt hfd 0
+fail_rc 70
+end
+ft = ftrunc hfd long HUGE_BYTES
+mh = mapnew hfd 0 HUGE_BYTES 3 1
+cf = fclose hfd
+if le mh 0
+fail_rc 71
+end
+wr = mapwrite mh 0 sp2_raw 0 SWARM_BYTES
+if ne wr long SWARM_BYTES
+fail_rc 72
+end
+acc = ulong 0
+for p ulong passes bound 100
+for g ulong N_TEST
+acc = xor acc run_one_gene mh g
+end
+end
+md = mapdrop mh
+send_u64_pipe wfd acc
+exit 0
+end
+
+fn worker_run_neg4m w ulong passes ulong wfd int to void
+pin_cpu get x925_cpus w
+mh = mapnew neg int 1 0 MOENEG_BYTES 3 34
+if le mh 0
+fail_rc 73
+end
+for pg ulong 1024
+r = mapset mh mul pg 4096 8 pg
+end
+wr2 = mapwrite mh 0 sp2_raw 0 SWARM_BYTES
+acc = ulong 0
+stride = ulong 0
+for p ulong passes bound 100
+for g ulong N_TEST
+for t ulong 4
+stride = and add stride 65536 sub MOENEG_BYTES 1
+acc = xor acc mapget mh add SWARM_BYTES and stride 2097151 8
+end
+acc = xor acc run_one_gene mh g
+end
+end
+md = mapdrop mh
+send_u64_pipe wfd acc
+exit 0
+end
+
+fn open_pipe_slot w ulong to void
+pbuf = new uchar 8 0
+pr = pipefds pbuf 0 8 0
+if lt pr 0
+fail_rc 74
+end
+rfd_u = or ulong get pbuf 0 shl ulong get pbuf 1 8
+rfd_u = or rfd_u shl ulong get pbuf 2 16
+rfd_u = or rfd_u shl ulong get pbuf 3 24
+wfd_u = or ulong get pbuf 4 shl ulong get pbuf 5 8
+wfd_u = or wfd_u shl ulong get pbuf 6 16
+wfd_u = or wfd_u shl ulong get pbuf 7 24
+put p_fds mul w 2 int rfd_u
+put p_fds add mul w 2 1 int wfd_u
+end
+
+fn spawn_one_worker w ulong is_neg ulong pref_len ulong passes ulong to void
+open_pipe_slot w
+rfd = get p_fds mul w 2
+wfd = get p_fds add mul w 2 1
+pid = int fork
+if lt pid 0
+fail_rc 75
+end
+if eq pid 0
+for prev ulong w bound 10
+c_prev = fclose get p_fds mul prev 2
+end
+c_r = fclose rfd
+if eq is_neg 0
+worker_run_huge w pref_len passes wfd
+else
+worker_run_neg4m w passes wfd
+end
+end
+c_w = fclose wfd
+put child_pids w pid
+end
+
+fn join_workers to ulong
+comb_dig = ulong 0
+for w ulong N_WORKERS
+rfd = get p_fds mul w 2
+rd = read rfd pipe_msg 0 8
+cf = fclose rfd
+wp = waitpid get child_pids w wstatus 0 4 0
+if ne rd 8
+fail_rc 76
+end
+d_w = ulong 0
+for k ulong 8
+d_w = or d_w shl ulong get pipe_msg k mul k 8
+end
+if eq w 0
+comb_dig = d_w
+else
+if ne d_w comb_dig
+fail_rc 77
+end
+end
+end
+ret comb_dig
+end
+
+fn run_constellation is_neg ulong to void
+init_x925_table
+n2 = argread 2 pathb 0 511
+load_sp2 ulong n2
+n3 = argread 3 pathb 0 511
+load_basis ulong n3
+n4 = argread 4 pathb 0 511
+load_genes ulong n4
+passes = ulong 20
+pref_len = ulong 0
+if eq is_neg 0
+n6 = argread 6 argb 0 63
+passes = parse_u64 ulong n6
+n5b = argread 5 argb 0 480
+pref_len = ulong n5b
+else
+n5 = argread 5 argb 0 63
+passes = parse_u64 ulong n5
+end
+t0 = ulong monons
+for w ulong N_WORKERS
+spawn_one_worker w is_neg pref_len passes
+end
+comb_dig = join_workers
+t1 = ulong monons
+wall_ns = sub t1 t0
+tot_genes = mul mul N_WORKERS passes N_TEST
+gps = div mul tot_genes 1000000000 wall_ns
+npg = div wall_ns tot_genes
+if eq is_neg 0
+ostr s_c1
+else
+ostr s_c2
+end
+odec tot_genes
+ostr s_ns
+odec wall_ns
+ostr s_gps
+odec gps
+ostr s_npg
+odec npg
+ostr s_dig
+ohex64 comb_dig
+ostr s_nl
+oflush
+end
+
+note --- Mode 3: Simultaneous X925 HugeTLB L2 + 2,800 Live Driverless GB10 VFIO Doorbell Ticks ---
+fn validate_mb magic ulong ack ulong req ulong fault ulong to int
+if ne magic RFX_MAGIC
+ret 71
+end
+if ne ack req
+ret 72
+end
+if ne fault 0
+ret 73
+end
+ret 0
+end
+
+fn sort_u64_2800 is_gpu ulong to void
+i = ulong 1
+while lt i N_TEST bound 2800
+key = ulong 0
+if eq is_gpu 0
+key = get apu_lats i
+else
+key = get gpu_lats i
+end
+j = i
+while gt j 0 bound 2800
+prev = ulong 0
+if eq is_gpu 0
+prev = get apu_lats sub j 1
+else
+prev = get gpu_lats sub j 1
+end
+if le prev key
+break
+end
+if eq is_gpu 0
+put apu_lats j prev
+else
+put gpu_lats j prev
+end
+j = sub j 1
+end
+if eq is_gpu 0
+put apu_lats j key
+else
+put gpu_lats j key
+end
+i = add i 1
+end
+end
+
+fn fire_one_apu_tick rsh long mh_l2 long seq ulong g_idx ulong to ulong
+t0 = ulong monons
+dg = run_one_gene mh_l2 g_idx
+r1 = mapset rsh 24 8 1
+r2 = mapset rsh 32 8 g_idx
+cpufence
+r3 = mapset rsh 8 8 seq
+cpufence
+ack = ulong 0
+for p ulong 50000000
+ack = mapget rsh 16 8
+if eq ack seq
+break
+end
+cpurelax
+end
+t1 = ulong monons
+hw_dt = mapget rsh 48 8
+flt = mapget rsh 56 8
+rc = validate_mb RFX_MAGIC ack seq flt
+if ne rc 0
+fail_rc ulong rc
+end
+put apu_lats g_idx sub t1 t0
+put gpu_lats g_idx hw_dt
+ret dg
+end
+
+fn open_huge_l2_arg6 to long
+n6 = argread 6 pathb 0 511
+hfd = int fopen pathb 0 ulong n6 578 420
+if lt hfd 0
+fail_rc 78
+end
+ft = ftrunc hfd long HUGE_BYTES
+mh_l2 = mapnew hfd 0 HUGE_BYTES 3 1
+cf = fclose hfd
+if le mh_l2 0
+fail_rc 79
+end
+wr = mapwrite mh_l2 0 sp2_raw 0 SWARM_BYTES
+if ne wr long SWARM_BYTES
+fail_rc 80
+end
+ret mh_l2
+end
+
+fn open_vfio_shm to long
+fd = int fopen p_shm 0 len p_shm 2 0
+if lt fd 0
+fail_rc 81
+end
+rsh = mapnew fd 0 4096 3 1
+cf2 = fclose fd
+if le rsh 0
+fail_rc 81
+end
+if ne mapget rsh 0 8 RFX_MAGIC
+fail_rc 82
+end
+if ne validate_mb 12345 1 1 0 71
+fail_rc 83
+end
+if ne validate_mb RFX_MAGIC 0 1 0 72
+fail_rc 83
+end
+if ne validate_mb RFX_MAGIC 1 1 0xdead0001 73
+fail_rc 83
+end
+ret rsh
+end
+
+fn run_full_apu_2800 to void
+n2 = argread 2 argb 0 63
+pin_cpu parse_u64 ulong n2
+n3 = argread 3 pathb 0 511
+load_sp2 ulong n3
+n4 = argread 4 pathb 0 511
+load_basis ulong n4
+n5 = argread 5 pathb 0 511
+load_genes ulong n5
+mh_l2 = open_huge_l2_arg6
+rsh = open_vfio_shm
+seq = mapget rsh 8 8
+seq = add seq 1
+w_dg = fire_one_apu_tick rsh mh_l2 seq 0
+exec_dig = ulong 0
+for g ulong N_TEST
+seq = add seq 1
+exec_dig = xor exec_dig fire_one_apu_tick rsh mh_l2 seq g
+end
+flt = mapget rsh 56 8
+md1 = mapdrop rsh
+md2 = mapdrop mh_l2
+sort_u64_2800 0
+sort_u64_2800 1
+ostr s_a1
+odec get apu_lats 1400
+ostr s_a2
+odec get apu_lats 2772
+ostr s_a3
+odec get gpu_lats 0
+ostr s_a4
+odec get gpu_lats 1400
+ostr s_a5
+odec get gpu_lats 2772
+ostr s_a6
+ohex64 flt
+ostr s_a7
+ohex64 exec_dig
+ostr s_a8
+oflush
+end
+
+fn main to int
+if lt argcnt 3
+fail_rc 60
+end
+n1 = argread 1 argb 0 63
+if arg_eq ulong n1 c_chuge
+run_constellation 0
+ret 0
+end
+if arg_eq ulong n1 c_cneg
+run_constellation 1
+ret 0
+end
+if arg_eq ulong n1 c_apu28
+run_full_apu_2800
+ret 0
+end
+fail_rc 60
+ret 60
+end

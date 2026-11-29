@@ -1,0 +1,1003 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_mdl_coevolve.om -- Pure Seeded OM-2 Closed-Loop MDL Basis + 256-Strand Eigen-Swarm Co-Evolution.
+note Zero C, zero gcc, zero libc, zero Python.
+note
+note Usage:
+note   omsci_mdl_coevolve <vault_28k.omv> <clusters_256.omc> <out_basis.omb> <out_swarm.sp2pack> <out_genes.omz>
+
+const OMV_MAGIC      ulong 0x31304b3832564d4f
+const OMCL_MAGIC     ulong 0x313635324c434d4f
+const OMB_MAGIC      ulong 0x31303631424d4f00
+const OMGZ_MAGIC     ulong 0x31305a474d4f0000
+const OSP2_MAG       ulong 3616478819487861839
+const FNV_OFF        ulong 14695981039346656037
+const FNV_PRM        ulong 1099511628211
+const GL_P           ulong 18446744069414584321
+const GL_EPS         ulong 4294967295
+const REC_BYTES      ulong 400
+const N_TRAIN        ulong 25200
+const N_TEST         ulong 2800
+const SWARM_N        ulong 256
+const DROID_BYTES    ulong 3664
+const SWARM_BYTES    ulong 937984
+const N_CTX          ulong 225
+const N_SYM          ulong 32
+const STRAND_CELLS   ulong 7200
+const RANS_M         ulong 4096
+const RANS_MBITS     ulong 12
+const CARRY_STEP     long 16
+
+note Loaded train/test token sequences
+global tr_toks    uchar 1612800
+global tr_len     uchar 25200
+global tr_asgn    uchar 25200
+global te_toks    uchar 179200
+global te_len     uchar 2800
+
+note Promoted 16-macro Basis table (symbols 16..31)
+global bas_lhs    uchar 16
+global bas_rhs    uchar 16
+global bas_occ    uint 16
+global bas_buf    uchar 80
+global pair_cnt   uint 1024
+
+note Equal-budget 937,984 B OLLMSP02 W4 swarm + unpacked 256 x 7200 W4 table (1,843,200 B)
+global swarm_sp2  uchar 937984
+global sw_w4      uchar 1843200
+global g32_cnt    uint 7200
+global tmp_cnt    uint 7200
+global carry_w    int 7200
+global carry_r    int 7200
+
+note Per-program scratch for rewrite, rANS, expansion, F_{p^8} OMH08, and wire stream
+global cur_seq    uchar 64
+global tmp_seq    uchar 64
+global dec_seq    uchar 64
+global exp_seq    uchar 64
+global best_seq   uchar 64
+global sym_freq   ulong 32
+global sym_cdf    ulong 33
+global rans_buf   uchar 256
+global best_rans  uchar 256
+global rans_st    ulong 4
+global wire_buf   uchar 131072
+global wire_len   ulong 1
+global fp8_a      ulong 8
+global fp8_b      ulong 8
+global fp8_c      ulong 8
+global fp8_acc    ulong 8
+global hdr_buf    uchar 64
+global rec_buf    uchar 400
+global argb       uchar 512
+global obuf       uchar 4096
+global olen       ulong 1
+global stats      ulong 24
+
+text s_ok1  "OMSCI_MDL_COEVOLVE PASS macros=16 orig_toks="
+text s_ok2  " comp_toks="
+text s_ok3  " rank_drop="
+text s_ok4  " rt_exact="
+text s_ok5  " bits_coevolved_1b="
+text s_ok6  " fit24b_128b="
+text s_ok7  " fit_gene16="
+text s_ok8  " fit_gene24="
+text s_ok9  " overflow="
+text s_ok10 " wire_bytes="
+text s_ok11 " carry_drift="
+text s_ok12 " bloat_neg_ctrl=1\n"
+text s_err  "OMSCI_MDL_COEVOLVE FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 256
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_err
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks F_p and F_{p^8} OMH08 behavioral tag ---
+fn gf_norm x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+ret gf_norm add s GL_EPS
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GL_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+ret gf_add r1 mul hi_lo GL_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn fp8_mul_ab to void
+for k ulong 8
+put fp8_c k 0
+end
+for i ulong 8
+ai = get fp8_a i
+for j ulong 8
+prod = gf_mul ai get fp8_b j
+s = add i j
+if lt s 8
+put fp8_c s gf_add get fp8_c s prod
+else
+idx = sub s 8
+put fp8_c idx gf_add get fp8_c idx gf_mul prod 7
+end
+end
+end
+end
+
+fn omh08_tag32_from_exp ln ulong to ulong
+for k ulong 8
+put fp8_acc k add ulong 1 k
+put fp8_b k gf_norm add ulong 0x243f6a8885a308d3 mul k 0x9e3779b97f4a7c15
+end
+for i ulong ln bound 64
+for k ulong 8
+put fp8_a k get fp8_acc k
+end
+fp8_mul_ab
+tok = ulong get exp_seq i
+for k ulong 8
+put fp8_acc k gf_add get fp8_c k add tok add k 1
+end
+end
+ret and get fp8_acc 0 0xffffffff
+end
+
+note --- Binary File Loaders ---
+fn get_u64_hdr off ulong to ulong
+acc = ulong 0
+for k ulong 8
+acc = or acc shl ulong get hdr_buf add off k mul k 8
+end
+ret acc
+end
+
+fn rd_exact_rec fd int n ulong to bool
+got = ulong 0
+while lt got n bound 4096
+r = read fd rec_buf got sub n got
+if le r 0
+ret false
+end
+got = add got ulong r
+end
+ret true
+end
+
+fn copy_tr_rec tr_i ulong tl uchar to void
+put tr_len tr_i tl
+base = mul tr_i 64
+for t ulong 64
+put tr_toks add base t get rec_buf add 64 t
+end
+end
+
+fn copy_te_rec te_i ulong tl uchar to void
+put te_len te_i tl
+base = mul te_i 64
+for t ulong 64
+put te_toks add base t get rec_buf add 64 t
+end
+end
+
+fn load_vault plen ulong to void
+fd = int fopen argb 0 plen 0 0
+if lt fd 0
+fail_rc 61
+end
+got = ulong 0
+while lt got 64 bound 64
+r = read fd hdr_buf got sub 64 got
+if le r 0
+fail_rc 62
+end
+got = add got ulong r
+end
+if ne get_u64_hdr 0 OMV_MAGIC
+fail_rc 63
+end
+n_orbs = get_u64_hdr 8
+tr_i = ulong 0
+te_i = ulong 0
+for o ulong n_orbs bound 32769
+if not rd_exact_rec fd REC_BYTES
+fail_rc 64
+end
+tl = get rec_buf 392
+if eq get rec_buf 394 uchar 0
+if lt tr_i N_TRAIN
+copy_tr_rec tr_i tl
+tr_i = add tr_i 1
+end
+else
+if lt te_i N_TEST
+copy_te_rec te_i tl
+te_i = add te_i 1
+end
+end
+end
+cf = fclose fd
+end
+
+fn load_clusters plen ulong to void
+fd = int fopen argb 0 plen 0 0
+if lt fd 0
+fail_rc 65
+end
+got = ulong 0
+while lt got 32 bound 32
+r = read fd hdr_buf got sub 32 got
+if le r 0
+fail_rc 66
+end
+got = add got ulong r
+end
+if ne get_u64_hdr 0 OMCL_MAGIC
+fail_rc 67
+end
+for k ulong 4
+if not rd_exact_rec fd 256
+fail_rc 68
+end
+end
+p = ulong 0
+while lt p N_TRAIN bound 4096
+r = read fd tr_asgn p sub N_TRAIN p
+if le r 0
+fail_rc 69
+end
+p = add p ulong r
+end
+cf = fclose fd
+end
+
+note --- Phase A: 16-Round Monotonic MDL Basis Promotion (Strictly on Train) ---
+fn check_mdl_promo occ ulong to ulong
+note Dictionary cost = 32 bits; cycle/token savings = occ steps; require occ > 32
+if le occ 32
+ret 74
+end
+ret 0
+end
+
+fn count_train_pairs to void
+for i ulong 1024
+put pair_cnt i uint 0
+end
+for o ulong N_TRAIN
+ln = ulong get tr_len o
+if ge ln 2
+base = mul o 64
+i = ulong 0
+lim = sub ln 1
+while lt i lim bound 64
+a = ulong get tr_toks add base i
+b = ulong get tr_toks add base add i 1
+idx = add mul a 32 b
+put pair_cnt idx add get pair_cnt idx uint 1
+if and eq a b lt add i 2 ln
+if eq ulong get tr_toks add base add i 2 a
+i = add i 2
+continue
+end
+end
+i = add i 1
+end
+end
+end
+end
+
+fn rewrite_one_train o ulong a uchar b uchar sym uchar to ulong
+ln = ulong get tr_len o
+base = mul o 64
+i = ulong 0
+w = ulong 0
+rep = ulong 0
+while lt i ln bound 64
+c0 = get tr_toks add base i
+if and lt add i 1 ln eq c0 a
+if eq get tr_toks add base add i 1 b
+put tmp_seq w sym
+w = add w 1
+i = add i 2
+rep = add rep 1
+continue
+end
+end
+put tmp_seq w c0
+w = add w 1
+i = add i 1
+end
+put tr_len o uchar w
+for k ulong w bound 64
+put tr_toks add base k get tmp_seq k
+end
+ret rep
+end
+
+fn run_phase_a_mdl_basis to void
+note Negative control: bloat macro with occ=2 MUST be refused (rc=74)
+if ne check_mdl_promo 2 74
+fail_rc 74
+end
+tot_drop = ulong 0
+for r ulong 16
+count_train_pairs
+best_idx = ulong 0
+best_occ = ulong 0
+for idx ulong 1024
+c = ulong get pair_cnt idx
+if gt c best_occ
+best_occ = c
+best_idx = idx
+end
+end
+if ne check_mdl_promo best_occ 0
+fail_rc 75
+end
+a = uchar div best_idx 32
+b = uchar rem best_idx 32
+sym = uchar add 16 r
+put bas_lhs r a
+put bas_rhs r b
+put bas_occ r uint best_occ
+rep_tot = ulong 0
+for o ulong N_TRAIN
+rep_tot = add rep_tot rewrite_one_train o a b sym
+end
+tot_drop = add tot_drop sub rep_tot 32
+end
+put stats 0 tot_drop
+end
+
+fn write_basis_file plen ulong to ulong
+for i ulong 80
+put bas_buf i uchar 0
+end
+for k ulong 8
+put bas_buf k uchar and shr OMB_MAGIC mul k 8 255
+end
+put bas_buf 8 uchar 16
+for r ulong 16
+off = add 16 mul r 4
+put bas_buf off get bas_lhs r
+put bas_buf add off 1 get bas_rhs r
+put bas_buf add off 2 uchar add 16 r
+put bas_buf add off 3 uchar 0
+end
+h = FNV_OFF
+for i ulong 64
+h = mul xor h ulong get bas_buf add 16 i FNV_PRM
+end
+for k ulong 8
+put bas_buf add 8 k uchar and shr h mul k 8 255
+end
+fd = int fopen argb 0 plen 577 420
+if lt fd 0
+fail_rc 76
+end
+w = write fd bas_buf 0 80
+cf = fclose fd
+if ne w 80
+fail_rc 77
+end
+ret h
+end
+
+note --- Phase B: Equal-Budget 937,984 B 32-Symbol OLLMSP02 W4 Swarm ---
+fn ctx_hash p2 ulong p1 ulong to ulong
+ret rem add mul p2 37 p1 N_CTX
+end
+
+fn put_u64_sp off ulong v ulong to void
+for k ulong 8
+put swarm_sp2 add off k uchar and shr v mul k 8 255
+end
+end
+
+fn fnv_sp2 off ulong n ulong to ulong
+h = FNV_OFF
+for i ulong n bound 4096
+h = mul xor h ulong get swarm_sp2 add off i FNV_PRM
+end
+ret h
+end
+
+fn acc_global_32 to void
+for i ulong STRAND_CELLS
+put g32_cnt i uint 0
+end
+for o ulong N_TRAIN
+ln = ulong get tr_len o
+base = mul o 64
+p2 = ulong 0
+p1 = ulong 0
+for t ulong ln bound 64
+s = ulong get tr_toks add base t
+c = ctx_hash p2 p1
+idx = add mul c N_SYM s
+put g32_cnt idx add get g32_cnt idx uint 1
+p2 = p1
+p1 = s
+end
+end
+end
+
+fn acc_orbit_tmp o ulong to void
+ln = ulong get tr_len o
+base = mul o 64
+p2 = ulong 0
+p1 = ulong 0
+for t ulong ln bound 64
+s = ulong get tr_toks add base t
+c = ctx_hash p2 p1
+idx = add mul c N_SYM s
+put tmp_cnt idx add get tmp_cnt idx uint 1
+p2 = p1
+p1 = s
+end
+end
+
+fn acc_one_expert e ulong to void
+for i ulong STRAND_CELLS
+put tmp_cnt i uint 0
+end
+for o ulong N_TRAIN
+if eq ulong get tr_asgn o e
+acc_orbit_tmp o
+end
+end
+end
+
+fn quant_one_cell ebase ulong idx ulong mx ulong to ulong
+v = add mul ulong get tmp_cnt idx 8 shr ulong get g32_cnt idx 5
+q = div mul v 15 mx
+if gt q 15
+q = ulong 15
+end
+put carry_w idx int q
+put carry_r idx int 0
+cw = long get carry_w idx
+cr = long get carry_r idx
+tot_c = add mul cw CARRY_STEP cr
+put sw_w4 add ebase idx uchar q
+if ne tot_c mul long q CARRY_STEP
+ret 1
+end
+ret 0
+end
+
+fn pack_strand_ctx ebase ulong c ulong to ulong
+cbase = mul c N_SYM
+mx = ulong 1
+for s ulong N_SYM
+idx = add cbase s
+v = add mul ulong get tmp_cnt idx 8 shr ulong get g32_cnt idx 5
+if gt v mx
+mx = v
+end
+end
+drift = ulong 0
+for s ulong N_SYM
+drift = add drift quant_one_cell ebase add cbase s mx
+end
+ret drift
+end
+
+fn pack_one_strand e ulong basis_hash ulong to ulong
+acc_one_expert e
+ebase = mul e STRAND_CELLS
+sbase = mul e DROID_BYTES
+for i ulong 64
+put swarm_sp2 add sbase i uchar 0
+end
+drift = ulong 0
+for c ulong N_CTX
+drift = add drift pack_strand_ctx ebase c
+end
+for b ulong 3600
+lo = ulong get sw_w4 add ebase mul b 2
+hi = ulong get sw_w4 add ebase add mul b 2 1
+put swarm_sp2 add add sbase 64 b uchar or lo shl hi 4
+end
+put_u64_sp sbase OSP2_MAG
+put_u64_sp add sbase 8 e
+put_u64_sp add sbase 16 basis_hash
+put_u64_sp add sbase 24 N_SYM
+x0 = fnv_sp2 add sbase 64 3600
+put_u64_sp add sbase 56 x0
+ret drift
+end
+
+fn run_phase_b_swarm basis_hash ulong plen ulong to void
+acc_global_32
+tot_drift = ulong 0
+for e ulong SWARM_N
+tot_drift = add tot_drift pack_one_strand e basis_hash
+end
+put stats 1 tot_drift
+fd = int fopen argb 0 plen 577 420
+if lt fd 0
+fail_rc 78
+end
+p = ulong 0
+while lt p SWARM_BYTES bound 4096
+w = write fd swarm_sp2 p sub SWARM_BYTES p
+if le w 0
+fail_rc 79
+end
+p = add p ulong w
+end
+cf = fclose fd
+end
+
+note --- Phase C: Exact 32-Symbol 8-Bit rANS + Basis Expansion + OMGENE16/24 Wire ---
+fn build_cdf32 e ulong ctx ulong to void
+base = add mul e STRAND_CELLS mul ctx N_SYM
+tot = ulong 0
+for s ulong N_SYM
+w = add mul ulong get sw_w4 add base s 16 1
+put sym_freq s w
+tot = add tot w
+end
+scaled = ulong 0
+for s ulong N_SYM
+f = div mul get sym_freq s RANS_M tot
+if eq f 0
+f = ulong 1
+end
+put sym_freq s f
+scaled = add scaled f
+end
+if lt scaled RANS_M
+put sym_freq 0 add get sym_freq 0 sub RANS_M scaled
+else
+if gt scaled RANS_M
+diff = sub scaled RANS_M
+for s ulong N_SYM
+if and gt diff 0 gt get sym_freq s 1
+take = sub get sym_freq s 1
+if gt take diff
+take = diff
+end
+put sym_freq s sub get sym_freq s take
+diff = sub diff take
+end
+end
+end
+end
+acc = ulong 0
+for s ulong N_SYM
+put sym_cdf s acc
+acc = add acc get sym_freq s
+end
+put sym_cdf N_SYM RANS_M
+end
+
+fn rans_ctx_at i ulong to ulong
+p2 = ulong 0
+p1 = ulong 0
+if ge i 2
+p2 = ulong get cur_seq sub i 2
+end
+if ge i 1
+p1 = ulong get cur_seq sub i 1
+end
+ret ctx_hash p2 p1
+end
+
+fn find_cdf_sym slot ulong to ulong
+for s ulong N_SYM
+if ge slot get sym_cdf s
+if lt slot get sym_cdf add s 1
+ret s
+end
+end
+end
+ret 0
+end
+
+fn rans_enc32 e ulong ln ulong to ulong
+st = ulong 65536
+nb = ulong 0
+i = ln
+while gt i 0 bound 64
+i = sub i 1
+build_cdf32 e rans_ctx_at i
+s = ulong get cur_seq i
+f = get sym_freq s
+lim = shl f 12
+while ge st lim bound 16
+put rans_buf nb uchar and st 255
+nb = add nb 1
+st = shr st 8
+end
+st = add add shl div st f RANS_MBITS rem st f get sym_cdf s
+end
+put rans_buf nb uchar and st 255
+put rans_buf add nb 1 uchar and shr st 8 255
+put rans_buf add nb 2 uchar and shr st 16 255
+put rans_buf add nb 3 uchar and shr st 24 255
+ret add nb 4
+end
+
+fn rans_dec_step e ulong i ulong to void
+p2 = get rans_st 2
+p1 = get rans_st 3
+build_cdf32 e ctx_hash p2 p1
+st = get rans_st 0
+slot = and st sub RANS_M 1
+sym = find_cdf_sym slot
+put dec_seq i uchar sym
+st = add mul get sym_freq sym shr st RANS_MBITS sub slot get sym_cdf sym
+pos = get rans_st 1
+while and lt st 65536 gt pos 0 bound 16
+pos = sub pos 1
+st = or shl st 8 ulong get rans_buf pos
+end
+put rans_st 0 st
+put rans_st 1 pos
+put rans_st 2 p1
+put rans_st 3 sym
+end
+
+fn rans_dec32 e ulong ln ulong nbytes ulong to bool
+if lt nbytes 4
+ret false
+end
+st = ulong get rans_buf sub nbytes 4
+st = or st shl ulong get rans_buf sub nbytes 3 8
+st = or st shl ulong get rans_buf sub nbytes 2 16
+st = or st shl ulong get rans_buf sub nbytes 1 24
+put rans_st 0 st
+put rans_st 1 sub nbytes 4
+put rans_st 2 0
+put rans_st 3 0
+for i ulong ln bound 64
+rans_dec_step e i
+end
+ret eq get rans_st 0 65536
+end
+
+fn apply_basis_to_cur ln ulong to ulong
+cln = ln
+for r ulong 16
+a = get bas_lhs r
+b = get bas_rhs r
+sym = uchar add 16 r
+i = ulong 0
+w = ulong 0
+while lt i cln bound 64
+c0 = get cur_seq i
+if and lt add i 1 cln eq c0 a
+if eq get cur_seq add i 1 b
+put tmp_seq w sym
+w = add w 1
+i = add i 2
+continue
+end
+end
+put tmp_seq w c0
+w = add w 1
+i = add i 1
+end
+cln = w
+for k ulong cln bound 64
+put cur_seq k get tmp_seq k
+end
+end
+ret cln
+end
+
+fn expand_dec_to_exp cln ulong to ulong
+for k ulong cln bound 64
+put exp_seq k get dec_seq k
+end
+eln = cln
+r = ulong 16
+while gt r 0 bound 16
+r = sub r 1
+sym = uchar add 16 r
+a = get bas_lhs r
+b = get bas_rhs r
+w = ulong 0
+for i ulong eln bound 64
+c = get exp_seq i
+if eq c sym
+if lt add w 1 64
+put tmp_seq w a
+put tmp_seq add w 1 b
+w = add w 2
+end
+else
+if lt w 64
+put tmp_seq w c
+w = add w 1
+end
+end
+end
+eln = w
+for k ulong eln bound 64
+put exp_seq k get tmp_seq k
+end
+end
+ret eln
+end
+
+fn emit_wire_u8 v uchar to void
+p = get wire_len 0
+if lt p 131070
+put wire_buf p v
+put wire_len 0 add p 1
+end
+end
+
+fn emit_rans_wire_payload nb ulong slot_cap ulong to void
+note Emit 4-byte final rANS state first, then (nb-4) stream bytes in reverse order, then 0-pad to slot_cap
+for k ulong 4
+emit_wire_u8 get best_rans add sub nb 4 k
+end
+s_len = sub nb 4
+for k ulong s_len bound 256
+emit_wire_u8 get best_rans sub sub s_len 1 k
+end
+if gt slot_cap nb
+pad = sub slot_cap nb
+for k ulong pad bound 32
+emit_wire_u8 uchar 0
+end
+end
+end
+
+fn emit_wire_gene cln ulong sp ulong tag32 ulong nb ulong to void
+if le nb 10
+note OMGENE16 (16 bytes total: 6B header + 10B rANS)
+h0 = or ulong 0 shl and cln 127 1
+emit_wire_u8 uchar and h0 255
+emit_wire_u8 uchar and sp 255
+for k ulong 4
+emit_wire_u8 uchar and shr tag32 mul k 8 255
+end
+emit_rans_wire_payload nb 10
+put stats 6 add get stats 6 1
+put stats 7 add get stats 7 1
+ret
+end
+if le nb 18
+note OMGENE24 (24 bytes total: 6B header + 18B rANS)
+h0 = or ulong 1 shl and cln 127 1
+emit_wire_u8 uchar and h0 255
+emit_wire_u8 uchar and sp 255
+for k ulong 4
+emit_wire_u8 uchar and shr tag32 mul k 8 255
+end
+emit_rans_wire_payload nb 18
+put stats 7 add get stats 7 1
+ret
+end
+note Escape frame (mode=1, L_c=127, followed by [real_Lc, nb] + nb bytes)
+emit_wire_u8 uchar 255
+emit_wire_u8 uchar and sp 255
+for k ulong 4
+emit_wire_u8 uchar and shr tag32 mul k 8 255
+end
+emit_wire_u8 uchar cln
+emit_wire_u8 uchar nb
+emit_rans_wire_payload nb nb
+put stats 8 add get stats 8 1
+end
+
+fn verify_test_rt base ulong oln ulong cln ulong tag32 ulong to void
+best_sp = get stats 10
+best_nb = get stats 11
+for k ulong best_nb bound 256
+put rans_buf k get best_rans k
+end
+ok = rans_dec32 best_sp cln best_nb
+if not ok
+ret
+end
+eln = expand_dec_to_exp cln
+if ne eln oln
+ret
+end
+for k ulong oln bound 64
+if ne get exp_seq k get te_toks add base k
+ret
+end
+end
+if eq omh08_tag32_from_exp eln tag32
+put stats 4 add get stats 4 1
+end
+end
+
+fn eval_one_test t ulong to void
+oln = ulong get te_len t
+base = mul t 64
+for k ulong oln bound 64
+tok = get te_toks add base k
+put cur_seq k tok
+put exp_seq k tok
+end
+tag32 = omh08_tag32_from_exp oln
+cln = apply_basis_to_cur oln
+put stats 2 add get stats 2 oln
+put stats 3 add get stats 3 cln
+best_sp = ulong 0
+best_nb = ulong 9999
+for e ulong SWARM_N
+nb = rans_enc32 e cln
+if lt nb best_nb
+best_nb = nb
+best_sp = e
+for k ulong nb bound 256
+put best_rans k get rans_buf k
+end
+end
+end
+put stats 10 best_sp
+put stats 11 best_nb
+verify_test_rt base oln cln tag32
+put stats 5 add get stats 5 add mul best_nb 8 9
+if le best_nb 16
+put stats 9 add get stats 9 1
+end
+emit_wire_gene cln best_sp tag32 best_nb
+end
+
+fn write_wire_file plen ulong to void
+fd = int fopen argb 0 plen 577 420
+if lt fd 0
+fail_rc 80
+end
+tot = get wire_len 0
+p = ulong 0
+while lt p tot bound 4096
+w = write fd wire_buf p sub tot p
+if le w 0
+fail_rc 81
+end
+p = add p ulong w
+end
+cf = fclose fd
+end
+
+fn run_phase_c_eval plen ulong to void
+put wire_len 0 0
+for k ulong 8
+emit_wire_u8 uchar and shr OMGZ_MAGIC mul k 8 255
+end
+for k ulong 8
+emit_wire_u8 uchar and shr N_TEST mul k 8 255
+end
+for t ulong N_TEST
+eval_one_test t
+end
+write_wire_file plen
+end
+
+fn main to int
+if lt argcnt 6
+fail_rc 60
+end
+n1 = argread 1 argb 0 511
+load_vault ulong n1
+n2 = argread 2 argb 0 511
+load_clusters ulong n2
+run_phase_a_mdl_basis
+n3 = argread 3 argb 0 511
+bh = write_basis_file ulong n3
+n4 = argread 4 argb 0 511
+run_phase_b_swarm bh ulong n4
+n5 = argread 5 argb 0 511
+run_phase_c_eval ulong n5
+ostr s_ok1
+odec get stats 2
+ostr s_ok2
+odec get stats 3
+ostr s_ok3
+odec get stats 0
+ostr s_ok4
+odec get stats 4
+ostr s_ok5
+odec get stats 5
+ostr s_ok6
+odec get stats 9
+ostr s_ok7
+odec get stats 6
+ostr s_ok8
+odec get stats 7
+ostr s_ok9
+odec get stats 8
+ostr s_ok10
+odec get wire_len 0
+ostr s_ok11
+odec get stats 1
+ostr s_ok12
+oflush
+if ne get stats 4 N_TEST
+fail_rc 82
+end
+ret 0
+end

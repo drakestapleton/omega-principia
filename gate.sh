@@ -23,9 +23,10 @@ compile_om() {
 }
 
 echo "[1/6] Compiling pure seeded OM-2 binaries (zero C, zero Python)..."
-compile_om "$ROOT/src/omsci_core.om"    "$ROOT/build/omsci_core"
-compile_om "$ROOT/src/omsci_publish.om" "$ROOT/build/omsci_publish"
-compile_om "$ROOT/src/omsci_zenodo.om"  "$ROOT/build/omsci_zenodo"
+compile_om "$ROOT/src/omsci_core.om"     "$ROOT/build/omsci_core"
+compile_om "$ROOT/src/omsci_publish.om"  "$ROOT/build/omsci_publish"
+compile_om "$ROOT/src/omsci_zenodo.om"   "$ROOT/build/omsci_zenodo"
+compile_om "$ROOT/src/omsci_alphaxiv.om" "$ROOT/build/omsci_alphaxiv"
 
 echo "[2/6] Running OMSC01 core epistemic engine + 6 adversarial negative controls..."
 "$ROOT/build/omsci_core" < /dev/null
@@ -54,17 +55,28 @@ fi
 rm -f "$ROOT/build/tampered.tex"
 echo "  publish_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0"
 
-echo "[5/6] Testing Zenodo gatekeeper (sandbox dry-run + LIVE0 refusal rc=67)..."
+echo "[5/6] Testing Zenodo & alphaXiv gatekeepers (dry-run + unconfirmed LIVE0/PUBX0 refusal rc=67)..."
 "$ROOT/publish_zenodo.sh" --sandbox --dry-run
 set +e
 { printf 'LIVE0'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_zenodo" >/dev/null
 LRC="$?"
 set -e
 if [ "$LRC" -ne 67 ]; then
-  echo "FAIL: LIVE without explicit flag was not refused with rc=67 (got $LRC)" >&2
+  echo "FAIL: Zenodo LIVE without explicit flag was not refused with rc=67 (got $LRC)" >&2
   exit 1
 fi
 echo "  zenodo_neg_ctrl_unconfirmed_live PASS rc=67"
+
+"$ROOT/alphaxiv_bridge.sh" publish --publish --dry-run >/dev/null
+set +e
+{ printf 'PUBX0'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_alphaxiv" >/dev/null
+ARC="$?"
+set -e
+if [ "$ARC" -ne 67 ]; then
+  echo "FAIL: alphaXiv PUBX without explicit flag was not refused with rc=67 (got $ARC)" >&2
+  exit 1
+fi
+echo "  alphaxiv_neg_ctrl_unconfirmed_publish PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
@@ -78,9 +90,9 @@ fi
   cd "$ROOT"
   shasum -a 256 \
     LICENSE NOTICE \
-    src/omsci_core.om src/omsci_publish.om src/omsci_zenodo.om \
+    src/omsci_core.om src/omsci_publish.om src/omsci_zenodo.om src/omsci_alphaxiv.om \
     proofs/OmsciSoundness.lean \
-    gate.sh publish_zenodo.sh \
+    gate.sh publish_zenodo.sh alphaxiv_bridge.sh \
     paper/inaugural.omp paper/paper.tex paper/.zenodo.json paper/CITATION.cff \
     > SHA256SUMS.txt
 )

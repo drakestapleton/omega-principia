@@ -1,0 +1,125 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.72in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,hyperref,microtype}
+\title{\textbf{Sub-Gigabyte Certified Vocabulary Heads and Asymmetric 4-Bit Multi-Token Drafting: Phase Transition, Lean 4 Soundness, and 27B FP8 Oracle Verification}}
+\author{M. Drake Stapleton\\AIEN \texttt{<drake@aienos.com>} \quad ORCID: 0009-0002-6890-7111}
+\date{29 November 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Large-vocabulary autoregressive language models with untied output projections pay a severe memory-bandwidth tax at every decode step: for \texttt{Qwen3.8-27B-FP8} ($V=248{,}320$, $D=5{,}120$), the BF16 \texttt{lm\_head} alone occupies $2.5428$~GB. Heuristic top-$K$ quantization screens reduce traffic but provide no worst-case guarantee on near-tie logits (margins as small as $0.0073$--$0.0143$). In this work, I reproduce a 64-layer teacher-forced CPU oracle of \texttt{Qwen3.8-27B-FP8} with its Multi-Token Prediction (MTP) layer on a 20-core Grace CPU ($113.5$~s for 64 layers) and establish two findings. First, sweeping symmetric group-128 quantization ($b\in\{8,7,6,5,4\}$) under a deterministic Cauchy-Schwarz plus Higham floating-point error certificate ($\gamma_{5120}=5/16379\approx 3.05269\times 10^{-4}$) reveals a sharp certification phase transition at $b=6$ bits: \texttt{int6-g128} shrinks the certified verify head below one gigabyte ($0.9754$~GB, $-61.64\%$ versus BF16) with mean shortlist $|C|=12.20$ ($124.9$~KB mean exact rescore, max $137$) and $280/280$ exact greedy argmax parity, whereas \texttt{int5-g128} jumps $82.5\times$ to $|C|=1{,}006.60$ and \texttt{int4-g128} percolates to $|C|=219{,}873.35$. Second, I close an open empirical gap by measuring chained $k=1\dots 4$ MTP drafting with approximate heads: \texttt{int8-row} ($1.2734$~GB) matches BF16 identically across all four depths ($1.711/2.161/2.257/2.406$ tokens/pass on \texttt{lighthouse256}), while uncertified \texttt{int4-g128} ($0.6556$~GB, $-74.22\%$) retains $98.15\%$ of exact $k=4$ throughput ($2.361$ tokens/pass). Pairing uncertified \texttt{int4-g128} MTP drafting with a certified \texttt{int6-g128} verify head cuts modeled FP8 27B memory traffic from $30.0428$ to $13.9433$~GB/token ($2.155\times$) with mathematically certified greedy exactness. I validate the certified shortlist in pure seeded \texttt{OM-2} directly on real $2.5428$~GB \texttt{outside.safetensors} weights ($24/24$ \texttt{coding24} GOLD parity) and kernel-verify 9 Lean~4 theorems (including 4 broken-model negative controls) with zero \texttt{sorry} and zero \texttt{native\_decide}. Translated from verified 672-byte \texttt{OMSC01} capsule (\texttt{x0=0xa23cd41a0d965eb7}, \texttt{root=0x9050c4aaa24c6cbb}).
+\end{abstract}
+
+\section{Introduction \& Asymmetric Architecture}
+During single-stream autoregressive decoding, every generated token streams the entire model body plus the untied vocabulary head $W \in \mathbb{R}^{V \times D}$. For \texttt{Qwen3.8-27B-FP8} ($V=248{,}320$, $D=5{,}120$), the BF16 \texttt{lm\_head} requires $2{,}542{,}796{,}800$~B ($2.5428$~GB) per token. Prior GPU engines often screen rows with a fixed heuristic top-$K$ cutoff (for instance, keeping the top-64 rows of a 4-bit approximation), which offers no worst-case soundness guarantee when near-tie logits occur within quantization noise.
+
+To eliminate heuristic risk without paying BF16 bandwidth, I separate the two distinct roles of the vocabulary head in speculative decoding~\cite{leviathan2023,chen2023,cai2024}:
+\begin{enumerate}
+\item \textbf{Certified Verification (Main Pass):} Given an approximate matrix $Q \in \mathbb{R}^{V \times D}$ and hidden state $h \in \mathbb{R}^D$, compute approximate logits $a = Q h$, reference index $j^* = \arg\max_j a_j$, and deterministic error bounds~\cite{higham2002}:
+\begin{equation}
+e_i = \|w_i - q_i\|_2 \|h\|_2 (1 + 10^{-6}) + \gamma_D (\|w_i\|_2 + \|q_i\|_2)\|h\|_2
+\end{equation}
+with $\gamma_D = D u / (1 - D u) = 5/16379 \approx 3.05269\times 10^{-4}$ for IEEE-754 float32 ($u = 2^{-24}$, $D = 5{,}120$). Retain the certified shortlist $C = \{i : a_i + e_i \ge a_{j^*} - e_{j^*}\}$ and compute exact BF16 dot products $z_i = w_i^\top h$ solely for $i \in C$. Whenever $|z_i - a_i| \le e_i$ holds for all $i$, the exact argmax is guaranteed to lie in $C$.
+\item \textbf{Uncertified Chained Drafting (MTP Steps $k=1\dots 4$):} Because the main verify pass checks every drafted token against the exact target sequence, the MTP draft head requires \emph{zero} worst-case certification. An aggressive \texttt{int4-g128} head ($0.6556$~GB, $-74.22\%$) can draft four chained steps while the certified \texttt{int6-g128} verify head preserves exact greedy output.
+\end{enumerate}
+
+\section{Teacher-Forced 64-Layer CPU Oracle on Spark}
+I reproduced the 64-layer teacher-forced CPU oracle of \texttt{Qwen3.8-27B-FP8} (pinned revision \texttt{017b9c7af6b5689d5dd426a76e0bc077eb5ca20a}, 48 GDN linear-attention layers, 16 full-attention layers, partial RoPE dim 64 with base $10^7$, untied BF16 \texttt{lm\_head}, and 1 full-attention MTP layer) on a 20-core Grace AArch64 host (DGX Spark) using zero \texttt{gcc} and zero C extensions (native float32 SGEMM on exact FP8$\times$scale dequantization, float64 statistics, activations, RoPE angles, and chunked-64 forward-substitution delta rule with flush-to-zero).
+
+All 64 layers completed in $113.5$~s ($6.60\times$ faster than the $749$~s reference run; $501.6$~s total including all quantized heads and chained MTP evaluations; peak RSS $25.93$~GB). Independent float64 token-recurrent GDN spot-checks agreed with chunked-64 to \texttt{max\_abs=0.000e+00} at layers 0 (\texttt{max\_core=4.631}, matching the $4.63$ reference) and 32 (\texttt{max\_core=0.027}).
+
+\textbf{Validation \& Honest Scope:} On the two real GPU-engine greedy reference sequences present on Spark (\texttt{lighthouse256}: $30+256$ tokens; \texttt{coding24}: $24+24$ tokens with 120 GOLD top-5 logits), the oracle matched $254/256$ on \texttt{lighthouse256}---reproducing the exact two near-tie flips to four decimal places: position 78 (oracle token 513 at $25.7686$ vs reference 3875 at $25.7543$, margin $0.0143$, rank 2) and position 109 (oracle 13437 at $19.1563$ vs reference 26699 at $19.0221$, margin $0.1342$, rank 2)---and $24/24$ on \texttt{coding24} with $24/24$ GOLD top-5 order agreement (\texttt{max\_abs\_diff=1.183e-4}, median $2.146\times 10^{-5}$). Four additional sequences from the external report (\texttt{quality-coding}, \texttt{quality-prose}, \texttt{reset19}, \texttt{reset16}) were absent on Spark and are explicitly recorded as \texttt{NOT\_RUN}.
+
+\section{The 6-Bit Certification Phase Transition}
+Table~\ref{tab:phase} reports the deterministic Cauchy-Schwarz + Higham shortlist size $|C|$ across all 280 generated positions of \texttt{lighthouse256} and \texttt{coding24} as symmetric group-128 bit-width drops from 8 bits to 4 bits. Every configuration achieves $280/280$ certified exact argmax, yet shortlist size exhibits a sharp cliff between $b=6$ and $b=5$:
+\begin{itemize}
+\item At \texttt{int6-g128} ($0.9754$~GB, breaking the 1~GB threshold at $-61.64\%$ vs BF16 and $-23.40\%$ vs \texttt{int8-row}), mean $|C|=12.20$ (median $5.5$, max $137$), requiring only $124.9$~KB average exact BF16 rescoring ($0.0128\%$ overhead).
+\item At \texttt{int5-g128} ($0.8165$~GB), mean $|C|$ jumps $82.5\times$ to $1{,}006.60$ (max $40{,}725$), and at \texttt{int4-g128} ($0.6576$~GB), $|C|$ percolates across $88.5\%$ of the vocabulary (median $248{,}095$, max $248{,}320$).
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{lcccccc}
+\toprule
+\textbf{Head Format} & \textbf{Head Size (GB)} & \textbf{Savings vs BF16} & \textbf{$|C|$ Median / p95 / Max} & \textbf{$|C|$ Mean} & \textbf{Certified Exact} & \textbf{Status} \\
+\midrule
+BF16 exact baseline & 2.5428 & 0.00\% & --- & --- & 280/280 & Measured \\
+\texttt{int8-row} (per-row) & 1.2734 & $-49.92\%$ & 2.0 / 6.0 / 8 & 2.22 & 280/280 & Measured \\
+\texttt{int8-g128} (BF16 scale) & 1.2933 & $-49.14\%$ & 1.0 / 4.0 / 7 & 1.76 & 280/280 & Measured \\
+\texttt{int7-g128} (BF16 scale) & 1.1343 & $-55.39\%$ & 2.0 / 8.0 / 13 & 3.01 & 280/280 & Measured \\
+\textbf{\texttt{int6-g128} (Sub-1 GB)} & \textbf{0.9754} & \textbf{$-61.64\%$} & \textbf{5.5 / 48.0 / 137} & \textbf{12.20} & \textbf{280/280} & \textbf{Measured} \\
+\texttt{int5-g128} (transition) & 0.8165 & $-67.89\%$ & 172.0 / 4204.3 / 40725 & 1006.60 & 280/280 & Measured \\
+\texttt{int4-g128} (percolated) & 0.6576 & $-74.14\%$ & 248095 / 248320 / 248320 & 219873.35 & 280/280 & Measured \\
+\bottomrule
+\end{tabular}}
+\caption{Deterministic Cauchy-Schwarz + Higham $\gamma_{5120}$ shortlist sweep across 280 real \texttt{Qwen3.8-27B-FP8} generated positions (\texttt{lighthouse256} + \texttt{coding24}). Byte totals include group scales and per-row norm metadata (Wolfram \texttt{math-check}).}
+\label{tab:phase}
+\end{table*}
+
+\textbf{Why the $12\times$--$14\times$ Slack Persists:} Realized $|z_i - a_i| / (\|w_i - q_i\|_2 \|h\|_2)$ never exceeds $0.0766$--$0.0816$. In $\mathbb{R}^{5120}$, sub-Gaussian concentration predicts a maximum cosine alignment over $V=248{,}320$ pseudo-random quantization residuals of $\sqrt{2\ln(2V)/D} = 0.07158$ ($13.97\times$ below worst-case alignment, Wolfram verified). Testing an orthogonal subspace projection $V_r$ fitted on \texttt{lighthouse256} and evaluated on held-out \texttt{coding24} yields residual norm ratios $\|h_\perp\|/\|h\|$ of $0.8091$ ($r=64$), $0.7657$ ($r=128$), and $0.7202$ ($r=256$), and $0.9040$ ($r=512$) for weight-SVD. Post-RMSNorm hidden states span hundreds of isotropic semantic directions, confirming that $b=6$ is near the practical floor for deterministic worst-case certification.
+
+\textbf{Pure-\texttt{OM-2} Real-Weight Verification on Spark:} To confirm zero-C implementability, I compiled a standalone pure seeded \texttt{OM-2} binary (\texttt{src/omsci\_cert\_mtp\_spark\_real.om}, compiled via \texttt{omc}) that streams all $2.5428$~GB of real \texttt{lm\_head.weight} directly from \texttt{outside.safetensors} (byte offset $38{,}080$) against all 24 real \texttt{coding24} hidden states on Spark Grace CPU ($62.9$~s scalar streaming), achieving \texttt{gold\_i8=24/24} (\texttt{c8\_max=2}, sum 26, mean $1.08$) and \texttt{gold\_i6=24/24} (\texttt{c6\_max=5}, sum 35, mean $1.46$).
+
+\section{Chained MTP Drafting, Controls \& Lean 4 Proofs}
+Table~\ref{tab:mtp} resolves the unmeasured chained approximate-head question from the reference study. Exact BF16 MTP yields $183/255$ ($71.76\%$) on \texttt{lighthouse256} and $22/23$ ($95.65\%$) on \texttt{coding24} ($205/278 = 73.74\%$, Wilson 95\% CI $[68.27\%, 78.56\%]$ ignoring autocorrelation). Swapped concatenation $[h, e]$ collapses to $0/278$ ($0.00\%$); offset controls score $0/278$ ($x_{t+1}$) and $2/276$ ($x_{t+3}$); n-gram prompt lookup ($n=1\dots 4, k=1\dots 8$) yields at most $1.030$ (latest) or $1.034$ (earliest) tokens/pass. Crucially, chained \texttt{int8-row} drafting is \emph{bit-identical} to exact BF16 across $k=1\dots 4$, and chained \texttt{int4-g128} ($0.6556$~GB, $-74.22\%$) retains $98.15\%$ of exact $k=4$ throughput on \texttt{lighthouse256} ($2.361$ vs $2.406$).
+
+\begin{table}[h]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{\begin{tabular}{lcccc}
+\toprule
+\textbf{MTP Draft Head} & \textbf{GB} & \textbf{Depth-1} & \textbf{\texttt{lh256} ($k=1..4$)} & \textbf{All ($k=1..4$)} \\
+\midrule
+Exact BF16 & 2.543 & 205/278 & 1.711/2.161/2.257/2.406 & 1.727/2.206/2.336/2.482 \\
+\texttt{int8-row} & 1.273 & 205/278 & 1.711/2.161/2.257/2.406 & 1.727/2.206/2.336/2.482 \\
+\texttt{int4-g128} & 0.656 & 204/278 & 1.689/2.143/2.237/2.361 & 1.706/2.189/2.317/2.439 \\
+Swapped $[h,e]$ & 2.543 & 0/278 & --- (neg.~control) & --- \\
+\bottomrule
+\end{tabular}}
+\caption{Chained $k=1\dots 4$ MTP decode-replay tokens per verify pass (\texttt{MEASURED} on Spark).}
+\label{tab:mtp}
+\end{table}
+
+\textbf{Derived Bandwidth Model (Wolfram \texttt{math-check}):} Modeling FP8 27B decode ($27.5$~GB body, $0.456$~GB MTP layer) at GB10's $273$~GB/s theoretical LPDDR5X ceiling, baseline BF16 reads $30.0428$~GB/token ($9.09$~tok/s). Pairing 4 chained \texttt{int4-g128} draft steps ($0.6556$~GB head) with a certified \texttt{int6-g128} verify pass ($0.9754$~GB + $124.9$~KB rescore) yields $13.9433$~GB/token ($2.155\times$ speedup, $19.58$~tok/s modeled ceiling) with certified exact greedy parity.
+
+\textbf{Lean 4 Verification \& AI Tooling Disclosure:} All 9 theorems in \texttt{proofs/CertifiedMtpHead.lean} (shortlist soundness, strict loser exclusion, monotonicity, exact $\gamma_{5120}=5/16379$, speculative exact-prefix preservation, and 4 broken-model negative controls refuting heuristic top-1, dropped $\gamma_n$, uncertified verify, and swapped concatenation) are kernel-verified in Lean~4 with \texttt{0 sorry}, \texttt{0 native\_decide}, and standard core axioms (\texttt{[propext, Quot.sound]} or empty). Table~\ref{tab:stages} decodes this paper's verified 10-stage \texttt{OMSC01} capsule. I am the sole human author of this manuscript; AI coding and verification assistants were used for experiment scripting, Lean~4 proof drafting, and LaTeX formatting under my direct review and deterministic \texttt{OMSC01} verification gates.
+
+\begin{table*}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{clcccc}
+\toprule
+\textbf{Stage} & \textbf{Epistemic Role} & \textbf{Droid} & \textbf{Claims/Evid/NegCtrl} & \textbf{Witness (lo)} & \textbf{Frame Hash} \\
+\midrule
+S0 & PLAN & 1 & 6/0/0 & \texttt{0x000000004f5a3036} & \texttt{0xa6dc4900f3f52057} \\
+S1 & RESEARCH & 2 & 6/14/0 & \texttt{0x000000005343495a} & \texttt{0x7f0fa88859ccfb1e} \\
+S2 & EXPERIMENT & 3 & 6/16/0 & \texttt{0x000000003a237000} & \texttt{0xcee82db3212e61a9} \\
+S3 & NOTATE & 4 & 6/16/0 & \texttt{0x000000003a237006} & \texttt{0x44912cd95259e8ab} \\
+S4 & AUTHOR & 5 & 6/16/0 & \texttt{0x0000000000000006} & \texttt{0xbabfd0ef04cb22c3} \\
+S5 & CRITIQUE & 6 & 6/16/0 & \texttt{0x000000004352495a} & \texttt{0x9feba6c0de1d2379} \\
+S6 & REDTEAM & 7 & 6/16/7 & \texttt{0x0000000000000007} & \texttt{0x679ec8908500d258} \\
+S7 & REVIEW & 8 & 6/16/7 & \texttt{0x0000000000000009} & \texttt{0x4c9830e9cbc97431} \\
+S8 & AUDIT & 9 & 6/16/7 & \texttt{0x0000000000000009} & \texttt{0x82462e00c4da6f3a} \\
+S9 & PUBLISH & 10 & 6/16/7 & \texttt{0x0000000000000006} & \texttt{0x9050c4aaa24c6cbb} \\
+\bottomrule
+\end{tabular}
+\caption{Verified 10-stage \texttt{OMSC01} epistemic chain decoded from \texttt{oz\_cert\_mtp\_head.omp} (672 bytes).}
+\label{tab:stages}
+\end{table*}
+
+\begin{thebibliography}{6}
+\bibitem{leviathan2023} Y. Leviathan, M. Kalman, and Y. Matias, ``Fast inference from transformers via speculative decoding,'' \emph{ICML}, 2023.
+\bibitem{chen2023} C. Chen et al., ``Accelerating large language model decoding with speculative sampling,'' arXiv:2302.01318, 2023.
+\bibitem{cai2024} T. Cai et al., ``Medusa: simple LLM inference acceleration framework with multiple decoding heads,'' \emph{ICML}, 2024.
+\bibitem{higham2002} N. J. Higham, \emph{Accuracy and Stability of Numerical Algorithms}, 2nd ed., SIAM, 2002.
+\bibitem{gloeckle2024} F. Gloeckle et al., ``Better \& faster large language models via multi-token prediction,'' \emph{ICML}, 2024.
+\bibitem{qwen2026} Qwen Team, ``Qwen3.8-27B-FP8 checkpoint rev.~\texttt{017b9c7a},'' Hugging Face Hub, 2026.
+\end{thebibliography}
+
+\vspace{0.6em}\noindent\footnotesize\texttt{OMSC01 Provenance: x0=0xa23cd41a0d965eb7 | root=0x9050c4aaa24c6cbb | Lean4 theorems=9 (sorry=0, native\_decide=0)}
+\end{document}

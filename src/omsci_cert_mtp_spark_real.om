@@ -1,0 +1,445 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_cert_mtp_spark_real.om -- Pure Seeded OM-2 Real-Weight Certified Head Verifier
+note Streams real Qwen3.8-27B-FP8 lm_head.weight BF16 [248320, 5120] (2.5428 GB, offset 38080)
+note from outside.safetensors and real coding24 post-norm hidden states [24, 5120] f32.
+note Evaluates Cauchy-Schwarz + Higham gamma_n certified shortlists for int8-row and int6-g128,
+note rescans exact BF16 rows for all surviving candidates, and verifies 24/24 GOLD greedy argmax!
+note Zero C, zero gcc, zero Python at runtime. Linux AArch64 (DGX Spark).
+
+const VOCAB        ulong 248320
+const HIDDEN       ulong 5120
+const STEPS        ulong 24
+const LM_OFF       ulong 38080
+const ROW_BYTES    ulong 10240
+const CHUNK_ROWS   ulong 64
+
+global io_buf      uchar 655360
+global h_raw       uchar 491520
+global h_mat       f32 122880
+global h_norm      f32 24
+global w_row       f32 5120
+global q8_row      f32 5120
+global q6_row      f32 5120
+
+global a8_all      f32 5959680
+global a6_all      f32 5959680
+global wn_arr      f32 248320
+global q8n_arr     f32 248320
+global e8_arr      f32 248320
+global q6n_arr     f32 248320
+global e6_arr      f32 248320
+
+global j8_best     ulong 24
+global j8_val      f32 24
+global j6_best     ulong 24
+global j6_val      f32 24
+global gold_ids    ulong 24
+global stats       ulong 8
+
+global obuf        uchar 4096
+global olen        ulong 1
+
+text p_safe   "/home/aienalpha/models/qwen3.8-27b-fp8-017b9c7a/outside.safetensors"
+text p_hbin   "/home/drakestapleton/work/cpu-oracle-mtp/out/coding24_gen24_f32.bin"
+text s_open   "OM2_REAL_27B_CERT_HEAD FAIL open\n"
+text s_read   "OM2_REAL_27B_CERT_HEAD FAIL read\n"
+text s_fail   "OM2_REAL_27B_CERT_HEAD FAIL mismatch\n"
+text s_pass1  "OM2_REAL_27B_CERT_HEAD PASS steps=24/24 gold_i8="
+text s_pass2  "/24 gold_i6="
+text s_pass3  "/24 c8_max="
+text s_pass4  " c8_sum="
+text s_pass5  " c6_max="
+text s_pass6  " c6_sum="
+text s_pass7  " wall_ms="
+text s_nl     "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn bf16_to_f32 lo uchar hi uchar to f32
+bits = or shl uint hi 24 shl uint lo 16
+ret bitcast f32 bits
+end
+
+fn unpack_h_f32 p ulong to f32
+lo = or uint get h_raw p shl uint get h_raw add p 1 8
+hi = or shl uint get h_raw add p 2 16 shl uint get h_raw add p 3 24
+ret bitcast f32 or lo hi
+end
+
+fn round_clamp v f32 qmax f32 to f32
+if ge v 0.0f32
+r = f32 long add v 0.5f32
+if gt r qmax
+ret qmax
+end
+ret r
+end
+r = f32 long sub v 0.5f32
+neg_q = sub 0.0f32 qmax
+if lt r neg_q
+ret neg_q
+end
+ret r
+end
+
+fn fabs32 v f32 to f32
+if lt v 0.0f32
+ret sub 0.0f32 v
+end
+ret v
+end
+
+fn init_gold to void
+put gold_ids 0 71093
+put gold_ids 1 66
+put gold_ids 2 198
+put gold_ids 3 390
+put gold_ids 4 1866
+put gold_ids 5 1494
+put gold_ids 6 264
+put gold_ids 7 11
+put gold_ids 8 514
+put gold_ids 9 292
+put gold_ids 10 8
+put gold_ids 11 313
+put gold_ids 12 198
+put gold_ids 13 262
+put gold_ids 14 460
+put gold_ids 15 318
+put gold_ids 16 64
+put gold_ids 17 835
+put gold_ids 18 292
+put gold_ids 19 8
+put gold_ids 20 907
+put gold_ids 21 264
+put gold_ids 22 535
+put gold_ids 23 292
+end
+
+fn load_h_step s ulong to void
+ss = f64 0.0
+base_f = mul s HIDDEN
+for d ulong HIDDEN
+idx = add base_f d
+fv = unpack_h_f32 mul idx 4
+put h_mat idx fv
+fv64 = f64 fv
+ss = add ss mul fv64 fv64
+end
+put h_norm s f32 fsqrt ss
+put j8_best s 0
+put j8_val s -1000000000.0f32
+put j6_best s 0
+put j6_val s -1000000000.0f32
+end
+
+fn load_h_matrix to bool
+fd = int fopen p_hbin 0 len p_hbin 0 0
+if lt fd 0
+ret false
+end
+got = pread fd h_raw 0 491520 0
+rc = fclose fd
+if ne got 491520
+ret false
+end
+for s ulong STEPS
+load_h_step s
+end
+ret true
+end
+
+fn quantize_row_i8 cur_row ulong roff ulong to void
+rmax = f32 0.0
+wn2 = f64 0.0
+for d ulong HIDDEN
+p = add roff mul d 2
+wv = bf16_to_f32 get io_buf p get io_buf add p 1
+put w_row d wv
+av = fabs32 wv
+if gt av rmax
+rmax = av
+end
+wv64 = f64 wv
+wn2 = add wn2 mul wv64 wv64
+end
+s8 = div rmax 127.0f32
+if lt s8 0.000000000001f32
+s8 = f32 0.000000000001
+end
+inv_s8 = div 1.0f32 s8
+q8n2 = f64 0.0
+e8n2 = f64 0.0
+for d ulong HIDDEN
+wv = get w_row d
+qv = mul round_clamp mul wv inv_s8 127.0f32 s8
+put q8_row d qv
+qv64 = f64 qv
+df64 = sub f64 wv qv64
+q8n2 = add q8n2 mul qv64 qv64
+e8n2 = add e8n2 mul df64 df64
+end
+put wn_arr cur_row f32 fsqrt wn2
+put q8n_arr cur_row f32 fsqrt q8n2
+put e8_arr cur_row f32 fsqrt e8n2
+end
+
+fn quantize_row_i6 cur_row ulong to void
+q6n2 = f64 0.0
+e6n2 = f64 0.0
+for g ulong 40
+gbase = mul g 128
+gmax = f32 0.0
+for k ulong 128
+av = fabs32 get w_row add gbase k
+if gt av gmax
+gmax = av
+end
+end
+s6 = div gmax 31.0f32
+if lt s6 0.000000000001f32
+s6 = f32 0.000000000001
+end
+inv_s6 = div 1.0f32 s6
+for k ulong 128
+idx = add gbase k
+wv = get w_row idx
+qv = mul round_clamp mul wv inv_s6 31.0f32 s6
+put q6_row idx qv
+qv64 = f64 qv
+df64 = sub f64 wv qv64
+q6n2 = add q6n2 mul qv64 qv64
+e6n2 = add e6n2 mul df64 df64
+end
+end
+put q6n_arr cur_row f32 fsqrt q6n2
+put e6_arr cur_row f32 fsqrt e6n2
+end
+
+fn score_row_steps cur_row ulong to void
+for s ulong STEPS
+base_f = mul s HIDDEN
+acc8 = f32 0.0
+acc6 = f32 0.0
+for d ulong HIDDEN
+hv = get h_mat add base_f d
+acc8 = add acc8 mul get q8_row d hv
+acc6 = add acc6 mul get q6_row d hv
+end
+slot = add mul s VOCAB cur_row
+put a8_all slot acc8
+put a6_all slot acc6
+if gt acc8 get j8_val s
+put j8_val s acc8
+put j8_best s cur_row
+end
+if gt acc6 get j6_val s
+put j6_val s acc6
+put j6_best s cur_row
+end
+end
+end
+
+fn exact_dot_row fd int row ulong step ulong to f32
+foff = add LM_OFF mul row ROW_BYTES
+got = pread fd io_buf 0 ROW_BYTES long foff
+if ne got long ROW_BYTES
+ret -1000000000.0f32
+end
+acc = f32 0.0
+base_f = mul step HIDDEN
+for d ulong HIDDEN
+p = mul d 2
+wv = bf16_to_f32 get io_buf p get io_buf add p 1
+acc = add acc mul wv get h_mat add base_f d
+end
+ret acc
+end
+
+fn bound_i8 v ulong hn f32 to f32
+cs = mul mul get e8_arr v hn 1.000001f32
+fp = mul mul 0.000305269f32 add get wn_arr v get q8n_arr v hn
+ret add cs fp
+end
+
+fn bound_i6 v ulong hn f32 to f32
+cs = mul mul get e6_arr v hn 1.000001f32
+fp = mul mul 0.000305269f32 add get wn_arr v get q6n_arr v hn
+ret add cs fp
+end
+
+fn certify_step_i8 fd int s ulong to void
+hn = get h_norm s
+sbase = mul s VOCAB
+js = get j8_best s
+lb = sub get j8_val s bound_i8 js hn
+cnt = ulong 0
+best_id = ulong 0
+best_z = f32 -1000000000.0
+for v ulong VOCAB
+ub = add get a8_all add sbase v bound_i8 v hn
+if ge ub lb
+cnt = add cnt 1
+zv = exact_dot_row fd v s
+if gt zv best_z
+best_z = zv
+best_id = v
+end
+end
+end
+put stats 3 add get stats 3 cnt
+if gt cnt get stats 2
+put stats 2 cnt
+end
+if eq best_id get gold_ids s
+put stats 0 add get stats 0 1
+end
+end
+
+fn certify_step_i6 fd int s ulong to void
+hn = get h_norm s
+sbase = mul s VOCAB
+js = get j6_best s
+lb = sub get j6_val s bound_i6 js hn
+cnt = ulong 0
+best_id = ulong 0
+best_z = f32 -1000000000.0
+for v ulong VOCAB
+ub = add get a6_all add sbase v bound_i6 v hn
+if ge ub lb
+cnt = add cnt 1
+zv = exact_dot_row fd v s
+if gt zv best_z
+best_z = zv
+best_id = v
+end
+end
+end
+put stats 5 add get stats 5 cnt
+if gt cnt get stats 4
+put stats 4 cnt
+end
+if eq best_id get gold_ids s
+put stats 1 add get stats 1 1
+end
+end
+
+fn main to int
+t0 = monons
+init_gold
+if not load_h_matrix
+ostr s_open
+oflush
+ret 1
+end
+fd = int fopen p_safe 0 len p_safe 0 0
+if lt fd 0
+ostr s_open
+oflush
+ret 2
+end
+
+row = ulong 0
+while lt row VOCAB bound 5000
+rem_rows = sub VOCAB row
+n_rows = CHUNK_ROWS
+if lt rem_rows n_rows
+n_rows = rem_rows
+end
+nb = mul n_rows ROW_BYTES
+foff = add LM_OFF mul row ROW_BYTES
+got = pread fd io_buf 0 nb long foff
+if ne got long nb
+r = fclose fd
+ostr s_read
+oflush
+ret 3
+end
+for r_i ulong n_rows
+cur_row = add row r_i
+quantize_row_i8 cur_row mul r_i ROW_BYTES
+quantize_row_i6 cur_row
+score_row_steps cur_row
+end
+row = add row n_rows
+end
+
+for s ulong STEPS
+certify_step_i8 fd s
+certify_step_i6 fd s
+end
+
+r = fclose fd
+t1 = monons
+wall_ms = div ulong sub t1 t0 1000000
+
+if ne get stats 0 STEPS
+ostr s_fail
+oflush
+ret 4
+end
+if ne get stats 1 STEPS
+ostr s_fail
+oflush
+ret 5
+end
+
+ostr s_pass1
+odec get stats 0
+ostr s_pass2
+odec get stats 1
+ostr s_pass3
+odec get stats 2
+ostr s_pass4
+odec get stats 3
+ostr s_pass5
+odec get stats 4
+ostr s_pass6
+odec get stats 5
+ostr s_pass7
+odec wall_ms
+ostr s_nl
+oflush
+ret 0
+end

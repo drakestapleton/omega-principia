@@ -1,0 +1,491 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_cert_mtp_pub.om -- Pure Seeded OM-2 Fail-Closed Stage-9 Translator
+note for Paper: Sub-Gigabyte Certified Vocabulary Heads and Asymmetric 4-Bit Multi-Token Drafting
+note Reads 4-byte command ("TEX1", "ZEN1", "CFF1") + 672-byte oz_cert_mtp_head.omp from stdin.
+note Refuses tampered, unsealed, or wrong-paper capsules with exit 61..66 and 0 stdout bytes.
+
+const GF_P          ulong 0xffffffff00000001
+const GF_EPS        ulong 0xffffffff
+const GENESIS_H     ulong 0x4f4d534330310000
+const CAPSULE_LEN   ulong 672
+const HDR_LEN       ulong 32
+const FRAME_LEN     ulong 64
+const NUM_STAGES    ulong 10
+const EXPECT_PID    ulong 0x4f5a3036
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+global cap_buf      uchar 672
+global in_buf       uchar 704
+global obuf         uchar 16384
+global olen         ulong 1
+
+text t_head "\\documentclass[10pt,twocolumn]{article}\n\\usepackage[margin=0.72in]{geometry}\n\\usepackage{amsmath,amssymb,booktabs,graphicx,hyperref,microtype}\n\\title{\\textbf{Sub-Gigabyte Certified Vocabulary Heads and Asymmetric 4-Bit Multi-Token Drafting: Phase Transition, Lean 4 Soundness, and 27B FP8 Oracle Verification}}\n\\author{M. Drake Stapleton\\\\AIEN \\texttt{<drake@aienos.com>} \\quad ORCID: 0009-0002-6890-7111}\n\\date{29 November 2026}\n\\begin{document}\n\\maketitle\n\n"
+
+text t_abs1 "\\begin{abstract}\nLarge-vocabulary autoregressive language models with untied output projections pay a severe memory-bandwidth tax at every decode step: for \\texttt{Qwen3.8-27B-FP8} ($V=248{,}320$, $D=5{,}120$), the BF16 \\texttt{lm\\_head} alone occupies $2.5428$~GB. Heuristic top-$K$ quantization screens reduce traffic but provide no worst-case guarantee on near-tie logits (margins as small as $0.0073$--$0.0143$). In this work, I reproduce a 64-layer teacher-forced CPU oracle of \\texttt{Qwen3.8-27B-FP8} with its Multi-Token Prediction (MTP) layer on a 20-core Grace CPU ($113.5$~s for 64 layers) and establish two findings. First, sweeping symmetric group-128 quantization ($b\\in\\{8,7,6,5,4\\}$) under a deterministic Cauchy-Schwarz plus Higham floating-point error certificate ($\\gamma_{5120}=5/16379\\approx 3.05269\\times 10^{-4}$) reveals a sharp certification phase transition at $b=6$ bits: \\texttt{int6-g128} shrinks the certified verify head below one gigabyte ($0.9754$~GB, $-61.64\\%$ versus BF16) with mean shortlist $|C|=12.20$ ($124.9$~KB mean exact rescore, max $137$) and $280/280$ exact greedy argmax parity, whereas \\texttt{int5-g128} jumps $82.5\\times$ to $|C|=1{,}006.60$ and \\texttt{int4-g128} percolates to $|C|=219{,}873.35$. Second, I close an open empirical gap by measuring chained $k=1\\dots 4$ MTP drafting with approximate heads: \\texttt{int8-row} ($1.2734$~GB) matches BF16 identically across all four depths ($1.711/2.161/2.257/2.406$ tokens/pass on \\texttt{lighthouse256}), while uncertified \\texttt{int4-g128} ($0.6556$~GB, $-74.22\\%$) retains $98.15\\%$ of exact $k=4$ throughput ($2.361$ tokens/pass). Pairing uncertified \\texttt{int4-g128} MTP drafting with a certified \\texttt{int6-g128} verify head cuts modeled FP8 27B memory traffic from $30.0428$ to $13.9433$~GB/token ($2.155\\times$) with mathematically certified greedy exactness. I validate the certified shortlist in pure seeded \\texttt{OM-2} directly on real $2.5428$~GB \\texttt{outside.safetensors} weights ($24/24$ \\texttt{coding24} GOLD parity) and kernel-verify 9 Lean~4 theorems (including 4 broken-model negative controls) with zero \\texttt{sorry} and zero \\texttt{native\\_decide}. Translated from verified 672-byte \\texttt{OMSC01} capsule (\\texttt{x0=0x"
+text t_abs2 "}, \\texttt{root=0x"
+text t_abs3 "}).\n\\end{abstract}\n\n"
+
+text t_s1 "\\section{Introduction \\& Asymmetric Architecture}\nDuring single-stream autoregressive decoding, every generated token streams the entire model body plus the untied vocabulary head $W \\in \\mathbb{R}^{V \\times D}$. For \\texttt{Qwen3.8-27B-FP8} ($V=248{,}320$, $D=5{,}120$), the BF16 \\texttt{lm\\_head} requires $2{,}542{,}796{,}800$~B ($2.5428$~GB) per token. Prior GPU engines often screen rows with a fixed heuristic top-$K$ cutoff (for instance, keeping the top-64 rows of a 4-bit approximation), which offers no worst-case soundness guarantee when near-tie logits occur within quantization noise.\n\nTo eliminate heuristic risk without paying BF16 bandwidth, I separate the two distinct roles of the vocabulary head in speculative decoding~\\cite{leviathan2023,chen2023,cai2024}:\n\\begin{enumerate}\n\\item \\textbf{Certified Verification (Main Pass):} Given an approximate matrix $Q \\in \\mathbb{R}^{V \\times D}$ and hidden state $h \\in \\mathbb{R}^D$, compute approximate logits $a = Q h$, reference index $j^* = \\arg\\max_j a_j$, and deterministic error bounds~\\cite{higham2002}:\n\\begin{equation}\ne_i = \\|w_i - q_i\\|_2 \\|h\\|_2 (1 + 10^{-6}) + \\gamma_D (\\|w_i\\|_2 + \\|q_i\\|_2)\\|h\\|_2\n\\end{equation}\nwith $\\gamma_D = D u / (1 - D u) = 5/16379 \\approx 3.05269\\times 10^{-4}$ for IEEE-754 float32 ($u = 2^{-24}$, $D = 5{,}120$). Retain the certified shortlist $C = \\{i : a_i + e_i \\ge a_{j^*} - e_{j^*}\\}$ and compute exact BF16 dot products $z_i = w_i^\\top h$ solely for $i \\in C$. Whenever $|z_i - a_i| \\le e_i$ holds for all $i$, the exact argmax is guaranteed to lie in $C$.\n\\item \\textbf{Uncertified Chained Drafting (MTP Steps $k=1\\dots 4$):} Because the main verify pass checks every drafted token against the exact target sequence, the MTP draft head requires \\emph{zero} worst-case certification. An aggressive \\texttt{int4-g128} head ($0.6556$~GB, $-74.22\\%$) can draft four chained steps while the certified \\texttt{int6-g128} verify head preserves exact greedy output.\n\\end{enumerate}\n\n"
+
+text t_s2 "\\section{Teacher-Forced 64-Layer CPU Oracle on Spark}\nI reproduced the 64-layer teacher-forced CPU oracle of \\texttt{Qwen3.8-27B-FP8} (pinned revision \\texttt{017b9c7af6b5689d5dd426a76e0bc077eb5ca20a}, 48 GDN linear-attention layers, 16 full-attention layers, partial RoPE dim 64 with base $10^7$, untied BF16 \\texttt{lm\\_head}, and 1 full-attention MTP layer) on a 20-core Grace AArch64 host (DGX Spark) using zero \\texttt{gcc} and zero C extensions (native float32 SGEMM on exact FP8$\\times$scale dequantization, float64 statistics, activations, RoPE angles, and chunked-64 forward-substitution delta rule with flush-to-zero).\n\nAll 64 layers completed in $113.5$~s ($6.60\\times$ faster than the $749$~s reference run; $501.6$~s total including all quantized heads and chained MTP evaluations; peak RSS $25.93$~GB). Independent float64 token-recurrent GDN spot-checks agreed with chunked-64 to \\texttt{max\\_abs=0.000e+00} at layers 0 (\\texttt{max\\_core=4.631}, matching the $4.63$ reference) and 32 (\\texttt{max\\_core=0.027}).\n\n\\textbf{Validation \\& Honest Scope:} On the two real GPU-engine greedy reference sequences present on Spark (\\texttt{lighthouse256}: $30+256$ tokens; \\texttt{coding24}: $24+24$ tokens with 120 GOLD top-5 logits), the oracle matched $254/256$ on \\texttt{lighthouse256}---reproducing the exact two near-tie flips to four decimal places: position 78 (oracle token 513 at $25.7686$ vs reference 3875 at $25.7543$, margin $0.0143$, rank 2) and position 109 (oracle 13437 at $19.1563$ vs reference 26699 at $19.0221$, margin $0.1342$, rank 2)---and $24/24$ on \\texttt{coding24} with $24/24$ GOLD top-5 order agreement (\\texttt{max\\_abs\\_diff=1.183e-4}, median $2.146\\times 10^{-5}$). Four additional sequences from the external report (\\texttt{quality-coding}, \\texttt{quality-prose}, \\texttt{reset19}, \\texttt{reset16}) were absent on Spark and are explicitly recorded as \\texttt{NOT\\_RUN}.\n\n"
+
+text t_s3 "\\section{The 6-Bit Certification Phase Transition}\nTable~\\ref{tab:phase} reports the deterministic Cauchy-Schwarz + Higham shortlist size $|C|$ across all 280 generated positions of \\texttt{lighthouse256} and \\texttt{coding24} as symmetric group-128 bit-width drops from 8 bits to 4 bits. Every configuration achieves $280/280$ certified exact argmax, yet shortlist size exhibits a sharp cliff between $b=6$ and $b=5$:\n\\begin{itemize}\n\\item At \\texttt{int6-g128} ($0.9754$~GB, breaking the 1~GB threshold at $-61.64\\%$ vs BF16 and $-23.40\\%$ vs \\texttt{int8-row}), mean $|C|=12.20$ (median $5.5$, max $137$), requiring only $124.9$~KB average exact BF16 rescoring ($0.0128\\%$ overhead).\n\\item At \\texttt{int5-g128} ($0.8165$~GB), mean $|C|$ jumps $82.5\\times$ to $1{,}006.60$ (max $40{,}725$), and at \\texttt{int4-g128} ($0.6576$~GB), $|C|$ percolates across $88.5\\%$ of the vocabulary (median $248{,}095$, max $248{,}320$).\n\\end{itemize}\n\n\\begin{table*}[t]\n\\centering\n\\footnotesize\n\\setlength{\\tabcolsep}{5pt}\n\\resizebox{\\textwidth}{!}{\\begin{tabular}{lcccccc}\n\\toprule\n\\textbf{Head Format} & \\textbf{Head Size (GB)} & \\textbf{Savings vs BF16} & \\textbf{$|C|$ Median / p95 / Max} & \\textbf{$|C|$ Mean} & \\textbf{Certified Exact} & \\textbf{Status} \\\\\n\\midrule\nBF16 exact baseline & 2.5428 & 0.00\\% & --- & --- & 280/280 & Measured \\\\\n\\texttt{int8-row} (per-row) & 1.2734 & $-49.92\\%$ & 2.0 / 6.0 / 8 & 2.22 & 280/280 & Measured \\\\\n\\texttt{int8-g128} (BF16 scale) & 1.2933 & $-49.14\\%$ & 1.0 / 4.0 / 7 & 1.76 & 280/280 & Measured \\\\\n\\texttt{int7-g128} (BF16 scale) & 1.1343 & $-55.39\\%$ & 2.0 / 8.0 / 13 & 3.01 & 280/280 & Measured \\\\\n\\textbf{\\texttt{int6-g128} (Sub-1 GB)} & \\textbf{0.9754} & \\textbf{$-61.64\\%$} & \\textbf{5.5 / 48.0 / 137} & \\textbf{12.20} & \\textbf{280/280} & \\textbf{Measured} \\\\\n\\texttt{int5-g128} (transition) & 0.8165 & $-67.89\\%$ & 172.0 / 4204.3 / 40725 & 1006.60 & 280/280 & Measured \\\\\n\\texttt{int4-g128} (percolated) & 0.6576 & $-74.14\\%$ & 248095 / 248320 / 248320 & 219873.35 & 280/280 & Measured \\\\\n\\bottomrule\n\\end{tabular}}\n\\caption{Deterministic Cauchy-Schwarz + Higham $\\gamma_{5120}$ shortlist sweep across 280 real \\texttt{Qwen3.8-27B-FP8} generated positions (\\texttt{lighthouse256} + \\texttt{coding24}). Byte totals include group scales and per-row norm metadata (Wolfram \\texttt{math-check}).}\n\\label{tab:phase}\n\\end{table*}\n\n\\textbf{Why the $12\\times$--$14\\times$ Slack Persists:} Realized $|z_i - a_i| / (\\|w_i - q_i\\|_2 \\|h\\|_2)$ never exceeds $0.0766$--$0.0816$. In $\\mathbb{R}^{5120}$, sub-Gaussian concentration predicts a maximum cosine alignment over $V=248{,}320$ pseudo-random quantization residuals of $\\sqrt{2\\ln(2V)/D} = 0.07158$ ($13.97\\times$ below worst-case alignment, Wolfram verified). Testing an orthogonal subspace projection $V_r$ fitted on \\texttt{lighthouse256} and evaluated on held-out \\texttt{coding24} yields residual norm ratios $\\|h_\\perp\\|/\\|h\\|$ of $0.8091$ ($r=64$), $0.7657$ ($r=128$), and $0.7202$ ($r=256$), and $0.9040$ ($r=512$) for weight-SVD. Post-RMSNorm hidden states span hundreds of isotropic semantic directions, confirming that $b=6$ is near the practical floor for deterministic worst-case certification.\n\n\\textbf{Pure-\\texttt{OM-2} Real-Weight Verification on Spark:} To confirm zero-C implementability, I compiled a standalone pure seeded \\texttt{OM-2} binary (\\texttt{src/omsci\\_cert\\_mtp\\_spark\\_real.om}, compiled via \\texttt{omc}) that streams all $2.5428$~GB of real \\texttt{lm\\_head.weight} directly from \\texttt{outside.safetensors} (byte offset $38{,}080$) against all 24 real \\texttt{coding24} hidden states on Spark Grace CPU ($62.9$~s scalar streaming), achieving \\texttt{gold\\_i8=24/24} (\\texttt{c8\\_max=2}, sum 26, mean $1.08$) and \\texttt{gold\\_i6=24/24} (\\texttt{c6\\_max=5}, sum 35, mean $1.46$).\n\n"
+
+text t_s4 "\\section{Chained MTP Drafting, Controls \\& Lean 4 Proofs}\nTable~\\ref{tab:mtp} resolves the unmeasured chained approximate-head question from the reference study. Exact BF16 MTP yields $183/255$ ($71.76\\%$) on \\texttt{lighthouse256} and $22/23$ ($95.65\\%$) on \\texttt{coding24} ($205/278 = 73.74\\%$, Wilson 95\\% CI $[68.27\\%, 78.56\\%]$ ignoring autocorrelation). Swapped concatenation $[h, e]$ collapses to $0/278$ ($0.00\\%$); offset controls score $0/278$ ($x_{t+1}$) and $2/276$ ($x_{t+3}$); n-gram prompt lookup ($n=1\\dots 4, k=1\\dots 8$) yields at most $1.030$ (latest) or $1.034$ (earliest) tokens/pass. Crucially, chained \\texttt{int8-row} drafting is \\emph{bit-identical} to exact BF16 across $k=1\\dots 4$, and chained \\texttt{int4-g128} ($0.6556$~GB, $-74.22\\%$) retains $98.15\\%$ of exact $k=4$ throughput on \\texttt{lighthouse256} ($2.361$ vs $2.406$).\n\n\\begin{table}[h]\n\\centering\n\\scriptsize\n\\setlength{\\tabcolsep}{3pt}\n\\resizebox{\\columnwidth}{!}{\\begin{tabular}{lcccc}\n\\toprule\n\\textbf{MTP Draft Head} & \\textbf{GB} & \\textbf{Depth-1} & \\textbf{\\texttt{lh256} ($k=1..4$)} & \\textbf{All ($k=1..4$)} \\\\\n\\midrule\nExact BF16 & 2.543 & 205/278 & 1.711/2.161/2.257/2.406 & 1.727/2.206/2.336/2.482 \\\\\n\\texttt{int8-row} & 1.273 & 205/278 & 1.711/2.161/2.257/2.406 & 1.727/2.206/2.336/2.482 \\\\\n\\texttt{int4-g128} & 0.656 & 204/278 & 1.689/2.143/2.237/2.361 & 1.706/2.189/2.317/2.439 \\\\\nSwapped $[h,e]$ & 2.543 & 0/278 & --- (neg.~control) & --- \\\\\n\\bottomrule\n\\end{tabular}}\n\\caption{Chained $k=1\\dots 4$ MTP decode-replay tokens per verify pass (\\texttt{MEASURED} on Spark).}\n\\label{tab:mtp}\n\\end{table}\n\n\\textbf{Derived Bandwidth Model (Wolfram \\texttt{math-check}):} Modeling FP8 27B decode ($27.5$~GB body, $0.456$~GB MTP layer) at GB10's $273$~GB/s theoretical LPDDR5X ceiling, baseline BF16 reads $30.0428$~GB/token ($9.09$~tok/s). Pairing 4 chained \\texttt{int4-g128} draft steps ($0.6556$~GB head) with a certified \\texttt{int6-g128} verify pass ($0.9754$~GB + $124.9$~KB rescore) yields $13.9433$~GB/token ($2.155\\times$ speedup, $19.58$~tok/s modeled ceiling) with certified exact greedy parity.\n\n\\textbf{Lean 4 Verification \\& AI Tooling Disclosure:} All 9 theorems in \\texttt{proofs/CertifiedMtpHead.lean} (shortlist soundness, strict loser exclusion, monotonicity, exact $\\gamma_{5120}=5/16379$, speculative exact-prefix preservation, and 4 broken-model negative controls refuting heuristic top-1, dropped $\\gamma_n$, uncertified verify, and swapped concatenation) are kernel-verified in Lean~4 with \\texttt{0 sorry}, \\texttt{0 native\\_decide}, and standard core axioms (\\texttt{[propext, Quot.sound]} or empty). Table~\\ref{tab:stages} decodes this paper's verified 10-stage \\texttt{OMSC01} capsule. I am the sole human author of this manuscript; AI coding and verification assistants were used for experiment scripting, Lean~4 proof drafting, and LaTeX formatting under my direct review and deterministic \\texttt{OMSC01} verification gates.\n\n\\begin{table*}[t]\n\\centering\n\\footnotesize\n\\setlength{\\tabcolsep}{5pt}\n\\begin{tabular}{clcccc}\n\\toprule\n\\textbf{Stage} & \\textbf{Epistemic Role} & \\textbf{Droid} & \\textbf{Claims/Evid/NegCtrl} & \\textbf{Witness (lo)} & \\textbf{Frame Hash} \\\\\n\\midrule\n"
+
+text t_tbl2 "\\bottomrule\n\\end{tabular}\n\\caption{Verified 10-stage \\texttt{OMSC01} epistemic chain decoded from \\texttt{oz\\_cert\\_mtp\\_head.omp} (672 bytes).}\n\\label{tab:stages}\n\\end{table*}\n\n"
+
+text t_refs "\\begin{thebibliography}{6}\n\\bibitem{leviathan2023} Y. Leviathan, M. Kalman, and Y. Matias, ``Fast inference from transformers via speculative decoding,'' \\emph{ICML}, 2023.\n\\bibitem{chen2023} C. Chen et al., ``Accelerating large language model decoding with speculative sampling,'' arXiv:2302.01318, 2023.\n\\bibitem{cai2024} T. Cai et al., ``Medusa: simple LLM inference acceleration framework with multiple decoding heads,'' \\emph{ICML}, 2024.\n\\bibitem{higham2002} N. J. Higham, \\emph{Accuracy and Stability of Numerical Algorithms}, 2nd ed., SIAM, 2002.\n\\bibitem{gloeckle2024} F. Gloeckle et al., ``Better \\& faster large language models via multi-token prediction,'' \\emph{ICML}, 2024.\n\\bibitem{qwen2026} Qwen Team, ``Qwen3.8-27B-FP8 checkpoint rev.~\\texttt{017b9c7a},'' Hugging Face Hub, 2026.\n\\end{thebibliography}\n\n\\vspace{0.6em}\\noindent\\footnotesize\\texttt{OMSC01 Provenance: x0=0x"
+text t_refs2 " | root=0x"
+text t_refs3 " | Lean4 theorems="
+text t_refs4 " (sorry=0, native\\_decide=0)}\n\\end{document}\n"
+
+text sn0 "PLAN"
+text sn1 "RESEARCH"
+text sn2 "EXPERIMENT"
+text sn3 "NOTATE"
+text sn4 "AUTHOR"
+text sn5 "CRITIQUE"
+text sn6 "REDTEAM"
+text sn7 "REVIEW"
+text sn8 "AUDIT"
+text sn9 "PUBLISH"
+
+text t_s_pre "S"
+text t_amp " & "
+text t_sl  "/"
+text t_tt1 "\\texttt{0x"
+text t_tt2 "}"
+text t_eol " \\\\\n"
+
+text z_1 "{\n  \"metadata\": {\n    \"upload_type\": \"publication\",\n    \"publication_type\": \"article\",\n    \"title\": \"Sub-Gigabyte Certified Vocabulary Heads and Asymmetric 4-Bit Multi-Token Drafting: Phase Transition, Lean 4 Soundness, and 27B FP8 Oracle Verification\",\n    \"version\": \"1.0.0\",\n    \"publication_date\": \"2026-11-29\",\n    \"language\": \"eng\",\n    \"access_right\": \"open\",\n    \"license\": \"cc-by-4.0\",\n    \"prereserve_doi\": true,\n    \"creators\": [\n      {\n        \"name\": \"Stapleton, Drake\",\n        \"orcid\": \"0009-0002-6890-7111\",\n        \"affiliation\": \"AIEN\"\n      }\n    ],\n    \"keywords\": [\n      \"speculative decoding\",\n      \"multi-token prediction\",\n      \"certified quantization\",\n      \"Cauchy-Schwarz shortlist\",\n      \"Lean 4\",\n      \"OMSC01\",\n      \"Qwen3.8-27B-FP8\"\n    ],\n    \"description\": \"<p>In this work, I present a 64-layer teacher-forced CPU oracle reproduction of Qwen3.8-27B-FP8 with Multi-Token Prediction (MTP), identify a sharp 6-bit deterministic Cauchy-Schwarz certification phase transition (int6-g128 at 0.9754 GB with 280/280 exact greedy argmax parity and mean shortlist size 12.20), measure chained k=1..4 MTP drafting with int8-row and int4-g128 heads (retaining 98.15% of exact k=4 throughput at 0.6556 GB), validate the certified shortlist in pure seeded OM-2 on real 2.5428 GB outside.safetensors weights (24/24 GOLD parity), and kernel-verify 9 Lean 4 theorems with 4 broken-model negative controls (OMSC01 x0=0x"
+text z_2 ", root_digest=0x"
+text z_3 ").</p>\",\n    \"notes\": \"Generated deterministically at OMSC01 Stage 9 by pure seeded OM-2 (omsci_cert_mtp_pub). Sole human author: M. Drake Stapleton; AI tooling disclosed in manuscript and alphaXiv metadata.\"\n  }\n}\n"
+
+text c_1 "cff-version: 1.2.0\nmessage: \"If you cite this work, please use the metadata below.\"\ntitle: \"Sub-Gigabyte Certified Vocabulary Heads and Asymmetric 4-Bit Multi-Token Drafting: Phase Transition, Lean 4 Soundness, and 27B FP8 Oracle Verification\"\nversion: \"1.0.0\"\ndate-released: \"2026-11-29\"\nlicense: \"CC-BY-4.0\"\nauthors:\n  - family-names: \"Stapleton\"\n    given-names: \"M. Drake\"\n    orcid: \"https://orcid.org/0009-0002-6890-7111\"\n    affiliation: \"AIEN\"\nabstract: \"Sub-gigabyte certified int6-g128 vocabulary head phase transition, chained int4-g128 MTP drafting, pure-OM-2 real-weight verification, and Lean 4 soundness proofs (OMSC01 x0=0x"
+text c_2 ", root=0x"
+text c_3 ").\"\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 16000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn gf_norm x ulong to ulong
+if ge x GF_P
+ret sub x GF_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+r = add s GF_EPS
+ret gf_norm r
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GF_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+t = mul hi_lo GF_EPS
+ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+z = xor z shr z 31
+ret z
+end
+
+fn cap_get64 off ulong to ulong
+acc = ulong 0
+for i ulong 8
+b = ulong get cap_buf add off i
+acc = or acc shl b mul i 8
+end
+ret acc
+end
+
+fn cap_get32 off ulong to ulong
+acc = ulong 0
+for i ulong 4
+b = ulong get cap_buf add off i
+acc = or acc shl b mul i 8
+end
+ret acc
+end
+
+fn frame_hash_at off ulong to ulong
+w0 = cap_get64 off
+w1 = cap_get64 add off 8
+w2 = cap_get64 add off 16
+w3 = cap_get64 add off 24
+w4 = cap_get64 add off 32
+w5 = cap_get64 add off 40
+w6 = cap_get64 add off 48
+h = mix64 w0 w1
+h = mix64 h w2
+h = mix64 h w3
+h = mix64 h w4
+h = mix64 h w5
+h = mix64 h w6
+ret h
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+off = add HDR_LEN mul s FRAME_LEN
+if ne cap_get64 off s
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 8 prev
+ret ERR_CHAIN_BREAK
+end
+if ne cap_get64 add off 16 add s 1
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 56 frame_hash_at off
+ret ERR_TAMPER
+end
+met = cap_get64 add off 24
+if eq s 6
+claims = and shr met 48 0xffff
+nc = and shr met 16 0xffff
+if eq nc 0
+ret ERR_NO_NEG_CTRL
+end
+if lt nc claims
+ret ERR_NO_NEG_CTRL
+end
+end
+if eq s 8
+leanm = cap_get64 add off 48
+if eq shr leanm 32 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 16 0xffff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 8 0xff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and leanm 0xff 1
+ret ERR_LEAN_HYGIENE
+end
+end
+ret ERR_OK
+end
+
+fn verify_capsule to ulong
+if ne get cap_buf 0 uchar 79
+ret ERR_TAMPER
+end
+if ne get cap_buf 1 uchar 77
+ret ERR_TAMPER
+end
+if ne get cap_buf 2 uchar 83
+ret ERR_TAMPER
+end
+if ne get cap_buf 3 uchar 67
+ret ERR_TAMPER
+end
+if ne get cap_buf 4 uchar 48
+ret ERR_TAMPER
+end
+if ne get cap_buf 5 uchar 49
+ret ERR_TAMPER
+end
+if ne get cap_buf 6 uchar 1
+ret ERR_TAMPER
+end
+if eq and cap_get32 8 16 0
+ret ERR_UNSEALED_PUB
+end
+if ne cap_get32 12 1023
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add HDR_LEN 32 EXPECT_PID
+ret ERR_TAMPER
+end
+prev = GENESIS_H
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+rc = verify_stage_frame s prev
+if ne rc ERR_OK
+ret rc
+end
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+prev = cap_get64 add off 56
+end
+if ne cap_get64 16 x0
+ret ERR_TAMPER
+end
+if ne cap_get64 24 prev
+ret ERR_TAMPER
+end
+ret ERR_OK
+end
+
+fn emit_stage_name s ulong to void
+if eq s 0
+ostr sn0
+end
+if eq s 1
+ostr sn1
+end
+if eq s 2
+ostr sn2
+end
+if eq s 3
+ostr sn3
+end
+if eq s 4
+ostr sn4
+end
+if eq s 5
+ostr sn5
+end
+if eq s 6
+ostr sn6
+end
+if eq s 7
+ostr sn7
+end
+if eq s 8
+ostr sn8
+end
+if eq s 9
+ostr sn9
+end
+end
+
+fn emit_stage_row s ulong to void
+off = add HDR_LEN mul s FRAME_LEN
+role = cap_get64 add off 16
+met = cap_get64 add off 24
+o_lo = cap_get64 add off 32
+fh = cap_get64 add off 56
+ostr t_s_pre
+odec s
+ostr t_amp
+emit_stage_name s
+ostr t_amp
+odec role
+ostr t_amp
+odec and shr met 48 0xffff
+ostr t_sl
+odec and shr met 32 0xffff
+ostr t_sl
+odec and shr met 16 0xffff
+ostr t_amp
+ostr t_tt1
+ohex64 o_lo
+ostr t_tt2
+ostr t_amp
+ostr t_tt1
+ohex64 fh
+ostr t_tt2
+ostr t_eol
+end
+
+fn emit_tex to void
+x0 = cap_get64 16
+rd = cap_get64 24
+off8 = add HDR_LEN mul 8 FRAME_LEN
+thms = shr cap_get64 add off8 48 32
+ostr t_head
+ostr t_abs1
+ohex64 x0
+ostr t_abs2
+ohex64 rd
+ostr t_abs3
+ostr t_s1
+ostr t_s2
+ostr t_s3
+ostr t_s4
+for s ulong NUM_STAGES
+emit_stage_row s
+end
+ostr t_tbl2
+ostr t_refs
+ohex64 x0
+ostr t_refs2
+ohex64 rd
+ostr t_refs3
+odec thms
+ostr t_refs4
+oflush
+end
+
+fn emit_zenodo to void
+x0 = cap_get64 16
+rd = cap_get64 24
+ostr z_1
+ohex64 x0
+ostr z_2
+ohex64 rd
+ostr z_3
+oflush
+end
+
+fn emit_cff to void
+x0 = cap_get64 16
+rd = cap_get64 24
+ostr c_1
+ohex64 x0
+ostr c_2
+ohex64 rd
+ostr c_3
+oflush
+end
+
+fn read_all_stdin to ulong
+tot = ulong 0
+go = true
+while go bound 704
+remn = sub 704 tot
+if eq remn 0
+go = false
+else
+k = read 0 in_buf tot remn
+if le k 0
+go = false
+else
+tot = add tot ulong k
+end
+end
+end
+ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+if ne get in_buf 0 c0
+ret false
+end
+if ne get in_buf 1 c1
+ret false
+end
+if ne get in_buf 2 c2
+ret false
+end
+if ne get in_buf 3 c3
+ret false
+end
+ret true
+end
+
+fn main to int
+n = read_all_stdin
+if lt n add 4 CAPSULE_LEN
+ret int ERR_TAMPER
+end
+for i ulong CAPSULE_LEN
+put cap_buf i get in_buf add 4 i
+end
+rc = verify_capsule
+if ne rc ERR_OK
+ret int rc
+end
+if is_cmd uchar 84 uchar 69 uchar 88 uchar 49
+emit_tex
+ret 0
+end
+if is_cmd uchar 90 uchar 69 uchar 78 uchar 49
+emit_zenodo
+ret 0
+end
+if is_cmd uchar 67 uchar 70 uchar 70 uchar 49
+emit_cff
+ret 0
+end
+ret int ERR_TAMPER
+end

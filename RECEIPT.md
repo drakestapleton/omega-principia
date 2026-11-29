@@ -51,18 +51,45 @@
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_omega_principia_checks.md`](receipts/wolfram_omega_principia_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24662270`** (`https://zenodo.org/records/24662270`, HTTP 200).
   - **Live alphaXiv:** `https://www.alphaxiv.org/abs/2611.2611-omega-principia-ultrametric-zeon-holonomy` (HTTP 200).
-  - **Lean 4.36.0 `proofs/OmegaPrincipia.lean`:** `14/14` theorems PASS (`63/63` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`19/19` suite total).
+  - **Lean 4.36.0 `proofs/OmegaPrincipia.lean`:** `14/14` theorems PASS (`63/63` cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted.
+- **Paper #7 — *The Continuation-Equivalence Law* (`paper/continuation_collider.pdf`, `125 KiB`, `0` Overfull `\hbox`):**
+  - **20-Core Grace ARMv9 Billion-Integer Sieve (`src/omsci_continuations_20core.om`):** Dual-oracle verified (`seg262k == seg131k`) across `1,000,000,000` integers in `3,232 ms` (`309.4M int/s`), catching Chebyshev `p1=26861` (`1473 > 1472`), Pólya `N0=906150257` (`L=+1`), `L_max=+829` at `906316571`, `L(10^9)=-25216`.
+  - **Portable Collider (`src/omsci_continuations.om`):** Verifies `MDC1..MDC5`, live $\mathbb{F}_p$/$\mathbb{F}_2$ Gaussian elimination on $H_2\dots H_5$ giving `(2,6,20,70)` vs. `(2,4,8,16)`, $Q_8$ 32,768-state 3D cube (`17408/15360` vs. `32768`), Collatz $2^{16}=65536$ bijection, and Bennett CNOT bijection.
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/continuation_collider.omp` (`672 B`, `SHA-256: d94d8fa12b29938a48edf01727e4be4ff50c8b24e30b58128b093353f568cdbe`, `x0=0xcdaf2be0d7daae06`, `root=0xe62e296157f7a032`) bit-identical across MacBook, DGX Spark, and Pi 5 `hub`.
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_continuation_collider_checks.md`](receipts/wolfram_continuation_collider_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24662814`** (`https://zenodo.org/records/24662814`, HTTP 200).
+  - **Live alphaXiv:** `https://www.alphaxiv.org/abs/2611.2611-omega-principia-continuation-equivalence-collider` (HTTP 200).
+  - **Lean 4.36.0 `proofs/ContinuationCollider.lean`:** `17/17` theorems PASS (`80/80` cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted.
+- **Paper #8 — *Zero-C, Zero-OpenSSL, Zero-Nginx Pure-Omega TLS 1.3 & L4 SNI Production Edge on Raspberry Pi 5* (`paper/zero_c_edge_tls13.pdf`, `70 KiB`, `0` Overfull `\hbox`):**
+  - **Hardware Receipts (`omega-edge` `e48f29c`):** `581 KiB` total static ELFs (`omega-sni` `28 KiB`, `omega-edge-v3-opt` `414 KiB`, `omega-tunnel` `135.6 KiB`); Pi 5 120s stepped TLS 1.3 soak (`2026-11-27`, `397,513` requests, `0` errors): `3,312.6 RPS` (`182.3 MB/s`, `290.5 ms` p99, `12.96 MiB` RAM) vs. `nginx 1.28.3` (`2,442.0 RPS`, `665.5 ms` p99, `58.77 MiB` RAM); cold HS `C=1` `118.8` vs. `292.5 RPS` (OpenSSL ARMv8 ASM leads); `33/33` security checks PASS.
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/zero_c_edge_tls13.omp` (`672 B`, `SHA-256: be989dd9872734ba0a2746d251e1929b33c358acd49189123934149095883c79`, `x0=0x1fc570835bdbfc2d`) bit-identical across MacBook, DGX Spark, and Pi 5 `hub`.
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24662928`** (`https://zenodo.org/records/24662928`, HTTP 200).
+  - **Live alphaXiv:** `https://www.alphaxiv.org/abs/2611.2611-omega-principia-zero-c-tls13-pi5-edge` (HTTP 200).
+  - **Lean 4.36.0 `proofs/ZeroCEdgeTls.lean`:** `10/10` theorems PASS (`90/90` cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted.
+- **Paper #9 — *Driverless Userspace ARM SMMUv3/VFIO Blackwell GB10 Direct-BAR0 & Zero-NVRAM ACPI IORT Unlock* (`paper/driverless_smmu_vfio_gb10.pdf`, `55 KiB`, `0` Overfull `\hbox`):**
+  - **Hardware Receipts (`omega-gpu-vfio` `324d033b`):** `40,504 B` across 3 static ELFs (`omega-iort-audit` `8,572 B`, `omega-iort-patch` `8,312 B`, `omega-vfio-probe` `23,620 B`); early-initrd ACPI IORT patch (`RMR_NODE idx=50`, `flags=0x10->0x11`, `OEM Rev=0->1`, `csum -2 mod 256`, zero NVRAM/SPI writes) $\to$ `RUNG1_VFIO_SMMUV3_ATTACH_AND_DMA_PASS` (`BAR0=64 MiB`, `BOOT_0=0x1bb000a1`, `DMA@0xc0000000 rc=0`, reserved `0x08000000 rc=-22`, `XID_DELTA=0`, doorbell `p50=9,200 ns, p99=10,832 ns`); Rungs 2–3 honestly `NOT_RUN`.
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/driverless_smmu_vfio_gb10.omp` (`672 B`, `SHA-256: e785f22d23b2b124710c8841cedf5fca4763cc530df581d5b327a3831760e170`, `x0=0xb3f1663b68176627`) bit-identical across MacBook, DGX Spark, and Pi 5 `hub`.
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24662936`** (`https://zenodo.org/records/24662936`, HTTP 200; alphaXiv PDF uploaded `pdfId=5dbeb6cf-2d36-422e-8fa0-bb13071e3a88`, pending alphaXiv web draft clear).
+  - **Lean 4.36.0 `proofs/DriverlessVfioGb10.lean`:** `10/10` theorems PASS (`100/100` cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted.
+- **Paper #10 — *Non-English Omegese Autonomous Droids & Zero-Backprop Crystallized Strands (`OLLMSP02`)* (`paper/non_english_om2_droids.pdf`, `53 KiB`, `0` Overfull `\hbox`):**
+  - **Hardware Receipts (`omega-droids` `fec16d1` + `omega-telepathy` `ffc927b`):** `216,000` 3-node Spark+Pi5+MacBook wire frames PASS; `< 30 KB` `OLLMSP02` strands with `rc=61` tamper refusal; non-English `6`-trit ($3^6=729$) Omegese internals; TinyStories (`:18097`) excluded; English confined strictly to outer Stage `S9`.
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/non_english_om2_droids.omp` (`672 B`, `SHA-256: 8c6bd470fa9c8f2c3a061268864aa1023389e52469b8d5f73c0052926d007a95`, `x0=0xa372b5b4fd32e229`) bit-identical across MacBook, DGX Spark, and Pi 5 `hub`.
+  - **Wolfram Cross-Checks (Papers #8–#10):** Persisted in [`receipts/wolfram_retrospective_inventions_checks.md`](receipts/wolfram_retrospective_inventions_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24662944`** (`https://zenodo.org/records/24662944`, HTTP 200; alphaXiv PDF uploaded `pdfId=564db697-acd3-444d-bb2e-3dbab85b42d5`, pending alphaXiv web draft clear).
+  - **Lean 4.36.0 `proofs/NonEnglishDroids.lean`:** `10/10` theorems PASS (`110/110` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted (`31/31` suite total).
+- **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
+  - Pure seeded `OM-2` fail-closed generator verifying all 10 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 6
-  lean_files_total: 6
+  lean_files_passed: 10
+  lean_files_total: 10
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish tamper rc=61 + zenodo/alphaxiv rc=67 + vpvnp, collider, pnp_m7, pnp_m8 & omega_principia controls + 19 Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + 10 paper engines + 31 Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -83,4 +110,16 @@ audit_metadata:
     - { name: "neg_ctrl_scale_coincidence_185_not_topological", refuted: true }
     - { name: "neg_ctrl_archimedean_magnitude_misleads_at_m8", refuted: true }
     - { name: "neg_ctrl_naive_digon_contraction_fails_hc4", refuted: true }
+    - { name: "neg_ctrl_irreversible_reset_not_injective", refuted: true }
+    - { name: "neg_ctrl_naive_q8_cube_bianchi_fails", refuted: true }
+    - { name: "neg_ctrl_polya_906150257_and_2d_vs_3d_strain", refuted: true }
+    - { name: "neg_ctrl_leaf_only_nofollow_admits_intermediate_symlink", refuted: true }
+    - { name: "neg_ctrl_floor_div_stride_underflows_to_one", refuted: true }
+    - { name: "neg_ctrl_broken_400_on_idle_poisons_pool", refuted: true }
+    - { name: "neg_ctrl_stock_iort_0x10_blocks_vfio", refuted: true }
+    - { name: "neg_ctrl_reserved_iova_0x08000000_rejected", refuted: true }
+    - { name: "neg_ctrl_uncompensated_acpi_patch_breaks_checksum", refuted: true }
+    - { name: "neg_ctrl_prompt_guardrail_leaks_unsealed_prose", refuted: true }
+    - { name: "neg_ctrl_1bit_strand_flip_refused", refuted: true }
+    - { name: "neg_ctrl_tinystories_port_excluded_from_droids", refuted: true }
 ```

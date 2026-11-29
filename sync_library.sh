@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# sync_library.sh -- Generate Drake's Owl Library of Wisdom from 10 verified .omp capsules
+set -eu
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+mkdir -p "$ROOT/docs"
+
+CAPSULES="
+$ROOT/paper/inaugural.omp
+$ROOT/paper/vpvnp_audit.omp
+$ROOT/paper/silicon_collider.omp
+$ROOT/paper/pnp_witt_frontier.omp
+$ROOT/paper/pnp_quadrillion_cumulant.omp
+$ROOT/paper/omega_principia.omp
+$ROOT/paper/continuation_collider.omp
+$ROOT/paper/zero_c_edge_tls13.omp
+$ROOT/paper/driverless_smmu_vfio_gb10.omp
+$ROOT/paper/non_english_om2_droids.omp
+"
+
+for c in $CAPSULES; do
+  if [ ! -f "$c" ]; then
+    echo "FAIL: missing capsule $c" >&2
+    exit 61
+  fi
+done
+
+{ printf 'HTML'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/index.html"
+{ printf 'CSS1'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/owl-library.css"
+{ printf 'JSON'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/library.json"
+
+echo "OWL_LIBRARY_SYNC: PASS (docs/index.html, docs/owl-library.css, docs/library.json)"

@@ -1,0 +1,457 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_continuations_20core.om -- 20-Core Grace ARMv9 Billion-Integer (10^9) Liouville & Chebyshev Collider
+note Pure seeded OM-2 (zero C, zero gcc, zero libc, zero Python). Target: Linux AArch64 (DGX Spark).
+note
+note Dual-oracle segmented sieve across all N = 1..1,000,000,000:
+note   1. Catches Chebyshev's mod-4 prime bias flip: p_1 = 26,861 (pi(4,1)=1473 > 1472=pi(4,3))
+note   2. Catches Polya's 906-million-integer conjecture falsification from scratch:
+note      L(N) <= 0 for all 2 <= N <= 906,150,256; first counterexample N_0 = 906,150,257 (L = +1),
+note      plus exact global maximum L_max on [2, 10^9] and exact L(10^9).
+note   3. Dual-oracle verified with two independent segment sizes (262,144 vs 131,072).
+
+const NUM_WORKERS   ulong 20
+const CHUNK_LEN     ulong 50000000
+const LIMIT_N       ulong 1000000000
+const SQRT_LIMIT    ulong 31623
+const SEG_MAX       ulong 262144
+
+global is_comp      uchar 32000
+global primes       ulong 4096
+global nprimes      ulong 1
+global seg_rem      ulong 262144
+global seg_par      uchar 262144
+
+global pids         int 20
+global out_rd_fds   int 20
+global pbuf         uchar 16
+global slice_out    uchar 32
+global rcv_buf      uchar 32
+global wstatus      uchar 16
+global ch_sum       long 20
+global ch_maxrel    long 20
+global ch_argmax    ulong 20
+global scan_res     long 4
+global scan_arg     ulong 4
+global obuf         uchar 4096
+global olen         ulong 1
+
+text s_hdr    "OMSC01_CONTINUATIONS_20CORE_BILLION_SIEVE\n"
+text s_cheb1  "  chebyshev_flip PASS p1="
+text s_cheb2  " pi_4_1="
+text s_cheb3  " pi_4_3="
+text s_p1     "  pass1_seg262k L_1e9="
+text s_p2     "  pass2_seg131k L_1e9="
+text s_pol1   " first_pos_N0="
+text s_pol2   " L_N0="
+text s_pol3   " max_L="
+text s_pol4   " at_N="
+text s_ms     " time_ms="
+text s_dual   "  dual_oracle_parity PASS (seg262k == seg131k across 1,000,000,000 integers)\n"
+text s_ok     "OMSC01_CONTINUATIONS_20CORE: PASS\n"
+text s_fail   "OMSC01_CONTINUATIONS_20CORE: FAIL code="
+text s_nl     "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 4096
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn osig v long to void
+if lt v 0
+oput uchar 45
+odec bitcast ulong neg v
+else
+odec bitcast ulong v
+end
+end
+
+fn read_i32_le off ulong to int
+b0 = ulong get pbuf off
+b1 = ulong get pbuf add off 1
+b2 = ulong get pbuf add off 2
+b3 = ulong get pbuf add off 3
+ret int or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn init_primes_and_chebyshev to ulong
+for i ulong SQRT_LIMIT
+put is_comp i uchar 0
+end
+put is_comp 0 uchar 1
+put is_comp 1 uchar 1
+p = ulong 2
+while le mul p p SQRT_LIMIT bound 200
+if eq get is_comp p uchar 0
+j = mul p p
+while lt j SQRT_LIMIT bound 40000
+put is_comp j uchar 1
+j = add j p
+end
+end
+p = add p 1
+end
+cnt = ulong 0
+c1 = ulong 0
+c3 = ulong 0
+flip_p = ulong 0
+flip_c1 = ulong 0
+flip_c3 = ulong 0
+for n ulong SQRT_LIMIT
+if eq get is_comp n uchar 0
+put primes cnt n
+cnt = add cnt 1
+r4 = and n 3
+if eq r4 1
+c1 = add c1 1
+end
+if eq r4 3
+c3 = add c3 1
+end
+if eq flip_p 0
+if gt c1 c3
+flip_p = n
+flip_c1 = c1
+flip_c3 = c3
+end
+end
+end
+end
+put nprimes 0 cnt
+if ne flip_p 26861
+ret 11
+end
+if ne flip_c1 1473
+ret 12
+end
+if ne flip_c3 1472
+ret 13
+end
+ostr s_cheb1
+odec flip_p
+ostr s_cheb2
+odec flip_c1
+ostr s_cheb3
+odec flip_c3
+ostr s_nl
+oflush
+ret 0
+end
+
+fn sieve_one_prime p ulong low ulong slen ulong to void
+r = rem low p
+idx = ulong 0
+if ne r 0
+idx = sub p r
+end
+while lt idx slen bound 300000
+x = get seg_rem idx
+par = get seg_par idx
+while eq rem x p 0 bound 32
+x = div x p
+par = xor par uchar 1
+end
+put seg_rem idx x
+put seg_par idx par
+idx = add idx p
+end
+end
+
+fn sieve_segment low ulong slen ulong to void
+i = ulong 0
+while lt i slen bound 300000
+put seg_rem i add low i
+put seg_par i uchar 0
+i = add i 1
+end
+np = get nprimes 0
+for pi ulong np
+p = get primes pi
+if gt mul p p add low slen
+break
+end
+sieve_one_prime p low slen
+end
+end
+
+fn accum_segment cur ulong slen ulong to void
+acc = get scan_res 0
+max_v = get scan_res 1
+max_n = get scan_arg 0
+first_pos = get scan_arg 1
+i = ulong 0
+while lt i slen bound 300000
+n = add cur i
+par = get seg_par i
+if gt get seg_rem i 1
+par = xor par uchar 1
+end
+if eq par uchar 0
+acc = add acc long 1
+else
+acc = sub acc long 1
+end
+if gt n 1
+if gt acc max_v
+max_v = acc
+max_n = n
+end
+if eq first_pos 0
+if gt acc 0
+first_pos = n
+put scan_res 2 acc
+end
+end
+end
+i = add i 1
+end
+put scan_res 0 acc
+put scan_res 1 max_v
+put scan_arg 0 max_n
+put scan_arg 1 first_pos
+end
+
+fn process_chunk_range start_n ulong end_n ulong seg_sz ulong init_acc long to void
+put scan_res 0 init_acc
+put scan_res 1 long -9000000000000000
+put scan_res 2 long 0
+put scan_arg 0 0
+put scan_arg 1 0
+cur = start_n
+while le cur end_n bound 1000
+rem_len = add sub end_n cur 1
+slen = seg_sz
+if lt rem_len slen
+slen = rem_len
+end
+sieve_segment cur slen
+accum_segment cur slen
+cur = add cur slen
+end
+end
+
+fn put_u64_out off ulong v ulong to void
+for b ulong 8
+put slice_out add off b uchar and shr v mul b 8 255
+end
+end
+
+fn get_u64_rcv off ulong to ulong
+u = ulong 0
+for b ulong 8
+u = or u shl ulong get rcv_buf add off b mul b 8
+end
+ret u
+end
+
+fn run_child_chunk w ulong seg_sz ulong out_wr int to void
+st = add mul w CHUNK_LEN 1
+en = mul add w 1 CHUNK_LEN
+process_chunk_range st en seg_sz long 0
+put_u64_out 0 bitcast ulong get scan_res 0
+put_u64_out 8 bitcast ulong get scan_res 1
+put_u64_out 16 get scan_arg 0
+wr = write out_wr slice_out 0 24
+cf = fclose out_wr
+if ne wr 24
+exit 2
+end
+exit 0
+end
+
+fn spawn_chunk_worker w ulong seg_sz ulong to long
+if lt pipefds pbuf 0 8 0 0
+ret -11
+end
+out_rd = read_i32_le 0
+out_wr = read_i32_le 4
+pid = fork
+if lt pid 0
+ret -13
+end
+if eq pid 0
+cr = fclose out_rd
+run_child_chunk w seg_sz out_wr
+end
+cw = fclose out_wr
+put pids w int pid
+put out_rd_fds w out_rd
+ret 0
+end
+
+fn read_chunk_24 w ulong fd int to long
+tot = ulong 0
+while lt tot 24 bound 32
+k = read fd rcv_buf tot sub 24 tot
+if le k 0
+ret -21
+end
+tot = add tot ulong k
+end
+put ch_sum w bitcast long get_u64_rcv 0
+put ch_maxrel w bitcast long get_u64_rcv 8
+put ch_argmax w get_u64_rcv 16
+ret 0
+end
+
+fn run_billion_pass seg_sz ulong to ulong
+for w ulong NUM_WORKERS
+if lt spawn_chunk_worker w seg_sz 0
+ret 201
+end
+end
+for w ulong NUM_WORKERS
+fd = get out_rd_fds w
+rr = read_chunk_24 w fd
+cf = fclose fd
+if lt rr 0
+ret 202
+end
+end
+for w ulong NUM_WORKERS
+wp = waitpid get pids w wstatus 0 4 0
+end
+ret 0
+end
+
+fn report_pass seg_sz ulong pass_id ulong to ulong
+t0 = ulong monons
+rc = run_billion_pass seg_sz
+if ne rc 0
+ret rc
+end
+base = long 0
+g_max = long -9000000000000000
+g_maxn = ulong 0
+first_n0 = ulong 0
+first_l0 = long 0
+for w ulong NUM_WORKERS
+cand = add base get ch_maxrel w
+if gt cand g_max
+g_max = cand
+g_maxn = get ch_argmax w
+end
+if eq first_n0 0
+if gt cand 0
+st = add mul w CHUNK_LEN 1
+en = mul add w 1 CHUNK_LEN
+process_chunk_range st en seg_sz base
+first_n0 = get scan_arg 1
+first_l0 = get scan_res 2
+end
+end
+base = add base get ch_sum w
+end
+t1 = ulong monons
+dt_ms = div sub t1 t0 1000000
+if eq pass_id 1
+ostr s_p1
+else
+ostr s_p2
+end
+osig base
+ostr s_pol1
+odec first_n0
+ostr s_pol2
+osig first_l0
+ostr s_pol3
+osig g_max
+ostr s_pol4
+odec g_maxn
+ostr s_ms
+odec dt_ms
+ostr s_nl
+oflush
+put scan_res 0 base
+put scan_res 1 g_max
+put scan_arg 0 first_n0
+put scan_arg 1 g_maxn
+ret 0
+end
+
+fn main to int
+ostr s_hdr
+oflush
+rc = init_primes_and_chebyshev
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+rc = report_pass 262144 1
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+l1 = get scan_res 0
+m1 = get scan_res 1
+n0_1 = get scan_arg 0
+mn_1 = get scan_arg 1
+rc = report_pass 131072 2
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+if ne l1 get scan_res 0
+ret 250
+end
+if ne m1 get scan_res 1
+ret 251
+end
+if ne n0_1 get scan_arg 0
+ret 252
+end
+if ne mn_1 get scan_arg 1
+ret 253
+end
+if ne n0_1 906150257
+ret 254
+end
+ostr s_dual
+ostr s_ok
+oflush
+ret 0
+end

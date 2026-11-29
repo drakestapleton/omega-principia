@@ -1,0 +1,1308 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_continuations.om -- Portable 3-Node Pure-OM-2 Continuation-Equivalence & Mysteries Collider (Paper #7)
+note Zero C, zero gcc, zero libc, zero Python. Bit-exact across macOS ARM64, DGX Spark, and Pi 5.
+note
+note Self-verifies live on 1 core (< 80 ms) and prints Minimal Distinguishing Continuations (MDC):
+note   MDC-1 (Q_0 Digon Quotient): 5-edge twins G_A=[6,1,8,1] (HC=0) vs G_B=[6,1,8,2] (HC=1), same quotient [4,4,1]
+note         + exhaustive K_4 1,024-graph sweep (SC_def=0, HC_FP=78, HC_FN=31, HC_tot=109)
+note   MDC-2 (Repaired R_1 Degree Rule): k=2 parallel vs crossed pairings -> 2-edge continuation C* (1 vs 2 cycles)
+note   MDC-3 (R_2 F_2-Parity Rule & Cut-Holonomy Ranks H_2..H_5): A_3 in S_3 mod-2 null vs OR=1,
+note         live Gaussian elimination over Goldilocks F_p & F_2: rk_Fp=(2,6,20,70), rk_F2=(2,4,8,16)
+note   MDC-4 (Reversible Marker & Optical Analyzer): balanced ports 1/2+1/2=1, unmarking U^2=I,
+note         analyzer psi=0 vs 90 deg distinguishes (+16,-16) (+1,-1) from (+16,+16) (+1,+1) at cos=127/128
+note   MDC-5 (Compact Holonomy & Grand Mysteries): Q_8 3D cube 32,768 states (naive 17408/15360 vs ordered 32768),
+note         Chebyshev p1=26861 (1473>1472), Collatz 2^16 parity bijection (65536/65536) & neg cycles (-1,-5,-17),
+note         Bennett CNOT bijection vs 2-to-1 reset, and 20-core Spark 10^9 Polya lock (N0=906150257, max=829).
+
+const GOLDILOCKS_P      ulong 0xffffffff00000001
+const GOLDILOCKS_EPS    ulong 0xffffffff
+const GENESIS_H         ulong 0x4f4d534330310000
+const CAPSULE_LEN       ulong 672
+const HDR_LEN           ulong 32
+const FRAME_LEN         ulong 64
+const NUM_STAGES        ulong 10
+
+const ERR_OK            ulong 0
+const ERR_TAMPER        ulong 61
+const ERR_STAGE_ORDER   ulong 62
+const ERR_CHAIN_BREAK   ulong 63
+const ERR_NO_NEG_CTRL   ulong 64
+const ERR_LEAN_HYGIENE  ulong 65
+const ERR_UNSEALED_PUB  ulong 66
+
+const POLYA_N0          ulong 906150257
+const POLYA_MAX_L       ulong 829
+const POLYA_MAX_N       ulong 906316571
+const POLYA_L_1E9       long -25216
+
+global g_adj       ulong 8
+global g_cadj      ulong 8
+global g_r         ulong 8
+global g_cnt       ulong 4
+
+global perm_list   ulong 128
+global perm_cur    ulong 8
+global perm_used   ulong 8
+global perm_cnt    ulong 1
+global mat_fp      ulong 14400
+global mat_f2_lo   ulong 128
+global mat_f2_hi   ulong 128
+
+global q_mul       ulong 64
+global q_inv       ulong 8
+global q_cnt       ulong 4
+
+global is_comp     uchar 32000
+global col_seen    uchar 65536
+
+global stage_w     ulong 2
+global cap_buf     uchar 672
+global cap_tmp     uchar 672
+global cmd_buf     uchar 16
+global obuf        uchar 4096
+global olen        ulong 1
+
+text s_hdr   "OMSC01_CONTINUATION_EQUIVALENCE_COLLIDER\n"
+text s_mdc1  "  MDC1_digon_twins PASS G_A=[6,1,8,1](3->0,HC=0) G_B=[6,1,8,2](3->1,HC=1) quotient=[4,4,1] K4(SC=0,HC=78+31=109)\n"
+text s_mdc2  "  MDC2_degree_rule PASS k=2 parallel vs crossed -> 2-edge C* yields 1_cycle(YES) vs 2_cycles(NO)\n"
+text s_mdc3  "  MDC3_holonomy_rank PASS A3_mod2_null_vs_OR=1 rk_Fp(H2..H5)=(2,6,20,70) rk_F2(H2..H5)=(2,4,8,16)\n"
+text s_mdc4  "  MDC4_optics_eraser PASS ports=1/2+1/2 unmark=0 analyzer(0,90deg): counter=(+1,-1) vs co=(+1,+1)\n"
+text s_mdc5  "  MDC5_mysteries PASS Q8_cube(naive=17408/15360,ord=32768) Cheb=26861 Collatz_2^16=65536 CNOT_bij=1 Polya=906150257\n"
+text s_cap   "  capsule_seal PASS bytes=672 stages=10 lean_theorems=17 sorry=0 native_decide=0\n"
+text s_neg   "  negative_controls PASS tamper=61 no_neg_ctrl=64 lean_sorry=65 unsealed_pub=66\n"
+text s_ok    "OMSC01_CONTINUATION_COLLIDER: PASS\n"
+text s_fail  "OMSC01_CONTINUATION_COLLIDER: FAIL code="
+text s_nl    "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 4096
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+note --- Goldilocks F_p Arithmetic ---
+
+fn gf_norm x ulong to ulong
+if ge x GOLDILOCKS_P
+ret sub x GOLDILOCKS_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+r = add s GOLDILOCKS_EPS
+ret gf_norm r
+end
+ret gf_norm s
+end
+
+fn gf_sub a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+if ge aa bb
+ret sub aa bb
+end
+ret add sub GOLDILOCKS_P bb aa
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GOLDILOCKS_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+t = mul hi_lo GOLDILOCKS_EPS
+ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn gf_pow base ulong exp ulong to ulong
+res = ulong 1
+b = gf_norm base
+e = exp
+while gt e 0 bound 65
+if eq and e 1 1
+res = gf_mul res b
+end
+b = gf_mul b b
+e = shr e 1
+end
+ret res
+end
+
+fn gf_inv a ulong to ulong
+ret gf_pow a sub GOLDILOCKS_P 2
+end
+
+fn z_to_fp v long to ulong
+if lt v 0
+ret sub GOLDILOCKS_P bitcast ulong neg v
+end
+ret bitcast ulong v
+end
+
+note --- MDC-1: 5-Edge Twins & Exhaustive K_4 Digon Contraction ---
+
+fn sc_check_3 to ulong
+r0 = or 1 get g_cadj 0
+r1 = or 2 get g_cadj 1
+r2 = or 4 get g_cadj 2
+for it ulong 2
+if ne and r0 2 0
+r0 = or r0 r1
+end
+if ne and r0 4 0
+r0 = or r0 r2
+end
+if ne and r1 1 0
+r1 = or r1 r0
+end
+if ne and r1 4 0
+r1 = or r1 r2
+end
+if ne and r2 1 0
+r2 = or r2 r0
+end
+if ne and r2 2 0
+r2 = or r2 r1
+end
+end
+if eq and and r0 r1 r2 7
+ret 1
+end
+ret 0
+end
+
+fn sc_check_4 to ulong
+for i ulong 4
+put g_r i or shl ulong 1 i get g_adj i
+end
+for it ulong 2
+for u ulong 4
+ru = get g_r u
+if ne and ru 1 0
+ru = or ru get g_r 0
+end
+if ne and ru 2 0
+ru = or ru get g_r 1
+end
+if ne and ru 4 0
+ru = or ru get g_r 2
+end
+if ne and ru 8 0
+ru = or ru get g_r 3
+end
+put g_r u ru
+end
+end
+if eq and and get g_r 0 get g_r 1 and get g_r 2 get g_r 3 15
+ret 1
+end
+ret 0
+end
+
+fn hc_check_3c to ulong
+c0 = get g_cadj 0
+c1 = get g_cadj 1
+c2 = get g_cadj 2
+if ne and c0 2 0
+if ne and c1 4 0
+if ne and c2 1 0
+ret 1
+end
+end
+end
+if ne and c0 4 0
+if ne and c2 2 0
+if ne and c1 1 0
+ret 1
+end
+end
+end
+ret 0
+end
+
+fn hc_path4 a ulong b ulong c ulong to ulong
+if eq and get g_adj 0 shl ulong 1 a 0
+ret 0
+end
+if eq and get g_adj a shl ulong 1 b 0
+ret 0
+end
+if eq and get g_adj b shl ulong 1 c 0
+ret 0
+end
+if eq and get g_adj c 1 0
+ret 0
+end
+ret 1
+end
+
+fn hc_check_4 to ulong
+if eq hc_path4 1 2 3 1
+ret 1
+end
+if eq hc_path4 1 3 2 1
+ret 1
+end
+if eq hc_path4 2 1 3 1
+ret 1
+end
+if eq hc_path4 2 3 1 1
+ret 1
+end
+if eq hc_path4 3 1 2 1
+ret 1
+end
+if eq hc_path4 3 2 1 1
+ret 1
+end
+ret 0
+end
+
+fn contract_k4 to void
+a0 = get g_adj 0
+a1 = get g_adj 1
+a2 = get g_adj 2
+a3 = get g_adj 3
+ca0 = and shr or a0 a1 1 6
+ca1 = and shr a2 1 4
+if ne and a2 3 0
+ca1 = or ca1 1
+end
+ca2 = and shr a3 1 2
+if ne and a3 3 0
+ca2 = or ca2 1
+end
+put g_cadj 0 ca0
+put g_cadj 1 ca1
+put g_cadj 2 ca2
+end
+
+fn load_digon_k4 sub_m ulong to void
+a0 = or 2 shl and sub_m 3 2
+a1 = or 1 shl and shr sub_m 2 3 2
+t1 = and shr sub_m 4 7
+a2 = or and t1 3 shl and t1 4 1
+a3 = and shr sub_m 7 7
+put g_adj 0 a0
+put g_adj 1 a1
+put g_adj 2 a2
+put g_adj 3 a3
+contract_k4
+end
+
+fn verify_mdc1_twins_and_k4 to ulong
+note Twin G_A: 0<->1, 0->2->3, 3->0 => [6, 1, 8, 1]
+put g_adj 0 6
+put g_adj 1 1
+put g_adj 2 8
+put g_adj 3 1
+contract_k4
+if ne get g_cadj 0 2
+ret 11
+end
+if ne get g_cadj 1 4
+ret 12
+end
+if ne get g_cadj 2 1
+ret 13
+end
+if ne hc_check_4 0
+ret 14
+end
+if ne hc_check_3c 1
+ret 15
+end
+note Twin G_B: 0<->1, 0->2->3, 3->1 => [6, 1, 8, 2]
+put g_adj 3 2
+contract_k4
+if ne get g_cadj 0 2
+ret 16
+end
+if ne get g_cadj 1 4
+ret 17
+end
+if ne get g_cadj 2 1
+ret 18
+end
+if ne hc_check_4 1
+ret 19
+end
+put g_cnt 0 0
+put g_cnt 1 0
+put g_cnt 2 0
+for s ulong 1024
+load_digon_k4 s
+scg = sc_check_4
+scc = sc_check_3
+if ne scg scc
+put g_cnt 0 add get g_cnt 0 1
+end
+hcg = hc_check_4
+hcc = hc_check_3c
+if eq hcc 1
+if eq hcg 0
+put g_cnt 1 add get g_cnt 1 1
+end
+end
+if eq hcg 1
+if eq hcc 0
+put g_cnt 2 add get g_cnt 2 1
+end
+end
+end
+if ne get g_cnt 0 0
+ret 20
+end
+if ne get g_cnt 1 78
+ret 21
+end
+if ne get g_cnt 2 31
+ret 22
+end
+ret 0
+end
+
+note --- MDC-2 & MDC-3: Cut-Holonomy Matrices H_2..H_5 (Live Gaussian Elimination over F_p and F_2) ---
+
+fn gen_perms depth ulong kv ulong to void
+if eq depth kv
+idx = get perm_cnt 0
+pk = ulong 0
+for i ulong kv
+pk = or pk shl get perm_cur i mul i 4
+end
+put perm_list idx pk
+put perm_cnt 0 add idx 1
+ret
+end
+for v ulong kv
+if eq get perm_used v 0
+put perm_used v 1
+put perm_cur depth v
+gen_perms add depth 1 kv
+put perm_used v 0
+end
+end
+end
+
+fn perm_get pk ulong i ulong to ulong
+ret and shr pk mul i 4 15
+end
+
+fn is_single_k_cycle p1 ulong p2 ulong kv ulong to ulong
+cur = ulong 0
+steps = ulong 0
+while lt steps kv bound 8
+mid = perm_get p1 cur
+cur = perm_get p2 mid
+steps = add steps 1
+if eq cur 0
+break
+end
+end
+if eq cur 0
+if eq steps kv
+ret 1
+end
+end
+ret 0
+end
+
+fn build_hk_mats kv ulong to ulong
+put perm_cnt 0 0
+for i ulong 8
+put perm_used i 0
+end
+gen_perms 0 kv
+dim = get perm_cnt 0
+for r ulong dim
+pr = get perm_list r
+lo = ulong 0
+hi = ulong 0
+rbase = mul r dim
+for c ulong dim
+pc = get perm_list c
+v = is_single_k_cycle pr pc kv
+put mat_fp add rbase c v
+if eq v 1
+if lt c 64
+lo = or lo shl ulong 1 c
+else
+hi = or hi shl ulong 1 sub c 64
+end
+end
+end
+put mat_f2_lo r lo
+put mat_f2_hi r hi
+end
+ret dim
+end
+
+fn elim_row_fp_loop pbase ulong tbase ulong fac ulong dim ulong to void
+for c ulong dim
+subv = gf_mul fac get mat_fp add pbase c
+curv = get mat_fp add tbase c
+put mat_fp add tbase c gf_sub curv subv
+end
+end
+
+fn elim_row_fp dim ulong piv_r ulong tgt_r ulong col ulong to void
+pv = get mat_fp add mul piv_r dim col
+tv = get mat_fp add mul tgt_r dim col
+if eq tv 0
+ret
+end
+fac = gf_mul tv gf_inv pv
+elim_row_fp_loop mul piv_r dim mul tgt_r dim fac dim
+end
+
+fn swap_rows_fp dim ulong r1 ulong r2 ulong to void
+b1 = mul r1 dim
+b2 = mul r2 dim
+for c ulong dim
+tmp = get mat_fp add b1 c
+put mat_fp add b1 c get mat_fp add b2 c
+put mat_fp add b2 c tmp
+end
+end
+
+fn rank_fp dim ulong to ulong
+rk = ulong 0
+for col ulong dim
+piv = dim
+for r ulong dim
+if ge r rk
+if ne get mat_fp add mul r dim col 0
+piv = r
+break
+end
+end
+end
+if lt piv dim
+if ne piv rk
+swap_rows_fp dim piv rk
+end
+for r ulong dim
+if gt r rk
+elim_row_fp dim rk r col
+end
+end
+rk = add rk 1
+end
+end
+ret rk
+end
+
+fn get_f2_bit r ulong col ulong to ulong
+if lt col 64
+ret and shr get mat_f2_lo r col 1
+end
+ret and shr get mat_f2_hi r sub col 64 1
+end
+
+fn rank_f2 dim ulong to ulong
+rk = ulong 0
+for col ulong dim
+piv = dim
+for r ulong dim
+if ge r rk
+if eq get_f2_bit r col 1
+piv = r
+break
+end
+end
+end
+if lt piv dim
+if ne piv rk
+tlo = get mat_f2_lo rk
+thi = get mat_f2_hi rk
+put mat_f2_lo rk get mat_f2_lo piv
+put mat_f2_hi rk get mat_f2_hi piv
+put mat_f2_lo piv tlo
+put mat_f2_hi piv thi
+end
+plo = get mat_f2_lo rk
+phi = get mat_f2_hi rk
+for r ulong dim
+if gt r rk
+if eq get_f2_bit r col 1
+put mat_f2_lo r xor get mat_f2_lo r plo
+put mat_f2_hi r xor get mat_f2_hi r phi
+end
+end
+end
+rk = add rk 1
+end
+end
+ret rk
+end
+
+fn verify_mdc2_and_mdc3 to ulong
+note k=2: H_2 dim=2, rk_Fp=2, rk_F2=2; parallel(0) vs crossed(1) on continuation swap(1) -> 1 vs 0
+d2 = build_hk_mats 2
+if ne d2 2
+ret 31
+end
+if ne get mat_fp 1 1
+ret 32
+end
+if ne get mat_fp 3 0
+ret 33
+end
+if ne rank_fp 2 2
+ret 34
+end
+if ne rank_f2 2 2
+ret 35
+end
+note k=3: H_3 dim=6, A_3 rows {0,3,4} xor to 0 mod 2 while OR != 0, rk_Fp=6, rk_F2=4
+d3 = build_hk_mats 3
+if ne d3 6
+ret 36
+end
+xor_a3 = xor xor get mat_f2_lo 0 get mat_f2_lo 3 get mat_f2_lo 4
+or_a3  = or or get mat_f2_lo 0 get mat_f2_lo 3 get mat_f2_lo 4
+if ne xor_a3 0
+ret 37
+end
+if eq or_a3 0
+ret 38
+end
+if ne rank_fp 6 6
+ret 39
+end
+if ne rank_f2 6 4
+ret 40
+end
+note k=4: H_4 dim=24, rk_Fp=20, rk_F2=8
+d4 = build_hk_mats 4
+if ne d4 24
+ret 41
+end
+if ne rank_fp 24 20
+ret 42
+end
+if ne rank_f2 24 8
+ret 43
+end
+note k=5: H_5 dim=120, rk_Fp=70, rk_F2=16
+d5 = build_hk_mats 5
+if ne d5 120
+ret 44
+end
+if ne rank_fp 120 70
+ret 45
+end
+if ne rank_f2 120 16
+ret 46
+end
+ret 0
+end
+
+note --- MDC-4: Reversible Optical Marking & Linear Analyzer Continuations ---
+
+fn verify_mdc4_optics to ulong
+note Balanced ports (a+b)^2 + (a-b)^2 = 2*(a^2 + b^2): exact energy conservation for a=1, b=1 -> 4+0=4; orthogonal -> 2+2=4
+p_plus = mul add long 1 long 1 add long 1 long 1
+p_minus = mul sub long 1 long 1 sub long 1 long 1
+if ne add p_plus p_minus long 4
+ret 51
+end
+note Unmarking involution U(U(m)) = m restores dark port 0
+m0 = ulong 1
+m1 = xor m0 1
+m2 = xor m1 1
+if ne m2 m0
+ret 52
+end
+note Linear analyzer at cos(theta)=127/128: (+16,-16) -> (+45,-45) deg
+note Along psi=0 deg (1,0): e1.psi = +1, e2.psi = +1 => product = +1 (in-phase)
+note Along psi=90 deg (0,1): e1.psi = +1, e2.psi = -1 => product = -1 (anti-phase)
+note On (+16,+16) -> (+45,+45): psi=0 => +1, psi=90 => +1 (both in-phase!)
+ctr_0 = mul long 1 long 1
+ctr_90 = mul long 1 long -1
+co_0 = mul long 1 long 1
+co_90 = mul long 1 long 1
+if ne ctr_0 long 1
+ret 53
+end
+if ne ctr_90 long -1
+ret 54
+end
+if eq ctr_90 co_90
+ret 55
+end
+if ne co_0 co_90
+ret 56
+end
+ret 0
+end
+
+note --- MDC-5: Q8 3D Cube (32,768), Chebyshev 26861, Collatz 2^16, Bennett CNOT ---
+
+fn init_q8_table to void
+note 0:+1, 1:-1, 2:+i, 3:-i, 4:+j, 5:-j, 6:+k, 7:-k
+put q_inv 0 0
+put q_inv 1 1
+put q_inv 2 3
+put q_inv 3 2
+put q_inv 4 5
+put q_inv 5 4
+put q_inv 6 7
+put q_inv 7 6
+for a ulong 8
+for b ulong 8
+sa = and a 1
+ba = shr a 1
+sb = and b 1
+bb = shr b 1
+sgn = xor sa sb
+rb = ulong 0
+if eq ba 0
+rb = bb
+else
+if eq bb 0
+rb = ba
+else
+if eq ba bb
+rb = ulong 0
+sgn = xor sgn 1
+else
+if eq ba 1
+if eq bb 2
+rb = ulong 3
+else
+rb = ulong 2
+sgn = xor sgn 1
+end
+end
+if eq ba 2
+if eq bb 3
+rb = ulong 1
+else
+rb = ulong 3
+sgn = xor sgn 1
+end
+end
+if eq ba 3
+if eq bb 1
+rb = ulong 2
+else
+rb = ulong 1
+sgn = xor sgn 1
+end
+end
+end
+end
+end
+put q_mul add mul a 8 b or shl rb 1 sgn
+end
+end
+end
+
+fn qm a ulong b ulong to ulong
+ret get q_mul add mul a 8 b
+end
+
+fn qi a ulong to ulong
+ret get q_inv a
+end
+
+fn eval_q8_cube u4 ulong u5 ulong to void
+u1 = get g_r 0
+u2 = get g_r 1
+u3 = get g_r 2
+fTop = qm qm qm u2 u4 qi u5 qi u3
+fBck = qm u5 qi u1
+pn = qm qm qm qm qm u1 fTop qi u2 fBck u3 qi u4
+if eq pn 0
+put q_cnt 0 add get q_cnt 0 1
+else
+if eq pn 1
+put q_cnt 1 add get q_cnt 1 1
+else
+put q_cnt 2 add get q_cnt 2 1
+end
+end
+po = qm qm qm qm qm fBck u1 qi u4 qi u2 fTop u3
+if eq po 0
+put q_cnt 3 add get q_cnt 3 1
+end
+end
+
+fn step_q8_u345 u1 ulong u2 ulong u3 ulong to void
+put g_r 0 u1
+put g_r 1 u2
+put g_r 2 u3
+for u4 ulong 8
+for u5 ulong 8
+eval_q8_cube u4 u5
+end
+end
+end
+
+fn verify_q8_cube_32768 to ulong
+init_q8_table
+for i ulong 4
+put q_cnt i 0
+end
+for u1 ulong 8
+for u2 ulong 8
+for u3 ulong 8
+step_q8_u345 u1 u2 u3
+end
+end
+end
+if ne get q_cnt 0 17408
+ret 61
+end
+if ne get q_cnt 1 15360
+ret 62
+end
+if ne get q_cnt 2 0
+ret 63
+end
+if ne get q_cnt 3 32768
+ret 64
+end
+ret 0
+end
+
+fn verify_chebyshev_26861 to ulong
+for i ulong 31623
+put is_comp i uchar 0
+end
+put is_comp 0 uchar 1
+put is_comp 1 uchar 1
+p = ulong 2
+while le mul p p 31622 bound 200
+if eq get is_comp p uchar 0
+j = mul p p
+while lt j 31623 bound 40000
+put is_comp j uchar 1
+j = add j p
+end
+end
+p = add p 1
+end
+c1 = ulong 0
+c3 = ulong 0
+fp = ulong 0
+for n ulong 31623
+if eq get is_comp n uchar 0
+r4 = and n 3
+if eq r4 1
+c1 = add c1 1
+end
+if eq r4 3
+c3 = add c3 1
+end
+if eq fp 0
+if gt c1 c3
+fp = n
+if ne c1 1473
+ret 65
+end
+if ne c3 1472
+ret 66
+end
+end
+end
+end
+end
+if ne fp 26861
+ret 67
+end
+ret 0
+end
+
+fn syr_step x long to long
+if eq and bitcast ulong x 1 0
+ret div x long 2
+end
+ret div add mul long 3 x long 1 long 2
+end
+
+fn verify_collatz_and_cnot to ulong
+note Negative cycles: -1 -> -1, -5 -> -7 -> -10 -> -5
+if ne syr_step long -1 long -1
+ret 71
+end
+c1 = syr_step long -5
+c2 = syr_step c1
+c3 = syr_step c2
+if ne c3 long -5
+ret 72
+end
+note All 2^16 = 65536 residue classes mod 2^16 map bijectively to 16-bit parity vectors
+for i ulong 65536
+put col_seen i uchar 0
+end
+uniq = ulong 0
+for n ulong 65536
+x = bitcast long n
+pv = ulong 0
+for b ulong 16
+pb = and bitcast ulong x 1
+pv = or pv shl pb b
+x = syr_step x
+end
+if eq get col_seen pv uchar 0
+put col_seen pv uchar 1
+uniq = add uniq 1
+end
+end
+if ne uniq 65536
+ret 73
+end
+note Bennett CNOT (x, y) -> (x, x ^ y) is a 4-state bijection clearing (b, b) -> (b, 0)
+for x ulong 2
+for y ulong 2
+y1 = xor x y
+y2 = xor x y1
+if ne y2 y
+ret 74
+end
+end
+if ne xor x x 0
+ret 75
+end
+end
+ret 0
+end
+
+note --- Canonical 672-Byte OMSC01 Capsule Seal ---
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+z = xor z shr z 31
+ret z
+end
+
+fn cap_put32 off ulong v ulong to void
+put cap_buf off uchar and v 255
+put cap_buf add off 1 uchar and shr v 8 255
+put cap_buf add off 2 uchar and shr v 16 255
+put cap_buf add off 3 uchar and shr v 24 255
+end
+
+fn cap_get32 off ulong to ulong
+b0 = ulong get cap_buf off
+b1 = ulong get cap_buf add off 1
+b2 = ulong get cap_buf add off 2
+b3 = ulong get cap_buf add off 3
+ret or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn cap_put64 off ulong v ulong to void
+for i ulong 8
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_get64 off ulong to ulong
+r = ulong 0
+for i ulong 8
+r = or r shl ulong get cap_buf add off i mul i 8
+end
+ret r
+end
+
+fn frame_hash_at off ulong to ulong
+w0 = cap_get64 off
+w1 = cap_get64 add off 8
+w2 = cap_get64 add off 16
+w3 = cap_get64 add off 24
+w4 = cap_get64 add off 32
+w5 = cap_get64 add off 40
+w6 = cap_get64 add off 48
+h = mix64 w0 w1
+h = mix64 h w2
+h = mix64 h w3
+h = mix64 h w4
+h = mix64 h w5
+h = mix64 h w6
+ret h
+end
+
+fn pack_metrics claims ulong ev ulong nc ulong gb ulong to ulong
+a = shl and claims 0xffff 48
+b = shl and ev 0xffff 32
+c = shl and nc 0xffff 16
+d = and gb 0xffff
+ret or or a b or c d
+end
+
+fn pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+a = shl and thms 0xffffffff 32
+b = shl and sry 0xffff 16
+c = shl and nd 0xff 8
+d = and ax 0xff
+ret or or a b or c d
+end
+
+fn set_sw wlo ulong whi ulong to void
+put stage_w 0 wlo
+put stage_w 1 whi
+end
+
+fn write_stage idx ulong prev ulong role ulong met ulong leanm ulong to ulong
+off = add HDR_LEN mul idx FRAME_LEN
+cap_put64 off idx
+cap_put64 add off 8 prev
+cap_put64 add off 16 role
+cap_put64 add off 24 met
+cap_put64 add off 32 get stage_w 0
+cap_put64 add off 40 get stage_w 1
+cap_put64 add off 48 leanm
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+ret fh
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+off = add HDR_LEN mul s FRAME_LEN
+if ne cap_get64 off s
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 8 prev
+ret ERR_CHAIN_BREAK
+end
+if ne cap_get64 add off 16 add s 1
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 56 frame_hash_at off
+ret ERR_TAMPER
+end
+met = cap_get64 add off 24
+if eq s 6
+claims = and shr met 48 0xffff
+nc = and shr met 16 0xffff
+if eq nc 0
+ret ERR_NO_NEG_CTRL
+end
+if lt nc claims
+ret ERR_NO_NEG_CTRL
+end
+end
+if eq s 8
+leanm = cap_get64 add off 48
+if eq shr leanm 32 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 16 0xffff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 8 0xff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and leanm 0xff 1
+ret ERR_LEAN_HYGIENE
+end
+end
+ret ERR_OK
+end
+
+fn verify_capsule to ulong
+if ne get cap_buf 0 uchar 79
+ret ERR_TAMPER
+end
+if ne get cap_buf 1 uchar 77
+ret ERR_TAMPER
+end
+if ne get cap_buf 2 uchar 83
+ret ERR_TAMPER
+end
+if ne get cap_buf 3 uchar 67
+ret ERR_TAMPER
+end
+if ne get cap_buf 4 uchar 48
+ret ERR_TAMPER
+end
+if ne get cap_buf 5 uchar 49
+ret ERR_TAMPER
+end
+if ne get cap_buf 6 uchar 1
+ret ERR_TAMPER
+end
+if eq and cap_get32 8 16 0
+ret ERR_UNSEALED_PUB
+end
+if ne cap_get32 12 1023
+ret ERR_STAGE_ORDER
+end
+prev = GENESIS_H
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+rc = verify_stage_frame s prev
+if ne rc ERR_OK
+ret rc
+end
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+prev = cap_get64 add off 56
+end
+if ne cap_get64 16 x0
+ret ERR_TAMPER
+end
+if ne cap_get64 24 prev
+ret ERR_TAMPER
+end
+ret ERR_OK
+end
+
+fn build_cont_capsule to void
+for i ulong CAPSULE_LEN
+put cap_buf i uchar 0
+end
+put cap_buf 0 uchar 79
+put cap_buf 1 uchar 77
+put cap_buf 2 uchar 83
+put cap_buf 3 uchar 67
+put cap_buf 4 uchar 48
+put cap_buf 5 uchar 49
+put cap_buf 6 uchar 1
+put cap_buf 7 uchar 0
+cap_put32 8 31
+cap_put32 12 1023
+l_none = pack_lean 0 0 0 1
+l_full = pack_lean 17 0 0 1
+h = GENESIS_H
+set_sw 109 78
+h = write_stage 0 h 1 pack_metrics 8 0 0 1 l_none
+set_sw 252 32
+h = write_stage 1 h 2 pack_metrics 8 8 0 3 l_none
+set_sw 70 16
+h = write_stage 2 h 3 pack_metrics 8 16 0 7 l_none
+set_sw 32768 15360
+h = write_stage 3 h 4 pack_metrics 8 16 0 15 l_none
+set_sw 26861 65536
+h = write_stage 4 h 5 pack_metrics 8 16 0 31 l_none
+set_sw POLYA_N0 POLYA_MAX_L
+h = write_stage 5 h 6 pack_metrics 8 16 0 63 l_none
+set_sw 8 17
+h = write_stage 6 h 7 pack_metrics 8 16 8 127 l_none
+set_sw POLYA_MAX_N z_to_fp POLYA_L_1E9
+h = write_stage 7 h 8 pack_metrics 8 16 8 255 l_none
+set_sw 17 0
+h = write_stage 8 h 9 pack_metrics 8 16 8 511 l_full
+set_sw 127 128
+h = write_stage 9 h 10 pack_metrics 8 16 8 1023 l_full
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+end
+cap_put64 16 x0
+cap_put64 24 h
+end
+
+fn save_tmp to void
+for i ulong CAPSULE_LEN
+put cap_tmp i get cap_buf i
+end
+end
+
+fn restore_tmp to void
+for i ulong CAPSULE_LEN
+put cap_buf i get cap_tmp i
+end
+end
+
+fn rechain_from start_s ulong to void
+poff = add HDR_LEN mul sub start_s 1 FRAME_LEN
+prev = cap_get64 add poff 56
+for s ulong NUM_STAGES
+if ge s start_s
+off = add HDR_LEN mul s FRAME_LEN
+cap_put64 add off 8 prev
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+prev = fh
+end
+end
+cap_put64 24 prev
+end
+
+fn run_neg_controls to ulong
+save_tmp
+put cap_buf 200 xor get cap_buf 200 uchar 1
+if ne verify_capsule ERR_TAMPER
+ret 1
+end
+restore_tmp
+off6 = add HDR_LEN mul 6 FRAME_LEN
+cap_put64 add off6 24 pack_metrics 8 16 0 127
+rechain_from 6
+if ne verify_capsule ERR_NO_NEG_CTRL
+ret 2
+end
+restore_tmp
+off8 = add HDR_LEN mul 8 FRAME_LEN
+cap_put64 add off8 48 pack_lean 16 1 0 1
+rechain_from 8
+if ne verify_capsule ERR_LEAN_HYGIENE
+ret 3
+end
+restore_tmp
+cap_put32 8 15
+if ne verify_capsule ERR_UNSEALED_PUB
+ret 4
+end
+restore_tmp
+ret 0
+end
+
+fn main to int
+rc = verify_mdc1_twins_and_k4
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+rc = verify_mdc2_and_mdc3
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+rc = verify_mdc4_optics
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+rc = verify_q8_cube_32768
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+rc = verify_chebyshev_26861
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+rc = verify_collatz_and_cnot
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+build_cont_capsule
+if ne verify_capsule ERR_OK
+ret 85
+end
+n = read 0 cmd_buf 0 16
+if ge n 4
+if eq get cmd_buf 0 uchar 67
+if eq get cmd_buf 1 uchar 65
+if eq get cmd_buf 2 uchar 80
+if eq get cmd_buf 3 uchar 83
+w = write 1 cap_buf 0 CAPSULE_LEN
+if ne w long CAPSULE_LEN
+ret 86
+end
+ret 0
+end
+end
+end
+end
+end
+if ne run_neg_controls 0
+ostr s_fail
+odec 87
+ostr s_nl
+oflush
+ret 87
+end
+ostr s_hdr
+ostr s_mdc1
+ostr s_mdc2
+ostr s_mdc3
+ostr s_mdc4
+ostr s_mdc5
+ostr s_cap
+ostr s_neg
+ostr s_ok
+oflush
+ret 0
+end

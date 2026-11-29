@@ -1,0 +1,313 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_edge_tls_publish.om -- Pure-OM-2 Fail-Closed Translator for Omega Principia Paper #8
+note Strictly sole-author first-person singular (I/my/me) for M. Drake Stapleton.
+
+const GF_P          ulong 0xffffffff00000001
+const GF_EPS        ulong 0xffffffff
+const GENESIS_H     ulong 0x4f4d534330310000
+const CAPSULE_LEN   ulong 672
+const HDR_LEN       ulong 32
+const FRAME_LEN     ulong 64
+const NUM_STAGES    ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+global cap_buf      uchar 672
+global in_buf       uchar 704
+global obuf         uchar 32768
+global olen         ulong 1
+
+text t_head "\\documentclass[10pt,twocolumn]{article}\n\\usepackage[margin=0.7in]{geometry}\n\\usepackage{amsmath,amssymb,booktabs,hyperref,microtype}\n\\emergencystretch=3em\n\\sloppy\n\\title{\\textbf{Zero-C, Zero-OpenSSL, Zero-Nginx Pure-Omega TLS~1.3\\\\and Layer-4 SNI Production Edge on Raspberry Pi~5}}\n\\author{M. Drake Stapleton\\\\AIEN (Omega Principia) \\texttt{<drake@aienos.com>} \\quad ORCID: 0009-0002-6890-7111}\n\\date{29 November 2026}\n\\begin{document}\n\\maketitle\n\n"
+
+text t_abs1 "\\begin{abstract}\n\\textbf{Scope and Epistemic Honesty:} Conventional web infrastructure assumes a production RFC~8446 TLS~1.3 edge requires millions of lines of C (\\texttt{glibc}, OpenSSL, and \\texttt{nginx}). I report the architecture, adversarial hardening, formal Lean~4 invariants, and same-machine Raspberry Pi~5 qualification of \\texttt{omega-edge} and \\texttt{omega-tunnel}: a 100\\% pure seeded-Omega (\\texttt{OM-2}) production edge totaling $581$~KiB of static Linux AArch64 binaries (\\texttt{omega-sni} $28$~KiB, \\texttt{omega-edge-v3-opt} $414$~KiB, \\texttt{omega-tunnel} $135.6$~KiB; zero C, zero \\texttt{libc}, zero OpenSSL, zero dynamic libraries, zero heap allocation). Across a continuous 120-second stepped TLS~1.3 soak ($C=64\\to 128\\to 256\\to 512$, real $57{,}703$~B ECDSA P-256 payload, $397{,}513$ requests, $0$ errors, $0$ FD leaks), \\texttt{omega-edge-v3-opt} sustained $3{,}312.6$~RPS ($182.3$~MB/s) at $290.5$~ms p99 latency and $12.96$~MiB peak total RAM, versus $2{,}442.0$~RPS, $665.5$~ms p99, and $58.77$~MiB RAM for isolated Pi~5 \\texttt{nginx/1.28.3} with OpenSSL~3.5.5 ($+35.7\\%$ throughput, $2.29\\times$ tighter p99, $4.53\\times$ lower RAM). Conversely, I report honestly where OpenSSL ARMv8 assembly still leads: single-stream cold TLS~1.3 handshakes ($118.8$ vs.\\ $292.5$~RPS) and low-concurrency keep-alive bursts ($3{,}361.0$ vs.\\ $4{,}327.8$~RPS), because pinned \\texttt{omc} does not yet expose user-facing \\texttt{AESE/AESMC/PMULL/SHA256H} intrinsics. All safety invariants (RFC~8446 nonce uniqueness, component-wise \\texttt{O\\_NOFOLLOW} containment, pre-fork bot-lane isolation, ceiling-division stride safety, and RFC~9112 \\S9.8 idle preconnect hygiene) are kernel-verified in \\texttt{proofs/ZeroCEdgeTls.lean} (10/10 theorems, \\texttt{0 sorry}, \\texttt{0 native\\_decide}) and sealed in 3-node bit-identical capsule \\texttt{x0=0x"
+text t_abs2 "}, \\texttt{root=0x"
+text t_abs3 "}.\n\\end{abstract}\n\n"
+
+text t_body "\\section{Architecture Around Conventional Dogma}\nThe live production edge serving \\texttt{www.aienos.com}, \\texttt{interplane.io}, and \\texttt{hopbot.org} runs on a stock Raspberry Pi~5 ($4\\times$ ARM Cortex-A76 @ $2.4$~GHz, $7.7$~GiB RAM) under 12 pure-\\texttt{OM-2} systemd units ($\\sim 26.8$~MiB combined baseline RSS, zero \\texttt{nginx}). Key pure-Omega engineering choices replace conventional C/OpenSSL layers:\n\\begin{enumerate}\n\\item \\textbf{4-Worker \\texttt{SO\\_REUSEPORT} + In-Place TLS~1.3:} Precomputed $26\\times 16$ P-256 $G$-comb and $32\\times 8$ Twisted Edwards X25519 Niels tables reduced server handshake CPU from $4.41$~ms to $1.33$~ms, paired with 14-register ChaCha20-Poly1305 and \\texttt{MSG\\_MORE} overlapped record streaming.\n\\item \\textbf{Component-Wise \\texttt{O\\_NOFOLLOW} Containment:} Leaf-only \\texttt{O\\_NOFOLLOW} is bypassed by intermediate symlinks (\\texttt{/symdir/secret}, proved in \\texttt{neg\\_ctrl\\_leaf\\_only\\_\\allowbreak nofollow\\_admits\\_intermediate\\_symlink}). My edge walks every path component via \\texttt{O\\_NOFOLLOW} + \\texttt{fstat(S\\_IFDIR)} + \\texttt{fchdir}, mapping \\texttt{-ELOOP} to HTTP~403 (\\texttt{component\\_nofollow\\_rejects\\_any\\_symlink}).\n\\item \\textbf{Pre-Fork Crawler Lane Isolation \\& RFC~9112 \\S9.8:} Heavy Forge crawler routes are capped to 1 global in-flight slot before \\texttt{fork()} (HTTP~429 + \\texttt{Retry-After: 10}), preserving human lanes (\\texttt{prefork\\_bot\\_cap\\_\\allowbreak preserves\\_human\\_lane}), while 0-byte speculative preconnect sockets close silently rather than poisoning browser pools with HTTP~400 (\\texttt{rfc9112\\_idle\\_preconnect\\_silent\\_close}).\n\\item \\textbf{Ceiling-Division Stride Safety:} Downsampling ring series with floor division yields \\texttt{step=1} on $n=K+1$ and trips Trap~4; ceiling division guarantees stride $\\ge 2$ for all $n > K$ (\\texttt{ceil\\_div\\_stride\\_ge\\_two}).\n\\end{enumerate}\n\n\\begin{table}[t]\n\\centering\n\\scriptsize\n\\setlength{\\tabcolsep}{2.5pt}\n\\begin{tabular}{lrrr}\n\\toprule\n\\textbf{Pi 5 Benchmark (2026-11-27)} & \\textbf{\\texttt{omega-edge}} & \\textbf{\\texttt{nginx 1.28.3}} & \\textbf{Ratio} \\\\\n\\midrule\n120s/60s TLS 1.3 Soak (RPS) & \\textbf{3,312.6} & 2,442.0 & $1.36\\times$ \\\\\nStepped Soak p99 (ms) & \\textbf{290.5} & 665.5 & $2.29\\times$ \\\\\nStepped Soak Peak RAM (MiB) & \\textbf{12.96} & 58.77 & $4.53\\times$ \\\\\nExtreme $C=1024$ (RPS) & \\textbf{2,776.5} & 2,356.3 & $1.18\\times$ \\\\\nPlaintext HTTP/1.1 $C=64$ (RPS) & \\textbf{61,886} & 57,881 & $1.07\\times$ \\\\\nCold TLS 1.3 HS $C=1$ (RPS) & 118.8 & \\textbf{292.5} & $0.41\\times$ \\\\\n\\bottomrule\n\\end{tabular}\n\\caption{Same-machine Raspberry Pi~5 TLS~1.3 and HTTP/1.1 scorecard (0 errors across all arms; source: \\texttt{interplane.io/drakestapleton/omega-edge.git}).}\n\\end{table}\n\n\\section{Verification \\& AI Tooling Disclosure}\nAll 10 theorems in \\texttt{proofs/ZeroCEdgeTls.lean} pass Lean~4.36.0 (\\texttt{0 sorry}, \\texttt{0 native\\_decide}, standard core axioms), and 33/33 Pi~5 security/cipher-parity checks pass. \\textbf{AI Tooling Disclosure:} Symbolic checks, pure-\\texttt{OM-2} execution, Lean~4 verification, and deterministic \\LaTeX\\ translation were executed with AI tooling inside Omega Principia; M.~Drake Stapleton is the sole human author.\n\n\\begin{thebibliography}{9}\n\\bibitem{rfc8446} E. Rescorla, ``The Transport Layer Security (TLS) Protocol Version 1.3,'' IETF RFC~8446, 2018.\n\\bibitem{rfc9112} R. Fielding, M. Nottingham, and J. Reschke, ``HTTP/1.1,'' IETF RFC~9112, 2022.\n\\bibitem{stapleton2026omsc01} M. D. Stapleton, ``OMSC01: A Proof-Carrying Post-Human Scientific Language,'' Zenodo, doi:10.5281/zenodo.24660294, 2026.\n\\end{thebibliography}\n\n\\vspace{0.5em}\\noindent\\footnotesize\\texttt{Omega Principia OMSC01 Capsule: x0=0x"
+text t_end2 " | root=0x"
+text t_end3 " | 3-Node Bit-Identical | Lean4: 10/10 PASS}\n\\end{document}\n"
+
+text z_1 "{\n  \"metadata\": {\n    \"upload_type\": \"publication\",\n    \"publication_type\": \"article\",\n    \"title\": \"Zero-C, Zero-OpenSSL, Zero-Nginx Pure-Omega TLS 1.3 and Layer-4 SNI Production Edge on Raspberry Pi 5\",\n    \"version\": \"1.0.0\",\n    \"publication_date\": \"2026-11-29\",\n    \"language\": \"eng\",\n    \"access_right\": \"open\",\n    \"license\": \"cc-by-4.0\",\n    \"prereserve_doi\": true,\n    \"creators\": [{\"name\": \"Stapleton, Drake\", \"orcid\": \"0009-0002-6890-7111\", \"affiliation\": \"AIEN\"}],\n    \"keywords\": [\"Omega Principia\", \"TLS 1.3\", \"RFC 8446\", \"Pure Omega\", \"Raspberry Pi 5\", \"Zero-C\", \"Lean 4\"],\n    \"description\": \"<p>Omega Principia Paper #8: Architecture, Raspberry Pi 5 soak benchmarks (3,312.6 RPS, 290.5 ms p99, 12.96 MiB RAM across 397,513 TLS 1.3 requests vs 2,442.0 RPS / 665.5 ms / 58.77 MiB for nginx 1.28.3, while honestly noting OpenSSL ARMv8 ASM leads single-stream cold handshakes at 292.5 vs 118.8 RPS), and 10/10 Lean 4.36.0 kernel-verified security theorems (ZeroCEdgeTls.lean, 0 sorry, 0 native_decide) for the 581 KiB zero-C pure-OM-2 TLS 1.3 edge stack. Capsule zero_c_edge_tls13.omp (x0=0x"
+text z_2 ", root=0x"
+text z_3 ").</p>\"\n  }\n}\n"
+
+text c_1 "cff-version: 1.2.0\nmessage: \"Cite this Omega Principia paper as below.\"\ntitle: \"Zero-C, Zero-OpenSSL, Zero-Nginx Pure-Omega TLS 1.3 and Layer-4 SNI Production Edge on Raspberry Pi 5\"\ntype: article\nauthors:\n  - family-names: \"Stapleton\"\n    given-names: \"M. Drake\"\n    orcid: \"https://orcid.org/0009-0002-6890-7111\"\n    affiliation: \"AIEN\"\nversion: \"1.0.0\"\ndate-released: \"2026-11-29\"\nlicense: \"CC-BY-4.0\"\nrepository-code: \"https://github.com/drakestapleton/omega-principia\"\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 32000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn gf_norm x ulong to ulong
+if ge x GF_P
+ret sub x GF_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+r = add s GF_EPS
+ret gf_norm r
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GF_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+t = mul hi_lo GF_EPS
+ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+z = xor z shr z 31
+ret z
+end
+
+fn cap_get32 off ulong to ulong
+b0 = ulong get cap_buf off
+b1 = ulong get cap_buf add off 1
+b2 = ulong get cap_buf add off 2
+b3 = ulong get cap_buf add off 3
+ret or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn cap_get64 off ulong to ulong
+r = ulong 0
+for i ulong 8
+r = or r shl ulong get cap_buf add off i mul i 8
+end
+ret r
+end
+
+fn frame_hash_at off ulong to ulong
+w0 = cap_get64 off
+w1 = cap_get64 add off 8
+w2 = cap_get64 add off 16
+w3 = cap_get64 add off 24
+w4 = cap_get64 add off 32
+w5 = cap_get64 add off 40
+w6 = cap_get64 add off 48
+h = mix64 w0 w1
+h = mix64 h w2
+h = mix64 h w3
+h = mix64 h w4
+h = mix64 h w5
+h = mix64 h w6
+ret h
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+off = add HDR_LEN mul s FRAME_LEN
+if ne cap_get64 off s
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 8 prev
+ret ERR_CHAIN_BREAK
+end
+if ne cap_get64 add off 16 add s 1
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 56 frame_hash_at off
+ret ERR_TAMPER
+end
+met = cap_get64 add off 24
+if eq s 6
+claims = and shr met 48 0xffff
+nc = and shr met 16 0xffff
+if eq nc 0
+ret ERR_NO_NEG_CTRL
+end
+if lt nc claims
+ret ERR_NO_NEG_CTRL
+end
+end
+if eq s 8
+leanm = cap_get64 add off 48
+if eq shr leanm 32 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 16 0xffff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 8 0xff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and leanm 0xff 1
+ret ERR_LEAN_HYGIENE
+end
+end
+ret ERR_OK
+end
+
+fn verify_capsule to ulong
+if ne get cap_buf 0 uchar 79
+ret ERR_TAMPER
+end
+if ne get cap_buf 1 uchar 77
+ret ERR_TAMPER
+end
+if ne get cap_buf 2 uchar 83
+ret ERR_TAMPER
+end
+if ne get cap_buf 3 uchar 67
+ret ERR_TAMPER
+end
+if ne get cap_buf 4 uchar 48
+ret ERR_TAMPER
+end
+if ne get cap_buf 5 uchar 49
+ret ERR_TAMPER
+end
+if ne get cap_buf 6 uchar 1
+ret ERR_TAMPER
+end
+if eq and cap_get32 8 16 0
+ret ERR_UNSEALED_PUB
+end
+if ne cap_get32 12 1023
+ret ERR_STAGE_ORDER
+end
+prev = GENESIS_H
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+rc = verify_stage_frame s prev
+if ne rc ERR_OK
+ret rc
+end
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+prev = cap_get64 add off 56
+end
+if ne cap_get64 16 x0
+ret ERR_TAMPER
+end
+if ne cap_get64 24 prev
+ret ERR_TAMPER
+end
+ret ERR_OK
+end
+
+fn main to int
+got = ulong 0
+while lt got 676 bound 2048
+n = read 0 in_buf got sub 676 got
+if le n 0
+break
+end
+got = add got bitcast ulong n
+end
+if lt got 676
+ret int ERR_TAMPER
+end
+for i ulong CAPSULE_LEN
+put cap_buf i get in_buf add 4 i
+end
+rc = verify_capsule
+if ne rc ERR_OK
+ret int rc
+end
+x0 = cap_get64 16
+rt = cap_get64 24
+c0 = get in_buf 0
+if eq c0 uchar 84
+ostr t_head
+ostr t_abs1
+ohex64 x0
+ostr t_abs2
+ohex64 rt
+ostr t_abs3
+ostr t_body
+ohex64 x0
+ostr t_end2
+ohex64 rt
+ostr t_end3
+oflush
+ret 0
+end
+if eq c0 uchar 90
+ostr z_1
+ohex64 x0
+ostr z_2
+ohex64 rt
+ostr z_3
+oflush
+ret 0
+end
+if eq c0 uchar 67
+ostr c_1
+oflush
+ret 0
+end
+ret int ERR_TAMPER
+end

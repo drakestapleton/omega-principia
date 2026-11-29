@@ -37,10 +37,20 @@ compile_om "$ROOT/src/omsci_pnp_m8.om"           "$ROOT/build/omsci_pnp_m8"
 compile_om "$ROOT/src/omsci_pnp_m8_publish.om"   "$ROOT/build/omsci_pnp_m8_publish"
 compile_om "$ROOT/src/omsci_principia.om"        "$ROOT/build/omsci_principia"
 compile_om "$ROOT/src/omsci_principia_publish.om" "$ROOT/build/omsci_principia_publish"
+compile_om "$ROOT/src/omsci_continuations.om"    "$ROOT/build/omsci_continuations"
+compile_om "$ROOT/src/omsci_continuations_publish.om" "$ROOT/build/omsci_continuations_publish"
+compile_om "$ROOT/src/omsci_edge_tls.om"         "$ROOT/build/omsci_edge_tls"
+compile_om "$ROOT/src/omsci_edge_tls_publish.om" "$ROOT/build/omsci_edge_tls_publish"
+compile_om "$ROOT/src/omsci_vfio_gb10.om"        "$ROOT/build/omsci_vfio_gb10"
+compile_om "$ROOT/src/omsci_vfio_gb10_publish.om" "$ROOT/build/omsci_vfio_gb10_publish"
+compile_om "$ROOT/src/omsci_droids_om2.om"       "$ROOT/build/omsci_droids_om2"
+compile_om "$ROOT/src/omsci_droids_om2_publish.om" "$ROOT/build/omsci_droids_om2_publish"
+compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
   compile_om "$ROOT/src/omsci_pnp_m7_20core.om"   "$ROOT/build/omsci_pnp_m7_20core"
   compile_om "$ROOT/src/omsci_pnp_m8_20core.om"   "$ROOT/build/omsci_pnp_m8_20core"
+  compile_om "$ROOT/src/omsci_continuations_20core.om" "$ROOT/build/omsci_continuations_20core"
 fi
 
 echo "[2/6] Running OMSC01 core epistemic engine + 6 adversarial negative controls..."
@@ -64,6 +74,18 @@ printf 'CAPS' | "$ROOT/build/omsci_pnp_m8" > "$ROOT/paper/pnp_quadrillion_cumula
 "$ROOT/build/omsci_principia" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_principia" > "$ROOT/paper/omega_principia.omp"
 { printf 'VERI'; cat "$ROOT/paper/omega_principia.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_continuations" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_continuations" > "$ROOT/paper/continuation_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/continuation_collider.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_edge_tls" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_edge_tls" > "$ROOT/paper/zero_c_edge_tls13.omp"
+{ printf 'VERI'; cat "$ROOT/paper/zero_c_edge_tls13.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_vfio_gb10" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_vfio_gb10" > "$ROOT/paper/driverless_smmu_vfio_gb10.omp"
+{ printf 'VERI'; cat "$ROOT/paper/driverless_smmu_vfio_gb10.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_droids_om2" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_droids_om2" > "$ROOT/paper/non_english_om2_droids.omp"
+{ printf 'VERI'; cat "$ROOT/paper/non_english_om2_droids.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -80,6 +102,18 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/omega_principia.omp"; } | "$ROOT/build/omsci_principia_publish" > "$ROOT/paper/omega_principia.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/omega_principia.omp"; } | "$ROOT/build/omsci_principia_publish" > "$ROOT/paper/omega_principia.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/omega_principia.omp"; } | "$ROOT/build/omsci_principia_publish" > "$ROOT/paper/omega_principia.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/continuation_collider.omp"; } | "$ROOT/build/omsci_continuations_publish" > "$ROOT/paper/continuation_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/continuation_collider.omp"; } | "$ROOT/build/omsci_continuations_publish" > "$ROOT/paper/continuation_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/continuation_collider.omp"; } | "$ROOT/build/omsci_continuations_publish" > "$ROOT/paper/continuation_collider.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/zero_c_edge_tls13.omp"; } | "$ROOT/build/omsci_edge_tls_publish" > "$ROOT/paper/zero_c_edge_tls13.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/zero_c_edge_tls13.omp"; } | "$ROOT/build/omsci_edge_tls_publish" > "$ROOT/paper/zero_c_edge_tls13.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/zero_c_edge_tls13.omp"; } | "$ROOT/build/omsci_edge_tls_publish" > "$ROOT/paper/zero_c_edge_tls13.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/driverless_smmu_vfio_gb10.omp"; } | "$ROOT/build/omsci_vfio_gb10_publish" > "$ROOT/paper/driverless_smmu_vfio_gb10.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/driverless_smmu_vfio_gb10.omp"; } | "$ROOT/build/omsci_vfio_gb10_publish" > "$ROOT/paper/driverless_smmu_vfio_gb10.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/driverless_smmu_vfio_gb10.omp"; } | "$ROOT/build/omsci_vfio_gb10_publish" > "$ROOT/paper/driverless_smmu_vfio_gb10.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/non_english_om2_droids.omp"; } | "$ROOT/build/omsci_droids_om2_publish" > "$ROOT/paper/non_english_om2_droids.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/non_english_om2_droids.omp"; } | "$ROOT/build/omsci_droids_om2_publish" > "$ROOT/paper/non_english_om2_droids.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/non_english_om2_droids.omp"; } | "$ROOT/build/omsci_droids_om2_publish" > "$ROOT/paper/non_english_om2_droids.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -95,6 +129,22 @@ if [ "$TRC" -ne 61 ] || [ -s "$ROOT/build/tampered.tex" ]; then
 fi
 rm -f "$ROOT/build/tampered.tex"
 echo "  publish_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0"
+
+# Generate Cosmic Nocturnal Owl Library of Wisdom from all 10 verified capsules + tamper negative control
+sh "$ROOT/sync_library.sh"
+cat "$ROOT/paper/inaugural.omp" "$ROOT/paper/vpvnp_audit.omp" "$ROOT/paper/silicon_collider.omp" "$ROOT/paper/pnp_witt_frontier.omp" "$ROOT/paper/pnp_quadrillion_cumulant.omp" "$ROOT/paper/omega_principia.omp" "$ROOT/paper/continuation_collider.omp" "$ROOT/paper/zero_c_edge_tls13.omp" "$ROOT/paper/driverless_smmu_vfio_gb10.omp" "$ROOT/paper/non_english_om2_droids.omp" > "$ROOT/build/all10_tampered.bin"
+printf '\377' | dd of="$ROOT/build/all10_tampered.bin" bs=1 seek=4200 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'HTML'; cat "$ROOT/build/all10_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+LBRC="$?"
+set -e
+rm -f "$ROOT/build/all10_tampered.bin"
+if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
+  echo "FAIL: tampered library capsule was not refused cleanly (rc=$LBRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_lib.html"
+echo "  library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0"
 
 echo "[5/6] Testing Zenodo & alphaXiv gatekeepers (dry-run + unconfirmed LIVE0/PUBX0 refusal rc=67)..."
 "$ROOT/publish_zenodo.sh" --sandbox --dry-run
@@ -121,8 +171,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_publish PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null)
-  echo "  tectonic_pdf PASS paper.pdf=$(ls -lh "$ROOT/paper/paper.pdf" | awk '{print $5}') vpvnp_audit.pdf=$(ls -lh "$ROOT/paper/vpvnp_audit.pdf" | awk '{print $5}') silicon_collider.pdf=$(ls -lh "$ROOT/paper/silicon_collider.pdf" | awk '{print $5}') pnp_witt_frontier.pdf=$(ls -lh "$ROOT/paper/pnp_witt_frontier.pdf" | awk '{print $5}') pnp_quadrillion_cumulant.pdf=$(ls -lh "$ROOT/paper/pnp_quadrillion_cumulant.pdf" | awk '{print $5}') omega_principia.pdf=$(ls -lh "$ROOT/paper/omega_principia.pdf" | awk '{print $5}')"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null)
+  echo "  tectonic_pdf PASS (10/10 PDFs built: edge=$(ls -lh "$ROOT/paper/zero_c_edge_tls13.pdf" | awk '{print $5}') vfio=$(ls -lh "$ROOT/paper/driverless_smmu_vfio_gb10.pdf" | awk '{print $5}') droids=$(ls -lh "$ROOT/paper/non_english_om2_droids.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -137,8 +187,14 @@ fi
     src/omsci_pnp_m7.om src/omsci_pnp_m7_20core.om src/omsci_pnp_publish.om \
     src/omsci_pnp_m8.om src/omsci_pnp_m8_20core.om src/omsci_pnp_m8_publish.om \
     src/omsci_principia.om src/omsci_principia_publish.om \
-    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean \
-    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md receipts/wolfram_omega_principia_checks.md \
+    src/omsci_continuations.om src/omsci_continuations_20core.om src/omsci_continuations_publish.om \
+    src/omsci_edge_tls.om src/omsci_edge_tls_publish.om \
+    src/omsci_vfio_gb10.om src/omsci_vfio_gb10_publish.om \
+    src/omsci_droids_om2.om src/omsci_droids_om2_publish.om \
+    src/omsci_library_gen.om sync_library.sh \
+    docs/index.html docs/owl-library.css docs/library.json \
+    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean \
+    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md receipts/wolfram_omega_principia_checks.md receipts/wolfram_continuation_collider_checks.md receipts/wolfram_retrospective_inventions_checks.md \
     gate.sh publish_zenodo.sh publish_bundle.sh alphaxiv_bridge.sh \
     paper/inaugural.omp paper/paper.tex paper/.zenodo.json paper/CITATION.cff \
     paper/vpvnp_audit.omp paper/vpvnp_audit.tex paper/vpvnp_audit.zenodo.json \
@@ -146,6 +202,10 @@ fi
     paper/pnp_witt_frontier.omp paper/pnp_witt_frontier.tex paper/pnp_witt_frontier.zenodo.json \
     paper/pnp_quadrillion_cumulant.omp paper/pnp_quadrillion_cumulant.tex paper/pnp_quadrillion_cumulant.zenodo.json \
     paper/omega_principia.omp paper/omega_principia.tex paper/omega_principia.zenodo.json paper/omega_principia.cff \
+    paper/continuation_collider.omp paper/continuation_collider.tex paper/continuation_collider.zenodo.json paper/continuation_collider.cff \
+    paper/zero_c_edge_tls13.omp paper/zero_c_edge_tls13.tex paper/zero_c_edge_tls13.zenodo.json paper/zero_c_edge_tls13.cff \
+    paper/driverless_smmu_vfio_gb10.omp paper/driverless_smmu_vfio_gb10.tex paper/driverless_smmu_vfio_gb10.zenodo.json paper/driverless_smmu_vfio_gb10.cff \
+    paper/non_english_om2_droids.omp paper/non_english_om2_droids.tex paper/non_english_om2_droids.zenodo.json paper/non_english_om2_droids.cff \
     > SHA256SUMS.txt
 )
 shasum -a 256 -c "$ROOT/SHA256SUMS.txt" >/dev/null

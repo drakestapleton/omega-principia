@@ -96,20 +96,26 @@
   - **3-Node Cross-Silicon Capsule Parity:** `paper/clockfree_layers.omp` (`672 B`, `SHA-256: 37d3ce5c011982cbba638fff7ea09198d435b6db602f1acc146c46467570515f`, `x0=0x875a08c24b0ffc98`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_clockfree_layers_checks.md`](receipts/wolfram_clockfree_layers_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24665071`** (`https://zenodo.org/records/24665071`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
-  - **Lean 4.36.0 `proofs/ClockFreeLayers.lean`:** `12/12` theorems PASS (`148/148` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted (`42/42` suite total).
+  - **Lean 4.36.0 `proofs/ClockFreeLayers.lean`:** `12/12` theorems PASS (`148/148` cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted (`42/42` cumulative).
+- **Paper #14 — *`omega-trace`: A Pure Seeded `OM-2` Correlation-Aware Trace Debugger, Clock-Free Deadlock Catcher, and Hall-Cut Scheduler Explainer* (`paper/omega_trace_debugger.pdf`, `78 KiB`, `0` Overfull `\hbox`):**
+  - **Standalone Developer CLI (`src/omega_trace.om`, installed live at `~/.local/bin/omega-trace` on Apple Silicon MacBook & DGX Spark):** `66 KiB` zero-dependency static binary combining four everyday debugging engines: (1) within-cell marginal-shuffle correlation falsifier (`demo1`: `FALSE_ALARM_CONFOUNDED_LOAD`, `925 B` vs. `921 B`, `delta = -4 B`; `demo2`: `TRUE_PER_REQUEST_COUPLING`, `861 B` vs. `1,083 B`, `delta = +222 B`; live `analyze` stdin TSV pipe: `1,000` rows $\to$ `TRUE_PER_REQUEST_COUPLING`, `+60 B`), (2) clock-free causal DAG + skew-bounds + lock-deadlock detector (`demo3`: `clock_skew in [-48, -40] ms`, cycle `0 -> 1 -> 2 -> 0`, `demo3-strict` fail-closed `rc=4`), (3) minimal Hall-cut UNSAT scheduler witness (`demo4`: `S_mask = 11` 3 jobs $\to$ `N(S)_mask = 6` 2 slots), and (4) self-verifying bit-exact telemetry archive (`selftest`: `1`-bit flip refused).
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/omega_trace_debugger.omp` (`672 B`, `SHA-256: 84cc870f07534cfc6ba427cc33aa1abbd9eac08a89187230f6192e37629be2aa`, `x0=0x3de5da67709b08cc`, `root=0x2d5c865c0f0e2dd8`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_omega_trace_checks.md`](receipts/wolfram_omega_trace_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24665522`** (`https://zenodo.org/records/24665522`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/OmegaTraceDebugger.lean`:** `12/12` theorems PASS (`160/160` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`46/46` suite total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 13 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 14 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 13
-  lean_files_total: 13
+  lean_files_passed: 14
+  lean_files_total: 14
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree closed-loop rc=4 + bell mode3 shuffle/prbox + 13 paper engines + 42 Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace closed-loop rc=4 + bell mode3 shuffle/prbox + 14 paper engines + 46 Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -153,4 +159,8 @@ audit_metadata:
     - { name: "neg_ctrl_layer1_nonbijective", refuted: true }
     - { name: "neg_ctrl_layer2_cycle_zero_extensions", refuted: true }
     - { name: "neg_ctrl_layer5_symmetric_fails_on_asymmetric", refuted: true }
+    - { name: "neg_ctrl_naive_correlation_false_pages_on_confounder", refuted: true }
+    - { name: "neg_ctrl_wall_clock_sort_inverts_causality", refuted: true }
+    - { name: "neg_ctrl_unverified_archive_accepts_corrupted_bit", refuted: true }
+    - { name: "neg_ctrl_singleton_job_check_misses_hall_deadlock", refuted: true }
 ```

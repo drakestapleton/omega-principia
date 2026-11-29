@@ -1,0 +1,523 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_universal_cert_head.om -- Universal Pure Seeded OM-2 Certified Vocabulary-Head Engine
+note Reads ANY self-describing OMCH01 binary bundle (V <= 262144, D <= 5120, S <= 16, group_size 64 or 128):
+note   Header (32 bytes): "OMCH01\0\0" | u64 V | u64 D | u64 S | u64 G
+note   Body: u64 gold_ids[S] | f32 h_mat[S, D] | bf16 W[V, D]
+note Dynamically computes Higham gamma_D = (D * 2^-24) / (1 - D * 2^-24), streams BF16 rows,
+note quantizes int8-row and int6-gG, builds Cauchy-Schwarz + Higham certified shortlists,
+note rescans exact BF16 rows for all surviving candidates, and verifies S/S exact greedy argmax!
+note Zero C, zero gcc, zero Python at runtime.
+
+const MAX_V       ulong 262144
+const MAX_D       ulong 5120
+const MAX_S       ulong 16
+const CHUNK_ROWS  ulong 32
+
+global cfg        ulong 8
+global path_buf   uchar 512
+global hdr_buf    uchar 512
+global h_raw      uchar 327680
+global io_buf     uchar 327680
+
+global h_mat      f32 81920
+global h_norm     f32 16
+global gold_ids   ulong 16
+global w_row      f32 5120
+global q8_row     f32 5120
+global q6_row     f32 5120
+
+global a8_all     f32 4194304
+global a6_all     f32 4194304
+global wn_arr     f32 262144
+global q8n_arr    f32 262144
+global e8_arr     f32 262144
+global q6n_arr    f32 262144
+global e6_arr     f32 262144
+
+global j8_best    ulong 16
+global j8_val     f32 16
+global j6_best    ulong 16
+global j6_val     f32 16
+global gamma_g    f32 1
+global stats      ulong 8
+
+global obuf       uchar 4096
+global olen       ulong 1
+
+text s_usage  "usage: omega-cert-head <bundle.omch>\n"
+text s_open   "OMEGA_CERT_HEAD FAIL open/header\n"
+text s_read   "OMEGA_CERT_HEAD FAIL read\n"
+text s_fail   "OMEGA_CERT_HEAD FAIL mismatch\n"
+text s_p1     "OMEGA_CERT_HEAD PASS V="
+text s_p2     " D="
+text s_p3     " S="
+text s_p4     " G="
+text s_p5     " i8="
+text s_p6     " i6="
+text s_p7     " c8_max="
+text s_p8     " c8_sum="
+text s_p9     " c6_max="
+text s_p10    " c6_sum="
+text s_p11    " wall_ms="
+text s_sl     "/"
+text s_nl     "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn bf16_to_f32 lo uchar hi uchar to f32
+bits = or shl uint hi 24 shl uint lo 16
+ret bitcast f32 bits
+end
+
+fn get_u64_hdr off ulong to ulong
+acc = ulong 0
+for i ulong 8
+b = ulong get hdr_buf add off i
+acc = or acc shl b mul i 8
+end
+ret acc
+end
+
+fn unpack_h_f32 p ulong to f32
+lo = or uint get h_raw p shl uint get h_raw add p 1 8
+hi = or shl uint get h_raw add p 2 16 shl uint get h_raw add p 3 24
+ret bitcast f32 or lo hi
+end
+
+fn round_clamp v f32 qmax f32 to f32
+if ge v 0.0f32
+r = f32 long add v 0.5f32
+if gt r qmax
+ret qmax
+end
+ret r
+end
+r = f32 long sub v 0.5f32
+neg_q = sub 0.0f32 qmax
+if lt r neg_q
+ret neg_q
+end
+ret r
+end
+
+fn fabs32 v f32 to f32
+if lt v 0.0f32
+ret sub 0.0f32 v
+end
+ret v
+end
+
+fn load_h_step s ulong to void
+dd = get cfg 1
+ss = f64 0.0
+base_f = mul s dd
+for d ulong dd
+idx = add base_f d
+fv = unpack_h_f32 mul idx 4
+put h_mat idx fv
+fv64 = f64 fv
+ss = add ss mul fv64 fv64
+end
+put h_norm s f32 fsqrt ss
+put j8_best s 0
+put j8_val s -1000000000.0f32
+put j6_best s 0
+put j6_val s -1000000000.0f32
+end
+
+fn load_bundle_meta fd int to bool
+got = pread fd hdr_buf 0 40 0
+if ne got 40
+ret false
+end
+if ne get hdr_buf 0 uchar 79
+ret false
+end
+if ne get hdr_buf 1 uchar 77
+ret false
+end
+if ne get hdr_buf 2 uchar 67
+ret false
+end
+if ne get hdr_buf 3 uchar 72
+ret false
+end
+v = get_u64_hdr 8
+d = get_u64_hdr 16
+s = get_u64_hdr 24
+g = get_u64_hdr 32
+if or gt v MAX_V gt d MAX_D
+ret false
+end
+if or gt s MAX_S eq g 0
+ret false
+end
+if ne rem d g 0
+ret false
+end
+put cfg 0 v
+put cfg 1 d
+put cfg 2 s
+put cfg 3 g
+put cfg 4 mul d 2
+note Read gold_ids[S]
+gb = mul s 8
+got = pread fd hdr_buf 0 gb 40
+if ne got long gb
+ret false
+end
+for i ulong s
+put gold_ids i get_u64_hdr mul i 8
+end
+note Read h_mat[S, D] f32
+hb = mul mul s d 4
+hoff = add 40 gb
+got = pread fd h_raw 0 hb long hoff
+if ne got long hb
+ret false
+end
+put cfg 5 add hoff hb
+for i ulong s
+load_h_step i
+end
+note Compute exact Higham gamma_D = (D * 2^-24) / (1 - D * 2^-24)
+du = div f64 d 16777216.0f64
+gn = div du sub 1.0f64 du
+put gamma_g 0 f32 gn
+ret true
+end
+
+fn quantize_row_i8 cur_row ulong roff ulong to void
+dd = get cfg 1
+rmax = f32 0.0
+wn2 = f64 0.0
+for d ulong dd
+p = add roff mul d 2
+wv = bf16_to_f32 get io_buf p get io_buf add p 1
+put w_row d wv
+av = fabs32 wv
+if gt av rmax
+rmax = av
+end
+wv64 = f64 wv
+wn2 = add wn2 mul wv64 wv64
+end
+s8 = div rmax 127.0f32
+if lt s8 0.000000000001f32
+s8 = f32 0.000000000001
+end
+inv_s8 = div 1.0f32 s8
+q8n2 = f64 0.0
+e8n2 = f64 0.0
+for d ulong dd
+wv = get w_row d
+qv = mul round_clamp mul wv inv_s8 127.0f32 s8
+put q8_row d qv
+qv64 = f64 qv
+df64 = sub f64 wv qv64
+q8n2 = add q8n2 mul qv64 qv64
+e8n2 = add e8n2 mul df64 df64
+end
+put wn_arr cur_row f32 fsqrt wn2
+put q8n_arr cur_row f32 fsqrt q8n2
+put e8_arr cur_row f32 fsqrt e8n2
+end
+
+fn quantize_i6_group gbase ulong gs ulong to void
+gmax = f32 0.0
+for k ulong gs
+av = fabs32 get w_row add gbase k
+if gt av gmax
+gmax = av
+end
+end
+s6 = div gmax 31.0f32
+if lt s6 0.000000000001f32
+s6 = f32 0.000000000001
+end
+inv_s6 = div 1.0f32 s6
+for k ulong gs
+idx = add gbase k
+wv = get w_row idx
+qv = mul round_clamp mul wv inv_s6 31.0f32 s6
+put q6_row idx qv
+end
+end
+
+fn quantize_row_i6 cur_row ulong to void
+dd = get cfg 1
+gs = get cfg 3
+ng = div dd gs
+for g ulong ng
+quantize_i6_group mul g gs gs
+end
+q6n2 = f64 0.0
+e6n2 = f64 0.0
+for d ulong dd
+wv = get w_row d
+qv = get q6_row d
+qv64 = f64 qv
+df64 = sub f64 wv qv64
+q6n2 = add q6n2 mul qv64 qv64
+e6n2 = add e6n2 mul df64 df64
+end
+put q6n_arr cur_row f32 fsqrt q6n2
+put e6_arr cur_row f32 fsqrt e6n2
+end
+
+fn score_row_steps cur_row ulong to void
+vv = get cfg 0
+dd = get cfg 1
+ss = get cfg 2
+for s ulong ss
+base_f = mul s dd
+acc8 = f32 0.0
+acc6 = f32 0.0
+for d ulong dd
+hv = get h_mat add base_f d
+acc8 = add acc8 mul get q8_row d hv
+acc6 = add acc6 mul get q6_row d hv
+end
+slot = add mul s vv cur_row
+put a8_all slot acc8
+put a6_all slot acc6
+if gt acc8 get j8_val s
+put j8_val s acc8
+put j8_best s cur_row
+end
+if gt acc6 get j6_val s
+put j6_val s acc6
+put j6_best s cur_row
+end
+end
+end
+
+fn exact_dot_row fd int row ulong step ulong to f32
+dd = get cfg 1
+rb = get cfg 4
+foff = add get cfg 5 mul row rb
+got = pread fd io_buf 0 rb long foff
+if ne got long rb
+ret -1000000000.0f32
+end
+acc = f32 0.0
+base_f = mul step dd
+for d ulong dd
+p = mul d 2
+wv = bf16_to_f32 get io_buf p get io_buf add p 1
+acc = add acc mul wv get h_mat add base_f d
+end
+ret acc
+end
+
+fn bound_i8 v ulong hn f32 to f32
+cs = mul mul get e8_arr v hn 1.000001f32
+fp = mul mul get gamma_g 0 add get wn_arr v get q8n_arr v hn
+ret add cs fp
+end
+
+fn bound_i6 v ulong hn f32 to f32
+cs = mul mul get e6_arr v hn 1.000001f32
+fp = mul mul get gamma_g 0 add get wn_arr v get q6n_arr v hn
+ret add cs fp
+end
+
+fn certify_step_i8 fd int s ulong to void
+hn = get h_norm s
+lb = sub get j8_val s bound_i8 get j8_best s hn
+put stats 6 0
+best_id = ulong 0
+best_z = f32 -1000000000.0
+for v ulong get cfg 0
+slot = add mul s get cfg 0 v
+ub = add get a8_all slot bound_i8 v hn
+if ge ub lb
+put stats 6 add get stats 6 1
+zv = exact_dot_row fd v s
+if gt zv best_z
+best_z = zv
+best_id = v
+end
+end
+end
+cnt = get stats 6
+put stats 3 add get stats 3 cnt
+if gt cnt get stats 2
+put stats 2 cnt
+end
+if eq best_id get gold_ids s
+put stats 0 add get stats 0 1
+end
+end
+
+fn certify_step_i6 fd int s ulong to void
+hn = get h_norm s
+lb = sub get j6_val s bound_i6 get j6_best s hn
+put stats 6 0
+best_id = ulong 0
+best_z = f32 -1000000000.0
+for v ulong get cfg 0
+slot = add mul s get cfg 0 v
+ub = add get a6_all slot bound_i6 v hn
+if ge ub lb
+put stats 6 add get stats 6 1
+zv = exact_dot_row fd v s
+if gt zv best_z
+best_z = zv
+best_id = v
+end
+end
+end
+cnt = get stats 6
+put stats 5 add get stats 5 cnt
+if gt cnt get stats 4
+put stats 4 cnt
+end
+if eq best_id get gold_ids s
+put stats 1 add get stats 1 1
+end
+end
+
+fn stream_all_rows fd int to bool
+vv = get cfg 0
+rb = get cfg 4
+woff = get cfg 5
+row = ulong 0
+while lt row vv bound 10000
+rem_rows = sub vv row
+n_rows = CHUNK_ROWS
+if lt rem_rows n_rows
+n_rows = rem_rows
+end
+nb = mul n_rows rb
+foff = add woff mul row rb
+got = pread fd io_buf 0 nb long foff
+if ne got long nb
+ret false
+end
+for r_i ulong n_rows
+cur_row = add row r_i
+quantize_row_i8 cur_row mul r_i rb
+quantize_row_i6 cur_row
+score_row_steps cur_row
+end
+row = add row n_rows
+end
+ret true
+end
+
+fn main to int
+t0 = monons
+plen = argread 1 path_buf 0 511
+if le plen 0
+ostr s_usage
+oflush
+ret 2
+end
+fd = int fopen path_buf 0 ulong plen 0 0
+if lt fd 0
+ostr s_open
+oflush
+ret 1
+end
+if not load_bundle_meta fd
+r = fclose fd
+ostr s_open
+oflush
+ret 1
+end
+if not stream_all_rows fd
+r = fclose fd
+ostr s_read
+oflush
+ret 3
+end
+ss = get cfg 2
+for s ulong ss
+certify_step_i8 fd s
+certify_step_i6 fd s
+end
+r = fclose fd
+t1 = monons
+wall_ms = div ulong sub t1 t0 1000000
+if ne get stats 0 ss
+ostr s_fail
+oflush
+ret 4
+end
+if ne get stats 1 ss
+ostr s_fail
+oflush
+ret 5
+end
+ostr s_p1
+odec get cfg 0
+ostr s_p2
+odec get cfg 1
+ostr s_p3
+odec ss
+ostr s_p4
+odec get cfg 3
+ostr s_p5
+odec get stats 0
+ostr s_sl
+odec ss
+ostr s_p6
+odec get stats 1
+ostr s_sl
+odec ss
+ostr s_p7
+odec get stats 2
+ostr s_p8
+odec get stats 3
+ostr s_p9
+odec get stats 4
+ostr s_p10
+odec get stats 5
+ostr s_p11
+odec wall_ms
+ostr s_nl
+oflush
+ret 0
+end

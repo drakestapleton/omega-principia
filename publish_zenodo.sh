@@ -58,44 +58,62 @@ if [ -z "$TOKEN" ] && [ -f "$KEYFILE" ]; then
   fi
   TOKEN="$(tr -d ' \t\r\n' < "$KEYFILE")"
 fi
+if [ -z "$TOKEN" ] && command -v atlas-vault >/dev/null 2>&1; then
+  TOKEN="$(atlas-vault get ZENODO_TOKEN 2>/dev/null | tr -d ' \t\r\n' || true)"
+fi
+if [ -z "$TOKEN" ]; then
+  TOKEN="$(ssh -o ConnectTimeout=8 -o BatchMode=yes spark '~/.local/bin/atlas-vault get ZENODO_TOKEN' 2>/dev/null | tr -d ' \t\r\n' || true)"
+fi
 
 if [ -z "$TOKEN" ]; then
-  echo "BLOCKED: Set ZENODO_TOKEN or create ~/.config/zenodo/token (chmod 600) to upload to $ENDPOINT." >&2
+  echo "BLOCKED: Set ZENODO_TOKEN, create ~/.config/zenodo/token (chmod 600), or store ZENODO_TOKEN in Atlas Vault." >&2
   exit 69
 fi
 
-echo "Creating Zenodo deposit at $ENDPOINT ..."
-DEP_JSON="$(curl -fsS -X POST "$ENDPOINT" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d @"$META_JSON")"
-
-DEP_ID="$(printf '%s' "$DEP_JSON" | sed -n 's/.*"id": *\([0-9][0-9]*\).*/\1/p' | head -n 1)"
-BUCKET="$(printf '%s' "$DEP_JSON" | sed -n 's/.*"bucket": *"\([^"]*\)".*/\1/p' | head -n 1)"
-PRE_DOI="$(printf '%s' "$DEP_JSON" | sed -n 's/.*"prereserve_doi": *{[^}]*"doi": *"\([^"]*\)".*/\1/p' | head -n 1)"
-
-if [ -z "$DEP_ID" ] || [ -z "$BUCKET" ]; then
-  echo "FAIL: Could not parse deposition id or bucket URL from Zenodo response." >&2
-  exit 70
+DEP_ID=""
+if [ "$ACTION" = "MINT_LIVE_DOI" ] && [ -f "$ROOT/paper/publication.json" ]; then
+  EXISTING_STATUS="$(sed -n 's/.*"status": *"\([^"]*\)".*/\1/p' "$ROOT/paper/publication.json" | head -n 1)"
+  EXISTING_ID="$(sed -n 's/.*"deposition_id": *"\([^"]*\)".*/\1/p' "$ROOT/paper/publication.json" | head -n 1)"
+  if [ "$EXISTING_STATUS" = "draft" ] && [ -n "$EXISTING_ID" ]; then
+    DEP_ID="$EXISTING_ID"
+    echo "Publishing existing verified draft id=$DEP_ID ..."
+  fi
 fi
 
-echo "Created deposit id=$DEP_ID prereserve_doi=$PRE_DOI"
-for f in \
-  "$ROOT/paper/paper.pdf" \
-  "$ROOT/paper/paper.tex" \
-  "$ROOT/paper/inaugural.omp" \
-  "$ROOT/paper/CITATION.cff" \
-  "$ROOT/proofs/OmsciSoundness.lean" \
-  "$ROOT/SHA256SUMS.txt"; do
-  if [ -f "$f" ]; then
-    bn="$(basename "$f")"
-    echo "Uploading $bn ..."
-    curl -fsS -X PUT "$BUCKET/$bn" \
-      -H "Authorization: Bearer $TOKEN" \
-      -H "Content-Type: application/octet-stream" \
-      --data-binary @"$f" >/dev/null
+if [ -z "$DEP_ID" ]; then
+  echo "Creating Zenodo deposit at $ENDPOINT ..."
+  DEP_JSON="$(curl -fsS -X POST "$ENDPOINT" \
+    -H "Authorization: Bearer $TOKEN" \
+    -H "Content-Type: application/json" \
+    -d @"$META_JSON")"
+
+  DEP_ID="$(printf '%s' "$DEP_JSON" | sed -n 's/.*"id": *\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+  BUCKET="$(printf '%s' "$DEP_JSON" | sed -n 's/.*"bucket": *"\([^"]*\)".*/\1/p' | head -n 1)"
+  PRE_DOI="$(printf '%s' "$DEP_JSON" | sed -n 's/.*"prereserve_doi": *{[^}]*"doi": *"\([^"]*\)".*/\1/p' | head -n 1)"
+
+  if [ -z "$DEP_ID" ] || [ -z "$BUCKET" ]; then
+    echo "FAIL: Could not parse deposition id or bucket URL from Zenodo response." >&2
+    exit 70
   fi
-done
+
+  echo "Created deposit id=$DEP_ID prereserve_doi=$PRE_DOI"
+  for f in \
+    "$ROOT/paper/paper.pdf" \
+    "$ROOT/paper/paper.tex" \
+    "$ROOT/paper/inaugural.omp" \
+    "$ROOT/paper/CITATION.cff" \
+    "$ROOT/proofs/OmsciSoundness.lean" \
+    "$ROOT/SHA256SUMS.txt"; do
+    if [ -f "$f" ]; then
+      bn="$(basename "$f")"
+      echo "Uploading $bn ..."
+      curl -fsS -X PUT "$BUCKET/$bn" \
+        -H "Authorization: Bearer $TOKEN" \
+        -H "Content-Type: application/octet-stream" \
+        --data-binary @"$f" >/dev/null
+    fi
+  done
+fi
 
 if [ "$ACTION" = "MINT_LIVE_DOI" ]; then
   echo "Publishing deposit $DEP_ID to mint live DOI..."

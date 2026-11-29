@@ -6,7 +6,7 @@
   - **Apple Silicon MacBook (`Darwin/arm64`)**: compiled via `~/.local/bin/omc` (`target a64macos`) + ad-hoc `codesign`.
   - **DGX Spark (`Linux/aarch64`)**: compiled via pinned `~/canon/omega-mv/seed/out/omc` (`SHA-256: 28fca13d44054e26f78c33d1753fd5c005d08e9144d95985c90bd75b60885072`), producing `19,600 B` (`omsci_core`), `21,700 B` (`omsci_publish`), and `8,060 B` (`omsci_zenodo`) static ELFs (`49,360 B` total).
 - **Inaugural PDF:** `paper/paper.pdf` (`62.5 KiB`) compiled directly from pure-OM-2-emitted `paper/paper.tex` via `tectonic`.
-- **Live Zenodo Network Upload:** `NOT_RUN` (no `ZENODO_TOKEN` present in environment; `--sandbox --dry-run` and `LIVE0` `rc=67` fail-closed gate verified).
+- **Zenodo Production Draft Deposit:** **LIVE VERIFIED** via Atlas Vault `ZENODO_TOKEN` (`deposition_id=24656943`, pre-reserved DOI **`10.5281/zenodo.24656943`**, 6/6 artifacts uploaded: `paper.pdf`, `paper.tex`, `inaugural.omp`, `CITATION.cff`, `OmsciSoundness.lean`, `SHA256SUMS.txt`). Permanent live DOI minting (`--prod --publish`) remains `NOT_RUN` pending explicit operator confirmation.
 
 ```yaml
 audit_metadata:

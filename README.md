@@ -60,7 +60,7 @@ ZENODO_TOKEN="..." sh publish_zenodo.sh --prod --publish
 
 | Verified Today (`2026-11-29`) | Honest `NOT_RUN` Boundary |
 |---|---|
-| Bit-identical 672-byte `paper/inaugural.omp` (`SHA-256: cee74bb9ed7da869f879522f5d913627be53f84196c97987d5e120d2493611b3`, `OMH08 x0=0x3d5d1d71d7c8bb30`, `root_digest=0xf084eef51c8bddc9`) across **Apple Silicon macOS (`Darwin/arm64`)** and **DGX Spark (`Linux/aarch64`, `48.2 KiB` total static ELFs, `0` libc)**; `8/8` adversarial negative controls refuted (`rc=61..67`); **Lean 4.36.0 `10/10` theorems** (`0 sorry`, `0 native_decide`, standard core axioms); `paper/paper.pdf` (`62.5 KiB`) compiled via `tectonic`; `sh gate.sh` `PASS`. | **Live network upload to `sandbox.zenodo.org` / `zenodo.org` and permanent live DOI minting:** `NOT_RUN` until a user-supplied `ZENODO_TOKEN` is configured (`publish_zenodo.sh` verified via `--dry-run` and `LIVE0` `rc=67` negative control). |
+| Bit-identical 672-byte `paper/inaugural.omp` (`SHA-256: cee74bb9ed7da869f879522f5d913627be53f84196c97987d5e120d2493611b3`, `OMH08 x0=0x3d5d1d71d7c8bb30`, `root_digest=0xf084eef51c8bddc9`) across **Apple Silicon macOS (`Darwin/arm64`)** and **DGX Spark (`Linux/aarch64`, `48.2 KiB` total static ELFs, `0` libc)**; `8/8` adversarial negative controls refuted (`rc=61..67`); **Lean 4.36.0 `10/10` theorems** (`0 sorry`, `0 native_decide`, standard core axioms); `paper/paper.pdf` (`62.5 KiB`) compiled via `tectonic`; **live Zenodo production draft deposit `24656943`** (pre-reserved DOI **`10.5281/zenodo.24656943`**, 6/6 artifacts uploaded via Atlas Vault `ZENODO_TOKEN`); `sh gate.sh` `PASS`. | **Permanent irreversible DOI minting (`sh publish_zenodo.sh --prod --publish`):** `NOT_RUN` pending explicit operator confirmation on draft `24656943`. |
 
 ---
 

@@ -169,6 +169,17 @@ if [ "$ARC" -ne 67 ]; then
 fi
 echo "  alphaxiv_neg_ctrl_unconfirmed_publish PASS rc=67"
 
+"$ROOT/alphaxiv_bridge.sh" discard --discard --dry-run >/dev/null
+set +e
+{ printf 'DISC0'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_alphaxiv" >/dev/null
+DRC="$?"
+set -e
+if [ "$DRC" -ne 67 ]; then
+  echo "FAIL: alphaXiv DISC without explicit flag was not refused with rc=67 (got $DRC)" >&2
+  exit 1
+fi
+echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
+
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
   (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null)

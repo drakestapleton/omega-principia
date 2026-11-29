@@ -120,8 +120,67 @@ case "$CMD" in
     mcp_call "$ENDPOINT" "$KEY" "$PAYLOAD"
     ;;
 
+  current)
+    { printf 'UPLD0'; cat "$CAPSULE"; } | "$ROOT/build/omsci_alphaxiv" >/dev/null
+    KEY="$(get_alphaxiv_key)"
+    curl -fsS "https://api.alphaxiv.org/papers/v3/submissions/current" \
+      -H "Authorization: Bearer $KEY"
+    printf '\n'
+    ;;
+
+  discard)
+    SUB_ID=""
+    EXPL="0"
+    DRY_RUN="0"
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --submission-id) SUB_ID="${2:-}"; shift 2 ;;
+        --discard) EXPL="1"; shift ;;
+        --dry-run) DRY_RUN="1"; shift ;;
+        *) echo "Unknown arg: $1" >&2; exit 2 ;;
+      esac
+    done
+    AUTH_OUT="$({ printf 'DISC%s' "$EXPL"; cat "$CAPSULE"; } | "$ROOT/build/omsci_alphaxiv")"
+    echo "$AUTH_OUT"
+    if [ "$DRY_RUN" = "1" ]; then
+      echo "DRY_RUN=1: Pure-OM-2 gatekeeper authorized DISCARD_SUBMISSION (no network request sent)."
+      exit 0
+    fi
+    SUB_EP="$(printf '%s\n' "$AUTH_OUT" | sed -n 's/^ENDPOINT=//p')"
+    KEY="$(get_alphaxiv_key)"
+    DEL_TOKEN="${ALPHAXIV_OAUTH_TOKEN:-$KEY}"
+    DRAFT_TITLE=""
+    if [ -z "$SUB_ID" ]; then
+      CUR_JSON="$(curl -fsS "$SUB_EP/current" -H "Authorization: Bearer $KEY")"
+      SUB_ID="$(printf '%s' "$CUR_JSON" | grep -o '"id": *"[^"]*"' | head -n 1 | sed 's/.*"id": *"\([^"]*\)".*/\1/' || true)"
+      DRAFT_TITLE="$(printf '%s' "$CUR_JSON" | grep -o '"title": *"[^"]*"' | head -n 1 | sed 's/.*"title": *"\([^"]*\)".*/\1/' || true)"
+      if [ -z "$SUB_ID" ]; then
+        echo "ALPHAXIV_DISCARD: no active submission in progress"
+        exit 0
+      fi
+    fi
+    TMP_DEL="$(mktemp)"
+    HTTP_CODE="$(curl -sS -o "$TMP_DEL" -w '%{http_code}' -X DELETE "$SUB_EP/$SUB_ID" -H "Authorization: Bearer $DEL_TOKEN")"
+    DEL_RESP="$(cat "$TMP_DEL")"
+    rm -f "$TMP_DEL"
+    if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "204" ]; then
+      echo "ALPHAXIV_DISCARD PASS id=$SUB_ID status=cancelled"
+      exit 0
+    fi
+    if [ "$HTTP_CODE" = "403" ] && printf '%s' "$DEL_RESP" | grep -q "API keys cannot access this endpoint"; then
+      echo "ALPHAXIV_DISCARD BLOCKED (HTTP 403): alphaXiv restricts DELETE /papers/v3/submissions/{id} to OAuth/web sessions." >&2
+      echo "  Active draft id : $SUB_ID" >&2
+      [ -n "$DRAFT_TITLE" ] && echo "  Active title    : $DRAFT_TITLE" >&2
+      echo "  Sanctioned fix  : Pass ALPHAXIV_OAUTH_TOKEN=<token> sh alphaxiv_bridge.sh discard --discard" >&2
+      echo "                    OR click Discard once at https://www.alphaxiv.org/submit" >&2
+      exit 68
+    fi
+    echo "ALPHAXIV_DISCARD FAIL HTTP=$HTTP_CODE resp=$DEL_RESP" >&2
+    exit 1
+    ;;
+
   *)
-    echo "Usage: $0 {research <question> <keyword> | query <paper_id> <question> | upload-info | publish --pdf-id <uuid> --publish [--dry-run]}" >&2
+    echo "Usage: $0 {research <question> <keyword> | query <paper_id> <question> | upload-info | current | discard [--submission-id <uuid>] --discard [--dry-run] | publish --pdf-id <uuid> --publish [--dry-run]}" >&2
     exit 2
     ;;
 esac

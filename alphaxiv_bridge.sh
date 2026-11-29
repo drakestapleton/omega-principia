@@ -80,13 +80,11 @@ case "$CMD" in
 
   upload-pdf)
     AUTH_OUT="$({ printf 'UPLD0'; cat "$CAPSULE"; } | "$ROOT/build/omsci_alphaxiv")"
-    KEY="$(get_alphaxiv_key)"
     if [ ! -f "$ROOT/paper/paper.pdf" ]; then
       echo "FAIL: paper/paper.pdf missing. Run sh gate.sh first." >&2
       exit 1
     fi
     RESP="$(curl -fsS -X POST "https://api.alphaxiv.org/papers/v3/submissions/pdf-uploads" \
-      -H "Authorization: Bearer $KEY" \
       -H "Content-Type: application/pdf" \
       --data-binary @"$ROOT/paper/paper.pdf")"
     printf '%s\n' "$RESP" > "$ROOT/paper/alphaxiv_upload.json"

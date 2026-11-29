@@ -6,7 +6,7 @@
 
 ---
 
-## 1. Live Published Research Portfolio (5/5 Zenodo DOIs + alphaXiv, HTTP 200)
+## 1. Live Published Research Portfolio (6/6 Zenodo DOIs + alphaXiv, HTTP 200)
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -15,6 +15,7 @@
 | **3** | [`paper/silicon_collider.pdf`](paper/silicon_collider.pdf) | Multi-scale 2-adic Witt Silicon Collider ($m=2\dots 6$, $2^{30}$ digraphs at `10.34B graphs/s` on 20 Grace cores); falsifies $(-1)^m(m-2)!$ at $m=6$ (`c_{E(K_6)} = -456 = -19*4!`, `deg28 = [-209,-84,-84,-84,-120]`) | [`10.5281/zenodo.24660339`](https://zenodo.org/records/24660339) (`v1.0.1`) | [`2611.omsc01-2adic-witt-silicon-collider`](https://www.alphaxiv.org/abs/2611.omsc01-2adic-witt-silicon-collider) |
 | **4** | [`paper/pnp_witt_frontier.pdf`](paper/pnp_witt_frontier.pdf) | **4.4-trillion-graph ($2^{42}$) $m=7$ Bilateral Collider** (`1,239 ms`, **`3.55T graphs/s`** dual-oracle on 20 Grace cores) discovering **`c_{E(K_7)} = -15,240 = -(2^7 - 1)*5! = -127*5!`** + Lean 4 **Witt-Rank & Parity-Amplification Barrier** (`11/11` theorems, honestly establishing why $\mathrm{P}$ vs. $\mathrm{NP}$ remains open) | [`10.5281/zenodo.24660348`](https://zenodo.org/records/24660348) (`v1.0.1`) | [`2611.omsc01-m7-trillion-graph-pnp-witt-barrier`](https://www.alphaxiv.org/abs/2611.omsc01-m7-trillion-graph-pnp-witt-barrier) |
 | **5** | [`paper/pnp_quadrillion_cumulant.pdf`](paper/pnp_quadrillion_cumulant.pdf) | **72.06-quadrillion-graph ($2^{56}$) $m=8$ Burnside-Orbit + Bilateral Collider** (`778,084` `K_6` orbits, `7,565 ms`, **`9.525 Qgraphs/s`** dual-oracle on 20 Grace cores) discovering **`c_{E(K_8)} = +487,920 = 2^4*3*5*19*107`** (3-adic break `6! ∤ c_{E(K_8)}`, yet $\nu_2 = 4 = \nu_2(6!)$ survives!) + **Connected Witt Cumulants** & Lean 4 **$\mathrm{NL}$ Strong-Connectivity Obstruction** (`11/11` theorems) | [`10.5281/zenodo.24661375`](https://zenodo.org/records/24661375) | [`2611.omsc01-m8-quadrillion-graph-cumulant-nl-obstruction`](https://www.alphaxiv.org/abs/2611.omsc01-m8-quadrillion-graph-cumulant-nl-obstruction) |
+| **6** | [`paper/omega_principia.pdf`](paper/omega_principia.pdf) | **Flagship Unified *Omega Principia* Monograph:** Ultrametric 2-Adic Multi-Cycle Defect Law ($\Delta_6=-480, \Delta_7=-15120, \Delta_8=+487200$, $\nu_2(\Delta_m) > \nu_2((m-2)!)$), Digon Renormalization (`SC` `0` defects vs. `HC` `109` on $K_4$ & `25,905` on $K_5$) + Nilpotent Zeon Memory (`witness779`: $\mathrm{tr}(A^4)=2$ vs. Zeon `0`), and Parity-Even Helical Vector Holonomy (`(+16,+16)` vs. `(+16,-16)` extinction at $\cos\theta=127/128$ & revival at $63/64$); 3-node bit-identical (Mac+Spark+Pi5) + `14/14` Lean 4 theorems (`63/63` suite) | [`10.5281/zenodo.24662270`](https://zenodo.org/records/24662270) | [`2611.2611-omega-principia-ultrametric-zeon-holonomy`](https://www.alphaxiv.org/abs/2611.2611-omega-principia-ultrametric-zeon-holonomy) |
 
 ---
 
@@ -44,7 +45,8 @@
 - [`src/omsci_collider.om`](src/omsci_collider.om) + [`src/omsci_collider_20core.om`](src/omsci_collider_20core.om) + [`src/omsci_collider_publish.om`](src/omsci_collider_publish.om) + [`proofs/SiliconCollider.lean`](proofs/SiliconCollider.lean): Multi-scale $m=2\dots 6$ (`1.07B` graphs) 2-adic Witt Silicon Collider (`10.34B graphs/s` on 20 Grace cores, 3-node bit-identical across MacBook, DGX Spark, and Pi 5).
 - [`src/omsci_pnp_m7.om`](src/omsci_pnp_m7.om) + [`src/omsci_pnp_m7_20core.om`](src/omsci_pnp_m7_20core.om) + [`src/omsci_pnp_publish.om`](src/omsci_pnp_publish.om) + [`proofs/PnpWittBarrier.lean`](proofs/PnpWittBarrier.lean): 4.4-trillion-graph ($2^{42}$) Bilateral Vertex Marginalization collider (`3.55T graphs/s` dual-oracle on 20 Grace cores) + Lean 4.36.0 Witt-Rank & Parity-Amplification Barrier (`11/11` theorems, `0 sorry`, `0 native_decide`).
 - [`src/omsci_pnp_m8.om`](src/omsci_pnp_m8.om) + [`src/omsci_pnp_m8_20core.om`](src/omsci_pnp_m8_20core.om) + [`src/omsci_pnp_m8_publish.om`](src/omsci_pnp_m8_publish.om) + [`proofs/PnpCumulantObstr.lean`](proofs/PnpCumulantObstr.lean): 72.06-quadrillion-graph ($2^{56}$) $S_6 \times \mathbb{Z}_2$ Core-Orbit (`778,084` $K_6$ orbits) + Bilateral collider (`9.525 Qgraphs/s` dual-oracle on 20 Grace cores) + Connected Witt Cumulants & Lean 4.36.0 $\mathrm{NL}$ Strong-Connectivity Obstruction (`11/11` theorems).
-- [`receipts/wolfram_collider_checks.md`](receipts/wolfram_collider_checks.md), [`receipts/wolfram_pnp_frontier_checks.md`](receipts/wolfram_pnp_frontier_checks.md) & [`receipts/wolfram_pnp_m8_cumulant_checks.md`](receipts/wolfram_pnp_m8_cumulant_checks.md): Verbatim Wolfram Language cross-checks for every algebraic claim.
+- [`src/omsci_principia.om`](src/omsci_principia.om) + [`src/omsci_principia_publish.om`](src/omsci_principia_publish.om) + [`proofs/OmegaPrincipia.lean`](proofs/OmegaPrincipia.lean): Flagship unified *Omega Principia* monograph engine verifying the Ultrametric 2-Adic Multi-Cycle Defect Law ($m=2\dots 8$), exhaustive $K_4$ (`1,024`) & $K_5$ (`262,144`) Digon Renormalization + Nilpotent Zeon Memory (`witness779`), and Parity-Even Helical Vector Holonomy (`(+16,+16)` vs. `(+16,-16)`), 3-node bit-identical across MacBook, DGX Spark, and Raspberry Pi 5 + `14/14` Lean 4.36.0 theorems.
+- [`receipts/wolfram_collider_checks.md`](receipts/wolfram_collider_checks.md), [`receipts/wolfram_pnp_frontier_checks.md`](receipts/wolfram_pnp_frontier_checks.md), [`receipts/wolfram_pnp_m8_cumulant_checks.md`](receipts/wolfram_pnp_m8_cumulant_checks.md) & [`receipts/wolfram_omega_principia_checks.md`](receipts/wolfram_omega_principia_checks.md): Verbatim Wolfram Language cross-checks for every algebraic claim.
 - [`gate.sh`](gate.sh) & [`RECEIPT.md`](RECEIPT.md): Single-command build, negative-control, PDF compilation (`tectonic`), `SHA256SUMS.txt` verification gate, and complete auditable verification receipt.
 
 ---
@@ -52,15 +54,16 @@
 ## 4. Quick Start
 
 ```sh
-# 1. Build all pure-OM-2 binaries, run all positive + negative gates, compile all 4 PDFs, and verify SHA256SUMS.txt
+# 1. Build all pure-OM-2 binaries, run all positive + negative gates, compile all 6 PDFs, and verify SHA256SUMS.txt
 sh gate.sh
 
-# 2. Verify all 5 Lean 4.36.0 formal proofs (0 sorry, 0 native_decide, #print axioms: [propext, Classical.choice, Quot.sound], 15/15 broken_model_controls refuted)
+# 2. Verify all 6 Lean 4.36.0 formal proofs (63/63 theorems, 0 sorry, 0 native_decide, #print axioms: [propext, Classical.choice, Quot.sound], 19/19 broken_model_controls refuted)
 lean proofs/OmsciSoundness.lean
 lean proofs/VpVnpAuditControls.lean
 lean proofs/SiliconCollider.lean
 lean proofs/PnpWittBarrier.lean
 lean proofs/PnpCumulantObstr.lean
+lean proofs/OmegaPrincipia.lean
 ```
 
 **Mirrors:** Interplane canonical store (`spark:git/omega-principia.git`) and GitHub mirror ([`github.com/drakestapleton/omega-principia`](https://github.com/drakestapleton/omega-principia)).

@@ -43,16 +43,26 @@
   - **Live alphaXiv:** `https://www.alphaxiv.org/abs/2611.omsc01-m8-quadrillion-graph-cumulant-nl-obstruction` (HTTP 200).
   - **Lean 4.36.0 `proofs/PnpCumulantObstr.lean`:** `11/11` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted.
 
+- **Paper #6 — Flagship Unified *Omega Principia* Monograph (`paper/omega_principia.pdf`, `129 KiB`, `0` Overfull `\hbox`):**
+  - **Pillar I (Ultrametric 2-Adic Multi-Cycle Defect Law):** Verifies $c_{E(K_m)}(\mathrm{HC}_m^{\lor}) = (-1)^m(m-2)! + \Delta_m$ across $m=2\dots 8$ ($\Delta_6 = -480 = -2^5\cdot 3\cdot 5$, $\Delta_7 = -15120 = -2^4\cdot 3^3\cdot 5\cdot 7$, $\Delta_8 = +487200 = +2^5\cdot 3\cdot 5^2\cdot 7\cdot 29$), proving $\nu_2(\Delta_m) = (5,4,5) > (3,3,4) = \nu_2((m-2)!)$ strictly and locking $\nu_2(c_{E(K_m)}) = \nu_2((m-2)!)$ via the non-Archimedean ultrametric perturbation law.
+  - **Pillar II (Digon Renormalization & Nilpotent Zeon Memory):** Exhaustive pure-`OM-2` + Wolfram sweeps over all `1,024` mutual-digon digraphs of $K_4$ (`SC_4` defects `= 0`, `HC_4` defects `= 109 = 78 FP + 31 FN`) and all `262,144` mutual-digon digraphs of $K_5$ (`SC_5` defects `= 0`, `HC_5` defects `= 25,905 = 13,932 FP + 11,973 FN`), plus minimal 5-edge witness $G_{779}$ (`tr(A^4)=2`, `SC_4=true`, `HC_3(G/{0,1})=true` vs. Nilpotent Zeon top blade $= 0$).
+  - **Pillar III (Parity-Even Helical Vector Holonomy):** Refutes scale-tunable `(16,21) -> 185` coincidence and proves mirror-even Rytov–Vladimirskii–Berry visibility for equal-length `(+16,+16)` vs. `(+16,-16)` helices ($\Delta L = 0$ identically), predicting complete extinction $V=0$ at $\cos\theta_0 = 127/128$ ($R/Z = \sqrt{255}/(4064\pi)$) and full Berry revival with $\pi$ flip at $\cos\theta_1^{\text{rev}} = 63/64$ ($R/Z = \sqrt{127}/(2016\pi)$).
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/omega_principia.omp` (`672 B`, `SHA-256: 8cbd88502ccadc589f9e87db0d66e5c3669286360955f31bb0d32a4264e9ba12`, `x0=0x85b49db5bc51dce9`, `root=0xca1850eba0035f9d`) bit-identical across Apple Silicon MacBook (`Darwin/arm64`), DGX Spark (`Linux/aarch64` ARMv9 Grace), and Raspberry Pi 5 `hub` (`Linux/aarch64` Cortex-A76).
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_omega_principia_checks.md`](receipts/wolfram_omega_principia_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24662270`** (`https://zenodo.org/records/24662270`, HTTP 200).
+  - **Live alphaXiv:** `https://www.alphaxiv.org/abs/2611.2611-omega-principia-ultrametric-zeon-holonomy` (HTTP 200).
+  - **Lean 4.36.0 `proofs/OmegaPrincipia.lean`:** `14/14` theorems PASS (`63/63` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`19/19` suite total).
+
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 5
-  lean_files_total: 5
+  lean_files_passed: 6
+  lean_files_total: 6
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish tamper rc=61 + zenodo/alphaxiv rc=67 + vpvnp, collider, pnp_m7 & pnp_m8 controls + 15 Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish tamper rc=61 + zenodo/alphaxiv rc=67 + vpvnp, collider, pnp_m7, pnp_m8 & omega_principia controls + 19 Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -69,4 +79,8 @@ audit_metadata:
     - { name: "neg_ctrl_cumulant_zero_refuted_by_maj3_in_P", refuted: true }
     - { name: "neg_ctrl_raw_witt_nonzero_on_disjoint_product", refuted: true }
     - { name: "neg_ctrl_broken_orbit_size_sum_mismatch", refuted: true }
+    - { name: "neg_ctrl_scalar_optics_misses_counter_winding_extinction", refuted: true }
+    - { name: "neg_ctrl_scale_coincidence_185_not_topological", refuted: true }
+    - { name: "neg_ctrl_archimedean_magnitude_misleads_at_m8", refuted: true }
+    - { name: "neg_ctrl_naive_digon_contraction_fails_hc4", refuted: true }
 ```

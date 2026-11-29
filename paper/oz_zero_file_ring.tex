@@ -1,0 +1,91 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.72in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,hyperref,microtype}
+\title{\textbf{Killing the File: Execution Without Files, execve, or ASCII}}
+\author{M. Drake Stapleton\\AIEN \texttt{<drake@aienos.com>} \quad ORCID: 0009-0002-6890-7111}
+\date{29 November 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+I propose a resident, strict two-phase write-xor-execute ($\text{W}\oplus\text{X}$) execution ring for copy-and-patch Omega stencils~\cite{xu2021}. Correcting an earlier draft's causal overclaim, I separate cold \texttt{omrun} process-plus-compile invocations committed at \texttt{omega-helix} \texttt{de60059} ($1,436$~B static Linux AArch64 ELF in $<1$~ms on Spark / $1$~ms on Pi~5; $33,184$~B native Mach-O in $51$~ms on macOS including $9$~ms compilation) from per-call Cortex-X925 Python \texttt{ctypes} kernel timings ($448.2$ and $565.1$~ns, \texttt{708fad5}) and matched resident dispatch. I define invocation boundaries explicitly (one jump into a sealed \texttt{PROT\_READ|PROT\_EXEC} slot and return, separating admission \texttt{mprotect} + ARM64 \texttt{\_\_clear\_cache} from per-call dispatch), report the \texttt{omega-helix} \texttt{71e2cd4} strict \texttt{RW$\to$RX} silicon check and unfiltered \texttt{aarch64} \texttt{strace -f} audit (\texttt{openat/unlinkat=0}, \texttt{child\_spawn=0}), and prove strict $\text{W}\oplus\text{X}$ exclusivity and active-caller eviction safety in Lean~4.36.0. Translated from verified 672-byte \texttt{OMSC01} capsule (\texttt{x0=0x4188cc887038cbb6}, \texttt{root=0x3d20d071da515d25}).
+\end{abstract}
+
+\section{Matched Dispatch Framing \& Prior Art}
+Runtime code generation by copying precompiled binary stencils into executable memory is established~\cite{xu2021}, and enforcing $\text{W}\oplus\text{X}$ by toggling page permissions or double-mapping is standard~\cite{park2020}; on ARM64, self-modifying code additionally requires explicit D/I-cache coherency (\texttt{\_\_clear\_cache}: \texttt{DC CVAU / DSB ISH / IC IVAU / ISB})~\cite{green2017}. The contribution here is a matched evaluation and formal slot-lifecycle model for pure-\texttt{OM-2} stencils.
+
+\textbf{Corrected \texttt{omrun} \& Kernel Baselines:} Repository audit confirms \texttt{tools/omrun} exists at \texttt{omega-helix} commit \texttt{de60059}. Earlier drafts misattributed the $51$~ms macOS latency to a $1,436$~B ELF; in fact, \texttt{omrun} emits a $1,436$~B static Linux AArch64 ELF ($<1$~ms Spark, $1$~ms Pi~5) and a $33,184$~B macOS ARM64 Mach-O ($51$~ms via \texttt{omrun.sh} including $9$~ms \texttt{omc} compile). Dividing a cold compile+\texttt{execve}+\texttt{unlink} run by a single kernel call mixes boundaries and is withdrawn. Similarly, the $448.2$~ns ($3\times 3$ $\mathbb{F}_p$ matmul) and $565.1$~ns ($\mathbb{F}_{p^8}$ mul) timings (\texttt{708fad5}) include Python \texttt{ctypes} FFI overhead on an RWX buffer; the ring replaces that FFI path rather than adding to it.
+
+\section{Ring Rules, Syscall Markers \& Trust Model}
+Each ring slot occupies its own page (or epoch-batched page group) so permission transitions never perturb active callers:
+\begin{enumerate}
+\item \textbf{Strict Two-Phase $\text{W}\oplus\text{X}$:} Pages are allocated \texttt{PROT\_READ|PROT\_WRITE}, emitted, sealed via \texttt{mprotect(PROT\_READ|PROT\_EXEC)}, and synchronized via \texttt{\_\_clear\_cache}. Lean~4 Theorem~11 proves $\neg(\text{writable}(s) \land \text{executable}(s))$ across all transitions.
+\item \textbf{Explicit Active-Caller Eviction Guard:} A slot maintains \texttt{active\_callers}; eviction (\texttt{ZEROED}) is permitted iff \texttt{active\_callers == 0} (Lean~4 Theorem~12).
+\item \textbf{Unfiltered \texttt{aarch64} Syscall Gate:} Because 64-bit ARM Linux lacks legacy \texttt{open}/\texttt{unlink} syscalls, \texttt{gate.sh} (\texttt{71e2cd4}) audits unfiltered \texttt{strace -f} across \texttt{openat}, \texttt{openat2}, \texttt{unlinkat}, \texttt{execveat}, \texttt{clone}/\texttt{clone3}, \texttt{fork}/\texttt{vfork} between invocation markers, verifying \texttt{openat/unlinkat=0} and \texttt{child\_spawn=0}, with OM-2 \texttt{requires} contract traps returning exit~109.
+\item \textbf{Corruption vs.~Authentication \& Fault Isolation:} The 64-bit \texttt{x0} check (\texttt{FNV-1a + SplitMix64} over emitted machine words) detects accidental corruption; preventing forged slots from an untrusted writer requires a keyed MAC~\cite{bellare1996} and machine-code safety proofs follow Proof-Carrying Code~\cite{necula1997,necula2004}. In-process execution trades process fault isolation for dispatch speed.
+\end{enumerate}
+
+\section{Admission vs.~Invocation \& GPU Doorbell Status}
+Table~\ref{tab:dispatch} separates cold launch, admission, and resident invocation. Compared against a plain resident native function pointer ($\sim 2$--$4$~ns/call), the \texttt{omz\_ring} dispatch check ($16$~ns/call on Spark) adds $\sim 13$~ns of seal/bounds verification overhead while amortizing a $\sim 2\,\mu$s \texttt{mprotect}+cache-flush admission cost in $1$ call relative to a $1$~ms cold \texttt{omrun} launch.
+
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{\begin{tabular}{llll}
+\toprule
+\textbf{Path} & \textbf{Artifact / Scope} & \textbf{Measured} & \textbf{Receipt} \\
+\midrule
+Cold \texttt{omrun} (macOS) & $33,184$~B Mach-O + compile & $51$~ms & \texttt{de60059} \\
+Cold \texttt{omrun} (Spark/Pi5) & $1,436$~B static ELF + compile & $<1$--$1$~ms & \texttt{de60059} \\
+Python \texttt{ctypes} kernels & $3\times 3\,\mathbb{F}_p$, $\mathbb{F}_{p^8}$ (RWX + FFI) & $448$--$565$~ns & \texttt{708fad5} \\
+Strict RW$\to$RX silicon & $40$~B A64 \texttt{fib(50)} + flush & PASS ($5/5$) & \texttt{71e2cd4} \\
+\texttt{omz\_ring} dispatch & In-process checked slot & $16$--$18$~ns & \texttt{71e2cd4} \\
+Resident fn pointer & Unchecked native call & $\sim 2$--$4$~ns & Baseline \\
+\bottomrule
+\end{tabular}}
+\caption{Matched execution boundaries across \texttt{omega-helix} receipts.}
+\label{tab:dispatch}
+\end{table}
+
+\textbf{GPU Doorbell Boundary:} In \texttt{omega-gpu-vfio}, \texttt{ac5b8b2} records one $26.4$~ms synthetic NVFP4 2:4-sparse register-constant loop ($997.92$~TFLOP/s nominal, unchecked) with $0$ \texttt{nvidia*} kernel modules (signed GSP-RM firmware active); \texttt{3c24b25} records one 50-step run ($-10.71\%$) where device close triggered an \texttt{L1340} SoC hard reset; and \texttt{c4b6792}/\texttt{d3d8b59} adds a lock-free SHM doorbell server submitting marker writes. End-to-end GPU stencil dispatch latency through the ring remains \texttt{NOT\_RUN}. Table~\ref{tab:stages} decodes this paper's verified \texttt{OMSC01} capsule.
+
+\begin{table*}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{clcccc}
+\toprule
+\textbf{Stage} & \textbf{Epistemic Role} & \textbf{Droid} & \textbf{Claims/Evid/NegCtrl} & \textbf{Witness (lo)} & \textbf{Frame Hash} \\
+\midrule
+S0 & PLAN & 1 & 5/0/0 & \texttt{0x000000004f5a3034} & \texttt{0xa927268f3d7ed8bf} \\
+S1 & RESEARCH & 2 & 5/12/0 & \texttt{0x0000000053434958} & \texttt{0x1480443d00ee72c0} \\
+S2 & EXPERIMENT & 3 & 5/16/0 & \texttt{0x9068166ab6887a3a} & \texttt{0x0a932b80d4b46a23} \\
+S3 & NOTATE & 4 & 5/16/0 & \texttt{0x9068166ab6887a3e} & \texttt{0xe207ce0053b8f00a} \\
+S4 & AUTHOR & 5 & 5/16/0 & \texttt{0x0000000000000005} & \texttt{0xcc8a36f002ed0840} \\
+S5 & CRITIQUE & 6 & 5/16/0 & \texttt{0x0000000043524958} & \texttt{0x4ac4c55395d43564} \\
+S6 & REDTEAM & 7 & 5/16/6 & \texttt{0x0000000000000006} & \texttt{0x508d54d330b6d211} \\
+S7 & REVIEW & 8 & 5/16/6 & \texttt{0x0000000000000011} & \texttt{0x3b918687af2f313e} \\
+S8 & AUDIT & 9 & 5/16/6 & \texttt{0x0000000000000011} & \texttt{0xa961fbbf199fc247} \\
+S9 & PUBLISH & 10 & 5/16/6 & \texttt{0x0000000000000004} & \texttt{0x3d20d071da515d25} \\
+\bottomrule
+\end{tabular}
+\caption{Verified 10-stage \texttt{OMSC01} epistemic chain decoded from \texttt{oz\_zero\_file\_ring.omp} (672 bytes).}
+\label{tab:stages}
+\end{table*}
+
+\begin{thebibliography}{10}
+\bibitem{xu2021} H. Xu and F. Kj\o lstad, ``Copy-and-patch compilation,'' \emph{Proc. ACM Program. Lang.}, 5(OOPSLA), 2021. doi:10.1145/3485513.
+\bibitem{necula1997} G. C. Necula, ``Proof-carrying code,'' \emph{POPL '97}, pp. 106--119, 1997. doi:10.1145/263699.263712.
+\bibitem{necula2004} G. C. Necula and P. Lee, ``The design and implementation of a certifying compiler,'' \emph{ACM SIGPLAN Notices}, 39(4):612--625, 2004. doi:10.1145/989393.989454.
+\bibitem{bellare1996} M. Bellare, R. Canetti, and H. Krawczyk, ``Keying hash functions for message authentication,'' \emph{CRYPTO '96}, 1996. doi:10.1007/3-540-68697-5\_1.
+\bibitem{park2020} T. Park et al., ``NoJITsu: locking down JavaScript engines,'' \emph{NDSS}, 2020. doi:10.14722/ndss.2020.24262.
+\bibitem{green2017} M. Green et al., ``AutoLock: why cache attacks on ARM are harder than you think,'' arXiv:1703.09763, 2017.
+\bibitem{schwartz1980} J. T. Schwartz, ``Fast probabilistic algorithms for verification of polynomial identities,'' \emph{J. ACM}, 27(4):701--717, 1980. doi:10.1145/322217.322225.
+\bibitem{zippel1979} R. E. Zippel, ``Probabilistic algorithms for sparse polynomials,'' \emph{EUROSAM '79}, 1979. doi:10.1007/3-540-09519-5\_73.
+\bibitem{kabanets2004} V. Kabanets and R. Impagliazzo, ``Derandomizing polynomial identity tests means proving circuit lower bounds,'' \emph{Comput. Complex.}, 13:1--46, 2004. doi:10.1007/s00037-004-0182-6.
+\bibitem{falk2007} H. Falk, S. Plazar, and H. Theiling, ``Compile-time decided instruction cache locking,'' \emph{CODES+ISSS}, 2007. doi:10.1145/1289816.1289853.
+\end{thebibliography}
+
+\vspace{0.6em}\noindent\footnotesize\texttt{OMSC01 Provenance: x0=0x4188cc887038cbb6 | root=0x3d20d071da515d25 | Lean4 theorems=17 (sorry=0, native\_decide=0)}
+\end{document}

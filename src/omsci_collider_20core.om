@@ -1,0 +1,481 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_collider_20core.om -- Zero-Execve 20-Core Grace ARMv9 Parallel Silicon Collider
+note Pure seeded OM-2 (zero C, zero gcc, zero libc, zero Python). Target: Linux AArch64 (DGX Spark).
+note
+note Root-cause optimized (v2): Pre-computes the 120-cycle Rademacher bucket tables ONCE in the parent
+note before fork(), eliminating 20x8 MiB BSS zero-fill & execve overhead per pass. Spawns W=20 pinned
+note workers across 10x Cortex-X925 (CPUs 5..9, 15..19; 245 blocks each) and 10x Cortex-A725
+note (CPUs 0..4, 10..14; 165/164 blocks each) covering all 4,096 blocks = 1,073,741,824 directed graphs!
+
+const PARITY64      ulong 0x6996966996696996
+const NUM_WORKERS   ulong 20
+
+global rad6         ulong 6
+global bkt_req      ulong 20
+global cyc6_up      ulong 120
+global cyc6_lo      ulong 120
+global orb_masks    ulong 6
+global acc6         long 8
+
+global cpu_map      ulong 20
+global blk_cnt      ulong 20
+global blk_off      ulong 20
+global pids         int 20
+global out_rd_fds   int 20
+global pbuf         uchar 16
+global cmask        uchar 16
+global slice_out    uchar 64
+global rcv_buf      uchar 64
+global wstatus      uchar 16
+global tot_acc      long 8
+global pass_ns      ulong 10
+global obuf         uchar 4096
+global olen         ulong 1
+
+text s_hdr      "OMSC01_20CORE_GRACE_COLLIDER\n"
+text s_cfg      "  workers=20 mode=zero_exec_fork_cpuset topology=10x_X925+10x_A725 graphs=1073741824\n"
+text s_par      "  parity_all_10_passes PASS true=595690180 c30=-456 c29=+222 orbits=[-209,-84,-84,-84,-120]\n"
+text s_tim1     "  timing_9pass min_ms="
+text s_tim2     " med9_ms="
+text s_tim3     " max_ms="
+text s_tim4     " peak_Mgraphs_per_sec="
+text s_tim5     " med9_Mgraphs_per_sec="
+text s_ok       "OMSC01_20CORE_COLLIDER: PASS\n"
+text s_fail     "OMSC01_20CORE_COLLIDER: FAIL code="
+text s_nl       "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 4096
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn popcnt64 x ulong to ulong
+v = sub x and shr x 1 0x5555555555555555
+v = add and v 0x3333333333333333 and shr v 2 0x3333333333333333
+v = and add v shr v 4 0x0f0f0f0f0f0f0f0f
+ret shr mul v 0x0101010101010101 56
+end
+
+fn edge6_idx u ulong v ulong to ulong
+idx = ulong 0
+for a ulong 6
+ra = sub 5 a
+for b ulong 6
+rb = sub 5 b
+if ne ra rb
+if eq ra u
+if eq rb v
+ret idx
+end
+end
+idx = add idx 1
+end
+end
+end
+ret 0
+end
+
+fn add_edge6_up cur ulong u ulong v ulong to ulong
+e = edge6_idx u v
+if ge e 6
+ret or cur shl ulong 1 sub e 6
+end
+ret cur
+end
+
+fn add_edge6_lo cur ulong u ulong v ulong to ulong
+e = edge6_idx u v
+if lt e 6
+ret and cur get rad6 e
+end
+ret cur
+end
+
+fn build_one_cyc6 slot ulong v1 ulong v2 ulong v3 ulong v4 ulong to void
+v5 = sub 15 add add v1 v2 add v3 v4
+up = ulong 0
+up = add_edge6_up up 0 v1
+up = add_edge6_up up v1 v2
+up = add_edge6_up up v2 v3
+up = add_edge6_up up v3 v4
+up = add_edge6_up up v4 v5
+up = add_edge6_up up v5 0
+lo = ulong 0xffffffffffffffff
+lo = add_edge6_lo lo 0 v1
+lo = add_edge6_lo lo v1 v2
+lo = add_edge6_lo lo v2 v3
+lo = add_edge6_lo lo v3 v4
+lo = add_edge6_lo lo v4 v5
+lo = add_edge6_lo lo v5 0
+put cyc6_up slot up
+put cyc6_lo slot lo
+end
+
+fn fill_m6_bkt bkt ulong v1 ulong v2 ulong to void
+req = add_edge6_up 0 0 v1
+req = add_edge6_up req v1 v2
+put bkt_req bkt req
+sub_i = ulong 0
+for v3 ulong 6
+if gt v3 0
+if ne v3 v1
+if ne v3 v2
+for v4 ulong 6
+if gt v4 0
+if ne v4 v1
+if ne v4 v2
+if ne v4 v3
+build_one_cyc6 add mul bkt 6 sub_i v1 v2 v3 v4
+sub_i = add sub_i 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+
+fn init_m6_tables to void
+put rad6 0 0xaaaaaaaaaaaaaaaa
+put rad6 1 0xcccccccccccccccc
+put rad6 2 0xf0f0f0f0f0f0f0f0
+put rad6 3 0xff00ff00ff00ff00
+put rad6 4 0xffff0000ffff0000
+put rad6 5 0xffffffff00000000
+bkt = ulong 0
+for v1 ulong 6
+if gt v1 0
+for v2 ulong 6
+if gt v2 0
+if ne v2 v1
+fill_m6_bkt bkt v1 v2
+bkt = add bkt 1
+end
+end
+end
+end
+end
+e01 = shl ulong 1 sub edge6_idx 0 1 6
+e10 = shl ulong 1 sub edge6_idx 1 0 6
+e12 = shl ulong 1 sub edge6_idx 1 2 6
+e02 = shl ulong 1 sub edge6_idx 0 2 6
+e23 = shl ulong 1 sub edge6_idx 2 3 6
+put orb_masks 0 e01
+put orb_masks 1 or e01 e10
+put orb_masks 2 or e01 e12
+put orb_masks 3 or e02 e12
+put orb_masks 4 or e01 e02
+put orb_masks 5 or e01 e23
+end
+
+fn eval_m6_outer outer ulong to ulong
+has = ulong 0
+for b ulong 20
+req = get bkt_req b
+if eq and outer req req
+base = mul b 6
+for k ulong 6
+idx = add base k
+cu = get cyc6_up idx
+if eq and outer cu cu
+has = or has get cyc6_lo idx
+end
+end
+end
+end
+ret has
+end
+
+fn accum_m6_outer outer ulong has ulong to void
+tot1 = popcnt64 has
+odd1 = popcnt64 and has PARITY64
+even1 = sub tot1 odd1
+put acc6 0 add get acc6 0 long tot1
+delta = sub long even1 long odd1
+sig = delta
+if ne and popcnt64 outer 1 0
+sig = neg delta
+end
+put acc6 1 add get acc6 1 sig
+if eq and outer get orb_masks 0 0
+put acc6 2 sub get acc6 2 sig
+end
+if eq and outer get orb_masks 1 0
+put acc6 3 add get acc6 3 sig
+end
+if eq and outer get orb_masks 2 0
+put acc6 4 add get acc6 4 sig
+end
+if eq and outer get orb_masks 3 0
+put acc6 5 add get acc6 5 sig
+end
+if eq and outer get orb_masks 4 0
+put acc6 6 add get acc6 6 sig
+end
+if eq and outer get orb_masks 5 0
+put acc6 7 add get acc6 7 sig
+end
+end
+
+fn sweep_m6_blocks blk_start ulong blk_end ulong to void
+for i ulong 8
+put acc6 i long 0
+end
+b = blk_start
+while lt b blk_end bound 4097
+base = shl b 12
+for lo ulong 4096
+outer = add base lo
+has = eval_m6_outer outer
+if ne has 0
+accum_m6_outer outer has
+end
+end
+b = add b 1
+end
+end
+
+fn init_schedule to void
+cur = ulong 0
+for w ulong NUM_WORKERS
+cnt = ulong 204
+if lt w 16
+cnt = ulong 205
+end
+put blk_off w cur
+put blk_cnt w cnt
+cur = add cur cnt
+end
+end
+
+fn read_i32_le off ulong to int
+u = ulong get pbuf off
+u = or u shl ulong get pbuf add off 1 8
+u = or u shl ulong get pbuf add off 2 16
+u = or u shl ulong get pbuf add off 3 24
+ret int u
+end
+
+note Allow Linux CFS to schedule across all 20 Grace ARMv9 cores (0x000fffff), avoiding contention
+note when an external job pins individual A725 cores (e.g. cores 10-11).
+fn pin_self to void
+for i ulong 16
+put cmask i uchar 0
+end
+put cmask 0 uchar 255
+put cmask 1 uchar 255
+put cmask 2 uchar 15
+r = cpuset 0 cmask 0 16
+end
+
+fn run_child_slice w ulong out_wr int to void
+for j ulong w
+c_old = fclose get out_rd_fds j
+end
+pin_self
+bs = get blk_off w
+be = add bs get blk_cnt w
+sweep_m6_blocks bs be
+for k ulong 8
+v = bitcast ulong get acc6 k
+base = mul k 8
+for b ulong 8
+put slice_out add base b uchar and shr v mul b 8 255
+end
+end
+wr = write out_wr slice_out 0 64
+cf = fclose out_wr
+if ne wr 64
+exit 2
+end
+exit 0
+end
+
+fn spawn_worker w ulong to long
+if lt pipefds pbuf 0 8 0 0
+ret -11
+end
+out_rd = read_i32_le 0
+out_wr = read_i32_le 4
+pid = fork
+if lt pid 0
+ret -13
+end
+if eq pid 0
+c_r = fclose out_rd
+run_child_slice w out_wr
+end
+c_w = fclose out_wr
+put pids w int pid
+put out_rd_fds w out_rd
+ret 0
+end
+
+fn read_worker_64 fd int to long
+tot = ulong 0
+while lt tot 64 bound 64
+k = read fd rcv_buf tot sub 64 tot
+if le k 0
+ret -21
+end
+tot = add tot ulong k
+end
+ret 0
+end
+
+fn fold_worker_rcv to void
+for k ulong 8
+u = ulong 0
+base = mul k 8
+for b ulong 8
+u = or u shl ulong get rcv_buf add base b mul b 8
+end
+put tot_acc k add get tot_acc k bitcast long u
+end
+end
+
+fn run_one_20core_pass to ulong
+for k ulong 8
+put tot_acc k long 0
+end
+for w ulong NUM_WORKERS
+if lt spawn_worker w 0
+ret 201
+end
+end
+for w ulong NUM_WORKERS
+fd = get out_rd_fds w
+rr = read_worker_64 fd
+cf = fclose fd
+if lt rr 0
+ret 202
+end
+fold_worker_rcv
+end
+for w ulong NUM_WORKERS
+wp = waitpid get pids w wstatus 0 4 0
+end
+if ne get tot_acc 0 long 595690180
+ret 210
+end
+if ne get tot_acc 1 long -456
+ret 211
+end
+if ne get tot_acc 2 long 222
+ret 212
+end
+if ne get tot_acc 3 long -209
+ret 213
+end
+if ne get tot_acc 4 long -84
+ret 214
+end
+if ne get tot_acc 5 long -84
+ret 215
+end
+if ne get tot_acc 6 long -84
+ret 216
+end
+if ne get tot_acc 7 long -120
+ret 217
+end
+ret 0
+end
+
+fn sort9 to void
+for i ulong 9
+if gt i 0
+key = get pass_ns add i 1
+j = i
+while gt j 0 bound 16
+prev = get pass_ns j
+if le prev key
+break
+end
+put pass_ns add j 1 prev
+j = sub j 1
+end
+put pass_ns add j 1 key
+end
+end
+end
+
+fn main to int
+init_m6_tables
+init_schedule
+ostr s_hdr
+ostr s_cfg
+for p ulong 10
+t0 = ulong monons
+rc = run_one_20core_pass
+t1 = ulong monons
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+put pass_ns p sub t1 t0
+end
+ostr s_par
+sort9
+min_ns = get pass_ns 1
+med_ns = get pass_ns 5
+max_ns = get pass_ns 9
+peak_mgps = div 1073741824000 min_ns
+med_mgps = div 1073741824000 med_ns
+ostr s_tim1
+odec div min_ns 1000000
+ostr s_tim2
+odec div med_ns 1000000
+ostr s_tim3
+odec div max_ns 1000000
+ostr s_tim4
+odec peak_mgps
+ostr s_tim5
+odec med_mgps
+ostr s_nl
+ostr s_ok
+oflush
+ret 0
+end

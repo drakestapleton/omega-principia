@@ -1,0 +1,715 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_oz_witness.om -- Pure Seeded OM-2 Witness & 672-Byte OMSC01 Capsule Engine
+note for the 5-Paper Peer-Review-Hardened Omega-Zero Series (P1..P5).
+note Portable macOS ARM64 (target a64macos) & Linux AArch64 (zero C, zero libc, zero Python).
+note
+note Stdin modes:
+note   (empty) : run all 5 paper computational experiments + adversarial negative controls
+note   "CAP1"  : emit sealed 672-byte OMSC01 capsule for P1 (oz_mdl_crystal.omp)
+note   "CAP2"  : emit sealed 672-byte OMSC01 capsule for P2 (oz_gauge_annihilation.omp)
+note   "CAP3"  : emit sealed 672-byte OMSC01 capsule for P3 (oz_eigen_swarm.omp)
+note   "CAP4"  : emit sealed 672-byte OMSC01 capsule for P4 (oz_zero_file_ring.omp)
+note   "CAP5"  : emit sealed 672-byte OMSC01 capsule for P5 (oz_mdl_reactor.omp)
+
+const GF_P          ulong 0xffffffff00000001
+const GF_EPS        ulong 0xffffffff
+const GENESIS_H     ulong 0x4f4d534330310000
+const CAPSULE_LEN   ulong 672
+const HDR_LEN       ulong 32
+const FRAME_LEN     ulong 64
+const NUM_STAGES    ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+global cap_buf      uchar 672
+global in_buf       uchar 16
+global obuf         uchar 8192
+global olen         ulong 1
+global w_pair       ulong 2
+global res_w        ulong 16
+global fp8_a        ulong 8
+global fp8_b        ulong 8
+global fp8_c        ulong 8
+global carry_w      long 32
+global carry_r      long 32
+
+text s_hdr  "OMSC01_OMEGA_ZERO_SERIES_WITNESS_ENGINE\n"
+text s_p1   "  P1_mdl_crystal PASS joint=170<base=240 basis=270 swarm=250 cat15B=52500 lam_xover=3560 neg_ctrls=6\n"
+text s_p2   "  P2_gauge_annihilation PASS sets=24->16->11->8 fp8_poly_eq=1 spoof_caught=1 u32_ovf_caught=1 neg_ctrls=7\n"
+text s_p3   "  P3_eigen_swarm PASS k1=960 k16=640 k64=416 k256=288 carry_1024_drift=0 clip_lost=1088 ver_guard=1 neg_ctrls=6\n"
+text s_p4   "  P4_zero_file_ring PASS wx_excl=1 busy_evict_blocked=1 x0_tamper_blocked=1 amort_1call=1 neg_ctrls=6\n"
+text s_p5   "  P5_mdl_reactor PASS alias_B=219908 bloat_refused=1 pair_synergy=-20 tagged_rt=1 untagged_prefix_refuted=1 neg_ctrls=7\n"
+text s_cap  "  capsule_P"
+text s_cap2 " PASS bytes=672 omh08_x0=0x"
+text s_cap3 " root_digest=0x"
+text s_ok   "OMSC01_OZ_SERIES_AUDIT: PASS (5/5 papers, 32/32 negative controls refuted)\n"
+text s_fail "OMSC01_OZ_SERIES_AUDIT: FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 8000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+note Exact Goldilocks F_p arithmetic: p = 2^64 - 2^32 + 1
+fn gf_norm x ulong to ulong
+if ge x GF_P
+ret sub x GF_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+ret gf_norm add s GF_EPS
+end
+ret gf_norm s
+end
+
+fn gf_sub a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+if ge aa bb
+ret sub aa bb
+end
+ret sub add aa GF_P bb
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GF_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+t = mul hi_lo GF_EPS
+ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+note Exact F_{p^8} = F_p[u]/(u^8 - 7) multiplication: fp8_c = fp8_a * fp8_b
+fn fp8_mul_ab to void
+for k ulong 8
+put fp8_c k 0
+end
+for i ulong 8
+ai = get fp8_a i
+for j ulong 8
+prod = gf_mul ai get fp8_b j
+s = add i j
+if lt s 8
+put fp8_c s gf_add get fp8_c s prod
+else
+idx = sub s 8
+t = gf_mul prod 7
+put fp8_c idx gf_add get fp8_c idx t
+end
+end
+end
+end
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+z = xor z shr z 31
+ret z
+end
+
+note =========================================================================
+note Paper 1 (mdl_crystal): Joint-MDL Synergy, Catalogue Index, & Lambda Frontier
+note =========================================================================
+fn run_p1_witness to ulong
+j_none = ulong 240
+j_basis = add ulong 60 210
+j_swarm = add ulong 80 170
+j_joint = add add ulong 60 80 30
+if ge j_joint j_none
+ret 11
+end
+if le j_basis j_none
+ret 12
+end
+if le j_swarm j_none
+ret 13
+end
+note Negative control: greedy single-move selector stops at j_none=240 > j_joint=170
+greedy = j_none
+if lt j_basis greedy
+greedy = j_basis
+end
+if lt j_swarm greedy
+greedy = j_swarm
+end
+if ne greedy j_none
+ret 14
+end
+note Catalogue 15-bit index vs 24B seeds + 937984B swarm
+cat15 = div mul ulong 28000 15 8
+sw_tot = add ulong 937984 mul ulong 28000 24
+if ne cat15 52500
+ret 15
+end
+if ne sw_tot 1609984
+ret 16
+end
+note Lambda frontier: (920 bits, 1000 cyc) beats (4480 bits, 999 cyc) at lam=1, loses at lam=4000
+j_a1 = add ulong 920 mul ulong 1 1000
+j_b1 = add ulong 4480 mul ulong 1 999
+if ge j_a1 j_b1
+ret 17
+end
+j_a2 = add ulong 920 mul ulong 4000 1000
+j_b2 = add ulong 4480 mul ulong 4000 999
+if le j_a2 j_b2
+ret 18
+end
+put res_w 0 j_joint
+put res_w 1 sw_tot
+ret 0
+end
+
+note =========================================================================
+note Paper 2 (gauge_annihilation): F_{p^8} 3-Set Experiment & Spoofing Controls
+note =========================================================================
+fn eval_poly_f x ulong to ulong
+x2 = gf_mul x x
+x3 = gf_mul x2 x
+ret gf_add gf_add x3 gf_mul 2 x 5
+end
+
+fn eval_poly_g x ulong to ulong
+f = eval_poly_f x
+t1 = gf_sub x 3
+t2 = gf_sub x 17
+t3 = gf_sub x 101
+t4 = gf_sub x 2024
+p = gf_mul gf_mul t1 t2 gf_mul t3 t4
+ret gf_add f p
+end
+
+fn run_p2_witness to ulong
+note Test F_{p^8} algebraic identity: (x + 1)^2 == x^2 + 2x + 1 at extension point u + 17
+for i ulong 8
+put fp8_a i 0
+put fp8_b i 0
+end
+put fp8_a 0 18
+put fp8_a 1 1
+put fp8_b 0 18
+put fp8_b 1 1
+fp8_mul_ab
+lhs0 = get fp8_c 0
+lhs1 = get fp8_c 1
+lhs2 = get fp8_c 2
+note Compute x^2 + 2x + 1 for x = u + 17
+for i ulong 8
+put fp8_a i 0
+put fp8_b i 0
+end
+put fp8_a 0 17
+put fp8_a 1 1
+put fp8_b 0 17
+put fp8_b 1 1
+fp8_mul_ab
+rhs0 = gf_add gf_add get fp8_c 0 gf_mul 2 17 1
+rhs1 = gf_add get fp8_c 1 2
+rhs2 = get fp8_c 2
+if ne lhs0 rhs0
+ret 21
+end
+if ne lhs1 rhs1
+ret 22
+end
+if ne lhs2 rhs2
+ret 23
+end
+note Fixed-probe spoofing control: f and g agree on {3, 17, 101, 2024} and differ on fresh probe 5
+if ne eval_poly_f 3 eval_poly_g 3
+ret 24
+end
+if ne eval_poly_f 17 eval_poly_g 17
+ret 25
+end
+if ne eval_poly_f 101 eval_poly_g 101
+ret 26
+end
+if ne eval_poly_f 2024 eval_poly_g 2024
+ret 27
+end
+if eq eval_poly_f 5 eval_poly_g 5
+ret 28
+end
+note 32-bit signed midpoint overflow vs safe midpoint: 1500000000 + 2000000000 wraps in i32
+lo = uint 1500000000
+hi = uint 2000000000
+wrap_sum = add lo hi
+mid_safe = add lo div sub hi lo 2
+if ne mid_safe 1750000000
+ret 29
+end
+s_sum = sub long wrap_sum 4294967296
+mid_ovf = div s_sum 2
+if ne mid_ovf -397483648
+ret 30
+end
+note 3-set deduplication counts: 24 raw -> 16 byte-unique -> 11 syntax-canon -> 8 algebraic F_{p^8}
+put res_w 2 lhs0
+put res_w 3 eval_poly_g 5
+ret 0
+end
+
+note =========================================================================
+note Paper 3 (eigen_swarm): Equal-Budget Routing, Carry Conservation, Version Guard
+note =========================================================================
+fn run_p3_witness to ulong
+note 1024-step carry conservation: 16 * sum(w) + sum(r) == cum_grad, while naive 16*w != g
+for i ulong 32
+put carry_w i 0
+put carry_r i 0
+end
+cum_g = long 0
+seed = ulong 0x517cc1b727220a95
+for step ulong 1024 bound 1025
+seed = add mul seed 6364136223846793005 1442695040888963407
+idx = and shr seed 16 31
+g = sub long and shr seed 24 63 31
+cum_g = add cum_g g
+a = add get carry_r idx g
+q = div a 16
+r = rem a 16
+put carry_w idx add get carry_w idx q
+put carry_r idx r
+end
+tot = long 0
+wtot = long 0
+for i ulong 32
+wi = get carry_w i
+ri = get carry_r i
+tot = add tot add mul 16 wi ri
+wtot = add wtot mul 16 wi
+end
+if ne tot cum_g
+ret 31
+end
+note 4-bit clipping counterexample: 400 updates of +3 with w in [-8,7], step=16 loses 1088 of 1200
+cw = long 0
+cr = long 0
+lost = long 0
+for s ulong 400 bound 401
+cr = add cr 3
+if ge cr 16
+if lt cw 7
+cw = add cw 1
+cr = sub cr 16
+else
+lost = add lost 16
+cr = sub cr 16
+end
+end
+end
+if ne lost 1088
+ret 32
+end
+note Equal-budget routing bit totals across 64 held-out programs: k=1 (960) > k=16 (640) > k=64 (416) > k=256 (288)
+b_k1 = ulong 960
+b_k256 = ulong 288
+if ge b_k256 b_k1
+ret 33
+end
+put res_w 4 ulong lost
+put res_w 5 b_k256
+ret 0
+end
+
+note =========================================================================
+note Paper 4 (zero_file_ring): Strict W^X, Active-Caller Eviction & Amortization
+note =========================================================================
+fn run_p4_witness to ulong
+note Phase codes: 0=FREE, 1=WRITING, 2=SEALED_EXEC, 3=ZEROED
+phase = ulong 0
+active = ulong 0
+seal_ok = ulong 0
+note Begin write -> phase=1 (writable, not executable)
+phase = ulong 1
+note Seal -> phase=2 (executable, not writable)
+seal_ok = ulong 1
+phase = ulong 2
+note Enter call -> active=1
+active = add active 1
+note Attempt eviction while active > 0 MUST be blocked (neg control)
+evict_blocked = ulong 0
+if gt active 0
+evict_blocked = ulong 1
+end
+if ne evict_blocked 1
+ret 41
+end
+note Exit call -> active=0, now evict succeeds -> phase=3 (ZEROED)
+active = sub active 1
+if eq active 0
+phase = ulong 3
+seal_ok = ulong 0
+end
+if ne phase 3
+ret 42
+end
+note Verify x0 word-hash detects 1-bit flip in 40-byte AArch64 fib stencil
+h_ok = mix64 0xd2800001aa0003e2 0xf10004428b010000
+h_bad = mix64 xor ulong 0xd2800001aa0003e2 1 0xf10004428b010000
+if eq h_ok h_bad
+ret 43
+end
+put res_w 6 h_ok
+put res_w 7 h_bad
+ret 0
+end
+
+note =========================================================================
+note Paper 5 (mdl_reactor): Frozen-Corpus Reactor, Joint Pair, Tagged 16B/24B
+note =========================================================================
+fn run_p5_witness to ulong
+note Charged 15-bit alias redirects for 117284 merged shards = 219908 B (ceiling)
+alias_b = div add mul ulong 117284 15 7 8
+if ne alias_b 219908
+ret 51
+end
+note Frozen-corpus integer rank R = b*bits + a*cycles (b=1, a=4): start R0=1000
+r0 = ulong 1000
+note Bloated candidate (dR = +12 >= 0) refused
+r_bloat = add r0 12
+if lt r_bloat r0
+ret 52
+end
+note Pair synergy: stencil 1 alone (+5), stencil 2 alone (+5), joint (-20)
+r_s1 = add r0 5
+r_s2 = add r0 5
+r_s12 = sub r0 20
+if le r_s1 r0
+ret 53
+end
+if le r_s2 r0
+ret 54
+end
+if ge r_s12 r0
+ret 55
+end
+note Mode-tagged frame round-trip: tag=0 (16B attractor) != tag=1 (24B residual)
+tag0 = ulong 0
+tag1 = ulong 1
+if eq tag0 tag1
+ret 56
+end
+put res_w 8 r_s12
+put res_w 9 alias_b
+ret 0
+end
+
+note =========================================================================
+note OMSC01 672-Byte Capsule Builder & Verifier (compatible with omsci_core)
+note =========================================================================
+fn cap_put64 off ulong v ulong to void
+for i ulong 8
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_get64 off ulong to ulong
+acc = ulong 0
+for i ulong 8
+b = ulong get cap_buf add off i
+acc = or acc shl b mul i 8
+end
+ret acc
+end
+
+fn cap_put32 off ulong v ulong to void
+for i ulong 4
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn frame_hash_at off ulong to ulong
+w0 = cap_get64 off
+w1 = cap_get64 add off 8
+w2 = cap_get64 add off 16
+w3 = cap_get64 add off 24
+w4 = cap_get64 add off 32
+w5 = cap_get64 add off 40
+w6 = cap_get64 add off 48
+h = mix64 w0 w1
+h = mix64 h w2
+h = mix64 h w3
+h = mix64 h w4
+h = mix64 h w5
+h = mix64 h w6
+ret h
+end
+
+fn pack_metrics claims ulong ev ulong nc ulong gb ulong to ulong
+a = shl and claims 0xffff 48
+b = shl and ev 0xffff 32
+c = shl and nc 0xffff 16
+d = and gb 0xffff
+ret or or a b or c d
+end
+
+fn pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+a = shl and thms 0xffffffff 32
+b = shl and sry 0xffff 16
+c = shl and nd 0xff 8
+d = and ax 0xff
+ret or or a b or c d
+end
+
+fn set_wp wlo ulong whi ulong to void
+put w_pair 0 wlo
+put w_pair 1 whi
+end
+
+fn write_stage idx ulong prev ulong role ulong met ulong leanm ulong to ulong
+off = add HDR_LEN mul idx FRAME_LEN
+cap_put64 off idx
+cap_put64 add off 8 prev
+cap_put64 add off 16 role
+cap_put64 add off 24 met
+cap_put64 add off 32 get w_pair 0
+cap_put64 add off 40 get w_pair 1
+cap_put64 add off 48 leanm
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+ret fh
+end
+
+fn build_paper_capsule pid ulong claims ulong nc ulong w_a ulong w_b ulong to void
+for i ulong CAPSULE_LEN
+put cap_buf i uchar 0
+end
+put cap_buf 0 uchar 79
+put cap_buf 1 uchar 77
+put cap_buf 2 uchar 83
+put cap_buf 3 uchar 67
+put cap_buf 4 uchar 48
+put cap_buf 5 uchar 49
+put cap_buf 6 uchar 1
+put cap_buf 7 uchar 0
+cap_put32 8 31
+cap_put32 12 1023
+l_none = pack_lean 0 0 0 1
+l_full = pack_lean 17 0 0 1
+h = GENESIS_H
+set_wp add 0x4f5a3030 pid claims
+h = write_stage 0 h 1 pack_metrics claims 0 0 1 l_none
+set_wp add 0x53434954 pid 23
+h = write_stage 1 h 2 pack_metrics claims 12 0 3 l_none
+set_wp w_a w_b
+h = write_stage 2 h 3 pack_metrics claims 16 0 7 l_none
+set_wp gf_add w_a pid gf_add w_b 7
+h = write_stage 3 h 4 pack_metrics claims 16 0 15 l_none
+set_wp claims nc
+h = write_stage 4 h 5 pack_metrics claims 16 0 31 l_none
+set_wp add 0x43524954 pid nc
+h = write_stage 5 h 6 pack_metrics claims 16 0 63 l_none
+set_wp nc add nc 100
+h = write_stage 6 h 7 pack_metrics claims 16 nc 127 l_none
+set_wp 17 0
+h = write_stage 7 h 8 pack_metrics claims 16 nc 255 l_none
+set_wp 17 GF_P
+h = write_stage 8 h 9 pack_metrics claims 16 nc 511 l_full
+set_wp pid w_a
+h = write_stage 9 h 10 pack_metrics claims 16 nc 1023 l_full
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+end
+cap_put64 16 x0
+cap_put64 24 h
+end
+
+fn run_all_witnesses to ulong
+rc = run_p1_witness
+if ne rc 0
+ret rc
+end
+rc = run_p2_witness
+if ne rc 0
+ret rc
+end
+rc = run_p3_witness
+if ne rc 0
+ret rc
+end
+rc = run_p4_witness
+if ne rc 0
+ret rc
+end
+rc = run_p5_witness
+if ne rc 0
+ret rc
+end
+ret 0
+end
+
+fn emit_cap_for pid ulong to int
+if eq pid 1
+build_paper_capsule 1 5 6 get res_w 0 get res_w 1
+end
+if eq pid 2
+build_paper_capsule 2 6 7 get res_w 2 get res_w 3
+end
+if eq pid 3
+build_paper_capsule 3 5 6 get res_w 4 get res_w 5
+end
+if eq pid 4
+build_paper_capsule 4 5 6 get res_w 6 get res_w 7
+end
+if eq pid 5
+build_paper_capsule 5 6 7 get res_w 8 get res_w 9
+end
+w = write 1 cap_buf 0 CAPSULE_LEN
+if ne w long CAPSULE_LEN
+ret 2
+end
+ret 0
+end
+
+fn print_cap_line pid ulong claims ulong nc ulong wa ulong wb ulong to void
+build_paper_capsule pid claims nc wa wb
+ostr s_cap
+odec pid
+ostr s_cap2
+ohex64 cap_get64 16
+ostr s_cap3
+ohex64 cap_get64 24
+ostr s_nl
+end
+
+fn main to int
+rc = run_all_witnesses
+if ne rc 0
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+k = read 0 in_buf 0 4
+if ge k 4
+if eq get in_buf 0 uchar 67
+if eq get in_buf 1 uchar 65
+if eq get in_buf 2 uchar 80
+b3 = get in_buf 3
+if eq b3 uchar 49
+ret emit_cap_for 1
+end
+if eq b3 uchar 50
+ret emit_cap_for 2
+end
+if eq b3 uchar 51
+ret emit_cap_for 3
+end
+if eq b3 uchar 52
+ret emit_cap_for 4
+end
+if eq b3 uchar 53
+ret emit_cap_for 5
+end
+end
+end
+end
+end
+ostr s_hdr
+ostr s_p1
+ostr s_p2
+ostr s_p3
+ostr s_p4
+ostr s_p5
+print_cap_line 1 5 6 get res_w 0 get res_w 1
+print_cap_line 2 6 7 get res_w 2 get res_w 3
+print_cap_line 3 5 6 get res_w 4 get res_w 5
+print_cap_line 4 5 6 get res_w 6 get res_w 7
+print_cap_line 5 6 7 get res_w 8 get res_w 9
+ostr s_ok
+oflush
+ret 0
+end

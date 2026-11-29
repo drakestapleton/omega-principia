@@ -90,20 +90,26 @@
   - **3-Node Cross-Silicon Capsule Parity:** `paper/bell_compression_collider.omp` (`672 B`, `SHA-256: 5dd1384feb30192e586d57a07e9c39dc6e58f5a4cef5f8d9c1a835804f683e87`, `x0=0xf378d3266671c854`, `root=0x5e7f49d9593d136b`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_bell_compression_checks.md`](receipts/wolfram_bell_compression_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24665066`** (`https://zenodo.org/records/24665066`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
-  - **Lean 4.36.0 `proofs/BellCompression.lean`:** `12/12` theorems PASS (`136/136` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`39/39` suite total).
+  - **Lean 4.36.0 `proofs/BellCompression.lean`:** `12/12` theorems PASS (`136/136` cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`39/39` cumulative).
+- **Paper #13 — *From Clock-Free Observations to Predictive Compression: A 10-Layer Pure-Omega Epistemic Collider on Blackwell GB10 and Grace ARM64* (`paper/clockfree_layers.pdf`, `85 KiB`, `0` Overfull `\hbox`):**
+  - **10-Layer Blind Epistemic Ladder (`experiments/clock_free_layers/`, `21/21` SHA-256 freeze seals, `159/159` `SHA256SUMS.txt`):** Live physical Blackwell GB10 `sm_121` SASS via `irsm121` + `/tmp/omega_vfio_kern.shm` (`MICROKERNEL_SASS_PASS`, `XID_DELTA=0`, `fault=0x0`, `bwhz=0 hazards`, `56` launches, `263/263` host-matched steps, mutant caught `3/8`); Layer 1 chiral ambiguity `{f_B, f_B_inv}` differing on `512/512` states; Layer 2 `279/279` + `28/28` (`10/10` FIFO extensions, `0` 4-cycle); Layers 3–4 live Spark Grace cores `2,3,4` (`r_BA=0.656869`, `0.622%` med rel err = `67.9x` better than fixed; B-contended end-to-end cancels `0.070%`); Layer 5 Cristian intervals (`4/4` covered, `2/2` widened, blind `+250`-tick jump caught at `exch_id=10`); Layers 6–7 (`1.0000` P/R, `5/5` dimension recovery); Layers 8–9 (`56/56`, `42/42` `N07` exact, `96/96` fault isolation); Layer 10 MDL generative compression (`36 B = 288 b` model, `0/129,024` bit errors, `4,112 b` = `31.38x` vs. payload and `32.30x` vs. `raw_trace`, vs. `gzip -9` `133,160 b`).
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/clockfree_layers.omp` (`672 B`, `SHA-256: 37d3ce5c011982cbba638fff7ea09198d435b6db602f1acc146c46467570515f`, `x0=0x875a08c24b0ffc98`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_clockfree_layers_checks.md`](receipts/wolfram_clockfree_layers_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24665071`** (`https://zenodo.org/records/24665071`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/ClockFreeLayers.lean`:** `12/12` theorems PASS (`148/148` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted (`42/42` suite total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 12 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 13 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 12
-  lean_files_total: 12
+  lean_files_passed: 13
+  lean_files_total: 13
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree closed-loop rc=4 + bell mode3 shuffle/prbox + 12 paper engines + 39 Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree closed-loop rc=4 + bell mode3 shuffle/prbox + 13 paper engines + 42 Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -144,4 +150,7 @@ audit_metadata:
     - { name: "neg_ctrl_copy_compression_without_chsh_check", refuted: true }
     - { name: "neg_ctrl_frozen_v255_on_shuffled_expands", refuted: true }
     - { name: "neg_ctrl_undersampled_cell_inconclusive", refuted: true }
+    - { name: "neg_ctrl_layer1_nonbijective", refuted: true }
+    - { name: "neg_ctrl_layer2_cycle_zero_extensions", refuted: true }
+    - { name: "neg_ctrl_layer5_symmetric_fails_on_asymmetric", refuted: true }
 ```

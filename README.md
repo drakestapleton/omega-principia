@@ -53,7 +53,7 @@
 # 1. Build all pure-OM-2 binaries, run all positive + negative gates, compile all 4 PDFs, and verify SHA256SUMS.txt
 sh gate.sh
 
-# 2. Verify all 4 Lean 4.36.0 formal proofs (0 sorry, 0 native_decide, standard core axioms)
+# 2. Verify all 4 Lean 4.36.0 formal proofs (0 sorry, 0 native_decide, #print axioms: [propext, Classical.choice, Quot.sound], 12/12 broken_model_controls refuted)
 lean proofs/OmsciSoundness.lean
 lean proofs/VpVnpAuditControls.lean
 lean proofs/SiliconCollider.lean

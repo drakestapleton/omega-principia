@@ -1,0 +1,630 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_clockfree_ctrl.om -- Pure-OM-2 Clock-Free Online Inference & Intervention Controller
+note Adapted verbatim from clock_free_collider.om (preserving 100% of the 20-opcode uint32 wire contract
+note and exit codes 0, 2, 3, 4, 5) with two pinned-omc portability fixes:
+note   1. Rename reserved om2 keyword 'field' -> 'fld' in fn residuals (omc error 16).
+note   2. Split decode self-check into fn verify_res_pkt so every fn stays < 16 registers (omc error 12).
+note Binary protocol: stdin and stdout are independent pipes, unsigned 32-bit little-endian words.
+note Host EOF inside a record or unknown opcode exits 2. Every successful record ends with word 4294967295.
+note Worker evidence comes from a separate hardware producer. No schedule seed or global time enters this process.
+
+global wire uchar 4
+global cfg ulong 16
+global rules ulong 64
+global deps ulong 4096
+global rates ulong 4
+global offsets long 2
+global edges ulong 4096
+global dist ulong 4096
+global oldarr ulong 64
+global observed ulong 64
+global rewards ulong 8
+global tries ulong 8
+global proposed ulong 4
+global plan ulong 4
+global actual ulong 64
+global packet uchar 128
+global commit ulong 64
+global masks ulong 64
+
+fn word to ulong
+p = ulong 0
+while lt p 4 bound 4
+k = read 0 wire p sub ulong 4 p
+if le k 0
+exit 2
+end
+p = add p ulong k
+end
+v = ulong 0
+for j ulong 4
+v = or v shl ulong get wire j mul j 8
+end
+ret v
+end
+
+fn emit v ulong to void
+for j ulong 4
+put wire j uchar and shr v mul j 8 255
+end
+p = ulong 0
+while lt p 4 bound 4
+k = write 1 wire p sub ulong 4 p
+if le k 0
+exit 3
+end
+p = add p ulong k
+end
+ret
+end
+
+fn idx a ulong b ulong to ulong
+ret add mul a 64 b
+end
+
+fn limited cap ulong to ulong
+v = word
+if ge v cap
+exit 2
+end
+ret v
+end
+
+fn node to ulong
+ret limited get cfg 0
+end
+
+fn need bit ulong to void
+if eq and get cfg 1 bit 0
+exit 2
+end
+ret
+end
+
+fn mark bit ulong to void
+put cfg 1 or get cfg 1 bit
+ret
+end
+
+fn nextval x ulong rule ulong to ulong
+mode = shr x 6
+shift = mul mode 3
+key = and shr rule shift 7
+lo = and x 7
+hi = and shr x 3 7
+ret or xor hi key or shl lo 3 shl xor mode 1 6
+end
+
+fn reset to void
+n = limited 65
+if lt n 2
+exit 2
+end
+arm = limited 4
+for j ulong 16
+put cfg j 0
+end
+put cfg 0 n
+put cfg 2 arm
+for i ulong 64
+put rules i 1
+end
+for j ulong 4096
+put deps j 0
+put edges j 255
+end
+for j ulong 4
+put rates j 0
+end
+put offsets 0 long 0
+put offsets 1 long 0
+ret
+end
+
+fn learnrule to void
+x = limited 128
+y = limited 128
+for r ulong 64
+if ne nextval x r y
+put rules r 0
+end
+end
+ret
+end
+
+fn lockrule to void
+count = ulong 0
+for r ulong 64
+if ne get rules r 0
+emit r
+put cfg 3 r
+count = add count 1
+end
+end
+if eq count 1
+mark 1
+end
+ret
+end
+
+fn closure to void
+n = get cfg 0
+for k ulong n
+for i ulong n
+if ne get deps idx i k 0
+for j ulong n
+if ne get deps idx k j 0
+put deps idx i j 1
+end
+end
+end
+end
+end
+for i ulong n
+if ne get deps idx i i 0
+exit 4
+end
+end
+mark 2
+ret
+end
+
+fn ratio to void
+pair = limited 2
+a = limited 65536
+b = limited 65536
+if or eq a 0 eq b 0
+exit 2
+end
+put rates mul pair 2 a
+put rates add mul pair 2 1 b
+ret
+end
+
+fn chain to void
+for j ulong 4
+if eq get rates j 0
+exit 2
+end
+end
+a = limited 65536
+emit div mul mul a get rates 1 get rates 3 mul get rates 0 get rates 2
+mark 4
+ret
+end
+
+fn exchange to void
+a = long limited 1073741824
+b = long limited 1073741824
+c = long limited 1073741824
+d = long limited 1073741824
+if or lt d a lt c b
+exit 2
+end
+lo = sub c d
+hi = sub b a
+if ne and get cfg 1 8 0
+if lt lo get offsets 0
+lo = get offsets 0
+end
+if gt hi get offsets 1
+hi = get offsets 1
+end
+end
+if gt lo hi
+exit 4
+end
+put offsets 0 lo
+put offsets 1 hi
+mark 8
+emit ulong add lo 1073741824
+emit ulong add hi 1073741824
+ret
+end
+
+fn paths to void
+n = get cfg 0
+for i ulong n
+for j ulong n
+p = idx i j
+put dist p get edges p
+if eq i j
+put dist p 0
+end
+end
+end
+for k ulong n
+for i ulong n
+for j ulong n
+v = add get dist idx i k get dist idx k j
+if lt v get dist idx i j
+put dist idx i j v
+end
+end
+end
+end
+mark 16
+ret
+end
+
+fn ball s ulong r ulong to ulong
+n = get cfg 0
+count = ulong 0
+for j ulong n
+if le get dist idx s j r
+count = add count 1
+end
+end
+ret count
+end
+
+fn forecast to void
+need 1
+need 2
+need 4
+need 8
+need 16
+need 32
+s = node
+n = get cfg 0
+for j ulong n
+p = get dist idx s j
+put oldarr j p
+emit p
+end
+put cfg 4 s
+mark 64
+ret
+end
+
+fn signature u ulong v ulong to ulong
+a = get oldarr u
+b = get oldarr v
+fa = ne a get observed u
+fb = ne b get observed v
+f = ulong 0
+if ne fa fb
+f = add f 1
+end
+if and fa fb
+f = add f 2
+end
+if gt ball u 1 ball v 1
+f = add f 4
+end
+ret f
+end
+
+fn choose to void
+need 64
+n = get cfg 0
+for j ulong n
+put observed j limited 256
+end
+salt = limited 4
+training = limited 2
+if and ne training 0 ne get cfg 15 0
+exit 2
+end
+for k ulong 4
+u = node
+v = node
+if or eq u v ge get edges idx u v 255
+exit 2
+end
+p = idx u v
+for h ulong k
+prev = get proposed h
+if or eq prev p eq prev idx v u
+exit 2
+end
+end
+put proposed k p
+end
+if eq get cfg 2 3
+for j ulong n
+put observed j get oldarr j
+end
+end
+best = salt
+num = ulong 0
+den = ulong 1
+for z ulong 4
+k = rem add z salt 4
+p = get proposed k
+f = signature div p 64 rem p 64
+x = add get rewards f 1
+y = add get tries f 2
+if gt mul x den mul num y
+best = k
+num = x
+den = y
+end
+end
+if or ne training 0 eq get cfg 2 1
+best = salt
+end
+if eq get cfg 2 2
+best = ulong 0
+end
+p = get proposed best
+put plan 0 p
+put plan 1 signature div p 64 rem p 64
+put plan 2 training
+emit div p 64
+emit rem p 64
+mark 128
+ret
+end
+
+fn revise to void
+need 128
+weight = limited 256
+if eq weight 0
+exit 2
+end
+p = get plan 0
+old = get edges p
+if ne get plan 2 0
+f = get plan 1
+if ge get tries f 100000000
+exit 2
+end
+put tries f add get tries f 1
+if ne weight old
+put rewards f add get rewards f 1
+end
+end
+put edges p weight
+put edges idx rem p 64 div p 64 weight
+paths
+put cfg 1 and get cfg 1 63
+mark 256
+ret
+end
+
+fn freeze to void
+need 256
+s = node
+n = get cfg 0
+for j ulong n
+x = limited 128
+d = get dist idx s j
+put commit j d
+state = x
+if lt d 255
+for t ulong d
+state = nextval state get cfg 3
+end
+end
+put masks j state
+emit d
+emit state
+end
+put cfg 5 s
+mark 512
+ret
+end
+
+fn pkt_has_bit j ulong to ulong
+pb = ulong get packet div j 8
+bm = shl ulong 1 rem j 8
+ret and pb bm
+end
+
+fn verify_res_pkt fld ulong n ulong groups ulong used ulong to void
+cursor = groups
+for j ulong n
+v = get commit j
+if eq fld 1
+v = get masks j
+end
+if ne pkt_has_bit j 0
+v = ulong get packet cursor
+cursor = add cursor 1
+end
+if ne v get actual j
+exit 5
+end
+end
+if ne cursor used
+exit 5
+end
+ret
+end
+
+fn mark_diff_byte j ulong a ulong used ulong to void
+g = div j 8
+bit = shl ulong 1 rem j 8
+oldb = ulong get packet g
+put packet g uchar or oldb bit
+put packet used uchar a
+ret
+end
+
+fn encode_res_fld fld ulong n ulong groups ulong to void
+for i ulong groups
+put packet i uchar 0
+end
+used = groups
+for j ulong n
+a = limited 256
+if and eq fld 1 gt a 127
+exit 2
+end
+put actual j a
+pred = get commit j
+if eq fld 1
+pred = get masks j
+end
+if ne a pred
+mark_diff_byte j a used
+used = add used 1
+end
+end
+emit used
+for i ulong used
+emit ulong get packet i
+end
+verify_res_pkt fld n groups used
+ret
+end
+
+fn residuals to void
+need 512
+n = get cfg 0
+groups = div add n 7 8
+for fld ulong 2
+encode_res_fld fld n groups
+end
+put cfg 1 and get cfg 1 319
+ret
+end
+
+fn snapshot to void
+need 1
+need 16
+n = get cfg 0
+emit n
+emit get cfg 3
+for u ulong n
+for v ulong n
+if gt v u
+emit get edges idx u v
+end
+end
+end
+ret
+end
+
+fn roll to void
+x = limited 128
+for r ulong 64
+if ne get rules r 0
+emit r
+y = x
+for t ulong 10
+y = nextval y r
+emit y
+end
+end
+end
+ret
+end
+
+fn main to int
+frozen = ulong 0
+for record ulong 10000000
+op = limited 21
+phase = get cfg 1
+if ne and phase 512 0
+if ne op 17
+exit 2
+end
+else
+if ne and phase 128 0
+if ne op 15
+exit 2
+end
+else
+if ne and phase 64 0
+if ne op 14
+exit 2
+end
+end
+end
+end
+if eq op 0
+ret 0
+end
+if eq op 1
+reset
+put cfg 15 frozen
+else
+if eq get cfg 0 0
+exit 2
+end
+if eq op 2
+if ne and get cfg 1 1 0
+exit 2
+end
+learnrule
+end
+if eq op 3
+lockrule
+end
+if eq op 4
+u = node
+v = node
+put deps idx u v 1
+end
+if eq op 5
+closure
+end
+if eq op 6
+u = node
+v = node
+emit get deps idx u v
+emit get deps idx v u
+end
+if eq op 7
+ratio
+end
+if eq op 8
+chain
+end
+if eq op 9
+exchange
+end
+if eq op 10
+u = node
+v = node
+rtt = limited 65536
+if eq rtt 2
+put edges idx u v 1
+put edges idx v u 1
+end
+end
+if eq op 11
+paths
+end
+if eq op 12
+need 16
+u = node
+r = limited 128
+emit ball u r
+emit ball u mul r 2
+mark 32
+end
+if eq op 13
+put cfg 1 and get cfg 1 63
+forecast
+end
+if eq op 14
+choose
+end
+if eq op 15
+revise
+end
+if eq op 16
+freeze
+end
+if eq op 17
+residuals
+end
+if eq op 19
+roll
+end
+if eq op 20
+snapshot
+end
+if eq op 18
+frozen = ulong 1
+put cfg 15 frozen
+end
+end
+emit 4294967295
+end
+ret 2
+end

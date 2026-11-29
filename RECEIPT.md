@@ -76,20 +76,27 @@
   - **3-Node Cross-Silicon Capsule Parity:** `paper/non_english_om2_droids.omp` (`672 B`, `SHA-256: 8c6bd470fa9c8f2c3a061268864aa1023389e52469b8d5f73c0052926d007a95`, `x0=0xa372b5b4fd32e229`) bit-identical across MacBook, DGX Spark, and Pi 5 `hub`.
   - **Wolfram Cross-Checks (Papers #8–#10):** Persisted in [`receipts/wolfram_retrospective_inventions_checks.md`](receipts/wolfram_retrospective_inventions_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24662944`** (`https://zenodo.org/records/24662944`, HTTP 200; alphaXiv PDF uploaded `pdfId=564db697-acd3-444d-bb2e-3dbab85b42d5`, pending alphaXiv web draft clear).
-  - **Lean 4.36.0 `proofs/NonEnglishDroids.lean`:** `10/10` theorems PASS (`110/110` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted (`31/31` suite total).
+  - **Lean 4.36.0 `proofs/NonEnglishDroids.lean`:** `10/10` theorems PASS (`110/110` cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `3/3` broken-model controls refuted (`31/31` cumulative).
+- **Paper #11 — *Wave–Particle–Loop Complexity Collisions: Clock-Free Chiral Inference, Photon Shot-Noise Dilution, Factorial Boolean Cut-Holonomy, and the Hypohamiltonian $\mathrm{coNP}$ Obstruction* (`paper/wave_particle_loop.pdf`, `99 KiB`, `0` Overfull `\hbox`):**
+  - **20-Opcode Clock-Free Controller & Live Pipe Gate (`src/omsci_clockfree_ctrl.om`, `src/omsci_clockfree_pipe_test.om`):** Fixed 3 pinned-`omc` defects from `clock_free_collider.om` (reserved keyword `field` `error 16`, 16-register pool overflow in `residuals` `error 12`, and `uchar` narrowing overflow `trap 5` on `4294967295`); live binary pipe run PASS (`240 B` verified replies, `rc=0`) and closed-loop cycle `0 -> 1 -> 0` fail-closed PASS (`rc=4`).
+  - **Wave–Particle–Loop Silicon Collider (`src/omsci_wave_particle_loop.om`):** Verifies `64/64` Feistel bijections, `7,168/8,192` chiral arrow-of-time transitions (`1,024` `key(mode)=0` reversible pairs), `190` semiprimes (`380/380` forecasts on `step=p` & `step=1`, `380/380` vs. `0/380` factor recovery, `174/190` Pollard-$\rho$ on $c=1$ & `190/190` on $c\in\{1,2,3\}$), exact Boolean Cut-Holonomy rank `(1,2,6,24,120)` vs. $\mathbb{Q}$ `(1,2,6,20,70)` & $\mathbb{F}_2$ `(1,2,4,8,16)` (`maxRect = (1,1,2,6,24)`), and $\mathrm{coNP}$ NO-certificate gap (`SC_4` `2,490/2,490` sink cuts, `4x4` Matching `27,713/27,713` Hall violators vs. hypohamiltonian Petersen $P_{10}$ `0` 10-cycles / `10/10` Hamiltonian 9-vertex deletions).
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/wave_particle_loop.omp` (`672 B`, `SHA-256: 8fa76f1db9006950aeaedc9078cd1fc940463aa768731b1bc74f319ebd56fb98`, `x0=0xc0278824fdff7d38`, `root=0x685421d1f94b543d`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_wave_particle_loop_checks.md`](receipts/wolfram_wave_particle_loop_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24664692`** (`https://zenodo.org/records/24664692`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/WaveParticleLoop.lean`:** `14/14` theorems PASS (`124/124` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`35/35` suite total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 10 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 11 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 10
-  lean_files_total: 10
+  lean_files_passed: 11
+  lean_files_total: 11
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + 10 paper engines + 31 Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree closed-loop rc=4 + 11 paper engines + 35 Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -122,4 +129,8 @@ audit_metadata:
     - { name: "neg_ctrl_prompt_guardrail_leaks_unsealed_prose", refuted: true }
     - { name: "neg_ctrl_1bit_strand_flip_refused", refuted: true }
     - { name: "neg_ctrl_tinystories_port_excluded_from_droids", refuted: true }
+    - { name: "neg_ctrl_unit_step_codec_claims_factoring", refuted: true }
+    - { name: "neg_ctrl_unquantized_wave_ignores_photon_floor", refuted: true }
+    - { name: "neg_ctrl_closed_causal_loop_and_unlabeled_sends", refuted: true }
+    - { name: "neg_ctrl_eq_k_rank_and_petersen_1vertex_trap", refuted: true }
 ```

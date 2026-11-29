@@ -6,9 +6,9 @@
 
 ---
 
-## 1. Live Published Research Portfolio (10/10 Zenodo DOIs, HTTP 200)
+## 1. Live Published Research Portfolio (11/11 Zenodo DOIs, HTTP 200)
 
-> **The Library of Liberty (Cosmic Nocturnal Owl Dark Universe):** Browse all 10 verified manuscripts, Lean 4 theorem counts, and live `omh08` capsule digests in [`docs/index.html`](docs/index.html), live on [`www.aienos.com/library/`](https://www.aienos.com/library/), and on [`interplane.io/library/`](https://interplane.io/library/) (full Zenodo feed at [`interplane.io/papers/`](https://interplane.io/papers/)).
+> **The Library of Liberty (Cosmic Nocturnal Owl Dark Universe):** Browse all 11 verified manuscripts, Lean 4 theorem counts, and live `omh08` capsule digests in [`docs/index.html`](docs/index.html), live on [`www.aienos.com/library/`](https://www.aienos.com/library/), and on [`interplane.io/library/`](https://interplane.io/library/) (full Zenodo feed at [`interplane.io/papers/`](https://interplane.io/papers/)).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -22,6 +22,7 @@
 | **8** | [`paper/zero_c_edge_tls13.pdf`](paper/zero_c_edge_tls13.pdf) | **Zero-C, Zero-OpenSSL, Zero-Nginx Pure-Omega TLS 1.3 & L4 SNI Edge on Raspberry Pi 5:** `581 KiB` total static ELFs sustaining `3,312.6 RPS`, `290.5 ms` p99, `12.96 MiB` RAM over a 120s `397,513`-request soak (`0` errors) vs. `nginx 1.28.3` (`2,442.0 RPS`, `665.5 ms` p99, `58.77 MiB` RAM); `33/33` security checks + `10/10` Lean 4 theorems | [`10.5281/zenodo.24662928`](https://zenodo.org/records/24662928) | [`2611.2611-omega-principia-zero-c-tls13-pi5-edge`](https://www.alphaxiv.org/abs/2611.2611-omega-principia-zero-c-tls13-pi5-edge) |
 | **9** | [`paper/driverless_smmu_vfio_gb10.pdf`](paper/driverless_smmu_vfio_gb10.pdf) | **Driverless Userspace ARM SMMUv3/VFIO Blackwell GB10 Direct-BAR0 & Zero-NVRAM ACPI IORT Unlock:** `40.5 KiB` static ELFs patching `RMR_NODE` (`0x10->0x11`, `csum -2 mod 256`, zero NVRAM/SPI writes) $\to$ `BOOT_0=0x1bb000a1`, `DMA@0xc0000000 rc=0`, `XID_DELTA=0`, doorbell `p50=9.2us`; Rungs 2–3 honestly `NOT_RUN`; `10/10` Lean 4 theorems | [`10.5281/zenodo.24662936`](https://zenodo.org/records/24662936) | Zenodo DOI Live (alphaXiv PDF uploaded) |
 | **10** | [`paper/non_english_om2_droids.pdf`](paper/non_english_om2_droids.pdf) | **Non-English Omegese Autonomous Droids & Zero-Backprop Crystallized Strands (`OLLMSP02`):** `6`-trit ($3^6=729$) Omegese internals, `< 30 KB` tamper-refusing strands (`rc=61`), `216,000` 3-node Spark+Pi5+MacBook wire frames PASS, TinyStories excluded, English confined strictly to Stage `S9`; `10/10` Lean 4 theorems | [`10.5281/zenodo.24662944`](https://zenodo.org/records/24662944) | Zenodo DOI Live (alphaXiv PDF uploaded) |
+| **11** | [`paper/wave_particle_loop.pdf`](paper/wave_particle_loop.pdf) | **Wave–Particle–Loop Complexity Collisions & Clock-Free Chiral Inference:** 20-opcode pure-`OM-2` clock-free controller (`64/64` Feistel bijections, `7,168/8,192` chiral arrow-of-time transitions, `rc=4` closed-loop refusal), semiprime ring vs. Pollard-$\rho$ (`190/190`) & photon shot-noise floor ($N_\gamma \ge 2^n$), factorial Boolean Cut-Holonomy rank `(1,2,6,24,120)` vs. $\mathbb{Q}$ `(1,2,6,20,70)` & $\mathbb{F}_2$ `(1,2,4,8,16)`, and $\mathrm{coNP}$ NO-certificate gap (`SC_4` `2,490/2,490` sink cuts, `4x4` Matching `27,713/27,713` Hall violators vs. hypohamiltonian Petersen $P_{10}$ `0` 10-cycles / `10/10` 9-cycles); 3-node bit-identical + `14/14` Lean 4 theorems | [`10.5281/zenodo.24664692`](https://zenodo.org/records/24664692) | Zenodo DOI Live (alphaXiv pending web draft clear) |
 
 ---
 
@@ -56,8 +57,9 @@
 - [`src/omsci_edge_tls.om`](src/omsci_edge_tls.om) + [`src/omsci_edge_tls_publish.om`](src/omsci_edge_tls_publish.om) + [`proofs/ZeroCEdgeTls.lean`](proofs/ZeroCEdgeTls.lean): Zero-C, Zero-OpenSSL Raspberry Pi 5 TLS 1.3 & L4 SNI production edge (`10/10` Lean 4.36.0 theorems).
 - [`src/omsci_vfio_gb10.om`](src/omsci_vfio_gb10.om) + [`src/omsci_vfio_gb10_publish.om`](src/omsci_vfio_gb10_publish.om) + [`proofs/DriverlessVfioGb10.lean`](proofs/DriverlessVfioGb10.lean): Driverless ARM SMMUv3/VFIO Blackwell GB10 Direct-BAR0 & Zero-NVRAM ACPI IORT unlock (`10/10` Lean 4.36.0 theorems).
 - [`src/omsci_droids_om2.om`](src/omsci_droids_om2.om) + [`src/omsci_droids_om2_publish.om`](src/omsci_droids_om2_publish.om) + [`proofs/NonEnglishDroids.lean`](proofs/NonEnglishDroids.lean): Non-English Omegese autonomous droids & `< 30 KB` `OLLMSP02` crystallized strands (`10/10` Lean 4.36.0 theorems).
-- [`src/omsci_library_gen.om`](src/omsci_library_gen.om) + [`sync_library.sh`](sync_library.sh) + [`docs/index.html`](docs/index.html): Pure-`OM-2` fail-closed generator for **The Library of Liberty** (Cosmic Nocturnal Owl Dark Universe), cryptographically verifying all 10 `.omp` capsules before emitting HTML/CSS/JSON (`rc=61` tamper refusal).
-- [`receipts/wolfram_collider_checks.md`](receipts/wolfram_collider_checks.md), [`receipts/wolfram_pnp_frontier_checks.md`](receipts/wolfram_pnp_frontier_checks.md), [`receipts/wolfram_pnp_m8_cumulant_checks.md`](receipts/wolfram_pnp_m8_cumulant_checks.md), [`receipts/wolfram_omega_principia_checks.md`](receipts/wolfram_omega_principia_checks.md), [`receipts/wolfram_continuation_collider_checks.md`](receipts/wolfram_continuation_collider_checks.md) & [`receipts/wolfram_retrospective_inventions_checks.md`](receipts/wolfram_retrospective_inventions_checks.md): Verbatim Wolfram Language cross-checks for all algebraic claims.
+- [`src/omsci_clockfree_ctrl.om`](src/omsci_clockfree_ctrl.om) + [`src/omsci_clockfree_pipe_test.om`](src/omsci_clockfree_pipe_test.om) + [`src/omsci_wave_particle_loop.om`](src/omsci_wave_particle_loop.om) + [`src/omsci_wave_particle_loop_publish.om`](src/omsci_wave_particle_loop_publish.om) + [`proofs/WaveParticleLoop.lean`](proofs/WaveParticleLoop.lean): Wave–Particle–Loop Complexity Collider, 20-opcode clock-free controller & live pipe harness, factorial Boolean Cut-Holonomy rank, and hypohamiltonian Petersen $\mathrm{coNP}$ obstruction (`14/14` Lean 4.36.0 theorems).
+- [`src/omsci_library_gen.om`](src/omsci_library_gen.om) + [`sync_library.sh`](sync_library.sh) + [`docs/index.html`](docs/index.html): Pure-`OM-2` fail-closed generator for **The Library of Liberty** (Cosmic Nocturnal Owl Dark Universe), cryptographically verifying all 11 `.omp` capsules before emitting HTML/CSS/JSON (`rc=61` tamper refusal).
+- [`receipts/wolfram_collider_checks.md`](receipts/wolfram_collider_checks.md), [`receipts/wolfram_pnp_frontier_checks.md`](receipts/wolfram_pnp_frontier_checks.md), [`receipts/wolfram_pnp_m8_cumulant_checks.md`](receipts/wolfram_pnp_m8_cumulant_checks.md), [`receipts/wolfram_omega_principia_checks.md`](receipts/wolfram_omega_principia_checks.md), [`receipts/wolfram_continuation_collider_checks.md`](receipts/wolfram_continuation_collider_checks.md), [`receipts/wolfram_retrospective_inventions_checks.md`](receipts/wolfram_retrospective_inventions_checks.md) & [`receipts/wolfram_wave_particle_loop_checks.md`](receipts/wolfram_wave_particle_loop_checks.md): Verbatim Wolfram Language cross-checks for all algebraic claims.
 - [`gate.sh`](gate.sh) & [`RECEIPT.md`](RECEIPT.md): Single-command build, negative-control, Owl Library generation, PDF compilation (`tectonic`), `SHA256SUMS.txt` verification gate, and complete auditable verification receipt.
 
 ---
@@ -65,11 +67,11 @@
 ## 4. Quick Start
 
 ```sh
-# 1. Build all pure-OM-2 binaries, run all positive + negative gates, generate Owl Library, compile all 10 PDFs, and verify SHA256SUMS.txt
+# 1. Build all pure-OM-2 binaries, run all positive + negative gates, generate Owl Library, compile all 11 PDFs, and verify SHA256SUMS.txt
 sh gate.sh
 
-# 2. Verify all 10 Lean 4.36.0 formal proofs (110/110 theorems, 0 sorry, 0 native_decide, #print axioms: [propext, Classical.choice, Quot.sound], 31/31 broken_model_controls refuted)
-for f in proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean; do
+# 2. Verify all 11 Lean 4.36.0 formal proofs (124/124 theorems, 0 sorry, 0 native_decide, #print axioms: [propext, Classical.choice, Quot.sound], 35/35 broken_model_controls refuted)
+for f in proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean; do
   lean "$f"
 done
 ```

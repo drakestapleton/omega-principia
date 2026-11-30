@@ -166,19 +166,27 @@
   - **Verification Receipts:** Persisted in [`receipts/wolfram_qcircuit_lookahead_checks.md`](receipts/wolfram_qcircuit_lookahead_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24669183`** (`https://zenodo.org/records/24669183`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
   - **Lean 4.36.0 `proofs/QuantumCircuitDecoherenceLookahead.lean`:** `14/14` theorems PASS (`270/270` gate cumulative; `298/298` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`78/78` gate cumulative; `86/86` Library total).
+- **Paper #25 — *Horizon-Exact Lookahead Cascade ($L_1$--$L_5$) and Admissible IDA* for Optimal Causal Poset Sorting Across 2.90M Posets* (`paper/horizon_lookahead_admissible_idastar.pdf`, `232 KiB`):**
+  - **Pillar I (Monotonicity Equivalence $L_2+F \equiv L_2$):** Proves `f(max a b) = max (f a) (f b)` for monotone `f(m) = 1 + ceil_log2(m)`, confirming `L2+F` reproduces `L2` identically (`6,936` strict / `21,989` tie traps at $n=7$).
+  - **Pillar II (Horizon-Exact Lookahead Cascade $L_1$--$L_5$ Across 2.90M Posets, `src/omsci_horizon_idastar_n8.om`):** Recursive law $H_0(P)=e(P)-1$, $H_k(P)=1+\min_q\max(H_{k-1}(P_1),H_{k-1}(P_2))$ achieves `0` strict / `0` tie across all `5,228` posets ($n=3\dots 6$) at $L_4/L_5$, eliminates `100.00%` of unavoidable strict traps at $n=7$ (`11,496 -> 0` at $L_5$), and cuts $n=8$ unavoidable traps by `-90.03%` (`718,410 -> 71,629`, `34.68 s` pure `OM-2`).
+  - **Pillar III (Zero-Failure Exact Admissible `IDA*`):** Verified `5,228/5,228` (`0` errors, `327,524` total nodes) through $n=6$, and solves the hardest traps in `< 130` nodes: $H_7^*$ (`0x79eda`, $C=6$) in `51` nodes, `0x1afbfea` ($n=8, C=6$) in `57` nodes, and `0x1ebfd98` ($n=8, C=7$) in `127` nodes.
+  - **Cross-Silicon Capsule Parity:** `paper/horizon_lookahead_admissible_idastar.omp` (`672 B`, `SHA-256: dd4fa62368844966d4446ef2375bc3debd4634f28109c18b9569d04386ca5932`, `x0=0x32f3b7f90841154f`, `root=0x035c7ed908ff98bf`) bit-identical across Apple Silicon (`a64macos`) and DGX Spark (`aarch64`).
+  - **Verification Receipts:** Persisted in [`receipts/horizon_idastar_checks.md`](receipts/horizon_idastar_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24669927`** (`https://zenodo.org/records/24669927`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/HorizonLookaheadAdmissibleIdaStar.lean`:** `14/14` theorems PASS (`284/284` gate cumulative; `312/312` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`82/82` gate cumulative; `90/90` Library total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 24 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 25 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 22
-  lean_files_total: 22
+  lean_files_passed: 23
+  lean_files_total: 23
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 22 gate paper engines + 78 gate / 86 Library Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 23 gate paper engines + 82 gate / 90 Library Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -258,4 +266,8 @@ audit_metadata:
     - { name: "neg_ctrl_full_dephasing_total_blindness", refuted: true }
     - { name: "neg_ctrl_a4_classical_floor_refuted", refuted: true }
     - { name: "neg_ctrl_l2_always_optimal_refuted", refuted: true }
+    - { name: "neg_ctrl_l2f_beats_l2_refuted", refuted: true }
+    - { name: "neg_ctrl_naive_zero_horizon_collides", refuted: true }
+    - { name: "neg_ctrl_l5_always_optimal_refuted", refuted: true }
+    - { name: "neg_ctrl_inadmissible_lb_prunes_optimal", refuted: true }
 ```

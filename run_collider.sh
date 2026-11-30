@@ -15,6 +15,7 @@ SHARD_CMD=""
 SU2_CMD=""
 DO_ATTEST=0
 DO_SUBMIT=0
+SEED_ID=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --shard)
@@ -32,6 +33,10 @@ while [ "$#" -gt 0 ]; do
     --submit)
       DO_SUBMIT=1
       shift
+      ;;
+    --seed)
+      SEED_ID="$2"
+      shift 2
       ;;
     *)
       echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest]" >&2
@@ -117,7 +122,7 @@ compile_om() {
 echo "COLLIDER_HOST os=$OS arch=$ARCH"
 if [ -n "$SU2_CMD" ]; then
   compile_om "$ROOT/src/omsci_su2_4d.om" "$WORK/omsci_su2_4d"
-  printf '%s\n' "$SU2_CMD" | "$WORK/omsci_su2_4d" | tee "$WORK/su2_out.txt"
+  printf '%s %s\n' "$SU2_CMD" "$SEED_ID" | "$WORK/omsci_su2_4d" | tee "$WORK/su2_out.txt"
 elif [ -n "$SHARD_CMD" ]; then
   compile_om "$ROOT/src/omsci_open_collider.om" "$WORK/omsci_open_collider"
   printf '%s\n' "$SHARD_CMD" | "$WORK/omsci_open_collider"

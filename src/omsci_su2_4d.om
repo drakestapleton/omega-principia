@@ -49,8 +49,11 @@ note Time-slice APE-smeared spatial plaquette sums O(t) for t=0..7
 global g_ot     long 8
 note Run accumulators
 global g_acc    long 16
+global g_wloop  long 4
+global g_hist   long 64
+global g_seedid ulong 1
 
-text t_hdr   "OMEGA_SU2_4D_LATTICE_V2_APE_OR\n"
+text t_hdr   "OMEGA_SU2_4D_LATTICE_V3_CONTINUUM_RATIO\n"
 text t_row   "  [SU2_4D] L="
 text t_b     " beta_m="
 text t_sw    " traj="
@@ -59,6 +62,10 @@ text t_ac    " acc_pct="
 text t_c0    " ape_c0="
 text t_c1    " ape_c1="
 text t_gp    " gap_lo_m="
+text t_sd    " seed="
+text t_chi   " chi22_m="
+text t_rat   " ratio_m="
+text t_th    " therm_pct="
 text t_dg    " digest=0x"
 text t_c_b0  "  [NEG_CTRL_1_STRONG_B0]     plaq_u="
 text t_c_gi  "  [NEG_CTRL_2_GAUGE_INV]     before_u="
@@ -68,7 +75,7 @@ text t_df    " delta_u="
 text t_st    " status="
 text t_pass  "PASS"
 text t_fail  "FAIL"
-text t_res   "SU2_4D_V2_RESULT status="
+text t_res   "SU2_4D_V3_RESULT status="
 text t_ad    " agg_digest=0x"
 text t_nl    "\n"
 text t_mn    "-"
@@ -644,6 +651,139 @@ fn plaquette_q16 src ulong s ulong mu ulong nu ulong to long
   ret get g_qc 0
 end
 
+
+note Exact integer -ln(num/den) * 1000 for 0 < num < den via binary halving + Pade [1/1]
+fn neg_ln_ratio_milli num ulong den ulong to ulong
+  if or eq num 0 ge num den
+    ret 0
+  end
+  n = num
+  k = ulong 0
+  while lt mul n 2 den bound 24
+    n = mul n 2
+    k = add k 1
+  end
+  note Now 1/2 <= n/den < 1; -ln(n/den) >= 2*(den - n)/(den + n) (accurate < 0.2% on [1/2, 1])
+  rem_m = div mul 2000 sub den n add den n
+  ret add div mul k 693147 1000 rem_m
+end
+
+note Walk R steps along +mu, T along +nu, R along -mu, T along -nu; return 1/2 Tr(W(R,T)) in Q16
+fn wilson_rect_q16 s ulong mu ulong nu ulong rl ulong tl ulong to long
+  put g_qa 0 SCALE
+  put g_qa 1 0
+  put g_qa 2 0
+  put g_qa 3 0
+  cur = s
+  for i ulong rl bound 4
+    load_qb 0 cur mu 0
+    qmul_ab_to_c
+    copy_c_to_a
+    cur = step_site cur mu 1
+  end
+  for i ulong tl bound 4
+    load_qb 0 cur nu 0
+    qmul_ab_to_c
+    copy_c_to_a
+    cur = step_site cur nu 1
+  end
+  for i ulong rl bound 4
+    cur = step_site cur mu -1
+    load_qb 0 cur mu 1
+    qmul_ab_to_c
+    copy_c_to_a
+  end
+  for i ulong tl bound 4
+    cur = step_site cur nu -1
+    load_qb 0 cur nu 1
+    qmul_ab_to_c
+    copy_c_to_a
+  end
+  ret get g_qa 0
+end
+
+note Measure W(1,1), W(1,2), and W(2,2) in micro-units into g_wloop[0..2]
+fn measure_wilson_loops to void
+  l = get g_lat_l 0
+  nsites = mul mul mul l l l l
+  w11 = long 0
+  w12 = long 0
+  w22 = long 0
+  for s ulong nsites bound 4096
+    for mu ulong 4
+      for nu ulong 4
+        if le nu mu
+          continue
+        end
+        w11 = add w11 plaquette_q16 0 s mu nu
+        w12 = add w12 wilson_rect_q16 s mu nu 1 2
+        w12 = add w12 wilson_rect_q16 s mu nu 2 1
+        w22 = add w22 wilson_rect_q16 s mu nu 2 2
+      end
+    end
+  end
+  npl = long mul nsites 6
+  den = mul npl SCALE
+  put g_wloop 0 div mul w11 1000000 den
+  put g_wloop 1 div mul w12 1000000 mul den 2
+  put g_wloop 2 div mul w22 1000000 den
+end
+
+note Clock-free shuffle-autocorrelation thermalization ratio (100 * D_seq / D_shuf)
+fn therm_shuffle_pct meas ulong to ulong
+  if lt meas 4
+    ret 100
+  end
+  d_seq = ulong 0
+  d_shf = ulong 0
+  n1 = sub meas 1
+  for i ulong n1 bound 64
+    a = get g_hist i
+    b = get g_hist add i 1
+    df = sub a b
+    if lt df 0
+      df = sub 0 df
+    end
+    d_seq = add d_seq ulong df
+    j = rem add mul i 7 3 meas
+    c = get g_hist j
+    ds = sub a c
+    if lt ds 0
+      ds = sub 0 ds
+    end
+    d_shf = add d_shf ulong ds
+  end
+  if eq d_shf 0
+    ret 100
+  end
+  ret div mul d_seq 100 d_shf
+end
+
+note Compute Creutz chi(2,2) in milli-units from accumulated W11, W12, W22 (g_acc[10..12])
+fn compute_chi22_milli meas ulong to ulong
+  w11 = div get g_acc 10 long meas
+  w12 = div get g_acc 11 long meas
+  w22 = div get g_acc 12 long meas
+  if or le w11 0 or le w12 0 le w22 0
+    ret 0
+  end
+  num = mul ulong w22 ulong w11
+  den = mul ulong w12 ulong w12
+  ret neg_ln_ratio_milli num den
+end
+
+note Compute dimensionless continuum ratio m_0++ / sqrt(sigma) in milli-units
+fn compute_ratio_milli gap_lo ulong chi22_m ulong to ulong
+  if or eq gap_lo 0 eq chi22_m 0
+    ret 0
+  end
+  sq = isqrt64 mul chi22_m 1000
+  if eq sq 0
+    ret 0
+  end
+  ret div mul gap_lo 1000 sq
+end
+
 note Measure unsmeared 4D average plaquette (micro-units)
 fn measure_plaq_u to long
   l = get g_lat_l 0
@@ -751,7 +891,7 @@ note Run one (L, beta_m, traj) 4D SU(2) Metropolis + 2x Overrelaxation + APE sim
 fn run_su2_point l ulong beta_m ulong traj ulong to ulong
   put g_lat_l 0 l
   put g_dig 0 0x5355323444563201
-  rng_seed add mul l 0x100003 mul beta_m 997
+  rng_seed xor add mul l 0x100003 mul beta_m 997 mul get g_seedid 0 0x9e3779b97f4a7c15
   init_lattice 1
 
   therm = div traj 2
@@ -774,12 +914,20 @@ fn run_su2_point l ulong beta_m ulong traj ulong to ulong
   put g_acc 2 0
   put g_acc 3 0
   put g_acc 4 0
+  put g_acc 10 0
+  put g_acc 11 0
+  put g_acc 12 0
   for sw ulong meas bound 64
     put g_acc 1 add get g_acc 1 long metropolis_sweep beta_m 28000
     overrelax_sweep
     overrelax_sweep
-    pl = measure_plaq_u
+    measure_wilson_loops
+    pl = get g_wloop 0
+    put g_hist sw pl
     put g_acc 0 add get g_acc 0 pl
+    put g_acc 10 add get g_acc 10 get g_wloop 0
+    put g_acc 11 add get g_acc 11 get g_wloop 1
+    put g_acc 12 add get g_acc 12 get g_wloop 2
     measure_ape_ot
     accum_correlator l
     dig_mix ulong add pl 2000000
@@ -795,10 +943,14 @@ fn run_su2_point l ulong beta_m ulong traj ulong to ulong
   c1_avg = sub div get g_acc 4 long meas get g_acc 9
   gap_lo = pade_gap_milli c0_avg c1_avg
 
+  put g_acc 13 long compute_chi22_milli meas
+  put g_acc 14 long compute_ratio_milli gap_lo ulong get g_acc 13
+  put g_acc 15 long therm_shuffle_pct meas
   dig_mix l
   dig_mix beta_m
+  dig_mix get g_seedid 0
   dig_mix ulong add avg_pl 2000000
-  dig_mix acc_pct
+  dig_mix ulong get g_acc 13
   dig_mix gap_lo
 
   ostr t_row
@@ -807,6 +959,8 @@ fn run_su2_point l ulong beta_m ulong traj ulong to ulong
   odec beta_m
   ostr t_sw
   odec traj
+  ostr t_sd
+  odec get g_seedid 0
   ostr t_pl
   odec_s avg_pl
   ostr t_ac
@@ -817,6 +971,12 @@ fn run_su2_point l ulong beta_m ulong traj ulong to ulong
   odec_s c1_avg
   ostr t_gp
   odec gap_lo
+  ostr t_chi
+  odec ulong get g_acc 13
+  ostr t_rat
+  odec ulong get g_acc 14
+  ostr t_th
+  odec ulong get g_acc 15
   ostr t_dg
   ohex64 get g_dig 0
   ostr t_nl
@@ -1010,6 +1170,11 @@ fn main to int
     bm = parse_u64_at p2 n
     p3 = skip_to_num skip_num p2 n n
     sw = parse_u64_at p3 n
+    p4 = skip_to_num skip_num p3 n n
+    put g_seedid 0 0
+    if lt p4 n
+      put g_seedid 0 parse_u64_at p4 n
+    end
     ok_l = ulong 0
     if or eq ll 4 eq ll 6
       ok_l = ulong 1

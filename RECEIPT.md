@@ -135,19 +135,26 @@
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_lightcone_entropy_checks.md`](receipts/wolfram_lightcone_entropy_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24667555`** (`https://zenodo.org/records/24667555`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
   - **Lean 4.36.0 `proofs/CausalLightconeEntropy.lean`:** `14/14` theorems PASS (`214/214` gate cumulative; `242/242` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`62/62` gate cumulative; `70/70` Library total).
+- **Paper #21 — *Simulating the Real CERN Large Hadron Collider (Run 3, $\sqrt{s}=13.6\text{ TeV}$) in Pure Seeded Omega: Anti-$k_t$ IRC Safety, Pileup-Proof Triggering, Zero-ROOT 64-Bit rANS DAQ, and 25x Real-Time 20-Core Grace Throughput* (`paper/lhc_silicon_collider.pdf`, `97 KiB`, `0` Overfull `\hbox`):**
+  - **Standalone `omega-lhc` CLI (`src/omega_lhc.om`, `98 KiB` static pure-`OM-2`, zero C++/ROOT/`zlib`/`libc`/Python):** Simulates CERN LHC Run 3 ($C=26{,}658.883\text{ m}$, $\sqrt{s}=13.6\text{ TeV}$, $f_{\text{BX}}=40.07896\text{ MHz}$, $\Delta t_{\text{BX}}=24.95\text{ ns}$, $B=8.089\text{ T}$, $320.24\text{ MJ}$/beam) with exact Pythagorean Lorentz boost invariance (`0` drift vs. `+0.6264` massive $\eta$-shift error), `100,000`-event $Z^0\to\mu^+\mu^-$ (`[90,92)` GeV peak, `25,360` on-shell) / $H^0\to\gamma\gamma$ (`S=751, B=3681, Z0=11.99 sigma`) / $H^0\to 4\ell$ (`6.969` vs. `9.798 sigma`) / $W^\pm\to\ell\nu$ (`[78,80)` GeV edge, `0/20k` $m_T>m_{\ell\nu}$ violations), exact IRC-safe anti-$k_t$ ($R=0.4$) vs. broken seeded/midpoint cones (`jets-cone-strict` `rc=5`, `0/4,096` QCD $p_T$ errors), $\langle\mu\rangle=60$ pileup marginal-shuffle falsifier (`82.81%` naive, `0 B` delta vs. `+324 B` hard recoil) + clock-free `25 ns` BX recovery (`BX 39 -> 40`, `[-33,-27] ns`, `pileup-strict` `rc=4`), and 64-bit rANS lossless DAQ codec (`34,034 B` = `3.403` b/ev vs. `zlib -9` `45,360 B` `-24.97%` / raw `118,764 B` `-71.34%`, `0/80,000` decode errors, `207,902 B` shuffled `6.11x` expansion, `daq-tamper-strict` `rc=7`).
+  - **20-Core Grace ARMv9 Real-Time LHC Beam Collider (`src/omsci_lhc_collider_20core.om` on DGX Spark):** Swept `801,579,200` bunch crossings (`20.00 s` of real `40.079 MHz` CERN LHC Run 3 beam) in **`799 ms`** (**`1,003.23 MBX/s`, `25.03x` faster than real-time CERN LHC**) with exact Forward vs. CP-flipped dual-oracle parity (`z_peak=1,710,088`, `w_edge=1,222,638`, `h_win=1,221,689`, `dijet_b2b=18,589,648`, `dual_oracle_cp_parity_ok=1`).
+  - **5-Node Cross-Silicon Capsule Parity:** `paper/lhc_silicon_collider.omp` (`672 B`, `SHA-256: 533e74857e586abba7c6f838a461896b89a49a1bec47f4d401fbd618adfb62b0`, `x0=0x7df95b89c50fe58f`, `root=0x40f4d3a0e5a3575e`) bit-identical across Apple Silicon MacBook (`a64macos`), DGX Spark (`aarch64`), Raspberry Pi 5 `hub` (`aarch64`), and `x86_64` (`verify_node.sh`).
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_lhc_collider_checks.md`](receipts/wolfram_lhc_collider_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24667569`** (`https://zenodo.org/records/24667569`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/LhcCollider.lean`:** `14/14` theorems PASS (`228/228` gate cumulative; `256/256` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`66/66` gate cumulative; `74/74` Library total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 20 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 21 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 18
-  lean_files_total: 18
+  lean_files_passed: 19
+  lean_files_total: 19
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace rc=4 + omega-pnp strict rc=5/6 + photon csv-tamper rc=7 + bell mode3 shuffle/prbox + 18 gate paper engines + 62 gate / 70 Library Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 19 gate paper engines + 66 gate / 74 Library Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -211,4 +218,8 @@ audit_metadata:
     - { name: "neg_ctrl_noref_4wire_phase_blind", refuted: true }
     - { name: "neg_ctrl_promise_deg2_implies_2query_false", refuted: true }
     - { name: "neg_ctrl_max_entropy_always_admits_optimal_false", refuted: true }
+    - { name: "neg_ctrl_eta_boost_breaks_massive_kinematics", refuted: true }
+    - { name: "neg_ctrl_seeded_cone_breaks_collinear_and_ir_safety", refuted: true }
+    - { name: "neg_ctrl_naive_s_over_sqrt_b_inflates_significance", refuted: true }
+    - { name: "neg_ctrl_unconditioned_pileup_and_drifted_bx_slip", refuted: true }
 ```

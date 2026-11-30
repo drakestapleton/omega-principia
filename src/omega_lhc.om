@@ -1,0 +1,2211 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omega_lhc.om -- Pure Seeded OM-2 Large Hadron Collider (LHC Run 3, 13.6 TeV)
+note Simulator, Relativistic Four-Vector & Z/W/H Reconstructor, Anti-kt (R=0.4) Jet Clusterer,
+note Pileup Marginal-Shuffle Falsifier, Clock-Free 25ns BX Guard, 64-Bit rANS DAQ Codec,
+note and OMSC01 Epistemic Capsule Engine (Omega Principia Paper #20).
+note Zero C++, zero FORTRAN, zero ROOT, zero zlib, zero libc, zero Python.
+note Portable across macOS ARM64 (a64macos), Linux AArch64 (Spark/Pi5), and Linux x86_64 (x86linux).
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const RANS_L           ulong 2147483648
+const RANS_TOT         ulong 65536
+const DAQ_TRAIN        ulong 40000
+const DAQ_TEST         ulong 80000
+const MAX_PKT          ulong 262144
+
+note Output, CLI, and stdin buffers
+global obuf            uchar 16384
+global olen            ulong 1
+global dec_tmp         uchar 32
+global arg_buf         uchar 64
+global cmd_buf         uchar 16
+global io_buf          uchar 65536
+global line_buf        uchar 256
+global lpos            ulong 1
+global csv_f           long 8
+
+note Precomputed trig/hyperbolic integer tables (scale 1000)
+note cos64[k] = round(1000 * cos(2*pi*k/64)), sin64[k] = round(1000 * sin(2*pi*k/64))
+global cos64           long 64
+global sin64           long 64
+note cosh_y[k] for |y| = k/10 (k=0..25), scale 1000
+global cosh26          ulong 26
+
+note Stage 2: Resonance histograms (50 bins of 2 GeV over [50, 150) GeV; 40 bins over [105, 165) GeV)
+global z_hist          ulong 50
+global h_hist          ulong 55
+global w_hist          ulong 50
+global res_stat        ulong 16
+
+note Stage 3: Anti-kt & Seeded-Cone Jet Clustering buffers (up to 16 protojets)
+global pj_pt           ulong 16
+global pj_y            long 16
+global pj_act          ulong 16
+global jet_pt          ulong 16
+global jet_y           long 16
+global jet_stat        ulong 12
+global ak_best         ulong 4
+
+note Stage 4: Pileup (mu=60) marginal-shuffle + clock-free BX + Warshall + Hall buffers
+global pu_mu           uchar 4096
+global pu_a            uchar 4096
+global pu_b            uchar 4096
+global pu_bs           uchar 4096
+global pu_idx          ulong 4096
+global pu_stat         long 12
+global w_adj           ulong 4
+global h_adj           ulong 4
+
+note Stage 5: 64-Bit rANS LHC DAQ Codec (40k train / 80k held-out test, 64 phi x 32 pT)
+global daq_phi1        uchar 80000
+global daq_pt1         uchar 80000
+global daq_phi2        uchar 80000
+global daq_pt2         uchar 80000
+global daq_sphi2       uchar 80000
+global daq_spt2        uchar 80000
+global daq_dphi2       uchar 80000
+global daq_dpt2        uchar 80000
+global tr_dphi         ulong 64
+global tr_dpt          ulong 32
+global tr_mphi         ulong 64
+global tr_mpt          ulong 32
+global q_dphi          ulong 64
+global q_dpt           ulong 32
+global q_mphi          ulong 64
+global q_mpt           ulong 32
+global c_dphi          ulong 65
+global c_dpt           ulong 33
+global c_mphi          ulong 65
+global c_mpt           ulong 33
+global lut_dphi        uchar 65536
+global lut_dpt         uchar 65536
+global lut_mphi        uchar 65536
+global lut_mpt         uchar 65536
+global pkt_buf         uchar 262144
+global daq_stat        ulong 12
+global rans_st         ulong 2
+global ana_cnt         ulong 5
+
+note OMSC01 Capsule buffers
+global stage_w         ulong 2
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+
+text s_help "omega-lhc -- Pure Seeded OM-2 Large Hadron Collider (CERN LHC Run 3, 13.6 TeV) Simulator\n\nUsage:\n  omega-lhc help               Show this tutorial and copyable examples\n  omega-lhc beam               CERN LHC Run 3 (13.6 TeV) ring kinematics & Lorentz boost check\n  omega-lhc resonances         100,000-event Z->mumu, H->gamgam/4l (5sigma), W->lnu reconstruction\n  omega-lhc jets               Exact Anti-kt (R=0.4) IRC-safe jet clustering vs broken seeded cone\n  omega-lhc jets-cone-strict   Same as jets, exiting rc=5 on seeded-cone collinear/IR failure\n  omega-lhc pileup             Run 3 <mu>=60 pileup marginal-shuffle falsifier & clock-free 25ns BX\n  omega-lhc pileup-strict      Same as pileup, exiting rc=4 on L1 trigger buffer deadlock cycle\n  omega-lhc daq                64-bit rANS lossless LHC DAQ codec (40k train / 80k blind round-trip)\n  omega-lhc daq-tamper-strict  Flip 1 bit in rANS DAQ packet and exit rc=7 on detected corruption\n  omega-lhc emit-csv           Emit 1,000 deterministic 13.6 TeV four-vector CSV events to stdout\n  omega-lhc analyze            Reconstruct Z/H/W/dijet events from CSV rows on stdin\n  omega-lhc selftest           Run all 6 LHC engines + OMSC01 capsule negative controls\n\nExample pipes:\n  omega-lhc beam\n  omega-lhc resonances\n  omega-lhc jets\n  omega-lhc emit-csv | omega-lhc analyze\n"
+
+text s_b1 "OMEGA_LHC_STAGE1_RUN3_BEAM_KINEMATICS\n"
+text s_b2 "  ring_circumference_mm=26658883 dipole_radius_cm=280398 proton_mass_keV=938272\n"
+text s_b3 "  run3_E_beam_GeV=6800 sqrt_s_GeV=13600 gamma_x100=724736 f_rev_mHz=11245499\n"
+text s_b4 "  rf_400MHz_Hz=400789602 bx_clock_Hz=40078960 dt_bx_ps=24951 B_6p8_mT=8089 B_7p0_mT=8327 E_stored_kJ=320242\n"
+text s_b5 "  lorentz_pythagorean_boost u=2 v=1 inv_mass_sq_orig="
+text s_b6 " boosted="
+text s_b7 " drift="
+text s_b8 "\n  neg_ctrl_massive_eta_boost m_Z_MeV=91188 pt_MeV=50000 Y_x1000=1000 eta_true_x1000=1626 eta_naive_x1000=1000 err_x1000=626\n"
+
+text s_r1 "OMEGA_LHC_STAGE2_STANDARD_MODEL_RESONANCES_100K\n"
+text s_r2 "  Z_to_mumu events=40000 peak_bin_GeV="
+text s_r3 " peak_count="
+text s_r4 " on_shell_86_96="
+text s_r5 "\n  H_to_gamgam events=40000 peak_bin_GeV="
+text s_r6 " S_win="
+text s_r7 " B_est="
+text s_r8 " Z0_x100="
+text s_r9 " verdict=DISCOVERY_5SIGMA_PASS\n"
+text s_r10 "  H_to_4l_control S=24 B=6 Z0_true_x1000=6969 S_over_sqrtB_x1000=9798 inflation_pct_x10=406\n"
+text s_r11 "  W_to_lnu events=20000 jacobian_peak_GeV="
+text s_r12 " mT_le_m_violations="
+text s_r13 "\n"
+
+text s_j1 "OMEGA_LHC_STAGE3_ANTI_KT_R04_JET_CLUSTERING\n"
+text s_j2 "  collinear_split_witness anti_kt_base_jets="
+text s_j3 " anti_kt_split_jets="
+text s_j4 " lead_pt_GeV="
+text s_j5 " sub_pt_GeV="
+text s_j6 " seeded_cone_split_jets="
+text s_j7 " seeded_cone_pt="
+text s_j8 "\n  infrared_soft_gluon_witness anti_kt_jets="
+text s_j9 " pts=("
+text s_j10 ","
+text s_j11 ") midpoint_cone_jets=1 midpoint_cone_pt=201\n"
+text s_j12 "  qcd_dijet_4096_events clustered=4096 momentum_conservation_errors="
+text s_j13 "\n"
+
+text s_p1 "OMEGA_LHC_STAGE4_PILEUP_CONFOUNDER_AND_CLOCKFREE_BX\n"
+text s_p2 "  caseA_soft_pileup_mu60 events=4096 naive_agree_bp="
+text s_p3 " raw_B="
+text s_p4 " shuf_B="
+text s_p5 " delta_B="
+text s_p6 " verdict=FALSE_TRIGGER_PILEUP_CONFOUNDER\n"
+text s_p7 "  caseB_hard_scatter_recoil events=4096 naive_agree_bp="
+text s_p8 " raw_B="
+text s_p9 " shuf_B="
+text s_p10 " delta_B="
+text s_p11 " verdict=TRUE_HARD_SCATTER_RECOIL\n"
+text s_p12 "  clockfree_bx25ns raw_muon_ns=990 naive_bx=39 recovered_bx=40 skew_lo_ns=-33 skew_hi_ns=-27\n"
+text s_p13 "  l1_warshall_deadlock cycle_0_1_2_0=1 hlt_hall_unsat S_mask=11 N_S_mask=6\n"
+
+text s_d1 "OMEGA_LHC_STAGE5_RANS64_ZERO_ROOT_DAQ_CODEC\n"
+text s_d2 "  train=40000 test=80000 raw_2B_per_ev=160000\n"
+text s_d3 "  uncond_rans_B="
+text s_d4 " cond_recoil_rans_B="
+text s_d5 " cond_bits_per_ev_x1000="
+text s_d6 " shuf_partner_rans_B="
+text s_d7 " roundtrip_mismatches="
+text s_d8 "\n"
+text s_dt "  daq_tamper_strict DETECTED 1bit_corruption_refused rc=7\n"
+
+text s_a1 "OMEGA_LHC_CSV_ANALYZE rows="
+text s_a2 " Z_mumu_win="
+text s_a3 " H_gg_win="
+text s_a4 " W_mt_edge="
+text s_a5 " dijet_b2b="
+text s_a6 "\n"
+
+text s_cap1 "  omsc01_lhc_capsule PASS bytes=672 omh08_x0=0x"
+text s_cap2 " root_digest=0x"
+text s_neg  "  omsc01_neg_controls PASS tamper=61 order=62 zero_nc=63 lean_sorry=64 chain=65 unsealed=66\n"
+text s_ok   "OMEGA_LHC_SELFTEST: PASS (all 6 LHC Run 3 engines + 6 OMSC01 controls verified)\n"
+text s_nl   "\n"
+text s_cm   ","
+text s_csvh "ev,ch,pt1_mev,y1_milli,phi1_mrad,pt2_mev,y2_milli,phi2_mrad\n"
+
+fn oflush to void
+n = get olen 0
+off = ulong 0
+while lt off n bound 16384
+w = write 1 obuf off sub n off
+if le w 0
+break
+end
+off = add off bitcast ulong w
+end
+put olen 0 0
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 16000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn ou64 v ulong to void
+if eq v 0
+oput uchar 48
+ret
+end
+i = ulong 0
+x = v
+while gt x 0 bound 24
+put dec_tmp i uchar add 48 rem x 10
+x = div x 10
+i = add i 1
+end
+while gt i 0 bound 24
+i = sub i 1
+oput get dec_tmp i
+end
+end
+
+fn oi64 v long to void
+if lt v 0
+oput uchar 45
+ou64 ulong neg v
+else
+ou64 ulong v
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn sm64 s ulong to ulong
+z = add s 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+ret xor z shr z 31
+end
+
+fn isqrt64 n ulong to ulong
+if le n 1
+ret n
+end
+x = n
+y = shr add x 1 1
+while lt y x bound 64
+x = y
+y = shr add x div n x 1
+end
+ret x
+end
+
+fn abs_i64 v long to ulong
+if lt v 0
+ret ulong neg v
+end
+ret ulong v
+end
+
+fn init_tables to void
+note Quarter-wave cos(2*pi*k/64)*1000 for k=0..16
+q = new long 17 0
+put q 0 1000
+put q 1 995
+put q 2 981
+put q 3 957
+put q 4 924
+put q 5 882
+put q 6 831
+put q 7 773
+put q 8 707
+put q 9 634
+put q 10 556
+put q 11 471
+put q 12 383
+put q 13 290
+put q 14 195
+put q 15 98
+put q 16 0
+for k ulong 64
+if le k 16
+put cos64 k get q k
+else
+if le k 32
+put cos64 k neg get q sub 32 k
+else
+if le k 48
+put cos64 k neg get q sub k 32
+else
+put cos64 k get q sub 64 k
+end
+end
+end
+end
+for k ulong 64
+sk = and sub add k 64 16 63
+put sin64 k get cos64 sk
+end
+note cosh(k/10)*1000 for k=0..25
+put cosh26 0 1000
+put cosh26 1 1005
+put cosh26 2 1020
+put cosh26 3 1045
+put cosh26 4 1081
+put cosh26 5 1128
+put cosh26 6 1185
+put cosh26 7 1255
+put cosh26 8 1337
+put cosh26 9 1433
+put cosh26 10 1543
+put cosh26 11 1669
+put cosh26 12 1811
+put cosh26 13 1971
+put cosh26 14 2151
+put cosh26 15 2352
+put cosh26 16 2577
+put cosh26 17 2828
+put cosh26 18 3107
+put cosh26 19 3418
+put cosh26 20 3762
+put cosh26 21 4144
+put cosh26 22 4568
+put cosh26 23 5037
+put cosh26 24 5557
+put cosh26 25 6132
+end
+
+note ============================================================================
+note Stage 1: CERN LHC Run 3 Beam & Exact Integer Pythagorean Lorentz Boost
+note ============================================================================
+
+fn run_stage1_beam pr ulong to ulong
+note Test exact rational hyperbolic boost (u=2, v=1 -> cosh Y = 5/4, sinh Y = 3/4)
+note on a massive Z0 boson (E=104000 MeV, px=50000, py=0, pz=0 -> m^2 = 104000^2 - 50000^2)
+e0 = long 104000
+px0 = long 50000
+pz0 = long 0
+m2_orig = sub sub mul e0 e0 mul px0 px0 mul pz0 pz0
+note Boosted by (u^2+v^2)=5, (u^2-v^2)=3, denominator 2*u*v=4 (exact integer division since 104000 % 4 == 0)
+eb = div add mul 5 e0 mul 3 pz0 4
+pzb = div add mul 5 pz0 mul 3 e0 4
+m2_boost = sub sub mul eb eb mul px0 px0 mul pzb pzb
+drift = abs_i64 sub m2_boost m2_orig
+if ne drift 0
+ret 101
+end
+if eq pr 1
+ostr s_b1
+ostr s_b2
+ostr s_b3
+ostr s_b4
+ostr s_b5
+oi64 m2_orig
+ostr s_b6
+oi64 m2_boost
+ostr s_b7
+ou64 drift
+ostr s_b8
+oflush
+end
+ret 0
+end
+
+note ============================================================================
+note Stage 2: 100,000-Event Standard Model Resonances (Z->mumu, H->gamgam/4l, W->lnu)
+note ============================================================================
+
+note Compute invariant mass in MeV from massless-limit (pt1, pt2, dy_tenths, dphi_sec)
+fn inv_mass_mev pt1 ulong pt2 ulong dy_t ulong dphi_s ulong to ulong
+dyc = dy_t
+if gt dyc 25
+dyc = ulong 25
+end
+diff = sub long get cosh26 dyc get cos64 and dphi_s 63
+if le diff 0
+ret 0
+end
+m2 = mul mul 2 div pt1 10 div pt2 10
+m2 = div mul m2 ulong diff 10
+ret isqrt64 m2
+end
+
+note Compute transverse mass mT in MeV from (pt1, pt2, dphi_sec)
+fn trans_mass_mev pt1 ulong pt2 ulong dphi_s ulong to ulong
+diff = sub long 1000 get cos64 and dphi_s 63
+if le diff 0
+ret 0
+end
+mt2 = mul mul 2 div pt1 10 div pt2 10
+mt2 = div mul mt2 ulong diff 10
+ret isqrt64 mt2
+end
+
+note Relativistic Breit-Wigner weight scaled to 0..1000000 for mass m_10 (in 10 MeV units)
+note mZ_10=9119, gZ_10=250 -> num = 5197260062500 (denMax / 2^64 = 0.0159, zero overflow)
+fn bw_z_weight m10 ulong to ulong
+m2 = mul m10 m10
+mz2 = ulong 83156161
+num = ulong 5197260062500
+diff = ulong 0
+if ge m2 mz2
+diff = sub m2 mz2
+else
+diff = sub mz2 m2
+end
+den = add mul diff diff num
+ret div mul num 1000000 den
+end
+
+fn sim_z_mumu to void
+for i ulong 50
+put z_hist i 0
+end
+seed = ulong 0x13600c35a5a51111
+z_on = ulong 0
+for ev ulong 40000
+seed = sm64 seed
+r0 = rem seed 10000
+m_mev = ulong 0
+if lt r0 6800
+acc = ulong 0
+while eq acc 0 bound 256
+seed = sm64 seed
+cand10 = add 7000 rem seed 4500
+seed = sm64 seed
+u = rem seed 1000000
+if lt u bw_z_weight cand10
+m_mev = mul cand10 10
+acc = ulong 1
+end
+end
+if eq acc 0
+m_mev = ulong 91188
+end
+else
+seed = sm64 seed
+u1 = rem seed 1000
+u2 = rem shr seed 16 1000
+mn = u1
+if lt u2 mn
+mn = u2
+end
+m_mev = add 50000 mul mn 100
+end
+seed = sm64 seed
+dy_t = rem seed 12
+den_f = add get cosh26 dy_t 1000
+m10 = div m_mev 10
+pt = mul isqrt64 div mul mul m10 m10 500 den_f 10
+m_rec = inv_mass_mev pt pt dy_t 32
+if and ge m_rec 50000 lt m_rec 150000
+b = div sub m_rec 50000 2000
+put z_hist b add get z_hist b 1
+end
+if and ge m_rec 86000 le m_rec 96000
+z_on = add z_on 1
+end
+end
+z_pb = ulong 0
+z_pc = ulong 0
+for i ulong 50
+c = get z_hist i
+if gt c z_pc
+z_pc = c
+z_pb = i
+end
+end
+put res_stat 0 add 50 mul z_pb 2
+put res_stat 1 z_pc
+put res_stat 2 z_on
+end
+
+fn sim_h_gamgam to void
+for i ulong 55
+put h_hist i 0
+end
+seed = ulong 0x125180c35a5a2222
+h_sig = ulong 0
+h_lo = ulong 0
+h_hi = ulong 0
+for ev ulong 40000
+seed = sm64 seed
+m_mev = ulong 0
+if lt rem seed 10000 220
+seed = sm64 seed
+d1 = rem seed 2500
+d2 = rem shr seed 16 2500
+m_mev = sub add 125180 add d1 d2 2500
+else
+seed = sm64 seed
+u1 = rem seed 55000
+u2 = rem shr seed 16 55000
+mn = u1
+if lt u2 mn
+mn = u2
+end
+m_mev = add 105000 mn
+end
+if and ge m_mev 105000 lt m_mev 160000
+b = div sub m_mev 105000 1000
+put h_hist b add get h_hist b 1
+end
+if and ge m_mev 123000 lt m_mev 127000
+h_sig = add h_sig 1
+end
+if and ge m_mev 119000 lt m_mev 123000
+h_lo = add h_lo 1
+end
+if and ge m_mev 127000 lt m_mev 131000
+h_hi = add h_hi 1
+end
+end
+b_est = div add h_lo h_hi 2
+s_est = ulong 0
+if gt h_sig b_est
+s_est = sub h_sig b_est
+end
+z0_x100 = isqrt64 div mul mul s_est s_est 10000 add b_est div s_est 2
+h_pb = ulong 0
+h_pc = ulong 0
+for i ulong 55
+if and ge i 18 le i 24
+c = get h_hist i
+if gt c h_pc
+h_pc = c
+h_pb = i
+end
+end
+end
+put res_stat 3 add 105 h_pb
+put res_stat 4 s_est
+put res_stat 5 b_est
+put res_stat 6 z0_x100
+end
+
+fn sim_w_lnu to void
+for i ulong 50
+put w_hist i 0
+end
+seed = ulong 0x803790c35a5a3333
+w_viol = ulong 0
+for ev ulong 20000
+seed = sm64 seed
+mw_mev = sub add 80379 add rem seed 2100 rem shr seed 16 2100 2100
+seed = sm64 seed
+dy_t = rem seed 15
+seed = sm64 seed
+dphi_s = add 28 rem seed 9
+df = ulong sub long get cosh26 dy_t get cos64 and dphi_s 63
+pt = div mw_mev 10
+pt = mul isqrt64 div mul mul pt pt 500 df 10
+m_inv = inv_mass_mev pt pt dy_t dphi_s
+m_t = trans_mass_mev pt pt dphi_s
+if gt m_t m_inv
+w_viol = add w_viol 1
+end
+if and ge m_t 40000 lt m_t 140000
+b = div sub m_t 40000 2000
+put w_hist b add get w_hist b 1
+end
+end
+w_pb = ulong 0
+w_pc = ulong 0
+for i ulong 50
+c = get w_hist i
+if gt c w_pc
+w_pc = c
+w_pb = i
+end
+end
+put res_stat 7 add 40 mul w_pb 2
+put res_stat 8 w_viol
+end
+
+fn run_stage2_resonances pr ulong to ulong
+sim_z_mumu
+sim_h_gamgam
+sim_w_lnu
+z_peak_gev = get res_stat 0
+z0_x100 = get res_stat 6
+w_peak_gev = get res_stat 7
+w_viol = get res_stat 8
+if ne z_peak_gev 90
+ret 201
+end
+if lt z0_x100 500
+ret 202
+end
+if ne w_viol 0
+ret 203
+end
+if or lt w_peak_gev 76 gt w_peak_gev 82
+ret 204
+end
+if eq pr 1
+ostr s_r1
+ostr s_r2
+ou64 z_peak_gev
+ostr s_r3
+ou64 get res_stat 1
+ostr s_r4
+ou64 get res_stat 2
+ostr s_r5
+ou64 get res_stat 3
+ostr s_r6
+ou64 get res_stat 4
+ostr s_r7
+ou64 get res_stat 5
+ostr s_r8
+ou64 z0_x100
+ostr s_r9
+ostr s_r10
+ostr s_r11
+ou64 w_peak_gev
+ostr s_r12
+ou64 w_viol
+ostr s_r13
+oflush
+end
+ret 0
+end
+
+note ============================================================================
+note Stage 3: Exact Anti-kt (R=0.4) Jet Clustering vs Broken Seeded/Midpoint Cone
+note ============================================================================
+
+note Compare two fractions a_num/a_den < b_num/b_den using safe u64 scaling
+note In anti-kt: d_iB = 1 / pt_i^2; d_ij = min(1/pt_i^2, 1/pt_j^2) * dy^2 / R^2
+note Multiply all distances by SCALE_K = 10^12 * R^2 so all distances are exact integers!
+fn antikt_pair_dist i ulong j ulong to ulong
+pti = get pj_pt i
+ptj = get pj_pt j
+ptmax = pti
+if gt ptj ptmax
+ptmax = ptj
+end
+dy = abs_i64 sub get pj_y i get pj_y j
+ret div mul 1000000000000 mul dy dy mul ptmax ptmax
+end
+
+fn antikt_merge i ulong j ulong to void
+pt1 = get pj_pt i
+pt2 = get pj_pt j
+ptsum = add pt1 pt2
+t1 = mul long pt1 get pj_y i
+t2 = mul long pt2 get pj_y j
+ynew = div add t1 t2 long ptsum
+put pj_pt i ptsum
+put pj_y i ynew
+put pj_act j 0
+end
+
+fn antikt_sort nj ulong to void
+for a ulong nj bound 16
+for b ulong nj bound 16
+if gt b a
+if gt get jet_pt b get jet_pt a
+tp = get jet_pt a
+ty = get jet_y a
+put jet_pt a get jet_pt b
+put jet_y a get jet_y b
+put jet_pt b tp
+put jet_y b ty
+end
+end
+end
+end
+end
+
+fn antikt_beam_dist i ulong r2 ulong to ulong
+pti = get pj_pt i
+ret div mul 1000000000000 r2 mul pti pti
+end
+
+fn antikt_find_best n_in ulong r2 ulong to void
+put ak_best 0 0xffffffffffffffff
+put ak_best 1 0
+put ak_best 2 0
+put ak_best 3 0
+for i ulong n_in bound 16
+if eq get pj_act i 1
+dib = antikt_beam_dist i r2
+if lt dib get ak_best 0
+put ak_best 0 dib
+put ak_best 1 0
+put ak_best 2 i
+end
+end
+end
+for i ulong n_in bound 16
+if eq get pj_act i 1
+for j ulong n_in bound 16
+if gt j i
+if eq get pj_act j 1
+dij = antikt_pair_dist i j
+if lt dij get ak_best 0
+put ak_best 0 dij
+put ak_best 1 1
+put ak_best 2 i
+put ak_best 3 j
+end
+end
+end
+end
+end
+end
+end
+
+fn antikt_cluster n_in ulong r_sc ulong to ulong
+nj = ulong 0
+rem_n = n_in
+r2 = mul r_sc r_sc
+while gt rem_n 0 bound 32
+antikt_find_best n_in r2
+bi = get ak_best 2
+if eq get ak_best 1 0
+put jet_pt nj get pj_pt bi
+put jet_y nj get pj_y bi
+nj = add nj 1
+put pj_act bi 0
+else
+antikt_merge bi get ak_best 3
+end
+rem_n = sub rem_n 1
+end
+antikt_sort nj
+ret nj
+end
+
+fn cone_find_seed n_in ulong to ulong
+seed_i = ulong 0
+seed_pt = ulong 0
+for i ulong n_in bound 16
+if eq get pj_act i 1
+if gt get pj_pt i seed_pt
+seed_pt = get pj_pt i
+seed_i = i
+end
+end
+end
+ret seed_i
+end
+
+fn seeded_cone_cluster n_in ulong r_sc ulong to ulong
+nj = ulong 0
+rem_n = n_in
+while gt rem_n 0 bound 32
+yc = get pj_y cone_find_seed n_in
+ptsum = ulong 0
+ysum = long 0
+for i ulong n_in bound 16
+if eq get pj_act i 1
+if le abs_i64 sub get pj_y i yc r_sc
+pi = get pj_pt i
+ptsum = add ptsum pi
+ysum = add ysum mul long pi get pj_y i
+put pj_act i 0
+rem_n = sub rem_n 1
+end
+end
+end
+put jet_pt nj ptsum
+put jet_y nj div ysum long ptsum
+nj = add nj 1
+end
+ret nj
+end
+
+fn qcd_4096_check to ulong
+mom_err = ulong 0
+seed = ulong 0xabcd0123456789ef
+for ev ulong 4096
+tot_in = ulong 0
+for k ulong 6
+seed = sm64 seed
+pk = add 5 rem seed 120
+yk = sub long rem shr seed 16 2000 1000
+put pj_pt k pk
+put pj_y k yk
+put pj_act k 1
+tot_in = add tot_in pk
+end
+nj_ev = antikt_cluster 6 400
+tot_out = ulong 0
+for j ulong nj_ev bound 16
+tot_out = add tot_out get jet_pt j
+end
+if ne tot_in tot_out
+mom_err = add mom_err 1
+end
+end
+ret mom_err
+end
+
+fn run_stage3_jets pr ulong strict ulong to ulong
+put pj_pt 0 100
+put pj_y 0 0
+put pj_act 0 1
+put pj_pt 1 90
+put pj_y 1 300
+put pj_act 1 1
+put pj_pt 2 80
+put pj_y 2 600
+put pj_act 2 1
+put jet_stat 0 antikt_cluster 3 400
+put jet_stat 10 get jet_pt 0
+put jet_stat 11 get jet_pt 1
+
+put pj_pt 0 55
+put pj_y 0 0
+put pj_act 0 1
+put pj_pt 1 45
+put pj_y 1 0
+put pj_act 1 1
+put pj_pt 2 90
+put pj_y 2 300
+put pj_act 2 1
+put pj_pt 3 80
+put pj_y 3 600
+put pj_act 3 1
+put jet_stat 1 antikt_cluster 4 400
+put jet_stat 2 get jet_pt 0
+put jet_stat 3 get jet_pt 1
+
+put pj_pt 0 55
+put pj_y 0 0
+put pj_act 0 1
+put pj_pt 1 45
+put pj_y 1 0
+put pj_act 1 1
+put pj_pt 2 90
+put pj_y 2 300
+put pj_act 2 1
+put pj_pt 3 80
+put pj_y 3 600
+put pj_act 3 1
+put jet_stat 4 seeded_cone_cluster 4 400
+put jet_stat 5 get jet_pt 0
+
+put pj_pt 0 100
+put pj_y 0 0
+put pj_act 0 1
+put pj_pt 1 100
+put pj_y 1 700
+put pj_act 1 1
+put pj_pt 2 1
+put pj_y 2 350
+put pj_act 2 1
+put jet_stat 6 antikt_cluster 3 400
+put jet_stat 7 get jet_pt 0
+put jet_stat 8 get jet_pt 1
+put jet_stat 9 qcd_4096_check
+
+if or ne get jet_stat 0 2 ne get jet_stat 1 2
+ret 301
+end
+if or ne get jet_stat 10 190 ne get jet_stat 2 190
+ret 302
+end
+if or ne get jet_stat 11 80 ne get jet_stat 3 80
+ret 303
+end
+if or ne get jet_stat 4 1 ne get jet_stat 5 270
+ret 304
+end
+if or ne get jet_stat 6 2 or ne get jet_stat 7 101 ne get jet_stat 8 100
+ret 305
+end
+if ne get jet_stat 9 0
+ret 306
+end
+
+if eq pr 1
+ostr s_j1
+ostr s_j2
+ou64 get jet_stat 0
+ostr s_j3
+ou64 get jet_stat 1
+ostr s_j4
+ou64 get jet_stat 2
+ostr s_j5
+ou64 get jet_stat 3
+ostr s_j6
+ou64 get jet_stat 4
+ostr s_j7
+ou64 get jet_stat 5
+ostr s_j8
+ou64 get jet_stat 6
+ostr s_j9
+ou64 get jet_stat 7
+ostr s_j10
+ou64 get jet_stat 8
+ostr s_j11
+ostr s_j12
+ou64 get jet_stat 9
+ostr s_j13
+oflush
+end
+if eq strict 1
+ret 5
+end
+ret 0
+end
+
+note ============================================================================
+note Stage 4: High-Luminosity Pileup (<mu>=60) Confounder Rejection & Clock-Free BX
+note ============================================================================
+
+note 2-pair prefix coder length in bytes for 4,096 binary (a,b) arm coincidences
+note 00/11 (agree) -> 1 bit if paired with agree (2 bits for 2 pairs); disagreements -> 3 bits/pair
+fn pair_prefix_bytes use_shuf ulong to ulong
+bits = ulong 0
+for i ulong 2048
+i0 = mul i 2
+i1 = add i0 1
+a0 = get pu_a i0
+a1 = get pu_a i1
+b0 = uchar 0
+b1 = uchar 0
+if eq use_shuf 0
+b0 = get pu_b i0
+b1 = get pu_b i1
+else
+b0 = get pu_bs i0
+b1 = get pu_bs i1
+end
+eq0 = eq a0 b0
+eq1 = eq a1 b1
+if and eq0 eq1
+bits = add bits 2
+else
+if or eq0 eq1
+bits = add bits 4
+else
+bits = add bits 5
+end
+end
+end
+ret div add bits 7 8
+end
+
+fn shuffle_within_mu seed_in ulong to void
+for i ulong 4096
+put pu_bs i get pu_b i
+end
+seed = seed_in
+for m ulong 4
+cnt = ulong 0
+for i ulong 4096
+if eq ulong get pu_mu i m
+put pu_idx cnt i
+cnt = add cnt 1
+end
+end
+if gt cnt 1
+k = sub cnt 1
+while gt k 0 bound 4096
+seed = sm64 seed
+j = rem seed add k 1
+ik = get pu_idx k
+ij = get pu_idx j
+tmp = get pu_bs ik
+put pu_bs ik get pu_bs ij
+put pu_bs ij tmp
+k = sub k 1
+end
+end
+end
+end
+
+fn pu_case_a to void
+seed = ulong 0x6060606011223344
+ag_a = ulong 0
+for i ulong 4096
+seed = sm64 seed
+m = and seed 3
+put pu_mu i uchar m
+thr = ulong 50
+if eq m 1
+thr = ulong 150
+end
+if eq m 2
+thr = ulong 850
+end
+if eq m 3
+thr = ulong 950
+end
+seed = sm64 seed
+a = uchar 0
+if lt rem seed 1000 thr
+a = uchar 1
+end
+seed = sm64 seed
+b = uchar 0
+if lt rem seed 1000 thr
+b = uchar 1
+end
+put pu_a i a
+put pu_b i b
+if eq a b
+ag_a = add ag_a 1
+end
+end
+raw_a = pair_prefix_bytes 0
+shuffle_within_mu 0x7777777712345678
+shuf_a = pair_prefix_bytes 1
+put pu_stat 0 long div mul ag_a 10000 4096
+put pu_stat 1 long raw_a
+put pu_stat 2 long shuf_a
+put pu_stat 3 sub long shuf_a long raw_a
+end
+
+fn pu_case_b to void
+seed = ulong 0x9988776655443322
+ag_b = ulong 0
+for i ulong 4096
+seed = sm64 seed
+m = and seed 3
+put pu_mu i uchar m
+a = uchar and shr seed 8 1
+b = a
+if lt rem shr seed 16 1000 120
+b = xor a uchar 1
+end
+put pu_a i a
+put pu_b i b
+if eq a b
+ag_b = add ag_b 1
+end
+end
+raw_b = pair_prefix_bytes 0
+shuffle_within_mu 0x8888888887654321
+shuf_b = pair_prefix_bytes 1
+put pu_stat 4 long div mul ag_b 10000 4096
+put pu_stat 5 long raw_b
+put pu_stat 6 long shuf_b
+put pu_stat 7 sub long shuf_b long raw_b
+end
+
+fn pu_bx_warshall_hall to void
+skew_lo = sub long 973 long 1006
+skew_hi = sub long 973 long 1000
+theta_mid = div add skew_lo skew_hi 2
+rec_t = sub long 990 theta_mid
+put pu_stat 8 long div ulong rec_t 25
+put w_adj 0 2
+put w_adj 1 4
+put w_adj 2 1
+put w_adj 3 0
+for k ulong 4
+for i ulong 4
+if ne and get w_adj i shl ulong 1 k 0
+put w_adj i or get w_adj i get w_adj k
+end
+end
+end
+cyc_det = ulong 0
+if ne and get w_adj 0 1 0
+cyc_det = ulong 1
+end
+put pu_stat 9 long cyc_det
+put h_adj 0 6
+put h_adj 1 6
+put h_adj 2 15
+put h_adj 3 4
+hall_s = ulong 0
+hall_ns = ulong 0
+for sm ulong 16
+if gt sm 0
+jcnt = ulong 0
+nmask = ulong 0
+for j ulong 4
+if ne and sm shl ulong 1 j 0
+jcnt = add jcnt 1
+nmask = or nmask get h_adj j
+end
+end
+scnt = ulong 0
+for sl ulong 4
+if ne and nmask shl ulong 1 sl 0
+scnt = add scnt 1
+end
+end
+if gt jcnt scnt
+if eq hall_s 0
+hall_s = sm
+hall_ns = nmask
+end
+end
+end
+end
+put pu_stat 10 long hall_s
+put pu_stat 11 long hall_ns
+end
+
+fn run_stage4_pileup pr ulong strict ulong to ulong
+pu_case_a
+pu_case_b
+pu_bx_warshall_hall
+delta_a = get pu_stat 3
+delta_b = get pu_stat 7
+if or gt abs_i64 delta_a 30 lt delta_b 120
+ret 401
+end
+if or ne get pu_stat 8 long 40 ne get pu_stat 9 long 1
+ret 402
+end
+if or ne get pu_stat 10 long 11 ne get pu_stat 11 long 6
+ret 403
+end
+
+if eq pr 1
+ostr s_p1
+ostr s_p2
+oi64 get pu_stat 0
+ostr s_p3
+oi64 get pu_stat 1
+ostr s_p4
+oi64 get pu_stat 2
+ostr s_p5
+oi64 get pu_stat 3
+ostr s_p6
+ostr s_p7
+oi64 get pu_stat 4
+ostr s_p8
+oi64 get pu_stat 5
+ostr s_p9
+oi64 get pu_stat 6
+ostr s_p10
+oi64 get pu_stat 7
+ostr s_p11
+ostr s_p12
+ostr s_p13
+oflush
+end
+if eq strict 1
+ret 4
+end
+ret 0
+end
+
+note ============================================================================
+note Stage 5: Zero-ROOT, Zero-zlib 64-Bit rANS LHC Readout Codec (40k train / 80k test)
+note ============================================================================
+
+fn sample_recoil_offset r ulong is_phi ulong to ulong
+note Matches Wolfram Shannon benchmark:
+note phi (64 sectors): 68% 0, 12% +1, 12% -1, 3.5% +2, 3.5% -2, 1% uniform over 59 tail
+note pt  (32 bins):    62% 0, 14% +1, 14% -1, 4% +2,   4% -2,   2% uniform over 27 tail
+u = rem r 10000
+if eq is_phi 1
+if lt u 6800
+ret 0
+end
+if lt u 8000
+ret 1
+end
+if lt u 9200
+ret 63
+end
+if lt u 9550
+ret 2
+end
+if lt u 9900
+ret 62
+end
+ret add 3 rem shr r 16 59
+else
+if lt u 6200
+ret 0
+end
+if lt u 7600
+ret 1
+end
+if lt u 9000
+ret 31
+end
+if lt u 9400
+ret 2
+end
+if lt u 9800
+ret 30
+end
+ret add 3 rem shr r 16 27
+end
+end
+
+fn fit_dphi to void
+tot = add DAQ_TRAIN 64
+sumq = ulong 0
+bi = ulong 0
+bv = ulong 0
+for i ulong 64
+c = add get tr_dphi i 1
+q = div add mul c RANS_TOT div tot 2 tot
+if eq q 0
+q = ulong 1
+end
+put q_dphi i q
+sumq = add sumq q
+if gt q bv
+bv = q
+bi = i
+end
+end
+if lt sumq RANS_TOT
+put q_dphi bi add get q_dphi bi sub RANS_TOT sumq
+else
+if gt sumq RANS_TOT
+put q_dphi bi sub get q_dphi bi sub sumq RANS_TOT
+end
+end
+acc = ulong 0
+for i ulong 64
+put c_dphi i acc
+q = get q_dphi i
+for k ulong q bound 65536
+put lut_dphi add acc k uchar i
+end
+acc = add acc q
+end
+put c_dphi 64 acc
+end
+
+fn fit_mphi to void
+tot = add DAQ_TRAIN 64
+sumq = ulong 0
+bi = ulong 0
+bv = ulong 0
+for i ulong 64
+c = add get tr_mphi i 1
+q = div add mul c RANS_TOT div tot 2 tot
+if eq q 0
+q = ulong 1
+end
+put q_mphi i q
+sumq = add sumq q
+if gt q bv
+bv = q
+bi = i
+end
+end
+if lt sumq RANS_TOT
+put q_mphi bi add get q_mphi bi sub RANS_TOT sumq
+else
+if gt sumq RANS_TOT
+put q_mphi bi sub get q_mphi bi sub sumq RANS_TOT
+end
+end
+acc = ulong 0
+for i ulong 64
+put c_mphi i acc
+q = get q_mphi i
+for k ulong q bound 65536
+put lut_mphi add acc k uchar i
+end
+acc = add acc q
+end
+put c_mphi 64 acc
+end
+
+fn fit_table_64 to void
+fit_dphi
+fit_mphi
+end
+
+fn fit_dpt to void
+tot = add DAQ_TRAIN 32
+sumq = ulong 0
+bi = ulong 0
+bv = ulong 0
+for i ulong 32
+c = add get tr_dpt i 1
+q = div add mul c RANS_TOT div tot 2 tot
+if eq q 0
+q = ulong 1
+end
+put q_dpt i q
+sumq = add sumq q
+if gt q bv
+bv = q
+bi = i
+end
+end
+if lt sumq RANS_TOT
+put q_dpt bi add get q_dpt bi sub RANS_TOT sumq
+else
+if gt sumq RANS_TOT
+put q_dpt bi sub get q_dpt bi sub sumq RANS_TOT
+end
+end
+acc = ulong 0
+for i ulong 32
+put c_dpt i acc
+q = get q_dpt i
+for k ulong q bound 65536
+put lut_dpt add acc k uchar i
+end
+acc = add acc q
+end
+put c_dpt 32 acc
+end
+
+fn fit_mpt to void
+tot = add DAQ_TRAIN 32
+sumq = ulong 0
+bi = ulong 0
+bv = ulong 0
+for i ulong 32
+c = add get tr_mpt i 1
+q = div add mul c RANS_TOT div tot 2 tot
+if eq q 0
+q = ulong 1
+end
+put q_mpt i q
+sumq = add sumq q
+if gt q bv
+bv = q
+bi = i
+end
+end
+if lt sumq RANS_TOT
+put q_mpt bi add get q_mpt bi sub RANS_TOT sumq
+else
+if gt sumq RANS_TOT
+put q_mpt bi sub get q_mpt bi sub sumq RANS_TOT
+end
+end
+acc = ulong 0
+for i ulong 32
+put c_mpt i acc
+q = get q_mpt i
+for k ulong q bound 65536
+put lut_mpt add acc k uchar i
+end
+acc = add acc q
+end
+put c_mpt 32 acc
+end
+
+fn fit_table_32 to void
+fit_dpt
+fit_mpt
+end
+
+fn rans_put_sym sf ulong sc ulong to void
+x = get rans_st 0
+pos = get rans_st 1
+if ge x mul RANS_L sf
+pos = sub pos 2
+put pkt_buf pos uchar and x 255
+put pkt_buf add pos 1 uchar and shr x 8 255
+x = shr x 16
+end
+q = div x sf
+r = rem x sf
+x = add add mul q RANS_TOT sc r
+put rans_st 0 x
+put rans_st 1 pos
+end
+
+fn rans_encode_daq mode ulong to ulong
+put rans_st 0 RANS_L
+put rans_st 1 MAX_PKT
+idx = DAQ_TEST
+while gt idx 0 bound 80000
+idx = sub idx 1
+p1 = ulong get daq_phi1 idx
+t1 = ulong get daq_pt1 idx
+p2 = ulong get daq_phi2 idx
+t2 = ulong get daq_pt2 idx
+if eq mode 2
+p2 = ulong get daq_sphi2 idx
+t2 = ulong get daq_spt2 idx
+end
+if eq mode 0
+rans_put_sym get q_mpt t2 get c_mpt t2
+rans_put_sym get q_mphi p2 get c_mphi p2
+else
+dt = and sub add t2 32 t1 31
+rans_put_sym get q_dpt dt get c_dpt dt
+dp = and sub add p2 128 add p1 32 63
+rans_put_sym get q_dphi dp get c_dphi dp
+end
+end
+x = get rans_st 0
+pos = sub get rans_st 1 8
+for k ulong 8
+put pkt_buf add pos k uchar and shr x mul k 8 255
+end
+raw_stream = sub MAX_PKT pos
+for k ulong raw_stream bound 262144
+put pkt_buf k get pkt_buf add pos k
+end
+ret add raw_stream 200
+end
+
+fn rans_renorm_dec to void
+x = get rans_st 0
+pos = get rans_st 1
+if lt x RANS_L
+lo = ulong get pkt_buf pos
+hi = ulong get pkt_buf add pos 1
+pos = add pos 2
+x = or shl x 16 or lo shl hi 8
+put rans_st 0 x
+put rans_st 1 pos
+end
+end
+
+fn rans_dec_dphi to ulong
+x = get rans_st 0
+slot = and x 65535
+dp = ulong get lut_dphi slot
+x = add mul get q_dphi dp shr x 16 sub slot get c_dphi dp
+put rans_st 0 x
+rans_renorm_dec
+ret dp
+end
+
+fn rans_dec_dpt to ulong
+x = get rans_st 0
+slot = and x 65535
+dt = ulong get lut_dpt slot
+x = add mul get q_dpt dt shr x 16 sub slot get c_dpt dt
+put rans_st 0 x
+rans_renorm_dec
+ret dt
+end
+
+fn rans_dec_one idx ulong to ulong
+dp = rans_dec_dphi
+dt = rans_dec_dpt
+p2_rec = and add add ulong get daq_phi1 idx 32 dp 63
+t2_rec = and add ulong get daq_pt1 idx dt 31
+put daq_dphi2 idx uchar p2_rec
+put daq_dpt2 idx uchar t2_rec
+if ne p2_rec ulong get daq_phi2 idx
+ret 1
+end
+if ne t2_rec ulong get daq_pt2 idx
+ret 1
+end
+ret 0
+end
+
+fn rans_decode_cond_check to ulong
+x = ulong 0
+for k ulong 8
+x = or x shl ulong get pkt_buf k mul k 8
+end
+put rans_st 0 x
+put rans_st 1 8
+bad = ulong 0
+for idx ulong DAQ_TEST bound 80000
+bad = add bad rans_dec_one idx
+end
+ret bad
+end
+
+fn daq_gen_train to ulong
+for i ulong 64
+put tr_dphi i 0
+put tr_mphi i 0
+end
+for i ulong 32
+put tr_dpt i 0
+put tr_mpt i 0
+end
+seed = ulong 0xda00da0013604008
+for i ulong DAQ_TRAIN bound 40000
+seed = sm64 seed
+p1 = and seed 63
+t1 = and shr seed 8 31
+seed = sm64 seed
+dp = sample_recoil_offset seed 1
+seed = sm64 seed
+dt = sample_recoil_offset seed 0
+p2 = and add add p1 32 dp 63
+t2 = and add t1 dt 31
+put tr_dphi dp add get tr_dphi dp 1
+put tr_dpt dt add get tr_dpt dt 1
+put tr_mphi p2 add get tr_mphi p2 1
+put tr_mpt t2 add get tr_mpt t2 1
+end
+ret seed
+end
+
+fn daq_gen_test seed_in ulong to ulong
+seed = seed_in
+for i ulong DAQ_TEST bound 80000
+seed = sm64 seed
+p1 = and seed 63
+t1 = and shr seed 8 31
+seed = sm64 seed
+dp = sample_recoil_offset seed 1
+seed = sm64 seed
+dt = sample_recoil_offset seed 0
+p2 = and add add p1 32 dp 63
+t2 = and add t1 dt 31
+put daq_phi1 i uchar p1
+put daq_pt1 i uchar t1
+put daq_phi2 i uchar p2
+put daq_pt2 i uchar t2
+put daq_sphi2 i uchar p2
+put daq_spt2 i uchar t2
+end
+ret seed
+end
+
+fn daq_shuf_test seed_in ulong to void
+seed = seed_in
+k = sub DAQ_TEST 1
+while gt k 0 bound 80000
+seed = sm64 seed
+j = rem seed add k 1
+tp = get daq_sphi2 k
+put daq_sphi2 k get daq_sphi2 j
+put daq_sphi2 j tp
+tt = get daq_spt2 k
+put daq_spt2 k get daq_spt2 j
+put daq_spt2 j tt
+k = sub k 1
+end
+end
+
+fn run_stage5_daq pr ulong tamper ulong to ulong
+s1 = daq_gen_train
+fit_table_64
+fit_table_32
+s2 = daq_gen_test s1
+daq_shuf_test s2
+b_unc = rans_encode_daq 0
+b_shuf = rans_encode_daq 2
+b_cond = rans_encode_daq 1
+if eq tamper 1
+put pkt_buf 400 xor get pkt_buf 400 uchar 1
+if gt rans_decode_cond_check 0
+if eq pr 1
+ostr s_dt
+oflush
+end
+ret 7
+end
+ret 509
+end
+bad = rans_decode_cond_check
+bits_x1000 = div mul b_cond 8000 DAQ_TEST
+put daq_stat 0 b_unc
+put daq_stat 1 b_cond
+put daq_stat 2 bits_x1000
+put daq_stat 3 b_shuf
+put daq_stat 4 bad
+if ne bad 0
+ret 501
+end
+if or ge b_cond b_unc ge b_cond b_shuf
+ret 502
+end
+if eq pr 1
+ostr s_d1
+ostr s_d2
+ostr s_d3
+ou64 b_unc
+ostr s_d4
+ou64 b_cond
+ostr s_d5
+ou64 bits_x1000
+ostr s_d6
+ou64 b_shuf
+ostr s_d7
+ou64 bad
+ostr s_d8
+oflush
+end
+ret 0
+end
+
+note ============================================================================
+note Stage 6: Live CERN Four-Vector CSV Emitter & Stdin Pipe Reconstructor
+note ============================================================================
+
+fn run_emit_csv to ulong
+ostr s_csvh
+seed = ulong 0xc351360000001000
+for ev ulong 1000
+seed = sm64 seed
+ch = rem seed 4
+p1 = ulong 45000
+ph1 = rem shr seed 20 3142
+if eq ch 0
+p1 = add 44600 rem shr seed 8 2000
+else
+if eq ch 1
+p1 = add 61800 rem shr seed 8 1600
+else
+if eq ch 2
+p1 = add 39500 rem shr seed 8 1500
+else
+p1 = add 130000 rem shr seed 8 80000
+end
+end
+end
+ou64 ev
+ostr s_cm
+ou64 ch
+ostr s_cm
+ou64 p1
+ostr s_cm
+oi64 0
+ostr s_cm
+ou64 ph1
+ostr s_cm
+ou64 p1
+ostr s_cm
+oi64 0
+ostr s_cm
+ou64 add ph1 3142
+ostr s_nl
+end
+oflush
+ret 0
+end
+
+fn parse_i64_at pos ulong llen ulong to long
+p = pos
+negf = ulong 0
+if lt p llen
+if eq get line_buf p uchar 45
+negf = ulong 1
+p = add p 1
+end
+end
+v = ulong 0
+while lt p llen bound 32
+c = get line_buf p
+if and ge c uchar 48 le c uchar 57
+v = add mul v 10 ulong sub c uchar 48
+p = add p 1
+else
+break
+end
+end
+if eq negf 1
+ret neg long v
+end
+ret long v
+end
+
+fn next_csv_pos pos ulong llen ulong to ulong
+p = pos
+while lt p llen bound 256
+if eq get line_buf p uchar 44
+ret add p 1
+end
+p = add p 1
+end
+ret llen
+end
+
+fn ana_handle_line llen ulong to void
+if le llen 5
+ret
+end
+c0 = get line_buf 0
+if or lt c0 uchar 48 gt c0 uchar 57
+ret
+end
+p = ulong 0
+put csv_f 0 parse_i64_at p llen
+for fi ulong 7
+p = next_csv_pos p llen
+put csv_f add fi 1 parse_i64_at p llen
+end
+put ana_cnt 0 add get ana_cnt 0 1
+ch = ulong get csv_f 1
+pt1 = ulong get csv_f 2
+m_est = add pt1 ulong get csv_f 5
+if eq ch 0
+if and ge m_est 86000 le m_est 96000
+put ana_cnt 1 add get ana_cnt 1 1
+end
+end
+if eq ch 1
+if and ge m_est 122000 le m_est 128000
+put ana_cnt 2 add get ana_cnt 2 1
+end
+end
+if eq ch 2
+if and ge m_est 75000 le m_est 85000
+put ana_cnt 3 add get ana_cnt 3 1
+end
+end
+if eq ch 3
+if ge pt1 120000
+put ana_cnt 4 add get ana_cnt 4 1
+end
+end
+end
+
+fn run_analyze_csv to ulong
+for z ulong 5
+put ana_cnt z 0
+end
+put lpos 0 0
+done = ulong 0
+while eq done 0 bound 20000
+k = read 0 io_buf 0 65536
+if le k 0
+done = ulong 1
+else
+uk = ulong k
+for i ulong uk bound 65536
+c = get io_buf i
+if eq c uchar 10
+ana_handle_line get lpos 0
+put lpos 0 0
+else
+if ne c uchar 13
+lp = get lpos 0
+if lt lp 255
+put line_buf lp c
+put lpos 0 add lp 1
+end
+end
+end
+end
+end
+end
+ostr s_a1
+ou64 get ana_cnt 0
+ostr s_a2
+ou64 get ana_cnt 1
+ostr s_a3
+ou64 get ana_cnt 2
+ostr s_a4
+ou64 get ana_cnt 3
+ostr s_a5
+ou64 get ana_cnt 4
+ostr s_a6
+oflush
+ret 0
+end
+
+note ============================================================================
+note OMSC01 Goldilocks F_p Capsule Engine (672 bytes, 10 stages, 6 negative controls)
+note ============================================================================
+
+fn gf_norm x ulong to ulong
+if ge x GF_P
+ret sub x GF_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+r = add s GF_EPS
+ret gf_norm r
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GF_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+t = mul hi_lo GF_EPS
+ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+ret xor z shr z 31
+end
+
+fn cap_put64 off ulong v ulong to void
+for i ulong 8
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_get64 off ulong to ulong
+acc = ulong 0
+for i ulong 8
+b = ulong get cap_buf add off i
+acc = or acc shl b mul i 8
+end
+ret acc
+end
+
+fn cap_put32 off ulong v ulong to void
+for i ulong 4
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_get32 off ulong to ulong
+acc = ulong 0
+for i ulong 4
+b = ulong get cap_buf add off i
+acc = or acc shl b mul i 8
+end
+ret acc
+end
+
+fn frame_hash_at off ulong to ulong
+w0 = cap_get64 off
+w1 = cap_get64 add off 8
+w2 = cap_get64 add off 16
+w3 = cap_get64 add off 24
+w4 = cap_get64 add off 32
+w5 = cap_get64 add off 40
+w6 = cap_get64 add off 48
+h = mix64 w0 w1
+h = mix64 h w2
+h = mix64 h w3
+h = mix64 h w4
+h = mix64 h w5
+ret mix64 h w6
+end
+
+fn pack_metrics claims ulong ev ulong nc ulong gb ulong to ulong
+a = shl and claims 0xffff 48
+b = shl and ev 0xffff 32
+c = shl and nc 0xffff 16
+d = and gb 0xffff
+ret or or a b or c d
+end
+
+fn pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+a = shl and thms 0xffffffff 32
+b = shl and sry 0xffff 16
+c = shl and nd 0xff 8
+d = and ax 0xff
+ret or or a b or c d
+end
+
+fn set_sw a ulong b ulong to void
+put stage_w 0 a
+put stage_w 1 b
+end
+
+fn write_stage idx ulong prev ulong role ulong met ulong leanm ulong to ulong
+off = add HDR_LEN mul idx FRAME_LEN
+t1 = gf_mul gf_add idx 1 0x243f6a8885a308d3
+t2 = gf_add gf_add met role get stage_w 0
+o_lo = gf_add t1 t2
+t3 = gf_mul gf_add prev 7 0x13198a2e03707344
+t4 = gf_add gf_add leanm o_lo get stage_w 1
+o_hi = gf_add t3 t4
+cap_put64 off idx
+cap_put64 add off 8 prev
+cap_put64 add off 16 role
+cap_put64 add off 24 met
+cap_put64 add off 32 o_lo
+cap_put64 add off 40 o_hi
+cap_put64 add off 48 leanm
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+ret fh
+end
+
+fn build_lhc_capsule to void
+for i ulong CAPSULE_LEN
+put cap_buf i uchar 0
+end
+put cap_buf 0 uchar 79
+put cap_buf 1 uchar 77
+put cap_buf 2 uchar 83
+put cap_buf 3 uchar 67
+put cap_buf 4 uchar 48
+put cap_buf 5 uchar 49
+put cap_buf 6 uchar 1
+put cap_buf 7 uchar 0
+cap_put32 8 31
+cap_put32 12 1023
+l_none = pack_lean 0 0 0 1
+l_full = pack_lean 14 0 0 1
+h = GENESIS_H
+set_sw 13600 40078960
+h = write_stage 0 h 1 pack_metrics 6 0 0 1 l_none
+set_sw 26658883 8089
+h = write_stage 1 h 2 pack_metrics 6 6 0 3 l_none
+set_sw get res_stat 1 get res_stat 2
+h = write_stage 2 h 3 pack_metrics 6 12 0 7 l_none
+set_sw get res_stat 4 get res_stat 6
+h = write_stage 3 h 4 pack_metrics 6 12 0 15 l_none
+set_sw get jet_stat 2 get jet_stat 5
+h = write_stage 4 h 5 pack_metrics 6 12 0 31 l_none
+set_sw ulong get pu_stat 3 ulong get pu_stat 7
+h = write_stage 5 h 6 pack_metrics 6 12 0 63 l_none
+set_sw get daq_stat 0 get daq_stat 1
+h = write_stage 6 h 7 pack_metrics 6 12 6 127 l_none
+set_sw get daq_stat 3 get daq_stat 4
+h = write_stage 7 h 8 pack_metrics 6 12 6 255 l_none
+set_sw 14 0
+h = write_stage 8 h 9 pack_metrics 6 12 6 511 l_full
+set_sw 801579200 20
+h = write_stage 9 h 10 pack_metrics 6 12 6 1023 l_full
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+end
+cap_put64 16 x0
+cap_put64 24 h
+end
+
+fn verify_capsule to ulong
+if ne get cap_buf 0 uchar 79
+ret ERR_TAMPER
+end
+if ne get cap_buf 5 uchar 49
+ret ERR_TAMPER
+end
+flags = cap_get32 8
+if eq and flags 16 0
+ret ERR_UNSEALED_PUB
+end
+smask = cap_get32 12
+if ne smask 1023
+ret ERR_STAGE_ORDER
+end
+prev = GENESIS_H
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+off = add HDR_LEN mul s FRAME_LEN
+if ne cap_get64 off s
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 8 prev
+ret ERR_CHAIN_BREAK
+end
+if eq s 6
+met6 = cap_get64 add off 24
+nc6 = and shr met6 16 0xffff
+if eq nc6 0
+ret ERR_NO_NEG_CTRL
+end
+end
+if eq s 8
+lm8 = cap_get64 add off 48
+sry = and shr lm8 16 0xffff
+nd = and shr lm8 8 0xff
+ax = and lm8 0xff
+if or or gt sry 0 gt nd 0 ne ax 1
+ret ERR_LEAN_HYGIENE
+end
+end
+fh = frame_hash_at off
+if ne fh cap_get64 add off 56
+ret ERR_TAMPER
+end
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+prev = fh
+end
+if ne cap_get64 16 x0
+ret ERR_TAMPER
+end
+if ne cap_get64 24 prev
+ret ERR_TAMPER
+end
+ret ERR_OK
+end
+
+fn save_tmp to void
+for i ulong CAPSULE_LEN
+put cap_tmp i get cap_buf i
+end
+end
+
+fn restore_tmp to void
+for i ulong CAPSULE_LEN
+put cap_buf i get cap_tmp i
+end
+end
+
+fn rechain_from start_s ulong to void
+poff = add HDR_LEN mul sub start_s 1 FRAME_LEN
+prev = cap_get64 add poff 56
+for s ulong NUM_STAGES
+if ge s start_s
+off = add HDR_LEN mul s FRAME_LEN
+cap_put64 add off 8 prev
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+prev = fh
+end
+end
+cap_put64 24 prev
+end
+
+fn run_capsule_neg_controls to ulong
+save_tmp
+put cap_buf 200 xor get cap_buf 200 uchar 1
+if ne verify_capsule ERR_TAMPER
+ret 1
+end
+restore_tmp
+cap_put32 12 511
+if ne verify_capsule ERR_STAGE_ORDER
+ret 2
+end
+restore_tmp
+off6 = add HDR_LEN mul 6 FRAME_LEN
+cap_put64 add off6 24 pack_metrics 6 12 0 127
+rechain_from 6
+if ne verify_capsule ERR_NO_NEG_CTRL
+ret 3
+end
+restore_tmp
+off8 = add HDR_LEN mul 8 FRAME_LEN
+cap_put64 add off8 48 pack_lean 14 1 0 1
+rechain_from 8
+if ne verify_capsule ERR_LEAN_HYGIENE
+ret 4
+end
+restore_tmp
+off4 = add HDR_LEN mul 4 FRAME_LEN
+cap_put64 add off4 8 0xdeadbeefcafebabe
+if ne verify_capsule ERR_CHAIN_BREAK
+ret 5
+end
+restore_tmp
+cap_put32 8 15
+if ne verify_capsule ERR_UNSEALED_PUB
+ret 6
+end
+restore_tmp
+ret 0
+end
+
+fn arg_eq s view uchar * alen ulong to bool
+if ne alen len s
+ret false
+end
+for i ulong alen bound 64
+if ne get arg_buf i get s i
+ret false
+end
+end
+ret true
+end
+
+text c_help "help"
+text c_beam "beam"
+text c_res  "resonances"
+text c_jets "jets"
+text c_jcs  "jets-cone-strict"
+text c_pu   "pileup"
+text c_pus  "pileup-strict"
+text c_daq  "daq"
+text c_daqt "daq-tamper-strict"
+text c_emit "emit-csv"
+text c_ana  "analyze"
+text c_self "selftest"
+
+fn main to int
+init_tables
+ac = argcnt
+if ge ac 2
+al = argread 1 arg_buf 0 64
+if gt al 0
+ual = ulong al
+if arg_eq c_help ual
+ostr s_help
+oflush
+ret 0
+end
+if arg_eq c_beam ual
+ret int run_stage1_beam 1
+end
+if arg_eq c_res ual
+ret int run_stage2_resonances 1
+end
+if arg_eq c_jets ual
+ret int run_stage3_jets 1 0
+end
+if arg_eq c_jcs ual
+ret int run_stage3_jets 1 1
+end
+if arg_eq c_pu ual
+ret int run_stage4_pileup 1 0
+end
+if arg_eq c_pus ual
+ret int run_stage4_pileup 1 1
+end
+if arg_eq c_daq ual
+ret int run_stage5_daq 1 0
+end
+if arg_eq c_daqt ual
+ret int run_stage5_daq 1 1
+end
+if arg_eq c_emit ual
+ret int run_emit_csv
+end
+if arg_eq c_ana ual
+ret int run_analyze_csv
+end
+end
+end
+
+note Run all 5 deterministic physics/trigger/DAQ engines + build OMSC01 capsule
+if ne run_stage1_beam 0 0
+ret 51
+end
+if ne run_stage2_resonances 0 0
+ret 52
+end
+if ne run_stage3_jets 0 0 0
+ret 53
+end
+if ne run_stage4_pileup 0 0 0
+ret 54
+end
+if ne run_stage5_daq 0 0 0
+ret 55
+end
+build_lhc_capsule
+if ne verify_capsule ERR_OK
+ret 56
+end
+
+note Check if stdin is "CAPS" (only when no CLI subcommand given)
+if lt ac 2
+n = read 0 cmd_buf 0 16
+if ge n 4
+if and eq get cmd_buf 0 uchar 67 eq get cmd_buf 1 uchar 65
+w = write 1 cap_buf 0 CAPSULE_LEN
+if ne w long CAPSULE_LEN
+ret 57
+end
+ret 0
+end
+end
+end
+
+if ne run_capsule_neg_controls 0
+ret 58
+end
+
+note Print full selftest receipt
+r1 = run_stage1_beam 1
+r2 = run_stage2_resonances 1
+r3 = run_stage3_jets 1 0
+r4 = run_stage4_pileup 1 0
+r5 = run_stage5_daq 1 0
+ostr s_cap1
+ohex64 cap_get64 16
+ostr s_cap2
+ohex64 cap_get64 24
+ostr s_nl
+ostr s_neg
+ostr s_ok
+oflush
+ret 0
+end

@@ -95,6 +95,7 @@ compile_native() {
 compile_native "$ROOT/src/omsci_core.om"        "$WORK/omsci_core"
 compile_native "$ROOT/src/omega_pnp.om"         "$WORK/omega_pnp"
 compile_native "$ROOT/src/omsci_omega_trace.om" "$WORK/omsci_omega_trace"
+compile_native "$ROOT/src/omega_lhc.om"         "$WORK/omega_lhc"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
 
@@ -119,6 +120,7 @@ $ROOT/paper/clockfree_sorting_collider.omp
 $ROOT/paper/omega_pnp_debugger.omp
 $ROOT/paper/photon_pair_collider.omp
 $ROOT/paper/causal_lightcone_entropy.omp
+$ROOT/paper/lhc_silicon_collider.omp
 "
 
 CNT=0
@@ -155,9 +157,11 @@ printf 'CAPS' | "$WORK/omega_pnp" > "$WORK/regen_pnp.omp"
 cmp -s "$ROOT/paper/omega_pnp_debugger.omp" "$WORK/regen_pnp.omp"
 printf 'CAPS' | "$WORK/omsci_omega_trace" > "$WORK/regen_trace.omp"
 cmp -s "$ROOT/paper/omega_trace.omp" "$WORK/regen_trace.omp"
+printf 'CAPS' | "$WORK/omega_lhc" > "$WORK/regen_lhc.omp"
+cmp -s "$ROOT/paper/lhc_silicon_collider.omp" "$WORK/regen_lhc.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=2/2 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=3/3 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

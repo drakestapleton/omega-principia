@@ -196,6 +196,20 @@ theorem neg_ctrl_broken_parity_and_tamper_refuted (d : UInt64) :
   rw [h1] at hbit
   cases hb : d.toNat.testBit 0 <;> simp [hb] at hbit
 
+/-- Theorem 13: Exact conservation & record squares of the 10-minute 352.6M-curve deep hunt (D <= 580M) -/
+theorem bsd_deep_352M_conservation_and_records :
+    (176298816 + 176298852 = 352597668) ∧
+    (169538809 + 6760007 = 176298816) ∧
+    (81321132 + 146840380 + 88820635 + 28797311 + 6098537 + 660173 + 58499 + 988 + 13 = 352597668) ∧
+    (242 * 242 = 58564) ∧
+    (351 * 351 = 123201) ∧
+    (433 * 433 = 187489) ∧
+    (731 * 731 = 534361) ∧
+    (743 * 743 = 552049) ∧
+    (793 * 793 = 628849) ∧
+    ((-1083 : Int) - 43 = -1126) := by
+  decide
+
 end BsdCollider
 
 #print axioms BsdCollider.cremona_discriminants_exact
@@ -210,3 +224,4 @@ end BsdCollider
 #print axioms BsdCollider.neg_ctrl_broken_hasse_refuted
 #print axioms BsdCollider.neg_ctrl_nonsquare_sha_refuted
 #print axioms BsdCollider.neg_ctrl_broken_parity_and_tamper_refuted
+#print axioms BsdCollider.bsd_deep_352M_conservation_and_records

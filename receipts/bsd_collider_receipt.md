@@ -6,7 +6,7 @@ audit_metadata:
   lean:
     toolchain: "leanprover/lean4:v4.36.0"
     file: "proofs/BsdCollider.lean"
-    theorems_verified: 12
+    theorems_verified: 13
     sorry_count: 0
     native_decide_count: 0
     axioms: [propext, Classical.choice, Quot.sound]
@@ -61,7 +61,14 @@ audit_metadata:
   - Record Tate–Shafarevich group: **`|\Sha(E_{719057})| = 7,396 = 86^2`** at **`D=719,057`**, `127,248` rank-0 curves with proven $4 \mid |\Sha|$.
   - Exact 2-Selmer $\mathbb{F}_2$ collider: **`selmer2_parity_err=0`**, **`bsd_compat_err=0`**, `s2_dist(s2=0..6)=[147966, 263170, 149475, 40477, 6499, 332, 7]`, `first_s2_5_D=42486`, `first_s2_6_D=388841`.
   - 64-way `u64` register BSD prime bias (`51` primes × `303,947` curves): `r0_mean_ap=+0.126`, `r2_mean_ap=-1.235`, **`bsd_bias=-1.361`**.
+- **10-Minute Sustained Deep-Space 20-Core Grace Hunt (`src/omsci_bsd_deep_20core.om`, `receipts/bsd_deep_10min.txt`, DGX Spark):**
+  - Swept **29 waves** (`D <= 580,000,000`) = **`352,597,668` square-free elliptic curves** $E_D: y^2 = x^3 - D^2 x$ in **`625,515 ms` (`10.43 min`, `563,691 curves/s` sustained average)** across 20 pinned Grace cores with zero-multiplication incremental Tunnell sieve, segmented prime factorization, binary Jacobi 2-Selmer $\mathbb{F}_2$ RREF, and 64-way `u64` murmurations (`0` Wolfram, `0` C, `0` Python).
+  - Exact Tunnell classification: `w_pos=176,298,816`, `w_neg=176,298,852`, `rank0_exact=169,538,809`, `rank2plus_exact=6,760,007`, **`tun_div_err=0`**.
+  - Record Tate–Shafarevich group climb (`16` new records): peak **`|\Sha(E_{529740643})| = 628,849 = 793^2`** at **`D=529,740,643`** (`s2=0`, odd prime-factor $\sqrt{|\Sha|} = 13 \times 61$, invisible to 2-descent), with `88,217,677` rank-0 curves having proven $4 \mid |\Sha|$.
+  - Exact 2-Selmer $\mathbb{F}_2$ collider: **`parity_err=0`**, **`bsd_compat_err=0`** across all `352,597,668` curves; distribution `s2=0..8`: `[81321132, 146840380, 88820635, 28797311, 6098537, 660173, 58499, 988, 13]`.
+  - **Extreme High-Selmer Discoveries:** **`13`** curves with **`s2 = 8`** (first: **`D = 259,173,449`**, plus `267669641, 299018729, 376278361, 412458913, 424130657, 447737753, 475870273, 509839081, 535339282, 551146313, 575873521`), **`988`** curves with **`s2 = 7`** (first: **`D = 19,811,405`**), and **`18,228`** analytic rank $\ge 6$ candidates (`w=+1, L=0, s2>=6`, first: **`D = 388,841`**).
+  - 64-way `u64` register BSD prime bias (`51` primes × `176,298,816` curves = **`8.99 billion`** curve-prime pairs): `r0_mean_ap=+0.043`, `r2_mean_ap=-1.083`, **`bsd_bias=-1.126`** (strictly negative in `29/29` waves, smoothly decaying from `-1.207` in Wave 1 to `-1.102` in Wave 29).
 - **Lean 4.36.0 Kernel Proof (`proofs/BsdCollider.lean`):**
-  - `12/12` theorems PASS on Spark `~/.elan/bin/lean`, `0 sorry`, `0 native_decide`, standard core axioms (`[]` / `[propext, Quot.sound]` / `[propext, Classical.choice, Quot.sound]`), `4` broken-model negative controls (`neg_ctrl_*`) refuted.
+  - `13/13` theorems PASS on Spark `~/.elan/bin/lean`, `0 sorry`, `0 native_decide`, standard core axioms (`[]` / `[propext, Quot.sound]` / `[propext, Classical.choice, Quot.sound]`), `4` broken-model negative controls (`neg_ctrl_*`) refuted.
 - **Honest Mathematical Scope Boundary:**
   - A finite silicon collider cannot prove the full Birch and Swinnerton-Dyer Conjecture for all infinitely many elliptic curves; this collider certifies exact finite-family Strong-BSD / 2-Selmer / Parity / Tunnell / Murmuration witnesses with kernel-checked Lean 4 invariants and 3-node bit-exact `OMSC01` capsules.

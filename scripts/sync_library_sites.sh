@@ -168,7 +168,7 @@ lib = re.sub(
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs</span>", lib)
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Lean 4 Theorems</span>", f"<strong>{total_lean} / {total_lean}</strong><span>Lean 4 Theorems</span>", lib)
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Broken-Model Controls</span>", f"<strong>{total_ctrls} / {total_ctrls}</strong><span>Broken-Model Controls</span>", lib)
-lib = re.sub(r"<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href=\"/strands/witness\">Open Witness Network</a>)</span>", f'<strong>{nodes} Nodes</strong><span><a href="/strands/witness">Open Witness Network</a></span>', lib)
+lib = re.sub(r"<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href=\"https://interplane\.io/strands/witness\">Open Witness Network</a>)</span>", f'<strong>{nodes} Nodes</strong><span><a href="https://interplane.io/strands/witness">Open Witness Network</a></span>', lib)
 
 # Insert any missing PAPER NN cards into their matching chamber
 ip_chambers = list(re.finditer(r'(<section class="owl-chamber">.*?<div class="owl-grid">)(.*?)(</div>\s*</section>)', lib, re.S))

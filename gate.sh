@@ -196,7 +196,7 @@ echo "  publish_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0"
 
 # Generate Cosmic Nocturnal Owl Library of Wisdom from all 14 verified capsules + tamper negative control
 sh "$ROOT/sync_library.sh"
-cat "$ROOT/paper/inaugural.omp" "$ROOT/paper/vpvnp_audit.omp" "$ROOT/paper/silicon_collider.omp" "$ROOT/paper/pnp_witt_frontier.omp" "$ROOT/paper/pnp_quadrillion_cumulant.omp" "$ROOT/paper/omega_principia.omp" "$ROOT/paper/continuation_collider.omp" "$ROOT/paper/zero_c_edge_tls13.omp" "$ROOT/paper/driverless_smmu_vfio_gb10.omp" "$ROOT/paper/non_english_om2_droids.omp" "$ROOT/paper/wave_particle_loop.omp" "$ROOT/paper/bell_compression_collider.omp" "$ROOT/paper/clockfree_layers.omp" "$ROOT/paper/omega_trace_debugger.omp" > "$ROOT/build/all14_tampered.bin"
+cat "$ROOT/paper/inaugural.omp" "$ROOT/paper/vpvnp_audit.omp" "$ROOT/paper/silicon_collider.omp" "$ROOT/paper/pnp_witt_frontier.omp" "$ROOT/paper/pnp_quadrillion_cumulant.omp" "$ROOT/paper/omega_principia.omp" "$ROOT/paper/continuation_collider.omp" "$ROOT/paper/zero_c_edge_tls13.omp" "$ROOT/paper/driverless_smmu_vfio_gb10.omp" "$ROOT/paper/non_english_om2_droids.omp" "$ROOT/paper/wave_particle_loop.omp" "$ROOT/paper/bell_compression_collider.omp" "$ROOT/paper/clockfree_layers.omp" "$ROOT/paper/omega_trace_debugger.omp" "$ROOT/paper/oz_mrmoe.omp" "$ROOT/paper/omega_trace.omp" > "$ROOT/build/all14_tampered.bin"
 printf '\377' | dd of="$ROOT/build/all14_tampered.bin" bs=1 seek=4200 count=1 conv=notrunc 2>/dev/null
 set +e
 { printf 'HTML'; cat "$ROOT/build/all14_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"

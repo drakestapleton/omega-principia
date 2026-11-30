@@ -85,6 +85,8 @@ compile_om "$ROOT/src/omsci_dfs_hybrid_frontier.om" "$ROOT/build/omsci_dfs_hybri
 compile_om "$ROOT/src/omsci_dfs_hybrid_frontier_publish.om" "$ROOT/build/omsci_dfs_hybrid_frontier_publish"
 compile_om "$ROOT/src/omsci_swap_fiber_asymptotic.om" "$ROOT/build/omsci_swap_fiber_asymptotic"
 compile_om "$ROOT/src/omsci_swap_fiber_asymptotic_publish.om" "$ROOT/build/omsci_swap_fiber_asymptotic_publish"
+compile_om "$ROOT/src/omsci_sp_t3_quantum_sorting.om" "$ROOT/build/omsci_sp_t3_quantum_sorting"
+compile_om "$ROOT/src/omsci_sp_t3_quantum_sorting_publish.om" "$ROOT/build/omsci_sp_t3_quantum_sorting_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -233,6 +235,9 @@ printf 'CAPS' | "$ROOT/build/omsci_dfs_hybrid_frontier" > "$ROOT/paper/super_sha
 "$ROOT/build/omsci_swap_fiber_asymptotic" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_swap_fiber_asymptotic" > "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.omp"
 { printf 'VERI'; cat "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_sp_t3_quantum_sorting" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_sp_t3_quantum_sorting" > "$ROOT/paper/sp_cancellation_t3_quantum_sorting.omp"
+{ printf 'VERI'; cat "$ROOT/paper/sp_cancellation_t3_quantum_sorting.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -309,6 +314,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.omp"; } | "$ROOT/build/omsci_swap_fiber_asymptotic_publish" > "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.omp"; } | "$ROOT/build/omsci_swap_fiber_asymptotic_publish" > "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.omp"; } | "$ROOT/build/omsci_swap_fiber_asymptotic_publish" > "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/sp_cancellation_t3_quantum_sorting.omp"; } | "$ROOT/build/omsci_sp_t3_quantum_sorting_publish" > "$ROOT/paper/sp_cancellation_t3_quantum_sorting.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/sp_cancellation_t3_quantum_sorting.omp"; } | "$ROOT/build/omsci_sp_t3_quantum_sorting_publish" > "$ROOT/paper/sp_cancellation_t3_quantum_sorting.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/sp_cancellation_t3_quantum_sorting.omp"; } | "$ROOT/build/omsci_sp_t3_quantum_sorting_publish" > "$ROOT/paper/sp_cancellation_t3_quantum_sorting.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"

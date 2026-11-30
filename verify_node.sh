@@ -103,6 +103,7 @@ compile_native "$ROOT/src/omsci_horizon_idastar.om" "$WORK/omsci_horizon_idastar
 compile_native "$ROOT/src/omsci_gb10_vfio_collider.om" "$WORK/omsci_gb10_vfio_collider"
 compile_native "$ROOT/src/omsci_dfs_hybrid_frontier.om" "$WORK/omsci_dfs_hybrid_frontier"
 compile_native "$ROOT/src/omsci_swap_fiber_asymptotic.om" "$WORK/omsci_swap_fiber_asymptotic"
+compile_native "$ROOT/src/omsci_sp_t3_quantum_sorting.om" "$WORK/omsci_sp_t3_quantum_sorting"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
 
@@ -136,6 +137,7 @@ $ROOT/paper/gb10_vfio_silicon_collider.omp
 $ROOT/paper/super_shannon_dfs_hybrid_frontier.omp
 $ROOT/paper/su2_4d_lattice.omp
 $ROOT/paper/swap_fiber_asymptotic_quantum_sorting.omp
+$ROOT/paper/sp_cancellation_t3_quantum_sorting.omp
 "
 
 CNT=0
@@ -188,9 +190,11 @@ printf 'CAPS' | "$WORK/omsci_dfs_hybrid_frontier" > "$WORK/regen_dfs_hybrid.omp"
 cmp -s "$ROOT/paper/super_shannon_dfs_hybrid_frontier.omp" "$WORK/regen_dfs_hybrid.omp"
 printf 'CAPS' | "$WORK/omsci_swap_fiber_asymptotic" > "$WORK/regen_swap_fiber.omp"
 cmp -s "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.omp" "$WORK/regen_swap_fiber.omp"
+printf 'CAPS' | "$WORK/omsci_sp_t3_quantum_sorting" > "$WORK/regen_sp_t3.omp"
+cmp -s "$ROOT/paper/sp_cancellation_t3_quantum_sorting.omp" "$WORK/regen_sp_t3.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=10/10 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=11/11 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

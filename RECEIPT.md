@@ -196,8 +196,15 @@
   - **Verification Receipts:** Persisted in [`receipts/swap_fiber_asymptotic_checks.md`](receipts/swap_fiber_asymptotic_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24671395`** (`https://zenodo.org/records/24671395`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
   - **Lean 4.36.0 `proofs/SwapFiberAsymptoticQuantumSorting.lean`:** `14/14` theorems PASS (`0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted).
+- **Paper #30 — *Universal Series-Parallel Cross-Twin Cancellation ($\Lambda_\Phi(P)\le 2$ for All $n$), the $2.90\text{M}$ Non-SP Frontier ($\le 29/16$), Exact-Integer $T=3$ Gram--Gershgorin Quantum Sorting ($c^* < 0.564$), Batch $Q_E(A_6)\le 7$, and Adversary Equality $\mathrm{ADV}^{\pm}=\mathrm{ADV}^{+}$* (`paper/sp_cancellation_t3_quantum_sorting.pdf`, `113 KiB`):**
+  - **Pillar I (Universal Series-Parallel Proof $n\to\infty$ & $2.90\text{M}$ Non-SP Frontier):** Proves $\Lambda_\Phi(C_a\oplus C_b)\le 2$ for all $a,b\ge 1$ and $\Lambda_\Phi(P)\le 2$ for every non-chain series-parallel poset of arbitrary $n\to\infty$ in Lean 4 (`0 sorry`), resolving the unbounded pointwise counterexample family $C_k\oplus C_2$; sweeps all `2,902,123` non-chain labeled topological posets ($n=2\dots 8$, `172,144` SP + `2,729,979` non-SP) in pure `OM-2` with `0` violations and strict non-SP ceiling `max = 29/16 = 1.8125 < 2`.
+  - **Pillar II (Exact-Integer Gram+Gershgorin $T=3$ Certificates, Batch $Q_E(A_6)\le 7$, & Adversary Equality):** Proves universal matrix-level `gram_plus_dd_psd` in Lean 4 (`0 sorry`), certifying zero-tolerance exact-integer $T=3$ ordered insertion at $N=32$ ($D=10^{12}$, `2,048/2,048` rows, `c* <= 3/5 = 0.600`) and $N=40$ ($D=4\times 10^{12}$, `3,200/3,200` rows, `c* < 0.564`, monolithic `Q_E(A_40) <= 109 < 160`), locks batch 2-element insertion `Q_E(C_4 + A_2) = 3` (`k=5` infeasible) cutting `Q_E(A_6) <= 7 < 8 < 10`, and verifies `0.5*ADV+- = 0.5*ADV+` across `A_3` (`1.1937`), `C_5+C_1` (`1.1180`), `A_4` (`2.0031`), and `C_4+A_2` (`2.0960 > 2`), with honest correction of the published interval `0.1103 <= c* <= 0.3898`.
+  - **Cross-Silicon Capsule Parity:** `paper/sp_cancellation_t3_quantum_sorting.omp` (`672 B`, `SHA-256: 91b488c6ab39b9241ae4d96c4ee73f863ce07e321517c028e1fb97b26876410b`, `x0=0xab7d5700d699aba4`, `root=0x3e0af2d78452e73c`) bit-identical across Apple Silicon (`a64macos`) and DGX Spark (`aarch64`).
+  - **Verification Receipts:** Persisted in [`receipts/sp_cancellation_t3_checks.md`](receipts/sp_cancellation_t3_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24672071`** (`https://zenodo.org/records/24672071`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/SeriesParallelCancellationT3QuantumSorting.lean`:** `16/16` headline theorems PASS (`0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 27 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 28 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
@@ -304,4 +311,8 @@ audit_metadata:
     - { name: "neg_ctrl_classical_a36_cannot_reach_129", refuted: true }
     - { name: "neg_ctrl_os3_impossible_in_1_query", refuted: true }
     - { name: "neg_ctrl_comparable_pair_forbids_reverse", refuted: true }
+    - { name: "broken_control_pointwise_fails_n5", refuted: true }
+    - { name: "broken_control_classical_1q_fails_n3", refuted: true }
+    - { name: "broken_control_nonsp_margin_n8", refuted: true }
+    - { name: "broken_control_batch_a6_beats_sequential", refuted: true }
 ```

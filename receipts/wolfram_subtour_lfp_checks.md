@@ -31,11 +31,10 @@ Engine: Wolfram MCP (`WolframLanguageEvaluator`)
   - `k* >= 4`: `0` (`max_k = 3`)
 - Fractional `LP-DFJ` (all `30` subtour cuts simultaneously):
   - Killed by `LP-DFJ`: `62,595` (`99.618%`)
-  - **Survive all 30 fractional DFJ cuts:** `240` (`0.38195%`) = `4` isomorphism classes $\times 60$ labeled copies each:
-    1. $G_{10}^*$ (`10` edges, `perm = 2`, `k* = 2`, `2SC = True`, `30/30` DFJ cuts $\ge 1$ at $x = \frac{1}{2}$, `HC = False`)
-    2. $G_{10}^* + (2 \to 1)$ (`11` edges, `perm = 3`, `k* = 3`, `HC = False`)
-    3. $G_{10}^* + (1 \to 2)$ (`11` edges, `perm = 3`, `k* = 3`, `HC = False`)
-    4. $G_{10}^* + (1 \leftrightarrow 2)$ (`12` edges, `perm = 4`, `k* = 3`, `HC = False`)
+  - **Survive all 30 fractional DFJ cuts:** `240` (`0.38195%`) = **`3` isomorphism classes** (`60 + 120 + 60 = 240`, verified via involution $\sigma=(1\,2)(3\,4)$ mapping $G_{10}^*+(2\to 1)\cong G_{10}^*+(1\to 2)$):
+    1. $G_{10}^*$ (`10` edges, `|Aut| = 2`, `60` labeled copies, `perm = 2`, `k* = 2`, `2SC = True`, `30/30` DFJ cuts $\ge 1$ at $x = \frac{1}{2}$, `HC = False`)
+    2. $G_{10}^* + (2 \to 1) \cong G_{10}^* + (1 \to 2)$ (`11` edges, `|Aut| = 1`, `120` labeled copies, `perm = 3`, `k* = 3`, `HC = False`)
+    3. $G_{10}^* + (1 \leftrightarrow 2)$ (`12` edges, `|Aut| = 2`, `60` labeled copies, `perm = 4`, `k* = 3`, `HC = False`)
 
 ## 4. Petersen $P_{10}$ Full 1,022-Cut `LP-DFJ` Integrality Gap
 

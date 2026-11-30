@@ -185,6 +185,24 @@ theorem thm10_petersen_p10_survives_all_1022_dfj_cuts_no_hc :
     all1022CutsGe3 p10Edge = true ∧ hasHC10 p10Edge = false := by
   decide
 
+-- Exact isomorphism showing G10* + (2->1) and G10* + (1->2) are the SAME unlabeled graph
+-- under the involution sigma = (1 2)(3 4), giving exactly 3 isomorphism classes:
+-- 60 (10 edges, |Aut|=2) + 120 (11 edges, |Aut|=1) + 60 (12 edges, |Aut|=2) = 240.
+def sigma5 (v : Fin 5) : Fin 5 :=
+  match v.val with
+  | 0 => 0
+  | 1 => 2
+  | 2 => 1
+  | 3 => 4
+  | _ => 3
+
+theorem thm11_g11a_iso_g11b_three_shapes :
+    (∀ u : Fin 5, sigma5 (sigma5 u) = u) ∧
+    (∀ u v : Fin 5, g10StarEdge (sigma5 u) (sigma5 v) = g10StarEdge u v) ∧
+    (∀ u v : Fin 5, g11aEdge (sigma5 u) (sigma5 v) = g11bEdge u v) ∧
+    (∀ u v : Fin 5, g12Edge (sigma5 u) (sigma5 v) = g12Edge u v) := by
+  decide
+
 -- ============================================================
 -- Broken-Model Negative Controls (4 Mandatory Refutations)
 -- ============================================================
@@ -222,6 +240,7 @@ theorem neg_ctrl_4_adding_non_twist_edge_breaks_g10_star :
 #print axioms thm8_g10_star_3_supersets_k3_no_hc
 #print axioms thm9_g10_star_cut_holonomy_parallel_twist
 #print axioms thm10_petersen_p10_survives_all_1022_dfj_cuts_no_hc
+#print axioms thm11_g11a_iso_g11b_three_shapes
 #print axioms neg_ctrl_1_one_subtour_cut_fails_on_g10_star
 #print axioms neg_ctrl_2_all_30_fractional_dfj_cuts_fail_on_k5
 #print axioms neg_ctrl_3_all_1022_fractional_dfj_cuts_fail_on_p10

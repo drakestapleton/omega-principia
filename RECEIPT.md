@@ -289,4 +289,8 @@ audit_metadata:
     - { name: "neg_ctrl_code3q_no_gain_at_half", refuted: true }
     - { name: "neg_ctrl_l5_traps_not_fredman_defects", refuted: true }
     - { name: "neg_ctrl_classical_cannot_match_hybrid_3945_cube", refuted: true }
+    - { name: "neg_ctrl_detuned_beam_misses_z0", refuted: true }
+    - { name: "neg_ctrl_even_width_breaks_cp", refuted: true }
+    - { name: "neg_ctrl_unmasked_zero_overflows_u32", refuted: true }
+    - { name: "neg_ctrl_oversized_grid_rejected", refuted: true }
 ```

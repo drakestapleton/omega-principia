@@ -1,0 +1,678 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Pure Seeded-OM-2 Real CERN CMS Open Data (100k DoubleMu) + 48-SM Blackwell GB10
+note Zero-NVIDIA VFIO Background-Only Null-Hypothesis Monte Carlo (1.208B trials).
+
+const KRN_MAGIC ulong 5714301938159472177
+const SZ_KSHM   ulong 2097152
+const IN_OFF    ulong 65536
+const OUT_OFF   ulong 589824
+const C_ALU     ulong 1043456
+const C_WALL    ulong 67103744
+const C_LD      ulong 140288
+const C_ST      ulong 256000
+const C_LDC     ulong 927744
+const C_ULDC    ulong 960512
+
+const NTH       ulong 7680
+const BX        ulong 160
+const ISZ       ulong 524288
+const OSZ       ulong 245760
+const SENTINEL  ulong 325107729
+
+global code_w uint 4096
+global code_n ulong 1
+global lres   ulong 8
+global obuf   uchar 8192
+global olen   ulong 1
+global hcfg   ulong 6
+global c_out  ulong 8
+global g_sum  ulong 8
+
+note Real CERN CMS CSV streaming parser state (64 KiB chunk buffer)
+global rbuf   uchar 65536
+global lbuf   uchar 512
+global llen   ulong 1
+global cms    ulong 24
+note cms[0]=total_ev, 1=os_ev, 2=ss_ev,
+note cms[3]=jpsi_sig, 4=jpsi_sb, 5=psi2s_sig,
+note cms[6]=ups_sig,  7=ups_sb,  8=z_sig, 9=z_sb, 10=z_ss_ctrl
+
+text p_kshm   "/tmp/omega_vfio_kern.shm"
+text p_cms    "/home/drakestapleton/lhc_gpu_exp/cms_dimuon_100k.csv"
+text s_nocms  "CMS_GB10: FAIL cannot open cms_dimuon_100k.csv\n"
+text s_noshm  "CMS_GB10: NOT_RUN no /tmp/omega_vfio_kern.shm\n"
+text s_hdr    "CMS_OPENDATA_REAL_100K events="
+text s_os     " os_pairs="
+text s_ss     " ss_pairs="
+text s_parse  " parse_us="
+text s_jpsi   "CMS_PEAK_JPSI sig_2950_3250="
+text s_ups    "CMS_PEAK_UPSILON sig_9000_10600="
+text s_z0     "CMS_PEAK_Z0 sig_86000_96000="
+text s_sb     " sideband="
+text s_ssz    " same_sign_ctrl="
+text s_psi2   "CMS_PEAK_PSI2S sig_3550_3820="
+text s_t1     "CMS_GB10_PARITY nth=7680 iters=256 mismatches="
+text s_t2     "CMS_GB10_BG_MC trials=1207959552 gpu_ns="
+text s_zbg    " z_bg_hits="
+text s_jbg    " jpsi_bg_hits="
+text s_ubg    " ups_bg_hits="
+text s_exc    " exceed_real_z_trials="
+text s_ver    " verified_threads="
+text s_flt    " fault=0x"
+text s_fail   "CMS_GB10: FAIL stage="
+text s_done   "CMS_GB10: MICROKERNEL_SASS_PASS payload_bytes=770048 nth=7680 ctas=48 bx=160 sm=48\n"
+text s_nl     "\n"
+
+fn oput c uchar to void
+  n = get olen 0
+  if lt n 8192
+    put obuf n c
+    put olen 0 add n 1
+  end
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn ohex32 v ulong to void
+  for i ulong 8
+    sh = mul sub 7 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+note Parse M (GeV decimal) from lbuf[pos..n-1] into integer MeV
+fn parse_mev pos ulong n ulong to ulong
+  ip = ulong 0
+  fp = ulong 0
+  fd = ulong 0
+  indot = ulong 0
+  i = pos
+  while lt i n bound 64
+    c = get lbuf i
+    if eq c 46
+      indot = ulong 1
+    else
+      if and ge c 48 le c 57
+        dig = ulong sub c 48
+        if eq indot 0
+          ip = add mul ip 10 dig
+        else
+          if lt fd 3
+            fp = add mul fp 10 dig
+            fd = add fd 1
+          end
+        end
+      end
+    end
+    i = add i 1
+  end
+  while lt fd 3 bound 4
+    fp = mul fp 10
+    fd = add fd 1
+  end
+  ret add mul ip 1000 fp
+end
+
+fn classify_cms_line to void
+  n = get llen 0
+  if lt n 10
+    ret
+  end
+  note Skip header line starting with 'R'
+  if eq get lbuf 0 82
+    ret
+  end
+  col = ulong 0
+  q1_neg = ulong 0
+  q2_neg = ulong 0
+  m_pos = ulong 0
+  for i ulong n bound 512
+    c = get lbuf i
+    if eq c 44
+      col = add col 1
+      if eq col 10
+        if lt add i 1 n
+          if eq get lbuf add i 1 45
+            q1_neg = ulong 1
+          end
+        end
+      end
+      if eq col 19
+        if lt add i 1 n
+          if eq get lbuf add i 1 45
+            q2_neg = ulong 1
+          end
+        end
+      end
+      if eq col 20
+        m_pos = add i 1
+        break
+      end
+    end
+  end
+  if eq m_pos 0
+    ret
+  end
+  mev = parse_mev m_pos n
+  put cms 0 add get cms 0 1
+  if ne q1_neg q2_neg
+    put cms 1 add get cms 1 1
+    if and ge mev 2950 le mev 3250
+      put cms 3 add get cms 3 1
+    end
+    if and ge mev 2500 le mev 2850
+      put cms 4 add get cms 4 1
+    end
+    if and ge mev 3350 le mev 3700
+      put cms 4 add get cms 4 1
+    end
+    if and ge mev 3550 le mev 3820
+      put cms 5 add get cms 5 1
+    end
+    if and ge mev 9000 le mev 10600
+      put cms 6 add get cms 6 1
+    end
+    if and ge mev 8000 le mev 8800
+      put cms 7 add get cms 7 1
+    end
+    if and ge mev 10800 le mev 11600
+      put cms 7 add get cms 7 1
+    end
+    if and ge mev 86000 le mev 96000
+      put cms 8 add get cms 8 1
+    end
+    if and ge mev 70000 le mev 80000
+      put cms 9 add get cms 9 1
+    end
+    if and ge mev 102000 le mev 112000
+      put cms 9 add get cms 9 1
+    end
+  else
+    put cms 2 add get cms 2 1
+    if and ge mev 86000 le mev 96000
+      put cms 10 add get cms 10 1
+    end
+  end
+end
+
+fn parse_cms_file to long
+  fd = int fopen p_cms 0 len p_cms 0 0
+  if lt fd 0
+    ret neg long 1
+  end
+  put llen 0 0
+  for blk ulong 4096
+    nr = read fd rbuf 0 65536
+    if le nr 0
+      break
+    end
+    cnt = ulong nr
+    for i ulong cnt bound 65536
+      c = get rbuf i
+      if eq c 10
+        classify_cms_line
+        put llen 0 0
+      else
+        if ne c 13
+          p = get llen 0
+          if lt p 511
+            put lbuf p c
+            put llen 0 add p 1
+          end
+        end
+      end
+    end
+  end
+  if gt get llen 0 0
+    classify_cms_line
+  end
+  sc = fclose fd
+  ret long 0
+end
+
+note Direct SM121 SASS emitter (proven bit-exact on GB10)
+fn open_kshm to long
+  fd = int fopen p_kshm 0 len p_kshm 2 0
+  if lt fd 0
+    ret neg long 1
+  end
+  ksh = mapnew fd 0 SZ_KSHM 3 1
+  sc = fclose fd
+  if le ksh 0
+    ret neg long 2
+  end
+  if ne mapget ksh 0 8 KRN_MAGIC
+    md = mapdrop ksh
+    ret neg long 3
+  end
+  ret ksh
+end
+
+fn c_reset to void
+  put code_n 0 0
+end
+
+fn em w0 ulong w1 ulong w2 ulong w3 ulong to void
+  n = get code_n 0
+  b = mul n 4
+  put code_w b uint and w0 4294967295
+  put code_w add b 1 uint and w1 4294967295
+  put code_w add b 2 uint and w2 4294967295
+  put code_w add b 3 uint and w3 4294967295
+  put code_n 0 add n 1
+end
+
+fn e_nop ctrl ulong to void
+  em 31000 0 0 ctrl
+end
+
+fn e_imov d ulong imm ulong ctrl ulong to void
+  em or 30722 shl d 16 imm 3840 ctrl
+end
+
+fn e_uldc64 ud ulong off ulong to void
+  em or 4278220716 shl ud 16 and shl off 5 16776960 134220288 C_ULDC
+end
+
+fn e_ldc d ulong off ulong to void
+  em or 4278221698 shl d 16 and shl off 6 16776960 2048 C_LDC
+end
+
+fn e_ldc64 d ulong off ulong to void
+  em or 4278221698 shl d 16 and shl off 6 16776960 2560 C_LDC
+end
+
+fn e_s2r d ulong sr ulong to void
+  em or 31001 shl d 16 0 shl and sr 255 8 C_LDC
+end
+
+fn e_imad_r d ulong a ulong b ulong c ulong ctrl ulong to void
+  em or or 29220 shl d 16 shl a 24 b or 126747136 c ctrl
+end
+
+fn e_imad_i d ulong a ulong imm ulong c ulong ctrl ulong to void
+  em or or 30756 shl d 16 shl a 24 imm or 126747136 c ctrl
+end
+
+fn e_iadd3_r d ulong a ulong b ulong ctrl ulong to void
+  em or or 29200 shl d 16 shl a 24 b 134209791 ctrl
+end
+
+fn e_iadd3_i d ulong a ulong imm ulong ctrl ulong to void
+  em or or 30736 shl d 16 shl a 24 imm 134209791 ctrl
+end
+
+fn e_and_i d ulong a ulong imm ulong ctrl ulong to void
+  em or or 30738 shl d 16 shl a 24 imm 126796031 ctrl
+end
+
+fn e_shr_i d ulong a ulong imm ulong ctrl ulong to void
+  em or 4278220825 shl d 16 imm or 71168 a ctrl
+end
+
+fn e_ldg32 d ulong ptr ulong off ulong to void
+  em or or 31105 shl d 16 shl ptr 24 or 4 shl and off 16777215 8 203299072 C_LD
+end
+
+fn e_stg32 ptr ulong val ulong off ulong to void
+  em or 31110 shl ptr 24 or val shl and off 16777215 8 202381572 C_ST
+end
+
+fn e_isetp_gt_rz a ulong to void
+  em or 29196 shl a 24 255 66076784 2087424
+end
+
+fn e_bra_back target ulong to void
+  here = get code_n 0
+  d = and sub sub target here 1 4294967295
+  bw1 = or shl shr d 6 2 4026531840
+  em or 2375 shl and d 63 18 bw1 58982399 1042944
+end
+
+fn e_pad_finish to ulong
+  em 31122 0 45056 C_WALL
+  em 31053 0 58720256 C_WALL
+  n = get code_n 0
+  tgt = mul div add n 7 8 8
+  if lt tgt 32
+    tgt = ulong 32
+  end
+  while lt get code_n 0 tgt bound 256
+    e_nop C_WALL
+  end
+  ret mul get code_n 0 16
+end
+
+note Emit 1-draw background-only Poisson/Bernoulli counter:
+note   s = s * 1664525 + R11; u = (s >> 16) & 65535; hit = (u < r_thr) -> (u + neg_thr) >> 31
+fn emit_bg_draw r_nthr ulong r_acc ulong to void
+  e_imad_i 10 10 1664525 11 C_ALU
+  e_shr_i 26 10 16 C_ALU
+  e_iadd3_r 27 26 r_nthr C_ALU
+  e_shr_i 28 27 31 C_ALU
+  e_iadd3_r r_acc r_acc 28 C_ALU
+end
+
+fn build_bg_kern to ulong
+  c_reset
+  e_uldc64 4 856
+  e_ldc64 0 896
+  e_ldc64 50 904
+  e_ldc 54 864
+  e_s2r 52 37
+  e_s2r 53 33
+  e_nop C_WALL
+  e_imad_r 54 52 54 53 C_ALU
+  note Load 4 config words: neg_thr_z(R14), neg_thr_jpsi(R15), neg_thr_ups(R16), iters(R48)
+  e_ldg32 14 0 0
+  e_ldg32 15 0 4
+  e_ldg32 16 0 8
+  e_ldg32 48 0 12
+  e_imad_i 55 54 4 255 C_ALU
+  e_iadd3_i 55 55 64 C_ALU
+  e_iadd3_r 2 0 55 C_ALU
+  e_iadd3_i 3 1 0 C_ALU
+  e_ldg32 10 2 0
+  e_nop C_WALL
+  e_iadd3_i 49 48 0 C_ALU
+  e_imov 11 1013904223 C_ALU
+  e_imov 22 0 C_ALU
+  e_imov 23 0 C_ALU
+  e_imov 24 0 C_ALU
+  loop_pc = get code_n 0
+  emit_bg_draw 14 22
+  emit_bg_draw 15 23
+  emit_bg_draw 16 24
+  e_iadd3_i 48 48 4294967295 C_ALU
+  e_isetp_gt_rz 48
+  e_bra_back loop_pc
+  e_nop C_WALL
+  e_imad_i 55 54 32 255 C_ALU
+  e_iadd3_r 50 50 55 C_ALU
+  e_imov 56 SENTINEL C_ALU
+  e_stg32 50 22 0
+  e_stg32 50 23 4
+  e_stg32 50 24 8
+  e_stg32 50 10 16
+  e_stg32 50 49 20
+  e_stg32 50 54 24
+  e_stg32 50 56 28
+  e_nop C_WALL
+  ret e_pad_finish
+end
+
+fn upload_code ksh long csz ulong to void
+  nw = div csz 4
+  for i ulong nw bound 4096
+    rk = mapset ksh add 4096 mul i 4 4 ulong get code_w i
+  end
+end
+
+fn seed_for_gid gid ulong to ulong
+  ret and add mul gid 2654435761 305419896 4294967295
+end
+
+fn upload_seeds ksh long to void
+  for g ulong NTH bound 16384
+    rk = mapset ksh add add IN_OFF 64 mul g 4 4 seed_for_gid g
+  end
+end
+
+fn launch_ksh ksh long csz ulong to long
+  cur = mapget ksh 8 8
+  nxt = add cur 1
+  rk = mapset ksh 24 8 csz
+  rk = mapset ksh 32 8 NTH
+  rk = mapset ksh 40 8 BX
+  rk = mapset ksh 48 8 64
+  rk = mapset ksh 56 8 ISZ
+  rk = mapset ksh 64 8 OSZ
+  cpufence
+  rk = mapset ksh 8 8 nxt
+  cpufence
+  t0 = monons
+  done = false
+  for p ulong 200000000
+    if eq mapget ksh 16 8 nxt
+      done = true
+      break
+    end
+    if gt sub monons t0 long 15000000000
+      break
+    end
+    cpurelax
+  end
+  if not done
+    ret neg long 70
+  end
+  put lres 0 mapget ksh 72 8
+  put lres 1 mapget ksh 80 8
+  put lres 2 mapget ksh 88 8
+  ret long 0
+end
+
+fn cpu_ref_bg gid ulong thr_z ulong thr_j ulong thr_u ulong iters ulong to void
+  s = seed_for_gid gid
+  za = ulong 0
+  ja = ulong 0
+  ua = ulong 0
+  for i ulong iters bound 1024
+    s = and add mul s 1664525 1013904223 4294967295
+    if lt shr s 16 thr_z
+      za = add za 1
+    end
+    s = and add mul s 1664525 1013904223 4294967295
+    if lt shr s 16 thr_j
+      ja = add ja 1
+    end
+    s = and add mul s 1664525 1013904223 4294967295
+    if lt shr s 16 thr_u
+      ua = add ua 1
+    end
+  end
+  put c_out 0 za
+  put c_out 1 ja
+  put c_out 2 ua
+  put c_out 3 s
+end
+
+fn reduce_bg_mc ksh long to void
+  zt = ulong 0
+  jt = ulong 0
+  ut = ulong 0
+  exc = ulong 0
+  ver = ulong 0
+  z_real = get cms 8
+  for g ulong NTH bound 16384
+    b = add OUT_OFF mul g 32
+    zv = mapget ksh b 4
+    zt = add zt zv
+    jt = add jt mapget ksh add b 4 4
+    ut = add ut mapget ksh add b 8 4
+    if ge zv z_real
+      exc = add exc 1
+    end
+    if eq mapget ksh add b 28 4 SENTINEL
+      ver = add ver 1
+    end
+  end
+  ostr s_t2
+  odec get lres 0
+  ostr s_zbg
+  odec zt
+  ostr s_jbg
+  odec jt
+  ostr s_ubg
+  odec ut
+  ostr s_exc
+  odec exc
+  ostr s_ver
+  odec ver
+  ostr s_flt
+  ohex32 get lres 2
+  ostr s_nl
+end
+
+fn check_parity ksh long to ulong
+  mm = ulong 0
+  for g ulong NTH bound 16384
+    cpu_ref_bg g get hcfg 0 get hcfg 1 get hcfg 2 256
+    b = add OUT_OFF mul g 32
+    if ne mapget ksh b 4 get c_out 0
+      mm = add mm 1
+    end
+    if ne mapget ksh add b 4 4 get c_out 1
+      mm = add mm 1
+    end
+    if ne mapget ksh add b 8 4 get c_out 2
+      mm = add mm 1
+    end
+    if ne mapget ksh add b 16 4 get c_out 3
+      mm = add mm 1
+    end
+    if ne mapget ksh add b 28 4 SENTINEL
+      mm = add mm 1
+    end
+  end
+  ret mm
+end
+
+fn print_cms_summary us ulong to void
+  ostr s_hdr
+  odec get cms 0
+  ostr s_os
+  odec get cms 1
+  ostr s_ss
+  odec get cms 2
+  ostr s_parse
+  odec us
+  ostr s_nl
+  ostr s_jpsi
+  odec get cms 3
+  ostr s_sb
+  odec get cms 4
+  ostr s_nl
+  ostr s_psi2
+  odec get cms 5
+  ostr s_nl
+  ostr s_ups
+  odec get cms 6
+  ostr s_sb
+  odec get cms 7
+  ostr s_nl
+  ostr s_z0
+  odec get cms 8
+  ostr s_sb
+  odec get cms 9
+  ostr s_ssz
+  odec get cms 10
+  ostr s_nl
+  oflush
+end
+
+fn main to int
+  t0 = monons
+  prc = parse_cms_file
+  t1 = monons
+  if lt prc 0
+    ostr s_nocms
+    oflush
+    ret 1
+  end
+  print_cms_summary div ulong sub t1 t0 1000
+
+  ksh = open_kshm
+  if lt ksh 0
+    ostr s_noshm
+    oflush
+    ret 2
+  end
+  csz = build_bg_kern
+  upload_code ksh csz
+  upload_seeds ksh
+
+  os_ev = get cms 1
+  if eq os_ev 0
+    os_ev = ulong 1
+  end
+  put hcfg 0 div mul div get cms 9 2 65536 os_ev
+  put hcfg 1 div mul div get cms 4 2 65536 os_ev
+  put hcfg 2 div mul div get cms 7 2 65536 os_ev
+
+  rk = mapset ksh add IN_OFF 0  4 sub ulong 4294967296 get hcfg 0
+  rk = mapset ksh add IN_OFF 4  4 sub ulong 4294967296 get hcfg 1
+  rk = mapset ksh add IN_OFF 8  4 sub ulong 4294967296 get hcfg 2
+  rk = mapset ksh add IN_OFF 12 4 256
+  rc = launch_ksh ksh csz
+  if ne rc 0
+    ostr s_fail
+    odec 1
+    ostr s_nl
+    oflush
+    md = mapdrop ksh
+    ret 3
+  end
+  mm = check_parity ksh
+  ostr s_t1
+  odec mm
+  ostr s_flt
+  ohex32 get lres 2
+  ostr s_nl
+  oflush
+  if ne mm 0
+    md = mapdrop ksh
+    ret 4
+  end
+
+  rk = mapset ksh add IN_OFF 12 4 157286
+  rc = launch_ksh ksh csz
+  if ne rc 0
+    ostr s_fail
+    odec 2
+    ostr s_nl
+    oflush
+    md = mapdrop ksh
+    ret 5
+  end
+  reduce_bg_mc ksh
+  ostr s_done
+  oflush
+  md = mapdrop ksh
+  ret 0
+end

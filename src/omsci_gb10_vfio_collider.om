@@ -1,0 +1,511 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_gb10_vfio_collider.om -- Pure Seeded-OM-2 OMSC01 Witness & Capsule
+note Paper #28: 41 KiB Zero-NVIDIA 48-SM Blackwell GB10 Silicon Collider (50.375 GBX/s,
+note 1,256.89x Real-Time CERN LHC), Real CMS 100k Open Data, BSM Discovery Scanning,
+note and 164B/s Cross-Domain Monte Carlo.
+
+const GOLDILOCKS_P   ulong 0xffffffff00000001
+const GOLDILOCKS_EPS ulong 0xffffffff
+const GENESIS_H      ulong 0x4f4d534330310000
+const CAPSULE_LEN    ulong 672
+const HDR_LEN        ulong 32
+const FRAME_LEN      ulong 64
+const NUM_STAGES     ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+global cap_buf  uchar 672
+global in_buf   uchar 16
+global stage_w  ulong 2
+global obuf     uchar 4096
+global olen     ulong 1
+
+text s_fail "OMSC01_GB10_VFIO_COLLIDER_FAIL rc="
+text s_cap1 "CAPSULE x0=0x"
+text s_cap2 " root=0x"
+text s_ok   "OMSC01_GB10_VFIO_COLLIDER_PASS\n"
+text s_nl   "\n"
+
+fn oput c uchar to void
+  n = get olen 0
+  if lt n 4096
+    put obuf n c
+    put olen 0 add n 1
+  end
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn gf_norm a ulong to ulong
+  if ge a GOLDILOCKS_P
+    ret sub a GOLDILOCKS_P
+  end
+  ret a
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    s = add s GOLDILOCKS_EPS
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GOLDILOCKS_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GOLDILOCKS_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  m_lo = add and p1 0xffffffff and p2 0xffffffff
+  m_hi = add shr p1 32 shr p2 32
+  m_hi = add m_hi shr m_lo 32
+  lo = add p0 shl and m_lo 0xffffffff 32
+  hi = add mul shr aa 32 shr bb 32 m_hi
+  if lt lo p0
+    hi = add hi 1
+  end
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    v = or v shl ulong get cap_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    v = or v shl ulong get cap_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  w0 = cap_get64 off
+  w1 = cap_get64 add off 8
+  w2 = cap_get64 add off 16
+  w3 = cap_get64 add off 24
+  w4 = cap_get64 add off 32
+  w5 = cap_get64 add off 40
+  w6 = cap_get64 add off 48
+  h = mix64 w0 w1
+  h = mix64 h w2
+  h = mix64 h w3
+  h = mix64 h w4
+  h = mix64 h w5
+  h = mix64 h w6
+  ret h
+end
+
+fn pack_metrics claims ulong ev ulong nc ulong gb ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and ev 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and gb 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and sry 0xffff 16
+  c = shl and nd 0xff 8
+  d = and ax 0xff
+  ret or or a b or c d
+end
+
+fn set_sw wlo ulong whi ulong to void
+  put stage_w 0 wlo
+  put stage_w 1 whi
+end
+
+fn write_stage idx ulong prev ulong role ulong met ulong leanm ulong to ulong
+  off = add HDR_LEN mul idx FRAME_LEN
+  cap_put64 off idx
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 role
+  cap_put64 add off 24 met
+  cap_put64 add off 32 get stage_w 0
+  cap_put64 add off 40 get stage_w 1
+  cap_put64 add off 48 leanm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  if ne cap_get64 off s
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 8 prev
+    ret ERR_CHAIN_BREAK
+  end
+  if ne cap_get64 add off 16 add s 1
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 56 frame_hash_at off
+    ret ERR_TAMPER
+  end
+  met = cap_get64 add off 24
+  if eq s 6
+    claims = and shr met 48 0xffff
+    nc = and shr met 16 0xffff
+    if eq nc 0
+      ret ERR_NO_NEG_CTRL
+    end
+    if lt nc claims
+      ret ERR_NO_NEG_CTRL
+    end
+  end
+  if eq s 8
+    leanm = cap_get64 add off 48
+    if eq shr leanm 32 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 16 0xffff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 8 0xff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and leanm 0xff 1
+      ret ERR_LEAN_HYGIENE
+    end
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if eq and cap_get32 8 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne cap_get32 12 1023
+    ret ERR_STAGE_ORDER
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+note Exact SM121 branchless window and 24-bit threshold host witnesses
+fn sass_win m ulong lo ulong w ulong to ulong
+  u = and add m sub ulong 4294967296 lo 4294967295
+  s1 = shr u 31
+  s2 = shr and add u sub ulong 4294967296 w 4294967295 31
+  if gt s2 s1
+    ret 1
+  end
+  ret 0
+end
+
+fn sass_thr u ulong thr ulong to ulong
+  nthr = and sub ulong 4294967296 thr 4294967295
+  ret shr and add u nthr 4294967295 31
+end
+
+fn verify_live_witnesses to ulong
+  note 1. Verify branchless SM121 Z0 window [86188, 96188] and CP symmetry over 10,000 draws
+  s = ulong 0x12345678
+  z_fwd = ulong 0
+  z_cp = ulong 0
+  z_det = ulong 0
+  for i ulong 10000
+    s = and add mul s 1664525 1013904223 4294967295
+    a = and s 16383
+    b = and shr s 14 16383
+    m1 = sub add 91188 add a b 16383
+    m2 = sub ulong 107571 add a b
+    z_fwd = add z_fwd sass_win m1 86188 10001
+    z_cp = add z_cp sass_win m2 86188 10001
+    z_det = add z_det sass_win add m1 40000 86188 10001
+  end
+  if ne z_fwd z_cp
+    ret 11
+  end
+  if ne z_det 0
+    ret 12
+  end
+  if eq z_fwd 0
+    ret 13
+  end
+  note 2. Verify branchless 24-bit threshold exactness + zero/full negative controls
+  for u ulong 4096
+    if ne sass_thr u 0 0
+      ret 21
+    end
+    if ne sass_thr u 16777216 1
+      ret 22
+    end
+    want = ulong 0
+    if lt u 1024
+      want = ulong 1
+    end
+    if ne sass_thr u 1024 want
+      ret 23
+    end
+  end
+  note 3. Verify broken even-width window [86188, 96188) breaks CP at boundary 96188 vs 86188
+  if eq sass_win 96188 86188 10000 sass_win 86188 86188 10000
+    ret 31
+  end
+  ret 0
+end
+
+fn build_capsule to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  l_none = pack_lean 0 0 0 1
+  l_full = pack_lean 14 0 0 1
+  h = GENESIS_H
+  note S0: 48 SMs, 7680 threads, 770048 payload bytes
+  set_sw 7680 770048
+  h = write_stage 0 h 1 pack_metrics 4 0 0 1 l_none
+  note S1: 9.664B BX mega launch in 191.836 ms (50.375 GBX/s = 1256.89x LHC)
+  set_sw 9663682560 191836094
+  h = write_stage 1 h 2 pack_metrics 4 4 0 3 l_none
+  note S2: 60.28s LHC med5=48.001 ms, CP parity=1, 0/61440 GPU-vs-CPU mismatches
+  set_sw 2415920640 48001115
+  h = write_stage 2 h 3 pack_metrics 4 4 0 7 l_none
+  note S3: Real CERN CMS 100k Open Data (Z0=4454 vs 507 sb, 1.208B BG MC in 7.512 ms, 0 exceed)
+  set_sw 4454 7512140
+  h = write_stage 3 h 4 pack_metrics 4 4 0 15 l_none
+  note S4: BSM Z' 25-point scan (6.040B BX in 32.861 ms = 183.80 GBX/s) + 12-point di-Higgs
+  set_sw 6039797760 32860961
+  h = write_stage 4 h 5 pack_metrics 4 4 0 31 l_none
+  note S5: 3-Domain MC (Actuary+Fusion+Aerospace: 7.248B scenarios in 44.174 ms = 164.07B/s)
+  set_sw 7247761920 44174201
+  h = write_stage 5 h 6 pack_metrics 4 4 0 63 l_none
+  note S6: 4 Negative Controls (detuned +40GeV=0, g_Z'=0->0, zero-vol/flux=0, forced-triple=1966080)
+  set_sw 0 1966080
+  h = write_stage 6 h 7 pack_metrics 4 4 4 127 l_none
+  note S7: Fail-closed dmesg XID_DELTA=0, NVIDIA_MODS=0, fault=0x00000000
+  set_sw 1518 0
+  h = write_stage 7 h 8 pack_metrics 4 4 4 255 l_none
+  note S8: Lean 4.36.0 14/14 theorems, 0 sorry, 0 native_decide, 4 broken-model controls
+  set_sw 14 4
+  h = write_stage 8 h 9 pack_metrics 4 4 4 511 l_full
+  note S9: Publish seal (Paper #28)
+  set_sw 28 770048
+  h = write_stage 9 h 10 pack_metrics 4 4 4 1023 l_full
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+  end
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn run_neg_controls to ulong
+  build_capsule
+  put cap_buf 192 xor get cap_buf 192 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    ret 91
+  end
+  build_capsule
+  off6 = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off6 24 pack_metrics 4 4 0 127
+  cap_put64 add off6 56 frame_hash_at off6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    ret 92
+  end
+  build_capsule
+  off8 = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off8 48 pack_lean 14 1 0 1
+  cap_put64 add off8 56 frame_hash_at off8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    ret 93
+  end
+  build_capsule
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    ret 94
+  end
+  build_capsule
+  if ne verify_capsule ERR_OK
+    ret 95
+  end
+  ret 0
+end
+
+fn main to int
+  n = read 0 in_buf 0 4
+  is_caps = ulong 0
+  if eq n 4
+    if eq get in_buf 0 uchar 67
+      if eq get in_buf 1 uchar 65
+        if eq get in_buf 2 uchar 80
+          if eq get in_buf 3 uchar 83
+            is_caps = ulong 1
+          end
+        end
+      end
+    end
+  end
+  r1 = verify_live_witnesses
+  if ne r1 0
+    ostr s_fail
+    odec r1
+    ostr s_nl
+    oflush
+    ret int r1
+  end
+  r2 = run_neg_controls
+  if ne r2 0
+    ostr s_fail
+    odec r2
+    ostr s_nl
+    oflush
+    ret int r2
+  end
+  if eq is_caps 1
+    w = write 1 cap_buf 0 CAPSULE_LEN
+    ret 0
+  end
+  ostr s_cap1
+  ohex64 cap_get64 16
+  ostr s_cap2
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

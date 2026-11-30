@@ -79,6 +79,8 @@ compile_om "$ROOT/src/omsci_qcircuit_lookahead.om" "$ROOT/build/omsci_qcircuit_l
 compile_om "$ROOT/src/omsci_qcircuit_lookahead_publish.om" "$ROOT/build/omsci_qcircuit_lookahead_publish"
 compile_om "$ROOT/src/omsci_horizon_idastar.om" "$ROOT/build/omsci_horizon_idastar"
 compile_om "$ROOT/src/omsci_horizon_idastar_publish.om" "$ROOT/build/omsci_horizon_idastar_publish"
+compile_om "$ROOT/src/omsci_gb10_vfio_collider.om" "$ROOT/build/omsci_gb10_vfio_collider"
+compile_om "$ROOT/src/omsci_gb10_vfio_collider_publish.om" "$ROOT/build/omsci_gb10_vfio_collider_publish"
 compile_om "$ROOT/src/omsci_dfs_hybrid_frontier.om" "$ROOT/build/omsci_dfs_hybrid_frontier"
 compile_om "$ROOT/src/omsci_dfs_hybrid_frontier_publish.om" "$ROOT/build/omsci_dfs_hybrid_frontier_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
@@ -220,6 +222,9 @@ printf 'CAPS' | "$ROOT/build/omsci_qcircuit_lookahead" > "$ROOT/paper/quantum_ci
 "$ROOT/build/omsci_horizon_idastar" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_horizon_idastar" > "$ROOT/paper/horizon_lookahead_admissible_idastar.omp"
 { printf 'VERI'; cat "$ROOT/paper/horizon_lookahead_admissible_idastar.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_gb10_vfio_collider" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_gb10_vfio_collider" > "$ROOT/paper/gb10_vfio_silicon_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/gb10_vfio_silicon_collider.omp"; } | "$ROOT/build/omsci_core"
 "$ROOT/build/omsci_dfs_hybrid_frontier" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_dfs_hybrid_frontier" > "$ROOT/paper/super_shannon_dfs_hybrid_frontier.omp"
 { printf 'VERI'; cat "$ROOT/paper/super_shannon_dfs_hybrid_frontier.omp"; } | "$ROOT/build/omsci_core"
@@ -290,6 +295,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/horizon_lookahead_admissible_idastar.omp"; } | "$ROOT/build/omsci_horizon_idastar_publish" > "$ROOT/paper/horizon_lookahead_admissible_idastar.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/horizon_lookahead_admissible_idastar.omp"; } | "$ROOT/build/omsci_horizon_idastar_publish" > "$ROOT/paper/horizon_lookahead_admissible_idastar.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/horizon_lookahead_admissible_idastar.omp"; } | "$ROOT/build/omsci_horizon_idastar_publish" > "$ROOT/paper/horizon_lookahead_admissible_idastar.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/gb10_vfio_silicon_collider.omp"; } | "$ROOT/build/omsci_gb10_vfio_collider_publish" > "$ROOT/paper/gb10_vfio_silicon_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/gb10_vfio_silicon_collider.omp"; } | "$ROOT/build/omsci_gb10_vfio_collider_publish" > "$ROOT/paper/gb10_vfio_silicon_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/gb10_vfio_silicon_collider.omp"; } | "$ROOT/build/omsci_gb10_vfio_collider_publish" > "$ROOT/paper/gb10_vfio_silicon_collider.cff"
 { printf 'TEX1'; cat "$ROOT/paper/super_shannon_dfs_hybrid_frontier.omp"; } | "$ROOT/build/omsci_dfs_hybrid_frontier_publish" > "$ROOT/paper/super_shannon_dfs_hybrid_frontier.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/super_shannon_dfs_hybrid_frontier.omp"; } | "$ROOT/build/omsci_dfs_hybrid_frontier_publish" > "$ROOT/paper/super_shannon_dfs_hybrid_frontier.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/super_shannon_dfs_hybrid_frontier.omp"; } | "$ROOT/build/omsci_dfs_hybrid_frontier_publish" > "$ROOT/paper/super_shannon_dfs_hybrid_frontier.cff"

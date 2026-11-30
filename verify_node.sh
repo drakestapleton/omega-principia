@@ -98,6 +98,7 @@ compile_native "$ROOT/src/omsci_omega_trace.om" "$WORK/omsci_omega_trace"
 compile_native "$ROOT/src/omega_lhc.om"         "$WORK/omega_lhc"
 compile_native "$ROOT/src/omsci_failure_collider.om" "$WORK/omsci_failure_collider"
 compile_native "$ROOT/src/omsci_quantum_sorting.om"  "$WORK/omsci_quantum_sorting"
+compile_native "$ROOT/src/omsci_qcircuit_lookahead.om" "$WORK/omsci_qcircuit_lookahead"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
 
@@ -125,6 +126,7 @@ $ROOT/paper/causal_lightcone_entropy.omp
 $ROOT/paper/lhc_silicon_collider.omp
 $ROOT/paper/point_of_failure_collider.omp
 $ROOT/paper/super_shannon_quantum_sorting.omp
+$ROOT/paper/quantum_circuit_decoherence_lookahead.omp
 "
 
 CNT=0
@@ -167,9 +169,11 @@ printf 'CAPS' | "$WORK/omsci_failure_collider" > "$WORK/regen_failure.omp"
 cmp -s "$ROOT/paper/point_of_failure_collider.omp" "$WORK/regen_failure.omp"
 printf 'CAPS' | "$WORK/omsci_quantum_sorting" > "$WORK/regen_quantum.omp"
 cmp -s "$ROOT/paper/super_shannon_quantum_sorting.omp" "$WORK/regen_quantum.omp"
+printf 'CAPS' | "$WORK/omsci_qcircuit_lookahead" > "$WORK/regen_qcircuit.omp"
+cmp -s "$ROOT/paper/quantum_circuit_decoherence_lookahead.omp" "$WORK/regen_qcircuit.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=5/5 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=6/6 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

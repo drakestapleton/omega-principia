@@ -158,19 +158,27 @@
   - **Verification Receipts:** Persisted in [`receipts/wolfram_quantum_sorting_checks.md`](receipts/wolfram_quantum_sorting_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24668872`** (`https://zenodo.org/records/24668872`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
   - **Lean 4.36.0 `proofs/SuperShannonQuantumSorting.lean`:** `14/14` theorems PASS (`256/256` gate cumulative; `284/284` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`74/74` gate cumulative; `82/82` Library total).
+- **Paper #24 — *Executable 6-Qubit Super-Shannon Quantum Sorting, Exact $A_4$ Sorting, the Reference-Arm Decoherence Cliff, and 2-Step Anti-Greedy Lookahead Across 2.90M Posets* (`paper/quantum_circuit_decoherence_lookahead.pdf`, `96 KiB`, `0` Overfull `\hbox`):**
+  - **Pillar I (Executable 6-Qubit Unitary Circuit & Exact $A_4$ Sorting):** Synthesizes explicit $45 \times 45$ orthogonal unitaries $U_1, U_2 \in O(45)$ directly in pure `OM-2` (`src/omsci_qcircuit_lookahead.om`) from the exact `8185` certificate (`||U_1^T U_1 - I|| = 1.73e-15`, `||U_2^T U_2 - I|| = 5.33e-15`) and simulates $|\psi_x^{(3)}\rangle = O_x U_2 O_x U_1 O_x |\psi_{\text{init}}\rangle$ across all 9 timelines (`||sim^T sim - I_9|| = 4.22e-15`, `100.000%` zero-error); locks exact full sorting of 4 elements at $Q_E(A_4) = 4 < \log_2 24 = 4.585 < 5 = C(A_4)$ ($T=3$ infeasible, $T=4$ feasible) plus $C_2+A_2$ ($e=12, Q_E=3$) and $C_3+C_2$ ($e=10, Q_E=3$).
+  - **Pillar II (Reference-Arm Dephasing Decoherence Cliff):** Proves $G_\eta^{(3)}[1,8] = -\eta$ on $P_5^*$ (any $\eta > 0$ breaks zero-error orthogonality; $\eta = 1$ gives total blindness $|G_1^{(3)}[1,8]| = 1$) and runs exact 8-trajectory Kraus dephasing on the live 6-qubit `8185` circuit (`min_fid = 1.000 -> 0.908 -> 0.590 -> 0.294`).
+  - **Pillar III (20-Core 2-Step Anti-Greedy Lookahead `L2` Across 2.90M Posets, `src/omsci_qcircuit_lookahead_20core.om`):** Sweeps all `2,902,128` posets ($n=3\dots 8$, `2.37 s` at $n=8$ on 20 Grace cores, Pass 1 standard == Pass 2 chiral dual PASS): eliminates `100%` of $n=5$ tie traps (`16 -> 0`) and `100%` of $n=8$ $+2$-query recursive failures (`192 -> 0`), and cures `240,494` unavoidable $n=8$ traps (`718,410 -> 477,916`, `-33.48%`; $n=7$: `11,496 -> 6,936`, `-39.67%`).
+  - **Cross-Silicon Capsule Parity:** `paper/quantum_circuit_decoherence_lookahead.omp` (`672 B`, `SHA-256: d22120d17d6a990e95b7ce77ed180b8a10f001ef255e63860f533a5d78b1aee2`, `x0=0xa3af303600a65fc2`, `root=0x60c813dcffcb2345`) bit-identical across Apple Silicon MacBook (`a64macos`) and DGX Spark (`aarch64`).
+  - **Verification Receipts:** Persisted in [`receipts/wolfram_qcircuit_lookahead_checks.md`](receipts/wolfram_qcircuit_lookahead_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24669183`** (`https://zenodo.org/records/24669183`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/QuantumCircuitDecoherenceLookahead.lean`:** `14/14` theorems PASS (`270/270` gate cumulative; `298/298` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`78/78` gate cumulative; `86/86` Library total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 23 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 24 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 21
-  lean_files_total: 21
+  lean_files_passed: 22
+  lean_files_total: 22
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 21 gate paper engines + 74 gate / 82 Library Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 22 gate paper engines + 78 gate / 86 Library Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -246,4 +254,8 @@ audit_metadata:
     - { name: "neg_ctrl_negative_diag_rejected_by_bareiss", refuted: true }
     - { name: "neg_ctrl_shannon_lower_bound_refuted_for_quantum", refuted: true }
     - { name: "neg_ctrl_one_bit_per_query_refuted_on_3945", refuted: true }
+    - { name: "neg_ctrl_any_dephasing_breaks_zero_error", refuted: true }
+    - { name: "neg_ctrl_full_dephasing_total_blindness", refuted: true }
+    - { name: "neg_ctrl_a4_classical_floor_refuted", refuted: true }
+    - { name: "neg_ctrl_l2_always_optimal_refuted", refuted: true }
 ```

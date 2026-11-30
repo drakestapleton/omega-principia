@@ -174,19 +174,27 @@
   - **Verification Receipts:** Persisted in [`receipts/horizon_idastar_checks.md`](receipts/horizon_idastar_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24669927`** (`https://zenodo.org/records/24669927`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
   - **Lean 4.36.0 `proofs/HorizonLookaheadAdmissibleIdaStar.lean`:** `14/14` theorems PASS (`284/284` gate cumulative; `312/312` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`82/82` gate cumulative; `90/90` Library total).
+- **Paper #26 — *Breaking the Reference-Arm Decoherence Cliff, Elementary Gate-Compiled 6-Qubit Super-Shannon Sorting, the $A_5$ Frontier, $L_5$ Trap Anatomy, and Table-Free Hybrid Sorting Through $n=20$* (`paper/super_shannon_dfs_hybrid_frontier.pdf`, `249 KiB`):**
+  - **Pillar I (Noise-Immune Reference Arm on 6-Qubit `code=8185`):** 2-qubit DFS `{|01>,|10>}` holds `1.000000` fidelity across all collective dephasing $\eta\in[0,1]$ (vs. `0.293805` bare; non-DFS `{|00>,|11>}` negative control degrades worse than bare to `0.830000` at $\eta=0.10$); 3-qubit phase-flip code suppresses independent error `13.4x` at $\eta=0.05$ (`0.996531`) and `6.74x` at $\eta=0.10$ (`0.986397`).
+  - **Pillar II (Elementary Givens Compilation & $A_5$ Frontier):** Compiles $U_1,U_2\in O(45)$ into `252+563=815` elementary 2-level Givens rotations (`58.8%` sparser than `1,980` dense, recon err `< 1e-12`, `26,080` CNOTs or `13,040` with 1 ancilla); probes $A_5$ ($e=120, C=7$, `src/omsci_a5_bss_probe.om`, `166.8 s` on Spark) at Super-Shannon $T=6$ (`e0=3.0e-5, e1=2.8e-5, e2=7.0e-6` numerical DR-SDP).
+  - **Pillar III & IV ($L_5$ Trap Anatomy & Table-Free Hybrid Sorter):** Proves `71,629/71,629` (`100.000%`) surviving $n=8$ $L_5$ traps (`src/omsci_l5_trap_anatomy.om`) have `def1=0` (zero Fredman defects) and `0` exist at $C\le 8$ (`min_e=341`, `0x27fc86`, `min_C=9`); table-free online Hybrid Sorter (`src/omsci_dfs_hybrid_frontier.om`, zero poset table) cuts `3945^3` ($n=18, e=4,096$) from `C=15` to `Q_hybrid=9` (`-40.0%` Super-Shannon using `<= 6` qubits) in `141` nodes and `P_5*^4` ($n=20, e=4,096$) from `16` to `12` in `72` nodes.
+  - **Cross-Silicon Capsule Parity:** `paper/super_shannon_dfs_hybrid_frontier.omp` (`672 B`, `SHA-256: 0ee3d52bb9881caac6ded4a563acddb439bda13f1134438f3c2ed891adebbf9b`, `x0=0xd239654f5240081e`, `root=0xe07f6eff9bfd0e54`) bit-identical across Apple Silicon (`a64macos`) and DGX Spark (`aarch64`).
+  - **Verification Receipts:** Persisted in [`receipts/dfs_hybrid_frontier_checks.md`](receipts/dfs_hybrid_frontier_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24670612`** (`https://zenodo.org/records/24670612`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/SuperShannonDfsHybridFrontier.lean`:** `14/14` theorems PASS (`298/298` gate cumulative; `326/326` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`86/86` gate cumulative; `94/94` Library total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 25 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 26 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 23
-  lean_files_total: 23
+  lean_files_passed: 24
+  lean_files_total: 24
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 23 gate paper engines + 82 gate / 90 Library Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 24 gate paper engines + 86 gate / 94 Library Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -270,4 +278,8 @@ audit_metadata:
     - { name: "neg_ctrl_naive_zero_horizon_collides", refuted: true }
     - { name: "neg_ctrl_l5_always_optimal_refuted", refuted: true }
     - { name: "neg_ctrl_inadmissible_lb_prunes_optimal", refuted: true }
+    - { name: "neg_ctrl_nondfs_fails_collective_immunity", refuted: true }
+    - { name: "neg_ctrl_code3q_no_gain_at_half", refuted: true }
+    - { name: "neg_ctrl_l5_traps_not_fredman_defects", refuted: true }
+    - { name: "neg_ctrl_classical_cannot_match_hybrid_3945_cube", refuted: true }
 ```

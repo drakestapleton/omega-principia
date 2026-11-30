@@ -100,6 +100,7 @@ compile_native "$ROOT/src/omsci_failure_collider.om" "$WORK/omsci_failure_collid
 compile_native "$ROOT/src/omsci_quantum_sorting.om"  "$WORK/omsci_quantum_sorting"
 compile_native "$ROOT/src/omsci_qcircuit_lookahead.om" "$WORK/omsci_qcircuit_lookahead"
 compile_native "$ROOT/src/omsci_horizon_idastar.om" "$WORK/omsci_horizon_idastar"
+compile_native "$ROOT/src/omsci_dfs_hybrid_frontier.om" "$WORK/omsci_dfs_hybrid_frontier"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
 
@@ -129,6 +130,7 @@ $ROOT/paper/point_of_failure_collider.omp
 $ROOT/paper/super_shannon_quantum_sorting.omp
 $ROOT/paper/quantum_circuit_decoherence_lookahead.omp
 $ROOT/paper/horizon_lookahead_admissible_idastar.omp
+$ROOT/paper/super_shannon_dfs_hybrid_frontier.omp
 $ROOT/paper/su2_4d_lattice.omp
 "
 
@@ -176,9 +178,11 @@ printf 'CAPS' | "$WORK/omsci_qcircuit_lookahead" > "$WORK/regen_qcircuit.omp"
 cmp -s "$ROOT/paper/quantum_circuit_decoherence_lookahead.omp" "$WORK/regen_qcircuit.omp"
 printf 'CAPS' | "$WORK/omsci_horizon_idastar" > "$WORK/regen_horizon.omp"
 cmp -s "$ROOT/paper/horizon_lookahead_admissible_idastar.omp" "$WORK/regen_horizon.omp"
+printf 'CAPS' | "$WORK/omsci_dfs_hybrid_frontier" > "$WORK/regen_dfs_hybrid.omp"
+cmp -s "$ROOT/paper/super_shannon_dfs_hybrid_frontier.omp" "$WORK/regen_dfs_hybrid.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=7/7 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=8/8 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

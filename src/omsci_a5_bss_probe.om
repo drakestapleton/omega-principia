@@ -1,0 +1,548 @@
+om2
+note Standalone pure-OM-2 BSS SDP probe for A_5 (m=120, d=10, K=11, T=5 and T=6)
+const MAX_M  ulong 120
+const MAX_K  ulong 11
+const MAT_SZ ulong 14400
+global z_arr   f64 950400
+global x_arr   f64 950400
+global y_arr   f64 950400
+global r_arr   f64 950400
+global ja_mat  f64 14400
+global jv_mat  f64 14400
+global exts    ulong 128
+global used    ulong 8
+global ecnt    ulong 1
+global cur_m   ulong 1
+global cur_d   ulong 1
+global cur_t   ulong 1
+global sgn_k   ulong 16
+global td_a    f64 12
+global td_b    f64 12
+global td_c    f64 12
+global td_r    f64 12
+global td_g    f64 12
+global p_bar   f64 12
+global q_bar   f64 12
+global ver_err f64 4
+global wk_preds ulong 10
+global shift_tbl ulong 10
+global obuf uchar 4096
+global olen ulong 1
+text s_hdr "=== PILLAR IIb: PURE-OM-2 BSS SDP PROBE FOR A_5 (e=120, d=10, C=7) ===\n"
+text s_t   "  A5 T="
+text s_it  " it="
+text s_res " res_1e6="
+text s_e0  " e0_1e6="
+text s_e1  " e1_1e6="
+text s_e2  " e2_1e6="
+text s_nl  "\n"
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 4096
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn idx4 t ulong k ulong i ulong j ulong to ulong
+ret add mul add mul t MAX_K k MAT_SZ add mul i MAX_M j
+end
+
+global j_cs f64 2
+fn jacobi_rot_v m ulong p ulong q ulong to void
+c = get j_cs 0
+s = get j_cs 1
+for r ulong m
+ip = add mul r MAX_M p
+iq = add mul r MAX_M q
+vrp = get jv_mat ip
+vrq = get jv_mat iq
+put jv_mat ip sub mul c vrp mul s vrq
+put jv_mat iq add mul s vrp mul c vrq
+end
+end
+
+fn jacobi_rot m ulong p ulong q ulong c f64 s f64 to void
+put j_cs 0 c
+put j_cs 1 s
+for r ulong m
+if ne r p
+if ne r q
+arp = get ja_mat add mul r MAX_M p
+arq = get ja_mat add mul r MAX_M q
+nrp = sub mul c arp mul s arq
+nrq = add mul s arp mul c arq
+put ja_mat add mul r MAX_M p nrp
+put ja_mat add mul p MAX_M r nrp
+put ja_mat add mul r MAX_M q nrq
+put ja_mat add mul q MAX_M r nrq
+end
+end
+end
+jacobi_rot_v m p q
+end
+
+fn jacobi_step m ulong p ulong q ulong to void
+apq = get ja_mat add mul p MAX_M q
+if lt fabs apq 1.0e-13f64
+ret
+end
+app = get ja_mat add mul p MAX_M p
+aqq = get ja_mat add mul q MAX_M q
+tau = div sub aqq app mul 2.0f64 apq
+t = f64 0.0f64
+if ge tau 0.0f64
+t = div 1.0f64 add tau fsqrt add 1.0f64 mul tau tau
+else
+t = div -1.0f64 add sub 0.0f64 tau fsqrt add 1.0f64 mul tau tau
+end
+c = div 1.0f64 fsqrt add 1.0f64 mul t t
+s = mul t c
+put ja_mat add mul p MAX_M p sub app mul t apq
+put ja_mat add mul q MAX_M q add aqq mul t apq
+put ja_mat add mul p MAX_M q 0.0f64
+put ja_mat add mul q MAX_M p 0.0f64
+jacobi_rot m p q c s
+end
+
+fn recon_ij m ulong i ulong j ulong to f64
+s = f64 0.0f64
+for r ulong m
+lam = get ja_mat add mul r MAX_M r
+if gt lam 0.0f64
+vir = get jv_mat add mul i MAX_M r
+vjr = get jv_mat add mul j MAX_M r
+s = add s mul lam mul vir vjr
+end
+end
+ret s
+end
+
+fn reconstruct_psd base ulong m ulong to void
+for i ulong m
+for j ulong m
+put x_arr add base add mul i MAX_M j recon_ij m i j
+end
+end
+end
+
+fn load_ja_z base ulong m ulong to void
+for i ulong m
+for j ulong m
+o1 = add base add mul i MAX_M j
+o2 = add base add mul j MAX_M i
+v = mul 0.5f64 add get z_arr o1 get z_arr o2
+put ja_mat add mul i MAX_M j v
+if eq i j
+put jv_mat add mul i MAX_M j 1.0f64
+else
+put jv_mat add mul i MAX_M j 0.0f64
+end
+end
+end
+end
+
+fn project_psd_block t ulong k ulong to void
+m = get cur_m 0
+base = mul add mul t MAX_K k MAT_SZ
+load_ja_z base m
+for sw ulong 8
+for p ulong m
+q = add p 1
+while lt q m bound 128
+jacobi_step m p q
+q = add q 1
+end
+end
+end
+reconstruct_psd base m
+end
+
+fn solve_tridiag n ulong to void
+for i ulong sub n 1
+m = div get td_a add i 1 get td_b i
+put td_b add i 1 sub get td_b add i 1 mul m get td_c i
+put td_r add i 1 sub get td_r add i 1 mul m get td_r i
+end
+last = sub n 1
+put td_g add last 1 div get td_r last get td_b last
+i = last
+while gt i 0 bound 8
+i = sub i 1
+num = sub get td_r i mul get td_c i get td_g add i 2
+put td_g add i 1 div num get td_b i
+end
+end
+
+fn aff_build_rhs T ulong inv_p f64 inv_q f64 to void
+alpha = add inv_p inv_q
+beta = sub inv_p inv_q
+nt = sub T 1
+for idx ulong nt
+t = add idx 1
+put td_a idx beta
+put td_b idx mul 2.0f64 alpha
+put td_c idx beta
+ps = add get p_bar sub t 1 get p_bar t
+qs = sub get q_bar t get q_bar sub t 1
+rhs = mul 2.0f64 add mul inv_p ps mul inv_q qs
+if eq idx 0
+rhs = sub rhs beta
+end
+put td_r idx rhs
+end
+solve_tridiag nt
+end
+
+fn aff_apply_t i ulong j ulong t ulong shp f64 shq f64 to void
+K = add get cur_d 0 1
+for k ulong K
+idx = idx4 t k i j
+if eq get sgn_k k 1
+put y_arr idx add get r_arr idx shp
+else
+put y_arr idx add get r_arr idx shq
+end
+end
+end
+
+fn aff_apply i ulong j ulong pf f64 qf f64 to void
+T = get cur_t 0
+for t ulong T
+gp = get td_g t
+gn = get td_g add t 1
+pt = mul 0.5f64 add gp gn
+qt = mul 0.5f64 sub gp gn
+shp = div sub pt get p_bar t pf
+shq = div sub qt get q_bar t qf
+aff_apply_t i j t shp shq
+end
+end
+
+fn aff_bars i ulong j ulong to void
+T = get cur_t 0
+K = add get cur_d 0 1
+for t ulong T
+pb = f64 0.0f64
+qb = f64 0.0f64
+for k ulong K
+v = get r_arr idx4 t k i j
+if eq get sgn_k k 1
+pb = add pb v
+else
+qb = add qb v
+end
+end
+put p_bar t pb
+put q_bar t qb
+end
+end
+
+fn aff_diag_t i ulong j ulong t ulong sh f64 to void
+K = add get cur_d 0 1
+for k ulong K
+idx = idx4 t k i j
+put y_arr idx add get r_arr idx sh
+end
+end
+
+fn aff_diag_shift i ulong j ulong pf f64 to void
+T = get cur_t 0
+for t ulong T
+sh = div sub 1.0f64 get p_bar t pf
+aff_diag_t i j t sh
+end
+end
+
+fn project_affine_entry i ulong j ulong to void
+T = get cur_t 0
+diff = xor get exts i get exts j
+put sgn_k 0 1
+pcnt = ulong 1
+qcnt = ulong 0
+for ki ulong get cur_d 0
+k = add ki 1
+if eq and shr diff ki 1 0
+put sgn_k k 1
+pcnt = add pcnt 1
+else
+put sgn_k k 0
+qcnt = add qcnt 1
+end
+end
+aff_bars i j
+pf = f64 pcnt
+if eq qcnt 0
+aff_diag_shift i j pf
+ret
+end
+qf = f64 qcnt
+put td_g 0 1.0f64
+put td_g T 0.0f64
+if gt T 1
+aff_build_rhs T div 1.0f64 pf div 1.0f64 qf
+end
+aff_apply i j pf qf
+end
+
+fn bss_init_tk t ulong k ulong m ulong init_v f64 to void
+for i ulong m
+for j ulong m
+idx = idx4 t k i j
+if eq i j
+put z_arr idx init_v
+else
+put z_arr idx 0.0f64
+end
+end
+end
+end
+
+fn dr_reflect_tk t ulong k ulong m ulong to void
+for i ulong m
+for j ulong m
+idx = idx4 t k i j
+xv = get x_arr idx
+zv = get z_arr idx
+put r_arr idx sub mul 2.0f64 xv zv
+end
+end
+end
+
+fn dr_update_tk t ulong k ulong m ulong to f64
+sq = f64 0.0f64
+for i ulong m
+for j ulong m
+idx = idx4 t k i j
+df = sub get y_arr idx get x_arr idx
+sq = add sq mul df df
+put z_arr idx add get z_arr idx df
+end
+end
+ret sq
+end
+
+fn dr_step T ulong K ulong m ulong to f64
+for t ulong T
+for k ulong K
+project_psd_block t k
+end
+end
+for t ulong T
+for k ulong K
+dr_reflect_tk t k m
+end
+end
+for i ulong m
+for j ulong m
+project_affine_entry i j
+end
+end
+sq = f64 0.0f64
+for t ulong T
+for k ulong K
+sq = add sq dr_update_tk t k m
+end
+end
+ret fsqrt sq
+end
+
+fn entry_gt t ulong K ulong i ulong j ulong diff ulong to f64
+gt_v = f64 0.0f64
+for k ulong K
+v = get x_arr idx4 t k i j
+if eq k 0
+gt_v = add gt_v v
+else
+if eq and shr diff sub k 1 1 0
+gt_v = add gt_v v
+else
+gt_v = sub gt_v v
+end
+end
+end
+ret gt_v
+end
+
+fn entry_sum t ulong K ulong i ulong j ulong to f64
+sv = f64 0.0f64
+for k ulong K
+sv = add sv get x_arr idx4 t k i j
+end
+ret sv
+end
+
+fn check_ij T ulong K ulong i ulong j ulong to void
+diff = xor get exts i get exts j
+e0 = fabs sub entry_sum 0 K i j 1.0f64
+if gt e0 get ver_err 0
+put ver_err 0 e0
+end
+for t ulong T
+gv = entry_gt t K i j diff
+if lt add t 1 T
+et = fabs sub gv entry_sum add t 1 K i j
+if gt et get ver_err 1
+put ver_err 1 et
+end
+else
+tgt = f64 0.0f64
+if eq i j
+tgt = 1.0f64
+end
+ef = fabs sub gv tgt
+if gt ef get ver_err 2
+put ver_err 2 ef
+end
+end
+end
+end
+
+fn unpack_n n ulong code ulong to void
+put wk_preds 0 0
+for ki ulong sub n 1
+k = add ki 1
+mask = sub shl ulong 1 k 1
+put wk_preds k and shr code get shift_tbl k mask
+end
+end
+
+fn rec_ext n ulong k ulong done ulong to void
+if eq k n
+idx = get ecnt 0
+mask = ulong 0
+bit = ulong 0
+for u ulong n
+bu = shl ulong 1 u
+v = add u 1
+while lt v n bound 10
+if eq and get wk_preds v bu 0
+if eq and get wk_preds u shl ulong 1 v 0
+if lt get used u get used v
+mask = or mask shl ulong 1 bit
+end
+bit = add bit 1
+end
+end
+v = add v 1
+end
+end
+put exts idx mask
+put ecnt 0 add idx 1
+ret
+end
+for v ulong n
+bv = shl ulong 1 v
+if eq and done bv 0
+pv = get wk_preds v
+if eq and done pv pv
+put used v k
+rec_ext n add k 1 or done bv
+end
+end
+end
+end
+
+
+fn run_a5_T T ulong max_it ulong to void
+m = ulong 120
+d = ulong 10
+K = ulong 11
+put cur_m 0 m
+put cur_d 0 d
+put cur_t 0 T
+init_v = div 1.0f64 f64 K
+for t ulong T
+for k ulong K
+bss_init_tk t k m init_v
+end
+end
+last_res = f64 1.0f64
+for it ulong max_it
+last_res = dr_step T K m
+if eq rem add it 1 10 0
+ostr s_t
+odec T
+ostr s_it
+odec add it 1
+ostr s_res
+odec ulong mul last_res 1000000.0f64
+ostr s_nl
+oflush
+end
+if lt last_res 1.0e-4f64
+break
+end
+end
+put ver_err 0 0.0f64
+put ver_err 1 0.0f64
+put ver_err 2 0.0f64
+for i ulong m
+for j ulong m
+check_ij T K i j
+end
+end
+ostr s_t
+odec T
+ostr s_res
+odec ulong mul last_res 1000000.0f64
+ostr s_e0
+odec ulong mul get ver_err 0 1000000.0f64
+ostr s_e1
+odec ulong mul get ver_err 1 1000000.0f64
+ostr s_e2
+odec ulong mul get ver_err 2 1000000.0f64
+ostr s_nl
+oflush
+end
+
+fn main to int
+s = ulong 0
+for j ulong 10
+put shift_tbl j s
+s = add s j
+end
+ostr s_hdr
+oflush
+unpack_n 5 0
+put ecnt 0 0
+for i ulong 8
+put used i 0
+end
+rec_ext 5 0 0
+run_a5_T 6 80
+run_a5_T 5 40
+ret 0
+end

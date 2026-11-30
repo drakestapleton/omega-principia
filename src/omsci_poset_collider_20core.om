@@ -1,0 +1,1031 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_poset_collider_20core.om -- 20-Core Grace ARMv9 Clock-Free Poset & 1/3-2/3 Extremizer Collider
+note Pure seeded OM-2 (zero C, zero gcc, zero libc, zero Python). Target: Linux AArch64 (DGX Spark).
+note
+note Dual-oracle silicon collider across two exact combinatorial frontiers:
+note   Sweep A: All 2-process clock-free causal posets (Narayana corridors, m = 3..14, C_{m+1}-2 total)
+note            with Pass 1 (forward (A,B)) vs Pass 2 (chiral dual (B^op, A^op)) parity.
+note   Sweep B: All general upper-triangular posets (OEIS A006455, n = 3..8, 2,902,131 total posets)
+note            with Pass 1 (standard) vs Pass 2 (chiral reverse P^op) parity.
+
+const NUM_WORKERS ulong 20
+const MAX_M       ulong 15
+const MAX_N       ulong 8
+
+global pids       int 20
+global rd_fds     int 20
+global pbuf       uchar 16
+global wstatus    uchar 16
+global rcv_buf    uchar 96
+global snd_buf    uchar 96
+
+note Sweep A per-worker scratch
+global f_vec      ulong 16
+global g_vec      ulong 16
+global lo_vec     ulong 16
+global req_a      ulong 16
+global req_b      ulong 16
+global fwd2       ulong 256
+global bwd2       ulong 256
+
+note Sweep A accumulators (per worker)
+global wa_tot     ulong 1
+global wa_indec   ulong 1
+global wa_viol    ulong 1
+global wa_t13     ulong 1
+global wa_min_p   ulong 1
+global wa_min_q   ulong 1
+global wa_w_ab    ulong 1
+global wa_w_e     ulong 1
+global wa_w_f     ulong 1
+global wa_w_g     ulong 1
+global wa_f_idx   ulong 1
+
+note Sweep B prefix table (n=5 has 357 upper-triangular posets)
+global p5_preds   ulong 4096
+global p5_cnt     ulong 1
+global cur_preds  ulong 16
+global dual_preds ulong 16
+global fwd_b      ulong 256
+global bwd_b      ulong 256
+
+note Sweep B accumulators (per worker)
+global wb_tot     ulong 1
+global wb_nonch   ulong 1
+global wb_viol    ulong 1
+global wb_t13     ulong 1
+global wb_t13_ind ulong 1
+global wb_gap_p   ulong 1
+global wb_gap_q   ulong 1
+global wb_gap_w   ulong 1
+global wb_tind_w  ulong 1
+
+global obuf       uchar 8192
+global olen       ulong 1
+
+text s_hdr   "OMSC01_CLOCKFREE_POSET_COLLIDER_20CORE\n"
+text s_sa    "  sweepA_2chain m="
+text s_sb    "  sweepB_general n="
+text s_tot   " total="
+text s_ind   " indec="
+text s_nc    " nonchain="
+text s_viol  " viol="
+text s_t13   " tight13="
+text s_tind  " tight13_indec="
+text s_min   " min_indec="
+text s_gap   " gap2="
+text s_ab    " ab="
+text s_e     " e="
+text s_fg    " fg=0x"
+text s_w     " wit=0x"
+text s_ms    " ms="
+text s_pass1 " pass=1"
+text s_pass2 " pass=2"
+text s_parA  "  sweepA_dual_oracle_parity PASS (forward == chiral_dual, m=3..14)\n"
+text s_parB  "  sweepB_dual_oracle_parity PASS (standard == chiral_dual, n=3..8)\n"
+text s_ok    "OMSC01_POSET_COLLIDER_20CORE: PASS\n"
+text s_fail  "OMSC01_POSET_COLLIDER_20CORE: FAIL code="
+text s_sl    "/"
+text s_col   ":"
+text s_nl    "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 8192
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn gcd64 a ulong b ulong to ulong
+x = a
+y = b
+while gt y 0 bound 128
+t = rem x y
+x = y
+y = t
+end
+ret x
+end
+
+fn read_i32_le off ulong to int
+b0 = ulong get pbuf off
+b1 = ulong get pbuf add off 1
+b2 = ulong get pbuf add off 2
+b3 = ulong get pbuf add off 3
+ret int or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn put_u64_snd off ulong v ulong to void
+for i ulong 8
+put snd_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn get_u64_rcv off ulong to ulong
+v = ulong 0
+for i ulong 8
+b = ulong get rcv_buf add off i
+v = or v shl b mul i 8
+end
+ret v
+end
+
+note ============================================================
+note Sweep A: 2-Chain Clock-Free Causal Corridors (Narayana)
+note ============================================================
+
+fn is_2chain_decomp a ulong b ulong to ulong
+ab = add a b
+for i ulong add a 1
+for j ulong add b 1
+s = add i j
+if gt s 0
+if lt s ab
+ok1 = ulong 1
+if gt i 0
+if gt get f_vec sub i 1 add j 1
+ok1 = 0
+end
+end
+if eq ok1 1
+ok2 = ulong 1
+if gt j 0
+if gt get g_vec sub j 1 add i 1
+ok2 = 0
+end
+end
+if eq ok2 1
+ret 1
+end
+end
+end
+end
+end
+end
+ret 0
+end
+
+fn pack_vec_f a ulong to ulong
+v = ulong 0
+for i ulong a
+v = or shl v 4 and get f_vec i 15
+end
+ret v
+end
+
+fn pack_vec_g b ulong to ulong
+v = ulong 0
+for j ulong b
+v = or shl v 4 and get g_vec j 15
+end
+ret v
+end
+
+fn dp_2chain_fwd na ulong nb ulong to ulong
+stride = add nb 1
+tot_cells = mul add na 1 stride
+for k ulong tot_cells
+put fwd2 k 0
+put bwd2 k 0
+end
+put fwd2 0 1
+for i ulong add na 1
+for j ulong add nb 1
+cur = get fwd2 add mul i stride j
+if gt cur 0
+if lt i na
+if ge j get req_b i
+idx1 = add mul add i 1 stride j
+put fwd2 idx1 add get fwd2 idx1 cur
+end
+end
+if lt j nb
+if ge i get req_a j
+idx2 = add mul i stride add j 1
+put fwd2 idx2 add get fwd2 idx2 cur
+end
+end
+end
+end
+end
+put bwd2 sub tot_cells 1 1
+ii = add na 1
+while gt ii 0 bound 20
+ii = sub ii 1
+jj = add nb 1
+while gt jj 0 bound 20
+jj = sub jj 1
+cur = get bwd2 add mul ii stride jj
+if lt ii na
+if ge jj get req_b ii
+cur = add cur get bwd2 add mul add ii 1 stride jj
+end
+end
+if lt jj nb
+if ge ii get req_a jj
+cur = add cur get bwd2 add mul ii stride add jj 1
+end
+end
+put bwd2 add mul ii stride jj cur
+end
+end
+ret get fwd2 sub tot_cells 1
+end
+
+fn pair_2chain_cnt u ulong v ulong rb ulong stride ulong to ulong
+c = ulong 0
+u1 = add u 1
+for j ulong add v 1
+if ge j rb
+fval = get fwd2 add mul u stride j
+bval = get bwd2 add mul u1 stride j
+c = add c mul fval bval
+end
+end
+ret c
+end
+
+fn eval_2chain_best na ulong nb ulong e ulong to ulong
+stride = add nb 1
+best = ulong 0
+inc = ulong 0
+for u ulong na
+rb = get req_b u
+for v ulong nb
+ra = get req_a v
+if ge u ra
+if ge v rb
+inc = add inc 1
+c = pair_2chain_cnt u v rb stride
+mn = c
+if gt mn sub e c
+mn = sub e c
+end
+if gt mn best
+best = mn
+end
+end
+end
+end
+end
+if eq inc 0
+ret 0
+end
+ret best
+end
+
+fn eval_2chain a ulong b ulong dual ulong to void
+if eq dual 0
+for i ulong a
+cnt = ulong 0
+for j ulong b
+if le get g_vec j add i 1
+cnt = add cnt 1
+end
+end
+put req_b i cnt
+end
+for j ulong b
+cnt = ulong 0
+for i ulong a
+if le get f_vec i add j 1
+cnt = add cnt 1
+end
+end
+put req_a j cnt
+end
+else
+for i ulong b
+gi = get g_vec sub sub b 1 i
+put req_b i sub add a 1 gi
+end
+for j ulong a
+fj = get f_vec sub sub a 1 j
+put req_a j sub add b 1 fj
+end
+end
+na = a
+nb = b
+if ne dual 0
+na = b
+nb = a
+end
+e = dp_2chain_fwd na nb
+best = eval_2chain_best na nb e
+if eq best 0
+ret
+end
+put wa_indec 0 add get wa_indec 0 1
+if lt mul 3 best e
+put wa_viol 0 add get wa_viol 0 1
+end
+if eq mul 3 best e
+put wa_t13 0 add get wa_t13 0 1
+end
+mp = get wa_min_p 0
+mq = get wa_min_q 0
+if lt mul best mq mul mp e
+put wa_min_p 0 best
+put wa_min_q 0 e
+put wa_w_ab 0 or shl a 8 b
+put wa_w_e 0 e
+put wa_w_f 0 pack_vec_f a
+put wa_w_g 0 pack_vec_g b
+end
+end
+
+fn rec_g a ulong b ulong pos ulong prev ulong dual ulong to void
+if eq pos b
+put wa_tot 0 add get wa_tot 0 1
+if eq is_2chain_decomp a b 0
+eval_2chain a b dual
+end
+ret
+end
+st = prev
+lo = get lo_vec pos
+if gt lo st
+st = lo
+end
+lim = add a 1
+v = st
+while le v lim bound 20
+put g_vec pos v
+rec_g a b add pos 1 v dual
+v = add v 1
+end
+end
+
+fn rec_f a ulong b ulong pos ulong prev ulong wid ulong dual ulong to void
+if eq pos a
+idx = get wa_f_idx 0
+put wa_f_idx 0 add idx 1
+if eq rem idx NUM_WORKERS wid
+for j ulong b
+mx = ulong 0
+for i ulong a
+if le get f_vec i add j 1
+mx = add i 1
+end
+end
+put lo_vec j add mx 1
+end
+rec_g a b 0 1 dual
+end
+ret
+end
+lim = add b 1
+v = prev
+while le v lim bound 20
+put f_vec pos v
+rec_f a b add pos 1 v wid dual
+v = add v 1
+end
+end
+
+fn worker_sweep_a m ulong wid ulong dual ulong out_wr int to void
+put wa_tot 0 0
+put wa_indec 0 0
+put wa_viol 0 0
+put wa_t13 0 0
+put wa_min_p 0 1
+put wa_min_q 0 1
+put wa_w_ab 0 0
+put wa_w_e 0 0
+put wa_w_f 0 0
+put wa_w_g 0 0
+put wa_f_idx 0 0
+half = div m 2
+a = ulong 1
+while le a half bound 16
+b = sub m a
+rec_f a b 0 1 wid dual
+a = add a 1
+end
+put_u64_snd 0 get wa_tot 0
+put_u64_snd 8 get wa_indec 0
+put_u64_snd 16 get wa_viol 0
+put_u64_snd 24 get wa_t13 0
+put_u64_snd 32 get wa_min_p 0
+put_u64_snd 40 get wa_min_q 0
+put_u64_snd 48 get wa_w_ab 0
+put_u64_snd 56 get wa_w_e 0
+put_u64_snd 64 get wa_w_f 0
+put_u64_snd 72 get wa_w_g 0
+wr = write out_wr snd_buf 0 80
+cf = fclose out_wr
+if ne wr 80
+exit 2
+end
+exit 0
+end
+
+fn run_sweep_a_m m ulong dual ulong to ulong
+t0 = ulong monons
+for w ulong NUM_WORKERS
+if lt pipefds pbuf 0 8 0 0
+ret 11
+end
+rd = read_i32_le 0
+wr = read_i32_le 4
+pid = fork
+if lt pid 0
+ret 12
+end
+if eq pid 0
+cr = fclose rd
+worker_sweep_a m w dual wr
+end
+cw = fclose wr
+put pids w int pid
+put rd_fds w rd
+end
+put wa_tot 0 0
+put wa_indec 0 0
+put wa_viol 0 0
+put wa_t13 0 0
+put wa_min_p 0 1
+put wa_min_q 0 1
+put wa_w_ab 0 0
+put wa_w_e 0 0
+put wa_w_f 0 0
+put wa_w_g 0 0
+for w ulong NUM_WORKERS
+fd = get rd_fds w
+got = ulong 0
+while lt got 80 bound 128
+k = read fd rcv_buf got sub 80 got
+if le k 0
+ret 13
+end
+got = add got ulong k
+end
+cf = fclose fd
+put wa_tot 0 add get wa_tot 0 get_u64_rcv 0
+put wa_indec 0 add get wa_indec 0 get_u64_rcv 8
+put wa_viol 0 add get wa_viol 0 get_u64_rcv 16
+put wa_t13 0 add get wa_t13 0 get_u64_rcv 24
+cp = get_u64_rcv 32
+cq = get_u64_rcv 40
+if lt mul cp get wa_min_q 0 mul get wa_min_p 0 cq
+put wa_min_p 0 cp
+put wa_min_q 0 cq
+put wa_w_ab 0 get_u64_rcv 48
+put wa_w_e 0 get_u64_rcv 56
+put wa_w_f 0 get_u64_rcv 64
+put wa_w_g 0 get_u64_rcv 72
+end
+end
+for w ulong NUM_WORKERS
+wp = waitpid get pids w wstatus 0 4 0
+end
+g = gcd64 get wa_min_p 0 get wa_min_q 0
+put wa_min_p 0 div get wa_min_p 0 g
+put wa_min_q 0 div get wa_min_q 0 g
+dt_ms = div sub ulong monons t0 1000000
+ostr s_sa
+odec m
+if eq dual 0
+ostr s_pass1
+else
+ostr s_pass2
+end
+ostr s_tot
+odec get wa_tot 0
+ostr s_ind
+odec get wa_indec 0
+ostr s_viol
+odec get wa_viol 0
+ostr s_t13
+odec get wa_t13 0
+ostr s_min
+odec get wa_min_p 0
+ostr s_sl
+odec get wa_min_q 0
+ostr s_ab
+odec shr get wa_w_ab 0 8
+ostr s_col
+odec and get wa_w_ab 0 255
+ostr s_e
+odec get wa_w_e 0
+ostr s_fg
+ohex64 get wa_w_f 0
+ostr s_col
+ohex64 get wa_w_g 0
+ostr s_ms
+odec dt_ms
+ostr s_nl
+oflush
+ret 0
+end
+
+note ============================================================
+note Sweep B: General Upper-Triangular Posets (OEIS A006455, n=3..8)
+note ============================================================
+
+fn is_general_decomp n ulong to ulong
+full = sub shl ulong 1 n 1
+mask = ulong 1
+while lt mask full bound 260
+ok = ulong 1
+for b ulong n
+if eq and mask shl ulong 1 b 0
+note b is in B = V \ A; need A subset pred(b)
+if ne and get cur_preds b mask mask
+ok = 0
+break
+end
+end
+end
+if eq ok 1
+ret 1
+end
+mask = add mask 1
+end
+ret 0
+end
+
+fn pack_general_wit n ulong to ulong
+v = ulong 0
+for i ulong n
+v = or shl v 8 and get cur_preds i 255
+end
+ret v
+end
+
+fn dp_general_fwd_bwd n ulong to ulong
+lim = shl ulong 1 n
+for m ulong lim
+put fwd_b m 0
+put bwd_b m 0
+end
+put fwd_b 0 1
+for m ulong sub lim 1
+fv = get fwd_b m
+if gt fv 0
+for i ulong n
+bit = shl ulong 1 i
+if eq and m bit 0
+pr = get dual_preds i
+if eq and m pr pr
+nm = or m bit
+put fwd_b nm add get fwd_b nm fv
+end
+end
+end
+end
+end
+put bwd_b sub lim 1 1
+mm = sub lim 1
+while gt mm 0 bound 300
+mm = sub mm 1
+acc = ulong 0
+for i ulong n
+bit = shl ulong 1 i
+if eq and mm bit 0
+pr = get dual_preds i
+if eq and mm pr pr
+acc = add acc get bwd_b or mm bit
+end
+end
+end
+put bwd_b mm acc
+end
+ret get fwd_b sub lim 1
+end
+
+fn pair_gen_cnt lim ulong bu ulong uv ulong pu ulong to ulong
+c = ulong 0
+for m ulong lim
+if eq and m uv 0
+if eq and m pu pu
+c = add c mul get fwd_b m get bwd_b or m bu
+end
+end
+end
+ret c
+end
+
+fn eval_general_best n ulong e ulong to ulong
+lim = shl ulong 1 n
+best = ulong 0
+for u ulong n
+bu = shl ulong 1 u
+pu = get dual_preds u
+v = add u 1
+while lt v n bound 10
+bv = shl ulong 1 v
+pv = get dual_preds v
+if eq and pv bu 0
+c = pair_gen_cnt lim bu or bu bv pu
+mn = c
+if gt mn sub e c
+mn = sub e c
+end
+if gt mn best
+best = mn
+end
+end
+v = add v 1
+end
+end
+ret best
+end
+
+fn setup_general_dual n ulong dual ulong to void
+if eq dual 0
+for i ulong n
+put dual_preds i get cur_preds i
+end
+else
+for i ulong n
+put dual_preds i 0
+end
+for v ulong n
+pm = get cur_preds v
+for u ulong v
+if ne and pm shl ulong 1 u 0
+u2 = sub sub n 1 v
+v2 = sub sub n 1 u
+put dual_preds v2 or get dual_preds v2 shl ulong 1 u2
+end
+end
+end
+end
+end
+
+fn eval_general_poset n ulong dual ulong to void
+put wb_tot 0 add get wb_tot 0 1
+ecnt = ulong 0
+for i ulong n
+pm = get cur_preds i
+for j ulong i
+if ne and pm shl ulong 1 j 0
+ecnt = add ecnt 1
+end
+end
+end
+if eq ecnt div mul n sub n 1 2
+ret
+end
+put wb_nonch 0 add get wb_nonch 0 1
+setup_general_dual n dual
+e = dp_general_fwd_bwd n
+best = eval_general_best n e
+if lt mul 3 best e
+put wb_viol 0 add get wb_viol 0 1
+end
+if eq mul 3 best e
+put wb_t13 0 add get wb_t13 0 1
+if eq is_general_decomp n 0
+put wb_t13_ind 0 add get wb_t13_ind 0 1
+put wb_tind_w 0 pack_general_wit n
+end
+else
+if gt mul 3 best e
+if lt mul best get wb_gap_q 0 mul get wb_gap_p 0 e
+put wb_gap_p 0 best
+put wb_gap_q 0 e
+put wb_gap_w 0 pack_general_wit n
+end
+end
+end
+end
+
+fn is_downset k ulong mask ulong to ulong
+for u ulong k
+if ne and mask shl ulong 1 u 0
+pr = get cur_preds u
+if ne and mask pr pr
+ret 0
+end
+end
+end
+ret 1
+end
+
+fn rec_gen_prefix k ulong to void
+if eq k 5
+idx = get p5_cnt 0
+base = mul idx 8
+for i ulong 5
+put p5_preds add base i get cur_preds i
+end
+put p5_cnt 0 add idx 1
+ret
+end
+lim = shl ulong 1 k
+for mask ulong lim
+if eq is_downset k mask 1
+put cur_preds k mask
+rec_gen_prefix add k 1
+end
+end
+end
+
+fn rec_gen_eval k ulong target_n ulong dual ulong to void
+if eq k target_n
+eval_general_poset target_n dual
+ret
+end
+lim = shl ulong 1 k
+for mask ulong lim
+if eq is_downset k mask 1
+put cur_preds k mask
+rec_gen_eval add k 1 target_n dual
+end
+end
+end
+
+fn worker_sweep_b target_n ulong wid ulong dual ulong out_wr int to void
+put wb_tot 0 0
+put wb_nonch 0 0
+put wb_viol 0 0
+put wb_t13 0 0
+put wb_t13_ind 0 0
+put wb_gap_p 0 1
+put wb_gap_q 0 1
+put wb_gap_w 0 0
+put wb_tind_w 0 0
+if lt target_n 5
+if eq wid 0
+put cur_preds 0 0
+rec_gen_eval 1 target_n dual
+end
+else
+cnt = get p5_cnt 0
+idx = wid
+while lt idx cnt bound 512
+base = mul idx 8
+for i ulong 5
+put cur_preds i get p5_preds add base i
+end
+rec_gen_eval 5 target_n dual
+idx = add idx NUM_WORKERS
+end
+end
+put_u64_snd 0 get wb_tot 0
+put_u64_snd 8 get wb_nonch 0
+put_u64_snd 16 get wb_viol 0
+put_u64_snd 24 get wb_t13 0
+put_u64_snd 32 get wb_t13_ind 0
+put_u64_snd 40 get wb_gap_p 0
+put_u64_snd 48 get wb_gap_q 0
+put_u64_snd 56 get wb_gap_w 0
+put_u64_snd 64 get wb_tind_w 0
+wr = write out_wr snd_buf 0 72
+cf = fclose out_wr
+if ne wr 72
+exit 2
+end
+exit 0
+end
+
+fn run_sweep_b_n target_n ulong dual ulong to ulong
+t0 = ulong monons
+for w ulong NUM_WORKERS
+if lt pipefds pbuf 0 8 0 0
+ret 21
+end
+rd = read_i32_le 0
+wr = read_i32_le 4
+pid = fork
+if lt pid 0
+ret 22
+end
+if eq pid 0
+cr = fclose rd
+worker_sweep_b target_n w dual wr
+end
+cw = fclose wr
+put pids w int pid
+put rd_fds w rd
+end
+put wb_tot 0 0
+put wb_nonch 0 0
+put wb_viol 0 0
+put wb_t13 0 0
+put wb_t13_ind 0 0
+put wb_gap_p 0 1
+put wb_gap_q 0 1
+put wb_gap_w 0 0
+put wb_tind_w 0 0
+for w ulong NUM_WORKERS
+fd = get rd_fds w
+got = ulong 0
+while lt got 72 bound 128
+k = read fd rcv_buf got sub 72 got
+if le k 0
+ret 23
+end
+got = add got ulong k
+end
+cf = fclose fd
+put wb_tot 0 add get wb_tot 0 get_u64_rcv 0
+put wb_nonch 0 add get wb_nonch 0 get_u64_rcv 8
+put wb_viol 0 add get wb_viol 0 get_u64_rcv 16
+put wb_t13 0 add get wb_t13 0 get_u64_rcv 24
+put wb_t13_ind 0 add get wb_t13_ind 0 get_u64_rcv 32
+cp = get_u64_rcv 40
+cq = get_u64_rcv 48
+if lt mul cp get wb_gap_q 0 mul get wb_gap_p 0 cq
+put wb_gap_p 0 cp
+put wb_gap_q 0 cq
+put wb_gap_w 0 get_u64_rcv 56
+end
+if ne get_u64_rcv 64 0
+put wb_tind_w 0 get_u64_rcv 64
+end
+end
+for w ulong NUM_WORKERS
+wp = waitpid get pids w wstatus 0 4 0
+end
+g = gcd64 get wb_gap_p 0 get wb_gap_q 0
+put wb_gap_p 0 div get wb_gap_p 0 g
+put wb_gap_q 0 div get wb_gap_q 0 g
+dt_ms = div sub ulong monons t0 1000000
+ostr s_sb
+odec target_n
+if eq dual 0
+ostr s_pass1
+else
+ostr s_pass2
+end
+ostr s_tot
+odec get wb_tot 0
+ostr s_nc
+odec get wb_nonch 0
+ostr s_viol
+odec get wb_viol 0
+ostr s_t13
+odec get wb_t13 0
+ostr s_tind
+odec get wb_t13_ind 0
+ostr s_gap
+odec get wb_gap_p 0
+ostr s_sl
+odec get wb_gap_q 0
+ostr s_w
+ohex64 get wb_gap_w 0
+if ne get wb_tind_w 0 0
+ostr s_col
+ohex64 get wb_tind_w 0
+end
+ostr s_ms
+odec dt_ms
+ostr s_nl
+oflush
+ret 0
+end
+
+fn main to int
+ostr s_hdr
+oflush
+note Build depth-5 prefix table (357 posets)
+put p5_cnt 0 0
+put cur_preds 0 0
+rec_gen_prefix 1
+if ne get p5_cnt 0 357
+ostr s_fail
+odec 99
+ostr s_nl
+oflush
+ret 99
+end
+note Sweep A: m = 3..14 with dual-oracle parity (Pass 1 forward vs Pass 2 chiral dual)
+m = ulong 3
+while le m 14 bound 16
+rc = run_sweep_a_m m 0
+if ne rc 0
+ret int rc
+end
+t1 = get wa_tot 0
+i1 = get wa_indec 0
+v1 = get wa_viol 0
+x1 = get wa_t13 0
+p1 = get wa_min_p 0
+q1 = get wa_min_q 0
+rc = run_sweep_a_m m 1
+if ne rc 0
+ret int rc
+end
+if ne t1 get wa_tot 0
+ret 101
+end
+if ne i1 get wa_indec 0
+ret 102
+end
+if ne v1 get wa_viol 0
+ret 103
+end
+if ne x1 get wa_t13 0
+ret 104
+end
+if ne p1 get wa_min_p 0
+ret 105
+end
+if ne q1 get wa_min_q 0
+ret 106
+end
+if ne v1 0
+ret 107
+end
+m = add m 1
+end
+ostr s_parA
+oflush
+note Sweep B: n = 3..8 with dual-oracle parity (Pass 1 standard vs Pass 2 chiral dual)
+n = ulong 3
+while le n 8 bound 10
+rc = run_sweep_b_n n 0
+if ne rc 0
+ret int rc
+end
+t1 = get wb_tot 0
+c1 = get wb_nonch 0
+v1 = get wb_viol 0
+x1 = get wb_t13 0
+d1 = get wb_t13_ind 0
+p1 = get wb_gap_p 0
+q1 = get wb_gap_q 0
+rc = run_sweep_b_n n 1
+if ne rc 0
+ret int rc
+end
+if ne t1 get wb_tot 0
+ret 201
+end
+if ne c1 get wb_nonch 0
+ret 202
+end
+if ne v1 get wb_viol 0
+ret 203
+end
+if ne x1 get wb_t13 0
+ret 204
+end
+if ne d1 get wb_t13_ind 0
+ret 205
+end
+if ne p1 get wb_gap_p 0
+ret 206
+end
+if ne q1 get wb_gap_q 0
+ret 207
+end
+if ne v1 0
+ret 208
+end
+n = add n 1
+end
+ostr s_parB
+ostr s_ok
+oflush
+ret 0
+end

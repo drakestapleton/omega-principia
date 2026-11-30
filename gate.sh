@@ -56,12 +56,15 @@ compile_om "$ROOT/src/omsci_clockfree_layers.om" "$ROOT/build/omsci_clockfree_la
 compile_om "$ROOT/src/omsci_clockfree_layers_publish.om" "$ROOT/build/omsci_clockfree_layers_publish"
 compile_om "$ROOT/src/omega_trace.om"            "$ROOT/build/omega_trace"
 compile_om "$ROOT/src/omsci_omega_trace_publish.om" "$ROOT/build/omsci_omega_trace_publish"
+compile_om "$ROOT/src/omsci_poset_collider.om"   "$ROOT/build/omsci_poset_collider"
+compile_om "$ROOT/src/omsci_poset_collider_publish.om" "$ROOT/build/omsci_poset_collider_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
   compile_om "$ROOT/src/omsci_pnp_m7_20core.om"   "$ROOT/build/omsci_pnp_m7_20core"
   compile_om "$ROOT/src/omsci_pnp_m8_20core.om"   "$ROOT/build/omsci_pnp_m8_20core"
   compile_om "$ROOT/src/omsci_continuations_20core.om" "$ROOT/build/omsci_continuations_20core"
+  compile_om "$ROOT/src/omsci_poset_collider_20core.om" "$ROOT/build/omsci_poset_collider_20core"
 fi
 
 echo "[2/6] Running OMSC01 core epistemic engine + 6 adversarial negative controls..."
@@ -138,6 +141,9 @@ fi
 echo "  omega_trace_demo3_strict_neg_ctrl PASS rc=4"
 printf 'CAPS' | "$ROOT/build/omega_trace" > "$ROOT/paper/omega_trace_debugger.omp"
 { printf 'VERI'; cat "$ROOT/paper/omega_trace_debugger.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_poset_collider" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_poset_collider" > "$ROOT/paper/clockfree_sorting_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/clockfree_sorting_collider.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -178,6 +184,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/omega_trace_debugger.omp"; } | "$ROOT/build/omsci_omega_trace_publish" > "$ROOT/paper/omega_trace_debugger.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/omega_trace_debugger.omp"; } | "$ROOT/build/omsci_omega_trace_publish" > "$ROOT/paper/omega_trace_debugger.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/omega_trace_debugger.omp"; } | "$ROOT/build/omsci_omega_trace_publish" > "$ROOT/paper/omega_trace_debugger.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/clockfree_sorting_collider.omp"; } | "$ROOT/build/omsci_poset_collider_publish" > "$ROOT/paper/clockfree_sorting_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/clockfree_sorting_collider.omp"; } | "$ROOT/build/omsci_poset_collider_publish" > "$ROOT/paper/clockfree_sorting_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/clockfree_sorting_collider.omp"; } | "$ROOT/build/omsci_poset_collider_publish" > "$ROOT/paper/clockfree_sorting_collider.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -194,15 +203,15 @@ fi
 rm -f "$ROOT/build/tampered.tex"
 echo "  publish_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0"
 
-# Generate Cosmic Nocturnal Owl Library of Wisdom from all 14 verified capsules + tamper negative control
+# Generate Cosmic Nocturnal Owl Library of Liberty from all 17 verified capsules + tamper negative control
 sh "$ROOT/sync_library.sh"
-cat "$ROOT/paper/inaugural.omp" "$ROOT/paper/vpvnp_audit.omp" "$ROOT/paper/silicon_collider.omp" "$ROOT/paper/pnp_witt_frontier.omp" "$ROOT/paper/pnp_quadrillion_cumulant.omp" "$ROOT/paper/omega_principia.omp" "$ROOT/paper/continuation_collider.omp" "$ROOT/paper/zero_c_edge_tls13.omp" "$ROOT/paper/driverless_smmu_vfio_gb10.omp" "$ROOT/paper/non_english_om2_droids.omp" "$ROOT/paper/wave_particle_loop.omp" "$ROOT/paper/bell_compression_collider.omp" "$ROOT/paper/clockfree_layers.omp" "$ROOT/paper/omega_trace_debugger.omp" "$ROOT/paper/oz_mrmoe.omp" "$ROOT/paper/omega_trace.omp" > "$ROOT/build/all14_tampered.bin"
-printf '\377' | dd of="$ROOT/build/all14_tampered.bin" bs=1 seek=4200 count=1 conv=notrunc 2>/dev/null
+cat "$ROOT/paper/inaugural.omp" "$ROOT/paper/vpvnp_audit.omp" "$ROOT/paper/silicon_collider.omp" "$ROOT/paper/pnp_witt_frontier.omp" "$ROOT/paper/pnp_quadrillion_cumulant.omp" "$ROOT/paper/omega_principia.omp" "$ROOT/paper/continuation_collider.omp" "$ROOT/paper/zero_c_edge_tls13.omp" "$ROOT/paper/driverless_smmu_vfio_gb10.omp" "$ROOT/paper/non_english_om2_droids.omp" "$ROOT/paper/wave_particle_loop.omp" "$ROOT/paper/bell_compression_collider.omp" "$ROOT/paper/clockfree_layers.omp" "$ROOT/paper/omega_trace_debugger.omp" "$ROOT/paper/oz_mrmoe.omp" "$ROOT/paper/omega_trace.omp" "$ROOT/paper/clockfree_sorting_collider.omp" > "$ROOT/build/all17_tampered.bin"
+printf '\377' | dd of="$ROOT/build/all17_tampered.bin" bs=1 seek=4200 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all14_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all17_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all14_tampered.bin"
+rm -f "$ROOT/build/all17_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
   echo "FAIL: tampered library capsule was not refused cleanly (rc=$LBRC)" >&2
   exit 1
@@ -246,8 +255,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null)
-  echo "  tectonic_pdf PASS (14/14 PDFs built: omega_trace_debugger=$(ls -lh "$ROOT/paper/omega_trace_debugger.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null)
+  echo "  tectonic_pdf PASS (15/15 gate PDFs built: clockfree_sorting_collider=$(ls -lh "$ROOT/paper/clockfree_sorting_collider.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -271,10 +280,11 @@ fi
     src/omsci_bell_compression.om src/omsci_bell_collider.om src/omsci_bell_collider_publish.om \
     src/omsci_clockfree_layers.om src/omsci_clockfree_layers_publish.om \
     src/omega_trace.om src/omsci_omega_trace_publish.om \
+    src/omsci_poset_collider.om src/omsci_poset_collider_20core.om src/omsci_poset_collider_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
-    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean \
-    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md receipts/wolfram_omega_principia_checks.md receipts/wolfram_continuation_collider_checks.md receipts/wolfram_retrospective_inventions_checks.md receipts/wolfram_wave_particle_loop_checks.md receipts/wolfram_bell_compression_checks.md receipts/wolfram_clockfree_layers_checks.md receipts/wolfram_omega_trace_checks.md \
+    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean \
+    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md receipts/wolfram_omega_principia_checks.md receipts/wolfram_continuation_collider_checks.md receipts/wolfram_retrospective_inventions_checks.md receipts/wolfram_wave_particle_loop_checks.md receipts/wolfram_bell_compression_checks.md receipts/wolfram_clockfree_layers_checks.md receipts/wolfram_omega_trace_checks.md receipts/wolfram_clockfree_sorting_checks.md \
     gate.sh publish_zenodo.sh publish_bundle.sh alphaxiv_bridge.sh \
     paper/inaugural.omp paper/paper.tex paper/.zenodo.json paper/CITATION.cff \
     paper/vpvnp_audit.omp paper/vpvnp_audit.tex paper/vpvnp_audit.zenodo.json \
@@ -290,6 +300,7 @@ fi
     paper/bell_compression_collider.omp paper/bell_compression_collider.tex paper/bell_compression_collider.zenodo.json paper/bell_compression_collider.cff \
     paper/clockfree_layers.omp paper/clockfree_layers.tex paper/clockfree_layers.zenodo.json paper/clockfree_layers.cff \
     paper/omega_trace_debugger.omp paper/omega_trace_debugger.tex paper/omega_trace_debugger.zenodo.json paper/omega_trace_debugger.cff \
+    paper/clockfree_sorting_collider.omp paper/clockfree_sorting_collider.tex paper/clockfree_sorting_collider.zenodo.json paper/clockfree_sorting_collider.cff \
     > SHA256SUMS.txt
 )
 shasum -a 256 -c "$ROOT/SHA256SUMS.txt" >/dev/null

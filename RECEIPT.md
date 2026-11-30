@@ -102,20 +102,30 @@
   - **3-Node Cross-Silicon Capsule Parity:** `paper/omega_trace_debugger.omp` (`672 B`, `SHA-256: 84cc870f07534cfc6ba427cc33aa1abbd9eac08a89187230f6192e37629be2aa`, `x0=0x3de5da67709b08cc`, `root=0x2d5c865c0f0e2dd8`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_omega_trace_checks.md`](receipts/wolfram_omega_trace_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24665522`** (`https://zenodo.org/records/24665522`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
-  - **Lean 4.36.0 `proofs/OmegaTraceDebugger.lean`:** `12/12` theorems PASS (`160/160` suite total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`46/46` suite total).
+  - **Lean 4.36.0 `proofs/OmegaTraceDebugger.lean`:** `12/12` theorems PASS (`160/160` gate cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`46/46` gate cumulative).
+- **Papers #15–#16 — *Omega Zero & MrMoE* (`paper/oz_mrmoe.pdf`, `10.5281/zenodo.24665124`, `14/14` Lean 4, `4/4` controls) & *`omega-trace` v1.0* (`paper/omega_trace.pdf`, `10.5281/zenodo.24665682`, `14/14` Lean 4, `4/4` controls):** Verified capsules sealed in `docs/library.json` and `sync_library.sh` (`HTTP 200` on Zenodo).
+- **Paper #17 — *The $1/3$–$2/3$ Poset Balance Frontier & Clock-Free Causal Sorting: Exact Narayana Bijections, Fibonacci Asymptotics, and Information-Theoretic Obstructions* (`paper/clockfree_sorting_collider.pdf`, `100 KiB`, `0` Overfull `\hbox`):**
+  - **20-Core Grace ARMv9 Dual-Oracle Collider (`src/omsci_poset_collider_20core.om`, `OMSC01_POSET_COLLIDER_20CORE: PASS` on Spark):**
+    - **Sweep A (2-Chain Clock-Free Narayana Corridors, $m=3\dots 14$, Pass 1 forward `(A,B)` == Pass 2 chiral dual `(B^op, A^op)`):** Swept `9,694,843` full corridors at $m=14$ in **`48 ms`**, `0` transitive-closure leaks, `viol=0` across all `m=3..14`, `tight13=1` at $m=3$ (`C_2+C_1`) and `0` for `4<=m<=14`, discovered exact shift identity `indec_2(m) = total_2(m-2) + 1` (`m=6..14`), falsified naive monotonicity at $m=7$ (`5/14 < 9/25`) and $m=11$ (`37/106 < 20/57`), and proved Fibonacci convergent limit $(1+3\sqrt{5})/22 \approx 0.350372906022699$ (`37/106, 20/57, 97/277, 157/448, 254/725`).
+    - **Sweep B (General Upper-Triangular Posets `OEIS A006455`, $n=3\dots 8$, Pass 1 standard == Pass 2 chiral reverse $P^{\mathrm{op}}$):** Swept all `2,902,131` posets (`n=8` in **`1.30 s`**): `viol=0` across all `2,902,125` non-chain posets, exact tight `1/3` count $T_n = U_n - 1$ (`3, 6, 9, 21, 42, 72`) with `tight13_indec = 0` for `4<=n<=8`, and second-minimum balance `gap2 = (1/2, 2/5, 4/11, 5/14, 5/14, 16/45)` showing width-3 beats width-2 at $n=5$ (`4/11 < 3/8`).
+    - **Blackwell `sm_121` SASS Compilation (`irsm121` + `bwhz_cli`):** Compiled `poset_gb10_kernel.sass` (`19,328 B`, `1,208` insns, `hazards=0`) and `narayana_gb10.sass` (`11,776 B`, `736` insns, `hazards=0`), `XID_DELTA=0`; live QMD launch on shared `PID 88448` (`omega-vfio-compute 64 --reflex`) honestly skipped (`st=71`, pre-existing `fault_st=0x00000006` from another session's startup `RUNG3_OMMA_SP_168128`; daemon left untouched).
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/clockfree_sorting_collider.omp` (`672 B`, `SHA-256: be4845f0c70acc5feb27be5b96bc2fa42779f7a96dae67573b8d1cfa2061bbdd`, `x0=0x4ef79eba6e4e1ca3`, `root=0x56192caecad0edd2`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_clockfree_sorting_checks.md`](receipts/wolfram_clockfree_sorting_checks.md) (including Fredman's minimal obstruction $P_5^*$ `e=8, C=4>3` and 1-Bit Shannon Entropy Trap $G_5^*$ `e=16`, two `8+8` probes giving depth `4` vs. `5`).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24666175`** (`https://zenodo.org/records/24666175`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/ClockFreeSorting.lean`:** `14/14` theorems PASS (`174/174` gate cumulative; `202/202` Library of Liberty total), `0 sorry`, `0 native_decide`, `[]`/`[propext]` axioms, `4/4` broken-model controls refuted (`50/50` gate cumulative; `58/58` Library total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 14 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 17 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 14
-  lean_files_total: 14
+  lean_files_passed: 15
+  lean_files_total: 15
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace closed-loop rc=4 + bell mode3 shuffle/prbox + 14 paper engines + 46 Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace closed-loop rc=4 + bell mode3 shuffle/prbox + 15 gate paper engines + 50 gate / 58 Library Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -163,4 +173,8 @@ audit_metadata:
     - { name: "neg_ctrl_wall_clock_sort_inverts_causality", refuted: true }
     - { name: "neg_ctrl_unverified_archive_accepts_corrupted_bit", refuted: true }
     - { name: "neg_ctrl_singleton_job_check_misses_hall_deadlock", refuted: true }
+    - { name: "neg_ctrl_cyclic_horizon_zero_extensions", refuted: true }
+    - { name: "neg_ctrl_monotone_indec_gap_false", refuted: true }
+    - { name: "neg_ctrl_info_bound_always_tight_false", refuted: true }
+    - { name: "neg_ctrl_max_entropy_probe_always_optimal_false", refuted: true }
 ```

@@ -165,3 +165,9 @@ echo "[$STEM] ALPHAXIV PUBLISHED: $AX_URL"
 if [ -n "$AX_URL" ]; then
   curl -fsSI "$AX_URL" | head -n 1
 fi
+
+if [ -x "$ROOT/scripts/sync_library_sites.sh" ] && [ -d "$HOME/git/aienos.com.git" ]; then
+  sh "$ROOT/scripts/sync_library_sites.sh" || true
+elif command -v ssh >/dev/null 2>&1; then
+  ssh -o BatchMode=yes -o ConnectTimeout=5 spark 'setsid -f "$HOME/.local/bin/omega-library-autosync" >> "$HOME/.local/state/bazinga-git/library-autosync.log" 2>&1 </dev/null' 2>/dev/null || true
+fi

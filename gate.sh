@@ -5,6 +5,7 @@ set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OS="$(uname -s)"
+ARCH="$(uname -m)"
 mkdir -p "$ROOT/build" "$ROOT/paper"
 
 compile_om() {
@@ -15,6 +16,10 @@ compile_om() {
     { printf 'target a64macos\n'; cat "$src"; } | "$OMC" > "$out"
     chmod +x "$out"
     codesign -s - -f "$out" >/dev/null 2>&1
+  elif [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
+    OMC="${OMC:-$(command -v omc || echo "$HOME/.local/bin/omc")}"
+    { printf 'target x86linux\n'; cat "$src"; } | "$OMC" > "$out"
+    chmod +x "$out"
   else
     OMC="${OMC:-$HOME/canon/omega-mv/seed/out/omc}"
     "$OMC" < "$src" > "$out"
@@ -61,7 +66,7 @@ compile_om "$ROOT/src/omsci_poset_collider_publish.om" "$ROOT/build/omsci_poset_
 compile_om "$ROOT/src/omega_pnp.om"              "$ROOT/build/omega_pnp"
 compile_om "$ROOT/src/omsci_omega_pnp_publish.om" "$ROOT/build/omsci_omega_pnp_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
-if [ "$OS" = "Linux" ]; then
+if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
   compile_om "$ROOT/src/omsci_pnp_m7_20core.om"   "$ROOT/build/omsci_pnp_m7_20core"
   compile_om "$ROOT/src/omsci_pnp_m8_20core.om"   "$ROOT/build/omsci_pnp_m8_20core"

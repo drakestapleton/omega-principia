@@ -189,8 +189,15 @@
   - **Verification Receipts:** Persisted in [`receipts/wolfram_omega_inspector_checks.md`](receipts/wolfram_omega_inspector_checks.md) (`0` warnings).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24670635`** (`https://zenodo.org/records/24670635`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
   - **Lean 4.36.0 `proofs/OmegaInspectorComposition.lean`:** `12/12` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-pipeline negative controls refuted.
+- **Paper #29 — *The Canonical Up-Set Swap-Fiber Invariant ($\widehat{\Lambda}_\Phi$), Cross-Twin Cancellation in the $1/3$--$2/3$ Problem, and Constructive Asymptotic Super-Shannon Quantum Sorting ($c^* < 0.776$)* (`paper/swap_fiber_asymptotic_quantum_sorting.pdf`, `283 KiB`):**
+  - **Pillar I (Brand-New Poset Invariant $\Phi_{uv}, \widehat{\Lambda}_\Phi(P)$):** Universal order-preservation & surjectivity verified across all `5,224` non-chain posets ($n=3\dots 6$, `0` invalid, `0` zero-adjacent); `100%` pointwise $\widehat{\Lambda}_\Phi\le 2$ for $n\le 4$ (`45/45`) and sharp $n=5$ phase transition (`50/356` exceed $2$, `max=3` on `code=338` $= C_3\oplus C_2$, where `3:1`, `2:1`, `1:2` cancel to `6:4`).
+  - **Pillar II (Exact Scale-144 Integer Certificate & Asymptotic Super-Shannon Sorting):** Exact scale-144 integer Bareiss certificate (`36/36` strictly positive minors, `det=14,877`, `72` affine equations) for $C_5\oplus C_1$ ($Q_E=2<\log_2 6<3$), constructively locking $Q_E(A_5)\le 6$, $Q_E(A_6)\le 8$, monolithic $Q_E(A_{36})\le 129 < 138 < \log_2(36!)$, and $c^* \le 2/\log_2 6 < 0.776 < 1$ ($2^{250} < 6^{97}$) for all $n\to\infty$.
+  - **Cross-Silicon Capsule Parity:** `paper/swap_fiber_asymptotic_quantum_sorting.omp` (`672 B`, `SHA-256: 28bb4b87535cfdeac42f1dab2b66d26c041de54fc8a6890007e638ed54ef98b3`, `x0=0xbadcfc7362e768b6`, `root=0x949fb199ea5c443e`) bit-identical across Apple Silicon (`a64macos`) and DGX Spark (`aarch64`).
+  - **Verification Receipts:** Persisted in [`receipts/swap_fiber_asymptotic_checks.md`](receipts/swap_fiber_asymptotic_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24671395`** (`https://zenodo.org/records/24671395`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/SwapFiberAsymptoticQuantumSorting.lean`:** `14/14` theorems PASS (`0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 26 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 27 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
@@ -293,4 +300,8 @@ audit_metadata:
     - { name: "neg_ctrl_even_width_breaks_cp", refuted: true }
     - { name: "neg_ctrl_unmasked_zero_overflows_u32", refuted: true }
     - { name: "neg_ctrl_oversized_grid_rejected", refuted: true }
+    - { name: "neg_ctrl_pointwise_twin_bound_refuted_at_n5", refuted: true }
+    - { name: "neg_ctrl_classical_a36_cannot_reach_129", refuted: true }
+    - { name: "neg_ctrl_os3_impossible_in_1_query", refuted: true }
+    - { name: "neg_ctrl_comparable_pair_forbids_reverse", refuted: true }
 ```

@@ -14,12 +14,18 @@
 - **Wolfram Ground-Truth Receipt (`math-check`):** `receipts/omega_zero_series_wolfram.md` (zero warnings, verbatim queries + outputs).
 - **Lean 4 Kernel Proof Suite (`proofs/OmegaZeroSeriesProofs.lean`):** `17/17` theorems PASS on DGX Spark `~/.elan/bin/lean` and `lean` MCP (`0` warnings, `0 sorry`, `0 native_decide`, `9/17` axiom-free `[]`, `8/17` strictly within `[propext, Classical.choice, Quot.sound]`, `7/7` broken-model negative controls refuted).
 - **PDFs & Manifests:** All 5 formal PDFs (`oz_mdl_crystal.pdf`, `oz_gauge_annihilation.pdf`, `oz_eigen_swarm.pdf`, `oz_zero_file_ring.pdf`, `oz_mdl_reactor.pdf`) compiled via `tectonic` and anchored in `paper/oz_SHA256SUMS.txt` (leaving existing `SHA256SUMS.txt` 100% untouched and `OK`).
-- **Zenodo Production Draft Staging (`publish_oz_series.sh --paper all --prod`, `30/30` artifacts uploaded, draft-first Theorem 6 respected):**
-  1. `oz_mdl_crystal`: `deposition_id=24658916`, pre-reserved DOI `10.5281/zenodo.24658916` (`paper/oz_mdl_crystal.publication.json`, status `draft`)
-  2. `oz_gauge_annihilation`: `deposition_id=24658920`, pre-reserved DOI `10.5281/zenodo.24658920` (`paper/oz_gauge_annihilation.publication.json`, status `draft`)
-  3. `oz_eigen_swarm`: `deposition_id=24658930`, pre-reserved DOI `10.5281/zenodo.24658930` (`paper/oz_eigen_swarm.publication.json`, status `draft`)
-  4. `oz_zero_file_ring`: `deposition_id=24658936`, pre-reserved DOI `10.5281/zenodo.24658936` (`paper/oz_zero_file_ring.publication.json`, status `draft`)
-  5. `oz_mdl_reactor`: `deposition_id=24658940`, pre-reserved DOI `10.5281/zenodo.24658940` (`paper/oz_mdl_reactor.publication.json`, status `draft`)
+- **Zenodo Live Permanent DOIs (`publish_oz_series.sh --paper all --prod --publish`, `30/30` artifacts published & HTTP 200 verified):**
+  1. `oz_mdl_crystal`: DOI `10.5281/zenodo.24658916` — `https://zenodo.org/records/24658916` (`paper/oz_mdl_crystal.publication.json`, status `published`)
+  2. `oz_gauge_annihilation`: DOI `10.5281/zenodo.24658920` — `https://zenodo.org/records/24658920` (`paper/oz_gauge_annihilation.publication.json`, status `published`)
+  3. `oz_eigen_swarm`: DOI `10.5281/zenodo.24658930` — `https://zenodo.org/records/24658930` (`paper/oz_eigen_swarm.publication.json`, status `published`)
+  4. `oz_zero_file_ring`: DOI `10.5281/zenodo.24658936` — `https://zenodo.org/records/24658936` (`paper/oz_zero_file_ring.publication.json`, status `published`)
+  5. `oz_mdl_reactor`: DOI `10.5281/zenodo.24658940` — `https://zenodo.org/records/24658940` (`paper/oz_mdl_reactor.publication.json`, status `published`)
+- **alphaXiv Live Publications (`alphaxiv_oz_series.sh --paper all --publish`, pure-OM-2 `omsci_alphaxiv` gated with `ai_disclosure`):**
+  1. `oz_mdl_crystal`: `https://www.alphaxiv.org/abs/2611.mdl-crystal-resource-weighted-two-part-mdl` (`pdfId: 24a0d303-8f64-45ea-ae6c-fc4a6f6b74a4`)
+  2. `oz_gauge_annihilation`: `https://www.alphaxiv.org/abs/2611.syntactic-gauge-annihilation-fp8-fingerprint` (`pdfId: a6466fd5-1da9-4ed1-a0df-5c24a1334e8c`)
+  3. `oz_eigen_swarm`: `https://www.alphaxiv.org/abs/2611.eigen-swarm-proposed-l2-specialist-swarm` (`pdfId: 7f9af438-b51a-417a-8368-1f969e04c5e7`)
+  4. `oz_zero_file_ring`: `https://www.alphaxiv.org/abs/2611.killing-the-file-wx-stencil-ring` (`pdfId: 5ac59ec3-d833-4bc7-a748-7e6a72ab6130`)
+  5. `oz_mdl_reactor`: `https://www.alphaxiv.org/abs/2611.self-collapsing-mdl-reactor` (`pdfId: 976df535-a6eb-44b1-b464-7ed483678bc3`)
 - **Referenced Public Endpoints:** `https://zenodo.org/records/24656943`, `https://github.com/drakestapleton/omega-helix`, `https://github.com/drakestapleton/omega-droids`, `https://github.com/drakestapleton/omega-refinery`.
 
 ```yaml

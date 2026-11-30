@@ -1,0 +1,328 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/om4_omk_test.om -- Pure Seeded-OM-2 Live Sampler for v3 OM4+OMK01 Model
+note Matches v3 exact architecture: D=64, H=128, 6-tap causal mixer, RMSNorm, full 1024-way head+bias.
+note Reads live weights read-only from /tmp/om4_omk_v3_shared.bin (zero interference with trainer).
+note Usage: om4-omk-test [train.omk_offset] [gen_motifs]
+
+const VOCAB    ulong 1024
+const DIM      ulong 64
+const HID      ulong 128
+const SZ_SHM   ulong 2097152
+const OFF_EMB  ulong 4096
+const OFF_W1   ulong 266240
+const OFF_W2   ulong 299008
+const OFF_HB   ulong 331776
+
+global omk_raw uchar 1048576
+global mot_a   ushort 1024
+global mot_b   ushort 1024
+global tr_toks ushort 524288
+global stk     ushort 2048
+global ctx_tok ushort 256
+global emb     f32 65536
+global w1      f32 8192
+global w2      f32 8192
+global head_b  f32 1024
+global h_ctx   f32 64
+global h_hid   f32 128
+global h_out   f32 64
+global abuf    uchar 64
+global obuf    uchar 16384
+global olen    ulong 1
+
+text p_shm     "/tmp/om4_omk_v3_shared.bin"
+text p_omk     "/home/drakestapleton/work/om4-pflop-overnight-20261129/data/train.omk"
+text s_err1    "OM4_OMK_TEST: FAIL cannot open /tmp/om4_omk_v3_shared.bin\n"
+text s_err2    "OM4_OMK_TEST: FAIL cannot load train.omk\n"
+text s_p1      "=== PROMPT (16 OMK01 motifs decoded from offset "
+text s_p2      ") ===\n"
+text s_g1      "\n=== GENERATED v3 ("
+text s_g2      " OMK01 motifs decoded) ===\n"
+text s_nl      "\n"
+
+fn oput c uchar to void
+  n = get olen 0
+  if lt n 16384
+    put obuf n c
+    put olen 0 add n 1
+  end
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn parse_u64 idx ulong to ulong
+  n = argread idx abuf 0 63
+  if le n 0
+    ret ulong 0
+  end
+  acc = ulong 0
+  for i ulong ulong n bound 32
+    c = ulong get abuf i
+    if and ge c 48 le c 57
+      acc = add mul acc 10 sub c 48
+    end
+  end
+  ret acc
+end
+
+fn fast_inv_sqrt x f32 to f32
+  v = x
+  if lt v f32 0.00001
+    v = f32 0.00001
+  end
+  u = bitcast uint v
+  i = sub ulong 1597463007 shr ulong u 1
+  y = bitcast f32 uint i
+  y = mul y sub f32 1.5 mul mul f32 0.5 v mul y y
+  y = mul y sub f32 1.5 mul mul f32 0.5 v mul y y
+  ret y
+end
+
+fn rd_u16 off ulong to ulong
+  ret or ulong get omk_raw off shl ulong get omk_raw add off 1 8
+end
+
+fn rd_u32 off ulong to ulong
+  b0 = ulong get omk_raw off
+  b1 = ulong get omk_raw add off 1
+  b2 = ulong get omk_raw add off 2
+  b3 = ulong get omk_raw add off 3
+  ret or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn unpack_toks pay_off ulong tot ulong ntok ulong to ulong
+  out_n = ntok
+  for i ulong ntok bound 524288
+    bo = mul i 10
+    by = add pay_off shr bo 3
+    if ge add by 1 tot
+      out_n = i
+      break
+    end
+    w = ulong get omk_raw by
+    w = or w shl ulong get omk_raw add by 1 8
+    if lt add by 2 tot
+      w = or w shl ulong get omk_raw add by 2 16
+    end
+    put tr_toks i ushort and shr w and bo 7 1023
+  end
+  ret out_n
+end
+
+fn load_omk to ulong
+  fd = int fopen p_omk 0 len p_omk 0 0
+  if lt fd 0
+    ret ulong 0
+  end
+  tot = ulong 0
+  while lt tot 1048576 bound 2048
+    k = read fd omk_raw tot sub 1048576 tot
+    if le k 0
+      break
+    end
+    tot = add tot ulong k
+  end
+  sc = fclose fd
+  if lt tot 20
+    ret ulong 0
+  end
+  nmot = rd_u32 8
+  ntok = rd_u32 12
+  for i ulong nmot bound 768
+    o = add 16 mul i 4
+    put mot_a add 256 i ushort rd_u16 o
+    put mot_b add 256 i ushort rd_u16 add o 2
+  end
+  pay_off = add 16 mul nmot 4
+  if gt ntok 524288
+    ntok = ulong 524288
+  end
+  ret unpack_toks pay_off tot ntok
+end
+
+fn emit_omk_tok tok ulong to void
+  put stk 0 ushort tok
+  sp = ulong 1
+  while gt sp 0 bound 4096
+    sp = sub sp 1
+    t = ulong get stk sp
+    if lt t 256
+      oput uchar t
+    else
+      if lt sp 2046
+        put stk sp get mot_b t
+        put stk add sp 1 get mot_a t
+        sp = add sp 2
+      end
+    end
+  end
+end
+
+fn load_weights to int
+  fd = int fopen p_shm 0 len p_shm 0 0
+  if lt fd 0
+    ret 1
+  end
+  shm = mapnew fd 0 SZ_SHM 1 1
+  sc = fclose fd
+  if le shm 0
+    ret 2
+  end
+  for i ulong 65536
+    put emb i bitcast f32 uint mapget shm add OFF_EMB mul i 4 4
+  end
+  for i ulong 8192
+    put w1 i bitcast f32 uint mapget shm add OFF_W1 mul i 4 4
+    put w2 i bitcast f32 uint mapget shm add OFF_W2 mul i 4 4
+  end
+  for i ulong 1024
+    put head_b i bitcast f32 uint mapget shm add OFF_HB mul i 4 4
+  end
+  md = mapdrop shm
+  ret 0
+end
+
+fn build_ctx pos ulong to void
+  e0 = mul ulong get ctx_tok pos DIM
+  e1 = mul ulong get ctx_tok sub pos 1 DIM
+  e2 = mul ulong get ctx_tok sub pos 2 DIM
+  e3 = mul ulong get ctx_tok sub pos 3 DIM
+  e4 = mul ulong get ctx_tok sub pos 4 DIM
+  e5 = mul ulong get ctx_tok sub pos 5 DIM
+  for d ulong DIM
+    a = mul get emb add e0 d f32 0.5
+    a = add a mul get emb add e1 d f32 0.25
+    a = add a mul get emb add e2 d f32 0.125
+    a = add a mul get emb add e3 d f32 0.0625
+    a = add a mul get emb add e4 d f32 0.03125
+    a = add a mul get emb add e5 d f32 0.015625
+    put h_ctx d a
+  end
+end
+
+fn run_ffn_norm to void
+  for h ulong HID
+    s = f32 0
+    wb = mul h DIM
+    for d ulong DIM
+      s = add s mul get h_ctx d get w1 add wb d
+    end
+    if lt s f32 0
+      s = f32 0
+    end
+    put h_hid h s
+  end
+  ss = f32 0
+  for d ulong DIM
+    s = get h_ctx d
+    wb = mul d HID
+    for h ulong HID
+      s = add s mul get h_hid h get w2 add wb h
+    end
+    put h_out d s
+    ss = add ss mul s s
+  end
+  inv_r = fast_inv_sqrt add div ss f32 64 f32 0.0001
+  for d ulong DIM
+    put h_out d mul get h_out d inv_r
+  end
+end
+
+fn predict_next pos ulong to ulong
+  build_ctx pos
+  run_ffn_norm
+  best_v = ulong 0
+  best_s = sub f32 0 f32 100000
+  for v ulong VOCAB
+    eb = mul v DIM
+    dot = get head_b v
+    for d ulong DIM
+      dot = add dot mul get h_out d get emb add eb d
+    end
+    if gt dot best_s
+      best_s = dot
+      best_v = v
+    end
+  end
+  ret best_v
+end
+
+fn main to int
+  if ne load_weights 0
+    ostr s_err1
+    oflush
+    ret 1
+  end
+  ntok = load_omk
+  if lt ntok 64
+    ostr s_err2
+    oflush
+    ret 2
+  end
+  off = ulong 0
+  gen_n = ulong 48
+  if ge argcnt 2
+    off = parse_u64 1
+  end
+  if ge argcnt 3
+    gen_n = parse_u64 2
+  end
+  if ge add off 32 ntok
+    off = rem off sub ntok 32
+  end
+  if gt gen_n 128
+    gen_n = ulong 128
+  end
+
+  ostr s_p1
+  odec off
+  ostr s_p2
+  for i ulong 16
+    tk = ulong get tr_toks add off i
+    put ctx_tok i ushort tk
+    emit_omk_tok tk
+  end
+  ostr s_g1
+  odec gen_n
+  ostr s_g2
+  for g ulong gen_n bound 128
+    pos = add 15 g
+    nxt = predict_next pos
+    put ctx_tok add pos 1 ushort nxt
+    emit_omk_tok nxt
+  end
+  ostr s_nl
+  oflush
+  ret 0
+end

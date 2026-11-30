@@ -107,6 +107,8 @@ for f in proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/Silico
 done
 ```
 
+- [`src/omsci_clockfree_lfp_hc.om`](src/omsci_clockfree_lfp_hc.om) + [`src/omsci_clockfree_lfp_hc_publish.om`](src/omsci_clockfree_lfp_hc_publish.om) + [`proofs/ClockFreeLfpHc.lean`](proofs/ClockFreeLfpHc.lean): Clock-Free Descriptive Complexity & $\mathrm{FO}(\mathrm{LFP})$ Collider (`10.5281/zenodo.24689854`, `https://zenodo.org/records/24689854`): constructive Tarski–Knaster static LFP equivalence (`0` axioms), exact Hamiltonian continuation-equivalence blowup $M_{\mathrm{HC}}(n)=(n-1)2^{n-2}$ vs. $M_{\mathrm{Reach}}(n)=n$, all-$k$ unordered $k$-pebble Ehrenfeucht–Fraïssé obstruction on $(K_{k+1,k+1}, K_{k+1,k+2})$, 1-WL ($P_{10}$ vs. $Y_5$) and 2-WL ($4\times 4$ Rook vs. Shrikhande) blindspots, linear-order parity collapse negative control, and `0.99 s` exhaustive pure-`OM-2` $\mathrm{FO}(\mathrm{LFP},<)$ relaxation sweep across all `4,096` $K_4$ and `1,048,576` $K_5$ digraphs (`15/15` Lean 4.36.0 theorems, 3-node bit-identical capsule `clockfree_lfp_hc.omp`).
+
 **Mirrors:** Interplane canonical store (`spark:git/omega-principia.git`) and GitHub mirror ([`github.com/drakestapleton/omega-principia`](https://github.com/drakestapleton/omega-principia)).
 
 **License:** Source code is licensed under [`Apache-2.0 WITH LLVM-exception`](LICENSE) (see [`NOTICE`](NOTICE)); published papers and epistemic capsules are released under `CC-BY-4.0`.

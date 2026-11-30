@@ -6,17 +6,21 @@ set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 ALPHAXIV_ONLY="0"
+ZENODO_ONLY="0"
 if [ "${1:-}" = "--alphaxiv-only" ]; then
   ALPHAXIV_ONLY="1"
+  shift
+elif [ "${1:-}" = "--zenodo-only" ]; then
+  ZENODO_ONLY="1"
   shift
 fi
 
 STEM="${1:-}"
 LEAN_FILE="${2:-}"
-SLUG="${3:-}"
+SLUG="${3:-unused}"
 
-if [ -z "$STEM" ] || [ -z "$LEAN_FILE" ] || [ -z "$SLUG" ]; then
-  echo "Usage: $0 [--alphaxiv-only] <stem> <lean_file> <alphaxiv_slug>" >&2
+if [ -z "$STEM" ] || [ -z "$LEAN_FILE" ]; then
+  echo "Usage: $0 [--zenodo-only | --alphaxiv-only] <stem> <lean_file> [alphaxiv_slug]" >&2
   exit 2
 fi
 
@@ -37,14 +41,16 @@ for f in "$CAPSULE" "$META_JSON" "$PDF_FILE" "$TEX_FILE" "$LEAN_PATH"; do
   fi
 done
 
-# 1. Fail-closed pure-OM-2 gatekeepers (Zenodo LIVE1 + alphaXiv PUBX1 + DISC1)
+# 1. Fail-closed pure-OM-2 gatekeepers (Zenodo LIVE1; alphaXiv only if not --zenodo-only)
 ZEN_AUTH="$({ printf 'LIVE1'; cat "$CAPSULE"; } | "$ROOT/build/omsci_zenodo")"
-AX_AUTH="$({ printf 'PUBX1'; cat "$CAPSULE"; } | "$ROOT/build/omsci_alphaxiv")"
-DISC_AUTH="$({ printf 'DISC1'; cat "$CAPSULE"; } | "$ROOT/build/omsci_alphaxiv")"
 ZEN_EP="$(printf '%s\n' "$ZEN_AUTH" | sed -n 's/^ENDPOINT=//p')"
-AX_EP="$(printf '%s\n' "$AX_AUTH" | sed -n 's/^ENDPOINT=//p')"
-SUB_EP="$(printf '%s\n' "$DISC_AUTH" | sed -n 's/^ENDPOINT=//p')"
-AI_DISC="$(printf '%s\n' "$AX_AUTH" | sed -n 's/^AI_DISCLOSURE=//p')"
+if [ "$ZENODO_ONLY" = "0" ]; then
+  AX_AUTH="$({ printf 'PUBX1'; cat "$CAPSULE"; } | "$ROOT/build/omsci_alphaxiv")"
+  DISC_AUTH="$({ printf 'DISC1'; cat "$CAPSULE"; } | "$ROOT/build/omsci_alphaxiv")"
+  AX_EP="$(printf '%s\n' "$AX_AUTH" | sed -n 's/^ENDPOINT=//p')"
+  SUB_EP="$(printf '%s\n' "$DISC_AUTH" | sed -n 's/^ENDPOINT=//p')"
+  AI_DISC="$(printf '%s\n' "$AX_AUTH" | sed -n 's/^AI_DISCLOSURE=//p')"
+fi
 
 # 2. Fetch tokens from env or Atlas Vault on Spark (never echo tokens)
 ZEN_TOKEN="${ZENODO_TOKEN:-}"
@@ -52,14 +58,14 @@ if [ "$ALPHAXIV_ONLY" = "0" ] && [ -z "$ZEN_TOKEN" ]; then
   ZEN_TOKEN="$(ssh -o ControlPath=none -o ConnectTimeout=8 -o BatchMode=yes spark '~/.local/bin/atlas-vault get ZENODO_TOKEN' 2>/dev/null | tr -d ' \t\r\n' || true)"
 fi
 AX_KEY="${ALPHAXIV_API_KEY:-}"
-if [ -z "$AX_KEY" ]; then
+if [ "$ZENODO_ONLY" = "0" ] && [ -z "$AX_KEY" ]; then
   AX_KEY="$(ssh -o ControlPath=none -o ConnectTimeout=8 -o BatchMode=yes spark '~/.local/bin/atlas-vault get ALPHAXIV_API_KEY' 2>/dev/null | tr -d ' \t\r\n' || true)"
 fi
 if [ "$ALPHAXIV_ONLY" = "0" ] && [ -z "$ZEN_TOKEN" ]; then
   echo "FAIL: missing ZENODO_TOKEN" >&2
   exit 69
 fi
-if [ -z "$AX_KEY" ]; then
+if [ "$ZENODO_ONLY" = "0" ] && [ -z "$AX_KEY" ]; then
   echo "FAIL: missing ALPHAXIV_API_KEY" >&2
   exit 69
 fi
@@ -102,6 +108,10 @@ if [ "$ALPHAXIV_ONLY" = "0" ]; then
   curl -fsSI "$ZEN_URL" | head -n 1
   printf '{\n  "deposition_id": "%s",\n  "doi": "%s",\n  "url": "%s",\n  "status": "published"\n}\n' "$DEP_ID" "$LIVE_DOI" "$ZEN_URL" > "$ROOT/paper/$STEM.publication.json"
   echo "[$STEM] ZENODO PUBLISHED: $LIVE_DOI ($ZEN_URL)"
+fi
+
+if [ "$ZENODO_ONLY" = "1" ]; then
+  exit 0
 fi
 
 # Helper: auto-discard any stale/in-progress alphaXiv draft via pure-OM-2 DISC1 authorized endpoint

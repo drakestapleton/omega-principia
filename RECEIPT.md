@@ -319,6 +319,10 @@ audit_metadata:
     - { name: "neg_ctrl_zero_fsr_cannot_produce_shift", refuted: true }
     - { name: "neg_ctrl_nuisance_cannot_inflate_q0", refuted: true }
     - { name: "neg_ctrl_cls_exceeds_5pct_not_excluded", refuted: true }
+    - { name: "neg_ctrl_1_linear_order_breaks_pebble_obstruction", refuted: true }
+    - { name: "neg_ctrl_2_sc_plus_cc_false_passes_g6_and_g7", refuted: true }
+    - { name: "neg_ctrl_3_2sc_false_rejects_directed_cycle", refuted: true }
+    - { name: "neg_ctrl_4_wl1_and_wl2_blindspots_refute_unordered_counting_lfp", refuted: true }
 ```
 
 - **Paper #31 — *A 45 KiB Zero-ROOT, Zero-CUDA Live CERN Open Data Discovery Engine on 48-SM Blackwell GB10* (`paper/cern_open_discovery.pdf`, `90 KiB`, `0` Overfull `\hbox`):**
@@ -332,3 +336,10 @@ audit_metadata:
   - **Wolfram & Hardware Receipt:** Persisted in [`receipts/wolfram_cern_open_discovery_checks.md`](receipts/wolfram_cern_open_discovery_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24672179`** (`https://zenodo.org/records/24672179`, HTTP 200).
   - **Lean 4.36.0 `proofs/CernOpenDiscovery.lean`:** `15/15` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted.
+
+- **Paper #32 — *Clock-Free $\mathrm{P}$ vs. $\mathrm{NP}$ as Static Fixed-Point Expressibility: Tarski–Knaster Closure, Continuation-Equivalence Blowup, Unordered $k$-Pebble/WL Obstructions, and Exact $\mathrm{FO}(\mathrm{LFP})$ Relaxation Collisions Across $1{,}048{,}576$ Digraphs* (`paper/clockfree_lfp_hc.pdf`, `93 KiB`, `0` Overfull `\hbox`):**
+  - **Pure-`OM-2` Engine (`src/omsci_clockfree_lfp_hc.om`, `0.99 s` on 1 core, zero C/Python/`libc`):** Exhaustive $\mathrm{FO}(\mathrm{LFP}, <)$ relaxation ladder across all `4,096` $K_4$ (`SC=1,606`, `CC=1,431`, `SC∧CC=1,338`, `2SC=108`, `HC=1,194`, `FP(SC∧CC)=144` / `10.76%`, `minE=6` $G_6$) and all `1,048,576` $K_5$ digraphs (`SC=565,080`, `CC=504,735`, `SC∧CC=485,685`, `2SC=62,866`, `2SC∧CC=62,826`, `HC=422,850`, `FP(SC∧CC)=62,835` / `12.94%`, `minE=7` $G_7$), exact continuation-equivalence blowup $M_{\mathrm{HC}}(n)=(n-1)2^{n-2}$, live 3-pebble EF simulator on $(K_{4,4}, K_{4,5})$, 1-WL on $P_{10}$ vs. $Y_5$, and 2-WL on $4\times 4$ Rook vs. Shrikhande (`(16,96,144)`).
+  - **3-Node Bit-Identical Capsule:** `paper/clockfree_lfp_hc.omp` (`672 B`, `SHA-256: a47ab492315064e4b110262e07976aa91f04114fdb7f6c52e4e4371e3a6c30c1`, `x0=0x8d8456ddabb4d6f0`, `root=0xd0b93fc7460dde18`) bit-identical across Apple Silicon MacBook (`Darwin/arm64`), DGX Spark (`Linux/aarch64`), and Raspberry Pi 5 `hub` (`Linux/aarch64`).
+  - **Wolfram Receipt:** Persisted in [`receipts/wolfram_clockfree_lfp_hc_checks.md`](receipts/wolfram_clockfree_lfp_hc_checks.md).
+  - **Live Zenodo DOI (Zenodo-only, no alphaXiv):** **`10.5281/zenodo.24689854`** (`https://zenodo.org/records/24689854`, HTTP 200).
+  - **Lean 4.36.0 `proofs/ClockFreeLfpHc.lean`:** `15/15` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted.

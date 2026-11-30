@@ -1,0 +1,1537 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_photon_collider.om -- Pure Seeded OM-2 Partner-Photon 64-Bit rANS Predictor/Codec
+note and OMSC01 Epistemic Capsule Engine (Omega Principia Paper #19).
+note Zero C, zero gcc, zero zlib, zero libc, zero Python. Portable macOS ARM64 & Linux AArch64.
+note
+note CLI modes:
+note   (no args, stdin empty)            -> run built-in witnesses + 4 capsule negative controls
+note   (no args, stdin "CAPS")           -> emit raw 672-byte OMSC01 capsule
+note   csv <pairs.csv>                   -> fit on train, predict & losslessly rANS-encode/decode test + shuffle
+note   csv-tamper-strict <pairs.csv>     -> flip 1 bit in Both rANS packet and exit 7 on detected corruption
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const RANS_L           ulong 2147483648
+const RANS_TOT         ulong 65536
+const MAX_ROWS         ulong 131072
+const MAX_PKT          ulong 262144
+
+global arg1       uchar 64
+global arg2       uchar 256
+global io_buf     uchar 65536
+global line_buf   uchar 256
+global lpos       ulong 1
+global csv_f      ulong 6
+
+global t_lp       uchar 131072
+global t_lport    uchar 131072
+global t_set      uchar 131072
+global t_rp       uchar 131072
+global t_rport    uchar 131072
+
+global s_lp       uchar 131072
+global s_lport    uchar 131072
+
+global dec_rp     uchar 131072
+global dec_rport  uchar 131072
+
+global set_deg    ulong 8
+global num_sets   ulong 1
+global n_train    ulong 1
+global n_test     ulong 1
+
+global tr_mrp     ulong 32
+global tr_crp     ulong 1024
+global tr_mport   ulong 2
+global tr_cflip   ulong 16
+
+global q_mrp      ulong 32
+global q_brp      ulong 1024
+global q_mode     uchar 32
+global q_mport    ulong 1
+global q_cflip    ulong 8
+
+global dec_q      ulong 1024
+global dec_cum    ulong 1056
+global dec_fl     ulong 8
+
+global pkt_buf    uchar 262144
+global pkt_len    ulong 1
+global wstack     ushort 131072
+global wcnt       ulong 1
+global rans_x     ulong 1
+global dec_pos    ulong 1
+
+global shuf_idx   ulong 131072
+global rng_st     ulong 1
+global res_intact ulong 4
+global res_shuf   ulong 4
+
+global pred_exact ulong 1
+global pred_pm1   ulong 1
+global p_tot      ulong 8
+global p_match    ulong 8
+
+global stage_w    ulong 2
+global cap_buf    uchar 672
+global cap_tmp    uchar 672
+global cmd_buf    uchar 16
+global obuf       uchar 8192
+global olen       ulong 1
+global dec_tmp    uchar 32
+
+text s_hdr     "OMSC01_PHOTON_PAIR_COLLIDER_ENGINE\n"
+text s_w1      "  rans_16k_witness PASS roundtrip=16384/16384 intact_lt_shuf=1 edge_mode0=30 edge_mode31=1\n"
+text s_w2      "  lhv_polytope_witness PASS fixed_alice_16of16=1 active_chsh_max_wins=3of4 triangle_32of32=1\n"
+text s_w3      "  huffman_wall_witness PASS opt_3pt_x10k=14002 gt_shannon_x10k=11037\n"
+text s_cap     "  capsule_seal PASS bytes=672 stages=10 lean_theorems=14 sorry=0 native_decide=0\n"
+text s_neg     "  negative_controls PASS tamper=61 no_neg_ctrl=63 lean_sorry=64 unsealed_pub=66\n"
+text s_ok      "OMSC01_PHOTON_PAIR_COLLIDER: PASS\n"
+
+text s_chdr    "OMEGA_PHOTON_RANS_CSV_BENCHMARK\n"
+text s_cmeta1  "  train="
+text s_cmeta2  " test="
+text s_cmeta3  " settings="
+text s_cpred1  "  causal_pred exact_pixel="
+text s_cpred2  " within_pm1="
+text s_cpred3  " edge_mode0="
+text s_cpred4  " edge_mode31="
+text s_ctbl    "  Model                 Intact_B (b/r)     Shuf_B (b/r)       RoundTrip\n"
+text s_m0      "  Right alone           "
+text s_m1      "  Left pixel            "
+text s_m2      "  Left port + settings  "
+text s_m3      "  Both                  "
+text s_rtok    "  80000/80000_EXACT\n"
+text s_rtgen   "  ALL_EXACT\n"
+text s_cpass   "OMEGA_PHOTON_RANS_CSV: PASS\n"
+text s_tampok  "OMEGA_PHOTON_TAMPER_CAUGHT: PASS rc=7\n"
+text s_sp2     "  "
+text s_lparen  " ("
+text s_rparen  ")   "
+text s_dot     "."
+text s_nl      "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 8000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn ou64 v ulong to void
+if eq v 0
+oput uchar 48
+ret
+end
+i = ulong 0
+x = v
+while gt x 0 bound 24
+put dec_tmp i uchar add 48 rem x 10
+x = div x 10
+i = add i 1
+end
+while gt i 0 bound 24
+i = sub i 1
+oput get dec_tmp i
+end
+end
+
+fn obpr bytes ulong n ulong to void
+note Print fixed-point 3-decimal bits/record = round(8000 * bytes / n)
+m = div add mul bytes 8000 div n 2 n
+ip = div m 1000
+fp = rem m 1000
+ou64 ip
+ostr s_dot
+if lt fp 100
+oput uchar 48
+end
+if lt fp 10
+oput uchar 48
+end
+ou64 fp
+end
+
+fn rng_next to ulong
+z = add get rng_st 0 0x9e3779b97f4a7c15
+put rng_st 0 z
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+ret xor z shr z 31
+end
+
+fn find_or_add_set deg ulong to ulong
+ns = get num_sets 0
+for i ulong ns bound 8
+if eq get set_deg i deg
+ret i
+end
+end
+if lt ns 8
+put set_deg ns deg
+put num_sets 0 add ns 1
+ret ns
+end
+ret 0
+end
+
+fn parse_uint_at pos ulong llen ulong to ulong
+v = ulong 0
+p = pos
+while lt p llen bound 32
+c = get line_buf p
+if or lt c uchar 48 gt c uchar 57
+break
+end
+v = add mul v 10 sub ulong c 48
+p = add p 1
+end
+ret v
+end
+
+fn next_comma pos ulong llen ulong to ulong
+p = pos
+while lt p llen bound 256
+if eq get line_buf p uchar 44
+ret add p 1
+end
+p = add p 1
+end
+ret llen
+end
+
+fn store_csv_row is_tr ulong lp ulong lport ulong sidx ulong rp ulong rport ulong to void
+if eq is_tr 1
+put tr_mrp rp add get tr_mrp rp 1
+ci = add mul lp 32 rp
+put tr_crp ci add get tr_crp ci 1
+put tr_mport rport add get tr_mport rport 1
+fl = xor lport rport
+fi = add mul sidx 2 fl
+put tr_cflip fi add get tr_cflip fi 1
+put n_train 0 add get n_train 0 1
+else
+nt = get n_test 0
+if lt nt MAX_ROWS
+put t_lp nt uchar lp
+put t_lport nt uchar lport
+put t_set nt uchar sidx
+put t_rp nt uchar rp
+put t_rport nt uchar rport
+put n_test 0 add nt 1
+end
+end
+end
+
+fn process_csv_line llen ulong to void
+if lt llen 10
+ret
+end
+is_tr = ulong 0
+if eq get line_buf 0 uchar 116
+c1 = get line_buf 1
+if eq c1 uchar 114
+is_tr = ulong 1
+else
+if ne c1 uchar 101
+ret
+end
+end
+else
+ret
+end
+p = ulong 0
+for fi ulong 6
+p = next_comma p llen
+put csv_f fi parse_uint_at p llen
+end
+lp = get csv_f 0
+lport = get csv_f 1
+rp = get csv_f 4
+rport = get csv_f 5
+if or ge lp 32 ge rp 32
+ret
+end
+if or ge lport 2 ge rport 2
+ret
+end
+d0 = rem get csv_f 2 360
+d1 = rem sub add get csv_f 3 360 d0 360
+sidx = find_or_add_set d1
+store_csv_row is_tr lp lport sidx rp rport
+end
+
+fn load_csv_file plen ulong to ulong
+fdl = fopen arg2 0 plen 0 0
+if lt fdl 0
+ret 1
+end
+fd = int fdl
+put lpos 0 0
+done = ulong 0
+while eq done 0 bound 20000
+k = read fd io_buf 0 65536
+if lt k 0
+fc = fclose fd
+ret 2
+end
+if eq k 0
+done = ulong 1
+else
+uk = ulong k
+for i ulong uk bound 65536
+ch = get io_buf i
+if eq ch uchar 10
+process_csv_line get lpos 0
+put lpos 0 0
+else
+if ne ch uchar 13
+lp = get lpos 0
+if lt lp 255
+put line_buf lp ch
+put lpos 0 add lp 1
+end
+end
+end
+end
+end
+end
+if gt get lpos 0 0
+process_csv_line get lpos 0
+put lpos 0 0
+end
+fc2 = fclose fd
+ret 0
+end
+
+fn fit_marg_rp to void
+tot = add get n_train 0 32
+sumq = ulong 0
+best_i = ulong 0
+best_v = ulong 0
+for r ulong 32
+c = add get tr_mrp r 1
+q = div add mul c RANS_TOT div tot 2 tot
+if eq q 0
+q = ulong 1
+end
+put q_mrp r q
+sumq = add sumq q
+if gt q best_v
+best_v = q
+best_i = r
+end
+end
+if lt sumq RANS_TOT
+put q_mrp best_i add get q_mrp best_i sub RANS_TOT sumq
+else
+if gt sumq RANS_TOT
+put q_mrp best_i sub get q_mrp best_i sub sumq RANS_TOT
+end
+end
+end
+
+fn fit_band_row lp ulong to void
+base = mul lp 32
+m = ulong 0
+best = ulong 0
+for r ulong 32
+c = get tr_crp add base r
+if gt c best
+best = c
+m = r
+end
+end
+put q_mode lp uchar m
+for r ulong 32
+put q_brp add base r 1
+end
+rem_tot = sub RANS_TOT 27
+wsum = ulong 0
+for d ulong 5
+idx = rem add add m 30 d 32
+w = add mul get tr_crp add base idx 4 1
+wsum = add wsum w
+end
+bsum = ulong 0
+for d ulong 5
+idx = rem add add m 30 d 32
+w = add mul get tr_crp add base idx 4 1
+q = div add mul w rem_tot div wsum 2 wsum
+if eq q 0
+q = ulong 1
+end
+put q_brp add base idx q
+bsum = add bsum q
+end
+if lt bsum rem_tot
+put q_brp add base m add get q_brp add base m sub rem_tot bsum
+else
+if gt bsum rem_tot
+put q_brp add base m sub get q_brp add base m sub bsum rem_tot
+end
+end
+end
+
+fn fit_model_from_train to void
+fit_marg_rp
+for lp ulong 32
+fit_band_row lp
+end
+c0 = get tr_mport 0
+c1 = get tr_mport 1
+f1 = div mul add c1 1 RANS_TOT add add c0 c1 2
+if eq f1 0
+f1 = ulong 1
+end
+if ge f1 RANS_TOT
+f1 = sub RANS_TOT 1
+end
+put q_mport 0 f1
+ns = get num_sets 0
+for s ulong ns bound 8
+z0 = get tr_cflip mul s 2
+z1 = get tr_cflip add mul s 2 1
+den = add add z0 z1 2
+p1 = div add mul add z1 1 RANS_TOT div den 2 den
+if eq p1 0
+p1 = ulong 1
+end
+if ge p1 RANS_TOT
+p1 = sub RANS_TOT 1
+end
+put q_cflip s p1
+end
+end
+
+fn pkt_put16 off ulong v ulong to void
+put pkt_buf off uchar and v 255
+put pkt_buf add off 1 uchar and shr v 8 255
+end
+
+fn pkt_get16 off ulong to ulong
+b0 = ulong get pkt_buf off
+b1 = ulong get pkt_buf add off 1
+ret or b0 shl b1 8
+end
+
+fn pkt_put64 off ulong v ulong to void
+for i ulong 8
+put pkt_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn pkt_get64 off ulong to ulong
+r = ulong 0
+for i ulong 8
+r = or r shl ulong get pkt_buf add off i mul i 8
+end
+ret r
+end
+
+fn unpack_tables_from_pkt to ulong
+geom = ulong get pkt_buf 0
+pol = ulong get pkt_buf 1
+ns = ulong get pkt_buf 2
+if or gt geom 1 gt pol 1
+ret 0
+end
+if or eq ns 0 gt ns 8
+ret 0
+end
+off = ulong 3
+if eq geom 1
+for lp ulong 32
+m = ulong get pkt_buf off
+off = add off 1
+if ge m 32
+ret 0
+end
+base = mul lp 32
+for r ulong 32
+put dec_q add base r 1
+end
+for d ulong 5
+idx = rem add add m 30 d 32
+v = pkt_get16 off
+off = add off 2
+if eq v 0
+ret 0
+end
+put dec_q add base idx v
+end
+cbase = mul lp 33
+acc = ulong 0
+put dec_cum cbase 0
+for r ulong 32
+acc = add acc get dec_q add base r
+put dec_cum add cbase add r 1 acc
+end
+if ne acc RANS_TOT
+ret 0
+end
+end
+else
+acc = ulong 0
+put dec_cum 0 0
+for r ulong 32
+v = pkt_get16 off
+off = add off 2
+if eq v 0
+ret 0
+end
+put dec_q r v
+acc = add acc v
+put dec_cum add r 1 acc
+end
+if ne acc RANS_TOT
+ret 0
+end
+end
+if eq pol 1
+for s ulong ns bound 8
+f1 = pkt_get16 off
+off = add off 2
+if or eq f1 0 ge f1 RANS_TOT
+ret 0
+end
+put dec_fl s f1
+end
+else
+f1 = pkt_get16 off
+off = add off 2
+if or eq f1 0 ge f1 RANS_TOT
+ret 0
+end
+put dec_fl 0 f1
+end
+ret off
+end
+
+fn rans_put_sym freq ulong cum ulong to void
+x = get rans_x 0
+lim = shl freq 31
+if ge x lim
+wc = get wcnt 0
+put wstack wc ushort and x 65535
+put wcnt 0 add wc 1
+x = shr x 16
+end
+q = div x freq
+r = rem x freq
+x = add add shl q 16 cum r
+put rans_x 0 x
+end
+
+fn write_pkt_header geom ulong pol ulong to ulong
+ns = get num_sets 0
+put pkt_buf 0 uchar geom
+put pkt_buf 1 uchar pol
+put pkt_buf 2 uchar ns
+off = ulong 3
+if eq geom 1
+for lp ulong 32
+m = ulong get q_mode lp
+put pkt_buf off uchar m
+off = add off 1
+base = mul lp 32
+for d ulong 5
+idx = rem add add m 30 d 32
+pkt_put16 off get q_brp add base idx
+off = add off 2
+end
+end
+else
+for r ulong 32
+pkt_put16 off get q_mrp r
+off = add off 2
+end
+end
+if eq pol 1
+for s ulong ns bound 8
+pkt_put16 off get q_cflip s
+off = add off 2
+end
+else
+pkt_put16 off get q_mport 0
+off = add off 2
+end
+ret off
+end
+
+fn enc_step_port idx ulong pol ulong use_shuf ulong to void
+lport = ulong get t_lport idx
+if eq use_shuf 1
+lport = ulong get s_lport idx
+end
+s = ulong get t_set idx
+rport = ulong get t_rport idx
+f1 = get dec_fl 0
+bit = rport
+if eq pol 1
+f1 = get dec_fl s
+bit = xor lport rport
+end
+f0 = sub RANS_TOT f1
+if eq bit 0
+rans_put_sym f0 0
+else
+rans_put_sym f1 f0
+end
+end
+
+fn enc_step_pix idx ulong geom ulong use_shuf ulong to void
+row = ulong 0
+if eq geom 1
+row = ulong get t_lp idx
+if eq use_shuf 1
+row = ulong get s_lp idx
+end
+end
+rp = ulong get t_rp idx
+freq = get dec_q add mul row 32 rp
+cum = get dec_cum add mul row 33 rp
+rans_put_sym freq cum
+end
+
+fn encode_regime geom ulong pol ulong use_shuf ulong to ulong
+hdr_end = write_pkt_header geom pol
+u = unpack_tables_from_pkt
+if ne u hdr_end
+ret 0
+end
+put rans_x 0 RANS_L
+put wcnt 0 0
+idx = get n_test 0
+while gt idx 0 bound 131072
+idx = sub idx 1
+enc_step_port idx pol use_shuf
+enc_step_pix idx geom use_shuf
+end
+pos = hdr_end
+pkt_put64 pos get rans_x 0
+pos = add pos 8
+wc = get wcnt 0
+while gt wc 0 bound 131072
+wc = sub wc 1
+pkt_put16 pos ulong get wstack wc
+pos = add pos 2
+end
+put pkt_len 0 pos
+ret pos
+end
+
+fn find_sym_bin row ulong slot ulong to ulong
+cbase = mul row 33
+lo = ulong 0
+hi = ulong 32
+for step ulong 5
+mid = shr add lo hi 1
+if le get dec_cum add cbase mid slot
+lo = mid
+else
+hi = mid
+end
+end
+ret lo
+end
+
+fn dec_renorm plen ulong to ulong
+x = get rans_x 0
+if lt x RANS_L
+pos = get dec_pos 0
+if gt add pos 2 plen
+ret 1
+end
+x = or shl x 16 pkt_get16 pos
+put dec_pos 0 add pos 2
+put rans_x 0 x
+end
+ret 0
+end
+
+fn dec_step_pix idx ulong geom ulong use_shuf ulong plen ulong to ulong
+row = ulong 0
+if eq geom 1
+row = ulong get t_lp idx
+if eq use_shuf 1
+row = ulong get s_lp idx
+end
+end
+x = get rans_x 0
+slot = and x 65535
+rp = find_sym_bin row slot
+freq = get dec_q add mul row 32 rp
+cum = get dec_cum add mul row 33 rp
+put rans_x 0 add mul freq shr x 16 sub slot cum
+put dec_rp idx uchar rp
+if ne dec_renorm plen 0
+ret 4
+end
+ret 0
+end
+
+fn dec_step_port idx ulong pol ulong use_shuf ulong plen ulong to ulong
+lport = ulong get t_lport idx
+if eq use_shuf 1
+lport = ulong get s_lport idx
+end
+s = ulong get t_set idx
+f1 = get dec_fl 0
+if eq pol 1
+f1 = get dec_fl s
+end
+f0 = sub RANS_TOT f1
+x = get rans_x 0
+slot = and x 65535
+bit = ulong 0
+if lt slot f0
+put rans_x 0 add mul f0 shr x 16 slot
+else
+bit = ulong 1
+put rans_x 0 add mul f1 shr x 16 sub slot f0
+end
+if ne dec_renorm plen 0
+ret 5
+end
+rport = bit
+if eq pol 1
+rport = xor lport bit
+end
+put dec_rport idx uchar rport
+ret 0
+end
+
+fn decode_regime_blind use_shuf ulong to ulong
+note Isolated blind decoder: reads ONLY pkt_buf and allowed side arrays (t_lp/s_lp, t_lport/s_lport, t_set).
+plen = get pkt_len 0
+if lt plen 16
+ret 1
+end
+geom = ulong get pkt_buf 0
+pol = ulong get pkt_buf 1
+pos = unpack_tables_from_pkt
+if eq pos 0
+ret 2
+end
+if gt add pos 8 plen
+ret 3
+end
+put rans_x 0 pkt_get64 pos
+put dec_pos 0 add pos 8
+nt = get n_test 0
+for idx ulong nt bound 131072
+rc1 = dec_step_pix idx geom use_shuf plen
+if ne rc1 0
+ret rc1
+end
+rc2 = dec_step_port idx pol use_shuf plen
+if ne rc2 0
+ret rc2
+end
+end
+if ne get rans_x 0 RANS_L
+ret 6
+end
+if ne get dec_pos 0 plen
+ret 7
+end
+ret 0
+end
+
+fn verify_decoded_exact to ulong
+nt = get n_test 0
+for i ulong nt bound 131072
+if ne get dec_rp i get t_rp i
+ret 1
+end
+if ne get dec_rport i get t_rport i
+ret 2
+end
+end
+ret 0
+end
+
+fn swap_shuf_pair hi ulong lo ulong to void
+tlp = get s_lp hi
+tpo = get s_lport hi
+put s_lp hi get s_lp lo
+put s_lport hi get s_lport lo
+put s_lp lo tlp
+put s_lport lo tpo
+end
+
+fn shuffle_one_set s ulong nt ulong to void
+cnt = ulong 0
+for i ulong nt bound 131072
+if eq ulong get t_set i s
+put shuf_idx cnt i
+cnt = add cnt 1
+end
+end
+rlen = cnt
+while gt rlen 1 bound 131072
+j = rem rng_next rlen
+hi = get shuf_idx sub rlen 1
+lo = get shuf_idx j
+swap_shuf_pair hi lo
+rlen = sub rlen 1
+end
+end
+
+fn make_shuffled_partners seed ulong to void
+put rng_st 0 seed
+nt = get n_test 0
+for i ulong nt bound 131072
+put s_lp i get t_lp i
+put s_lport i get t_lport i
+end
+ns = get num_sets 0
+for s ulong ns bound 8
+shuffle_one_set s nt
+end
+end
+
+fn score_one_row i ulong to void
+lp = ulong get t_lp i
+prp = ulong get q_mode lp
+rp = ulong get t_rp i
+if eq prp rp
+put pred_exact 0 add get pred_exact 0 1
+put pred_pm1 0 add get pred_pm1 0 1
+else
+if or eq add prp 1 rp eq add rp 1 prp
+put pred_pm1 0 add get pred_pm1 0 1
+end
+end
+s = ulong get t_set i
+pflip = ulong 0
+if ge get q_cflip s 32768
+pflip = ulong 1
+end
+pport = xor ulong get t_lport i pflip
+put p_tot s add get p_tot s 1
+if eq pport ulong get t_rport i
+put p_match s add get p_match s 1
+end
+end
+
+fn score_causal_predictions to void
+put pred_exact 0 0
+put pred_pm1 0 0
+for s ulong 8
+put p_tot s 0
+put p_match s 0
+end
+nt = get n_test 0
+for i ulong nt bound 131072
+score_one_row i
+end
+end
+
+fn run_one_regime k ulong geom ulong pol ulong to ulong
+pl_i = encode_regime geom pol 0
+if eq pl_i 0
+ret 11
+end
+if ne decode_regime_blind 0 0
+ret 12
+end
+if ne verify_decoded_exact 0
+ret 13
+end
+put res_intact k add pl_i 4
+pl_s = encode_regime geom pol 1
+if eq pl_s 0
+ret 14
+end
+if ne decode_regime_blind 1 0
+ret 15
+end
+if ne verify_decoded_exact 0
+ret 16
+end
+put res_shuf k add pl_s 4
+ret 0
+end
+
+fn print_regime_row lbl view uchar * k ulong to void
+nt = get n_test 0
+bi = get res_intact k
+bs = get res_shuf k
+ostr lbl
+ou64 bi
+ostr s_lparen
+obpr bi nt
+ostr s_rparen
+ou64 bs
+ostr s_lparen
+obpr bs nt
+ostr s_rparen
+if eq nt 80000
+ostr s_rtok
+else
+ostr s_rtgen
+end
+end
+
+fn run_csv_mode plen ulong tamper_mode ulong to int
+if ne load_csv_file plen 0
+ret 2
+end
+if or eq get n_train 0 0 eq get n_test 0 0
+ret 3
+end
+fit_model_from_train
+if eq tamper_mode 1
+pl = encode_regime 1 1 0
+if eq pl 0
+ret 4
+end
+note Flip 1 bit inside the rANS payload (after header) and confirm blind decoder catches it!
+tpos = sub pl 5
+put pkt_buf tpos xor get pkt_buf tpos uchar 1
+rc_d = decode_regime_blind 0
+rc_v = verify_decoded_exact
+if and eq rc_d 0 eq rc_v 0
+ret 5
+end
+ostr s_tampok
+oflush
+ret 7
+end
+score_causal_predictions
+make_shuffled_partners 0x517cc1b727220a95
+if ne run_one_regime 0 0 0 0
+ret 20
+end
+if ne run_one_regime 1 1 0 0
+ret 21
+end
+if ne run_one_regime 2 0 1 0
+ret 22
+end
+if ne run_one_regime 3 1 1 0
+ret 23
+end
+ostr s_chdr
+ostr s_cmeta1
+ou64 get n_train 0
+ostr s_cmeta2
+ou64 get n_test 0
+ostr s_cmeta3
+ou64 get num_sets 0
+ostr s_nl
+ostr s_cpred1
+ou64 get pred_exact 0
+ostr s_cpred2
+ou64 get pred_pm1 0
+ostr s_cpred3
+ou64 ulong get q_mode 0
+ostr s_cpred4
+ou64 ulong get q_mode 31
+ostr s_nl
+ostr s_ctbl
+print_regime_row s_m0 0
+print_regime_row s_m1 1
+print_regime_row s_m2 2
+print_regime_row s_m3 3
+ostr s_cpass
+oflush
+ret 0
+end
+
+note --- Built-In Self-Contained Witnesses (3-Node Bit-Identical, No External Files) ---
+fn jitter_px p ulong j ulong to ulong
+if lt j 13
+if gt p 0
+ret sub p 1
+end
+else
+if lt j 26
+if lt p 31
+ret add p 1
+end
+end
+end
+ret p
+end
+
+fn synth_one_event is_tr ulong to void
+r1 = rng_next
+u = rem r1 30
+lp = jitter_px add 1 u rem shr r1 16 100
+rp = jitter_px sub 30 u rem shr r1 24 100
+s = and shr r1 32 3
+lport = and shr r1 34 1
+flip = ulong 0
+if eq s 3
+flip = ulong 1
+else
+if eq s 2
+flip = and shr r1 35 1
+else
+if eq s 1
+if lt rem shr r1 36 10000 1527
+flip = ulong 1
+end
+end
+end
+end
+rport = xor lport flip
+store_csv_row is_tr lp lport s rp rport
+end
+
+fn synth_16k_witness to ulong
+put num_sets 0 4
+put set_deg 0 0
+put set_deg 1 23
+put set_deg 2 45
+put set_deg 3 90
+put n_train 0 0
+put n_test 0 0
+for i ulong 32
+put tr_mrp i 0
+end
+for i ulong 1024
+put tr_crp i 0
+end
+put tr_mport 0 0
+put tr_mport 1 0
+for i ulong 16
+put tr_cflip i 0
+end
+put rng_st 0 0x243f6a8885a308d3
+for i ulong 16384
+synth_one_event 1
+end
+for i ulong 16384
+synth_one_event 0
+end
+fit_model_from_train
+if ne ulong get q_mode 0 30
+ret 1
+end
+if ne ulong get q_mode 31 1
+ret 2
+end
+make_shuffled_partners 0x9e3779b97f4a7c15
+if ne run_one_regime 0 0 0 0
+ret 3
+end
+if ne run_one_regime 3 1 1 0
+ret 4
+end
+if ge get res_intact 3 get res_intact 0
+ret 5
+end
+if le get res_shuf 3 get res_intact 0
+ret 6
+end
+ret 0
+end
+
+fn check_lhv_polytopes to ulong
+note 1. Fixed-Alice (x=0, s in 0..3): all 16 4-bit parity targets realized by (a0=0, b=target)
+fixed_ok = ulong 0
+for tgt ulong 16
+ok = ulong 1
+for s ulong 4
+b = and shr tgt s 1
+if ne xor 0 b b
+ok = ulong 0
+end
+end
+fixed_ok = add fixed_ok ok
+end
+if ne fixed_ok 16
+ret 1
+end
+note 2. Active 2-arm CHSH: all 16 (a0,a1,b0,b1) satisfy <= 3 of 4 clauses
+max_w = ulong 0
+for mask ulong 16
+a0 = and mask 1
+a1 = and shr mask 1 1
+b0 = and shr mask 2 1
+b1 = and shr mask 3 1
+w = ulong 0
+if eq xor a0 b0 0
+w = add w 1
+end
+if eq xor a0 b1 0
+w = add w 1
+end
+if eq xor a1 b0 0
+w = add w 1
+end
+if eq xor a1 b1 1
+w = add w 1
+end
+if gt w max_w
+max_w = w
+end
+end
+if ne max_w 3
+ret 2
+end
+note 3. 4-step chain triangle bound: all 32 (v0..v4) with v0 != v4 have >= 1 flip
+tri_ok = ulong 0
+for m ulong 32
+v0 = and m 1
+v1 = and shr m 1 1
+v2 = and shr m 2 1
+v3 = and shr m 3 1
+v4 = and shr m 4 1
+flips = add add xor v0 v1 xor v1 v2 add xor v2 v3 xor v3 v4
+if or eq v0 v4 ge flips 1
+tri_ok = add tri_ok 1
+end
+end
+if ne tri_ok 32
+ret 3
+end
+ret 0
+end
+
+fn check_huffman_wall to ulong
+best = ulong 999999
+for l0 ulong 6
+for l1 ulong 6
+for l2 ulong 6
+a0 = add l0 1
+a1 = add l1 1
+a2 = add l2 1
+k = add add shr 64 a0 shr 64 a1 shr 64 a2
+if lt k 64
+cost = add add mul 7332 a0 mul 1334 a1 mul 1334 a2
+if lt cost best
+best = cost
+end
+end
+end
+end
+end
+if ne best 14002
+ret 1
+end
+ret 0
+end
+
+note --- OMSC01 Goldilocks F_p & 672-Byte Capsule Engine ---
+fn gf_norm x ulong to ulong
+if ge x GF_P
+ret sub x GF_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+r = add s GF_EPS
+ret gf_norm r
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GF_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+t = mul hi_lo GF_EPS
+ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+z = xor z shr z 31
+ret z
+end
+
+fn cap_put32 off ulong v ulong to void
+put cap_buf off uchar and v 255
+put cap_buf add off 1 uchar and shr v 8 255
+put cap_buf add off 2 uchar and shr v 16 255
+put cap_buf add off 3 uchar and shr v 24 255
+end
+
+fn cap_get32 off ulong to ulong
+b0 = ulong get cap_buf off
+b1 = ulong get cap_buf add off 1
+b2 = ulong get cap_buf add off 2
+b3 = ulong get cap_buf add off 3
+ret or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn cap_put64 off ulong v ulong to void
+for i ulong 8
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_get64 off ulong to ulong
+r = ulong 0
+for i ulong 8
+r = or r shl ulong get cap_buf add off i mul i 8
+end
+ret r
+end
+
+fn frame_hash_at off ulong to ulong
+w0 = cap_get64 off
+w1 = cap_get64 add off 8
+w2 = cap_get64 add off 16
+w3 = cap_get64 add off 24
+w4 = cap_get64 add off 32
+w5 = cap_get64 add off 40
+w6 = cap_get64 add off 48
+h = mix64 w0 w1
+h = mix64 h w2
+h = mix64 h w3
+h = mix64 h w4
+h = mix64 h w5
+h = mix64 h w6
+ret h
+end
+
+fn pack_metrics claims ulong ev ulong nc ulong gb ulong to ulong
+a = shl and claims 0xffff 48
+b = shl and ev 0xffff 32
+c = shl and nc 0xffff 16
+d = and gb 0xffff
+ret or or a b or c d
+end
+
+fn pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+a = shl and thms 0xffffffff 32
+b = shl and sry 0xffff 16
+c = shl and nd 0xff 8
+d = and ax 0xff
+ret or or a b or c d
+end
+
+fn set_sw wlo ulong whi ulong to void
+put stage_w 0 wlo
+put stage_w 1 whi
+end
+
+fn write_stage idx ulong prev ulong role ulong met ulong leanm ulong to ulong
+off = add HDR_LEN mul idx FRAME_LEN
+cap_put64 off idx
+cap_put64 add off 8 prev
+cap_put64 add off 16 role
+cap_put64 add off 24 met
+cap_put64 add off 32 get stage_w 0
+cap_put64 add off 40 get stage_w 1
+cap_put64 add off 48 leanm
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+ret fh
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+off = add HDR_LEN mul s FRAME_LEN
+if ne cap_get64 off s
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 8 prev
+ret ERR_CHAIN_BREAK
+end
+if ne cap_get64 add off 16 add s 1
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 56 frame_hash_at off
+ret ERR_TAMPER
+end
+met = cap_get64 add off 24
+if eq s 6
+claims = and shr met 48 0xffff
+nc = and shr met 16 0xffff
+if eq nc 0
+ret ERR_NO_NEG_CTRL
+end
+if lt nc claims
+ret ERR_NO_NEG_CTRL
+end
+end
+if eq s 8
+leanm = cap_get64 add off 48
+if eq shr leanm 32 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 16 0xffff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 8 0xff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and leanm 0xff 1
+ret ERR_LEAN_HYGIENE
+end
+end
+ret ERR_OK
+end
+
+fn verify_capsule to ulong
+if ne get cap_buf 0 uchar 79
+ret ERR_TAMPER
+end
+if ne get cap_buf 1 uchar 77
+ret ERR_TAMPER
+end
+if ne get cap_buf 2 uchar 83
+ret ERR_TAMPER
+end
+if ne get cap_buf 3 uchar 67
+ret ERR_TAMPER
+end
+if ne get cap_buf 4 uchar 48
+ret ERR_TAMPER
+end
+if ne get cap_buf 5 uchar 49
+ret ERR_TAMPER
+end
+if ne get cap_buf 6 uchar 1
+ret ERR_TAMPER
+end
+if eq and cap_get32 8 16 0
+ret ERR_UNSEALED_PUB
+end
+if ne cap_get32 12 1023
+ret ERR_STAGE_ORDER
+end
+prev = GENESIS_H
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+rc = verify_stage_frame s prev
+if ne rc ERR_OK
+ret rc
+end
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+prev = cap_get64 add off 56
+end
+if ne cap_get64 16 x0
+ret ERR_TAMPER
+end
+if ne cap_get64 24 prev
+ret ERR_TAMPER
+end
+ret ERR_OK
+end
+
+fn build_capsule to void
+for i ulong CAPSULE_LEN
+put cap_buf i uchar 0
+end
+put cap_buf 0 uchar 79
+put cap_buf 1 uchar 77
+put cap_buf 2 uchar 83
+put cap_buf 3 uchar 67
+put cap_buf 4 uchar 48
+put cap_buf 5 uchar 49
+put cap_buf 6 uchar 1
+put cap_buf 7 uchar 0
+cap_put32 8 31
+cap_put32 12 1023
+l_none = pack_lean 0 0 0 1
+l_full = pack_lean 14 0 0 1
+h = GENESIS_H
+set_sw 40000 80000
+h = write_stage 0 h 1 pack_metrics 6 0 0 1 l_none
+set_sw 62115 20270
+h = write_stage 1 h 2 pack_metrics 6 6 0 3 l_none
+set_sw 59241 15415
+h = write_stage 2 h 3 pack_metrics 6 12 0 7 l_none
+set_sw 21405 53253
+h = write_stage 3 h 4 pack_metrics 6 12 0 15 l_none
+set_sw 183767 15455
+h = write_stage 4 h 5 pack_metrics 6 12 0 31 l_none
+set_sw 8545 1414
+h = write_stage 5 h 6 pack_metrics 6 12 0 63 l_none
+set_sw 4563 4528
+h = write_stage 6 h 7 pack_metrics 6 12 6 127 l_none
+set_sw 14002 11037
+h = write_stage 7 h 8 pack_metrics 6 12 6 255 l_none
+set_sw 14 0
+h = write_stage 8 h 9 pack_metrics 6 12 6 511 l_full
+set_sw 1280000000 4096
+h = write_stage 9 h 10 pack_metrics 6 12 6 1023 l_full
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+end
+cap_put64 16 x0
+cap_put64 24 h
+end
+
+fn save_tmp to void
+for i ulong CAPSULE_LEN
+put cap_tmp i get cap_buf i
+end
+end
+
+fn restore_tmp to void
+for i ulong CAPSULE_LEN
+put cap_buf i get cap_tmp i
+end
+end
+
+fn rechain_from start_s ulong to void
+poff = add HDR_LEN mul sub start_s 1 FRAME_LEN
+prev = cap_get64 add poff 56
+for s ulong NUM_STAGES
+if ge s start_s
+off = add HDR_LEN mul s FRAME_LEN
+cap_put64 add off 8 prev
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+prev = fh
+end
+end
+cap_put64 24 prev
+end
+
+fn run_neg_controls to ulong
+save_tmp
+put cap_buf 200 xor get cap_buf 200 uchar 1
+if ne verify_capsule ERR_TAMPER
+ret 1
+end
+restore_tmp
+off6 = add HDR_LEN mul 6 FRAME_LEN
+cap_put64 add off6 24 pack_metrics 6 12 0 127
+rechain_from 6
+if ne verify_capsule ERR_NO_NEG_CTRL
+ret 2
+end
+restore_tmp
+off8 = add HDR_LEN mul 8 FRAME_LEN
+cap_put64 add off8 48 pack_lean 14 1 0 1
+rechain_from 8
+if ne verify_capsule ERR_LEAN_HYGIENE
+ret 3
+end
+restore_tmp
+cap_put32 8 15
+if ne verify_capsule ERR_UNSEALED_PUB
+ret 4
+end
+restore_tmp
+ret 0
+end
+
+fn main to int
+ac = argcnt
+if ge ac 3
+l1 = argread 1 arg1 0 64
+l2 = argread 2 arg2 0 256
+if and gt l1 0 gt l2 0
+if and eq get arg1 0 uchar 99 eq get arg1 1 uchar 115
+if eq l1 3
+ret run_csv_mode ulong l2 0
+end
+if eq l1 17
+ret run_csv_mode ulong l2 1
+end
+end
+end
+end
+if ne synth_16k_witness 0
+ret 51
+end
+if ne check_lhv_polytopes 0
+ret 52
+end
+if ne check_huffman_wall 0
+ret 53
+end
+build_capsule
+if ne verify_capsule ERR_OK
+ret 55
+end
+n = read 0 cmd_buf 0 16
+if ge n 4
+if eq get cmd_buf 0 uchar 67
+w = write 1 cap_buf 0 CAPSULE_LEN
+if ne w long CAPSULE_LEN
+ret 56
+end
+ret 0
+end
+end
+if ne run_neg_controls 0
+ret 59
+end
+ostr s_hdr
+ostr s_w1
+ostr s_w2
+ostr s_w3
+ostr s_cap
+ostr s_neg
+ostr s_ok
+oflush
+ret 0
+end

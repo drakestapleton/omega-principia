@@ -241,6 +241,27 @@ def sanitize_ai_card(card):
     return c.replace("\\", "\\\\").replace('"', '\\"')
 
 chambers = re.findall(r'<section class="owl-chamber">(.*?)</section>', src_html, re.S)
+new_c2_cards = []
+if len(chambers) >= 2:
+    for card in re.findall(r'<article class="owl-card">.*?</article>', chambers[1], re.S):
+        pm = re.search(r'<span class="owl-num">PAPER (\d+)</span>', card)
+        if pm and f"PAPER {pm.group(1)}" not in lib:
+            new_c2_cards.append((pm.group(1), sanitize_ai_card(card)))
+
+if new_c2_cards:
+    lib = re.sub(r"Papers 06 to 07, 11 to 13 &amp; 17", "Papers 06 to 07, 11 to 13, 17 &amp; " + ", ".join(n for n, _ in new_c2_cards), lib)
+    close_c2 = '</div></section>"\n\ntext lbh2 "'
+    assert close_c2 in lib, "could not find Chamber II closing token before lbh2"
+    c2_defs = []
+    c2_calls = []
+    for idx_i, (pnum, esc_card) in enumerate(new_c2_cards):
+        ident = f"lbhb{pnum}"[:8]
+        tail = "</div></section>" if idx_i == len(new_c2_cards) - 1 else ""
+        c2_defs.append(f'text {ident} "{esc_card}{tail}"')
+        c2_calls.append(f"sr_raw {ident}")
+    lib = lib.replace(close_c2, '"\n\n' + "\n\n".join(c2_defs) + '\n\ntext lbh2 "', 1)
+    lib = lib.replace("sr_raw lbh3", "\n".join(c2_calls) + "\nsr_raw lbh3", 1)
+
 new_c3_cards = []
 if len(chambers) >= 3:
     for card in re.findall(r'<article class="owl-card">.*?</article>', chambers[2], re.S):

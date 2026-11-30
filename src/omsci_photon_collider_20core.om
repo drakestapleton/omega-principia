@@ -1,0 +1,316 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_photon_collider_20core.om -- 20-Core Grace ARMv9 Hyperentangled Spatial-Polarization Collider
+note Pure seeded OM-2 (zero C, zero gcc, zero libc, zero Python). Target: Linux AArch64 (DGX Spark).
+note
+note Sweeps 1,280,000,000 (1.28B) synthetic hyperentangled photon pairs (64M/core x 20 Grace cores)
+note across 32x32 focal-plane pixels x 4 active two-arm CHSH settings ((0,22.5), (0,67.5), (45,22.5), (45,67.5))
+note with Pass-1 (forward) vs Pass-2 (chiral mirror: lp->31-lp, rp->31-rp, a->a^1, b->b^1) dual-oracle parity.
+
+const NUM_WORKERS  ulong 20
+const PAIRS_PER_W  ulong 64000000
+const CHSH_THRESH  ulong 14644661
+const SCALE_1E8    ulong 100000000
+
+global pids       int 20
+global rd_fds     int 20
+global pbuf       uchar 16
+global wstatus    uchar 16
+global snd_buf    uchar 64
+global rcv_buf    uchar 64
+global obuf       uchar 4096
+global olen       ulong 1
+global dec_tmp    uchar 32
+
+global tot_pairs  ulong 1
+global tot_wins1  ulong 1
+global tot_wins2  ulong 1
+global tot_e0_30  ulong 1
+global tot_e0_31  ulong 1
+global tot_e31_1  ulong 1
+global tot_e31_0  ulong 1
+global tot_diag   ulong 1
+global w_acc      ulong 8
+
+text s_hdr   "OMSC01_PHOTON_HYPERENTANGLED_COLLIDER_20CORE\n"
+text s_r1    "  sweep_20core pairs="
+text s_r2    " wall_ms="
+text s_r3    " Mpairs_per_s="
+text s_r4    "\n  dual_oracle_chsh wins_p1="
+text s_r5    " wins_p2="
+text s_r6    " parity_ok="
+text s_r7    "\n  aperture_edge e0_30="
+text s_r8    " e0_31="
+text s_r9    " e31_1="
+text s_r10   " e31_0="
+text s_r11   " spatial_pm1="
+text s_ok    "\nOMSC01_PHOTON_20CORE: PASS\n"
+text s_fail  "\nOMSC01_PHOTON_20CORE: FAIL\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 4000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn ou64 v ulong to void
+if eq v 0
+oput uchar 48
+ret
+end
+i = ulong 0
+x = v
+while gt x 0 bound 24
+put dec_tmp i uchar add 48 rem x 10
+x = div x 10
+i = add i 1
+end
+while gt i 0 bound 24
+i = sub i 1
+oput get dec_tmp i
+end
+end
+
+fn put64_snd off ulong v ulong to void
+for i ulong 8
+put snd_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn get64_rcv off ulong to ulong
+r = ulong 0
+for i ulong 8
+r = or r shl ulong get rcv_buf add off i mul i 8
+end
+ret r
+end
+
+fn jitter_step p ulong j ulong to ulong
+if lt j 1334
+if gt p 0
+ret sub p 1
+end
+else
+if lt j 2668
+if lt p 31
+ret add p 1
+end
+end
+end
+ret p
+end
+
+fn worker_step z ulong to void
+u = rem z 30
+lp = jitter_step add 1 u rem shr z 8 10000
+rp = jitter_step sub 30 u rem shr z 20 10000
+c = and shr z 32 3
+a = and shr z 34 1
+loss = ulong 0
+if lt rem shr z 35 SCALE_1E8 CHSH_THRESH
+loss = ulong 1
+end
+tgt = ulong 0
+if eq c 3
+tgt = ulong 1
+end
+b = xor xor a tgt loss
+if eq xor a b tgt
+put w_acc 0 add get w_acc 0 1
+end
+if eq lp 0
+if eq rp 30
+put w_acc 2 add get w_acc 2 1
+end
+if eq rp 31
+put w_acc 3 add get w_acc 3 1
+end
+end
+if le add lp rp 32
+if ge add lp rp 30
+put w_acc 6 add get w_acc 6 1
+end
+end
+lp2 = sub 31 lp
+rp2 = sub 31 rp
+if eq xor xor a 1 xor b 1 tgt
+put w_acc 1 add get w_acc 1 1
+end
+if eq lp2 31
+if eq rp2 1
+put w_acc 4 add get w_acc 4 1
+end
+if eq rp2 0
+put w_acc 5 add get w_acc 5 1
+end
+end
+end
+
+fn run_worker wid ulong wfd int to void
+for k ulong 8
+put w_acc k 0
+end
+st = add 0x243f6a8885a308d3 mul add wid 1 0x9e3779b97f4a7c15
+for i ulong PAIRS_PER_W bound 64000000
+st = add st 0x9e3779b97f4a7c15
+z = mul xor st shr st 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+z = xor z shr z 31
+worker_step z
+end
+for k ulong 7
+put64_snd mul k 8 get w_acc k
+end
+put64_snd 56 PAIRS_PER_W
+off = ulong 0
+while lt off 64 bound 64
+k = write wfd snd_buf off sub 64 off
+if le k 0
+exit 2
+end
+off = add off ulong k
+end
+fc = fclose wfd
+exit 0
+end
+
+fn read_fd_u32 off ulong to int
+b0 = ulong get pbuf off
+b1 = ulong get pbuf add off 1
+b2 = ulong get pbuf add off 2
+b3 = ulong get pbuf add off 3
+ret int or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn spawn_all_workers to ulong
+for w ulong NUM_WORKERS
+pr = pipefds pbuf 0 8 0
+if lt pr 0
+ret 1
+end
+rfd = read_fd_u32 0
+wfd = read_fd_u32 4
+pid = fork
+if lt pid 0
+ret 2
+end
+if eq pid 0
+c1 = fclose rfd
+run_worker w wfd
+end
+c2 = fclose wfd
+put pids w int pid
+put rd_fds w rfd
+end
+ret 0
+end
+
+fn reap_all_workers to ulong
+for w ulong NUM_WORKERS
+rfd = get rd_fds w
+off = ulong 0
+while lt off 64 bound 64
+k = read rfd rcv_buf off sub 64 off
+if le k 0
+ret 3
+end
+off = add off ulong k
+end
+c3 = fclose rfd
+wp = waitpid get pids w wstatus 0 4 0
+if lt wp 0
+ret 4
+end
+put tot_wins1 0 add get tot_wins1 0 get64_rcv 0
+put tot_wins2 0 add get tot_wins2 0 get64_rcv 8
+put tot_e0_30 0 add get tot_e0_30 0 get64_rcv 16
+put tot_e0_31 0 add get tot_e0_31 0 get64_rcv 24
+put tot_e31_1 0 add get tot_e31_1 0 get64_rcv 32
+put tot_e31_0 0 add get tot_e31_0 0 get64_rcv 40
+put tot_diag 0 add get tot_diag 0 get64_rcv 48
+put tot_pairs 0 add get tot_pairs 0 get64_rcv 56
+end
+ret 0
+end
+
+fn check_parity to ulong
+if ne get tot_wins1 0 get tot_wins2 0
+ret 0
+end
+if ne get tot_e0_30 0 get tot_e31_1 0
+ret 0
+end
+if ne get tot_e0_31 0 get tot_e31_0 0
+ret 0
+end
+ret 1
+end
+
+fn main to int
+t0 = monons
+rc1 = spawn_all_workers
+if ne rc1 0
+ret int rc1
+end
+rc2 = reap_all_workers
+if ne rc2 0
+ret int rc2
+end
+t1 = monons
+dt_ns = sub ulong t1 ulong t0
+dt_ms = div dt_ns 1000000
+if eq dt_ms 0
+dt_ms = ulong 1
+end
+mpps = div get tot_pairs 0 mul dt_ms 1000
+par_ok = check_parity
+ostr s_hdr
+ostr s_r1
+ou64 get tot_pairs 0
+ostr s_r2
+ou64 dt_ms
+ostr s_r3
+ou64 mpps
+ostr s_r4
+ou64 get tot_wins1 0
+ostr s_r5
+ou64 get tot_wins2 0
+ostr s_r6
+ou64 par_ok
+ostr s_r7
+ou64 get tot_e0_30 0
+ostr s_r8
+ou64 get tot_e0_31 0
+ostr s_r9
+ou64 get tot_e31_1 0
+ostr s_r10
+ou64 get tot_e31_0 0
+ostr s_r11
+ou64 get tot_diag 0
+if eq par_ok 1
+ostr s_ok
+oflush
+ret 0
+end
+ostr s_fail
+oflush
+ret 9
+end

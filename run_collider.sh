@@ -14,6 +14,7 @@ set -eu
 SHARD_CMD=""
 SU2_CMD=""
 DO_ATTEST=0
+DO_SUBMIT=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --shard)
@@ -26,6 +27,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --attest)
       DO_ATTEST=1
+      shift
+      ;;
+    --submit)
+      DO_SUBMIT=1
       shift
       ;;
     *)
@@ -112,7 +117,7 @@ compile_om() {
 echo "COLLIDER_HOST os=$OS arch=$ARCH"
 if [ -n "$SU2_CMD" ]; then
   compile_om "$ROOT/src/omsci_su2_4d.om" "$WORK/omsci_su2_4d"
-  printf '%s\n' "$SU2_CMD" | "$WORK/omsci_su2_4d"
+  printf '%s\n' "$SU2_CMD" | "$WORK/omsci_su2_4d" | tee "$WORK/su2_out.txt"
 elif [ -n "$SHARD_CMD" ]; then
   compile_om "$ROOT/src/omsci_open_collider.om" "$WORK/omsci_open_collider"
   printf '%s\n' "$SHARD_CMD" | "$WORK/omsci_open_collider"
@@ -120,9 +125,61 @@ else
   compile_om "$ROOT/src/omsci_open_collider.om" "$WORK/omsci_open_collider"
   "$WORK/omsci_open_collider" < /dev/null
   compile_om "$ROOT/src/omsci_su2_4d.om" "$WORK/omsci_su2_4d"
-  "$WORK/omsci_su2_4d" < /dev/null
+  "$WORK/omsci_su2_4d" < /dev/null | tee "$WORK/su2_out.txt"
 fi
 
 if [ "$DO_ATTEST" -eq 1 ]; then
   OMC="$OMC_BIN" sh "$ROOT/verify_node.sh" --attest
+fi
+
+if [ "$DO_SUBMIT" -eq 1 ] && [ -f "$WORK/su2_out.txt" ]; then
+  COLLIDER_URL="${COLLIDER_URL:-https://interplane.io/strands/collider}"
+  WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"
+  compile_om "$ROOT/src/omsci_witness_prove.om" "$WORK/omsci_witness_prove"
+  # Build canonical all_capsules.bin from verify_node.sh CAPSULES list
+  CAPS_LIST="$(sed -n '/^CAPSULES="/,/^"$/p' "$ROOT/verify_node.sh" | grep '^\$ROOT/' | sed "s|\$ROOT|$ROOT|g")"
+  : > "$WORK/all_capsules.bin"
+  for c in $CAPS_LIST; do
+    cat "$c" >> "$WORK/all_capsules.bin"
+  done
+  OS_ARCH="${OS}-${ARCH}"
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    NODE_SEED="ci-provider:github-actions:${OS_ARCH}"
+  elif [ "${GITLAB_CI:-}" = "true" ]; then
+    NODE_SEED="ci-provider:gitlab-ci:${OS_ARCH}"
+  elif [ -r /etc/machine-id ]; then
+    NODE_SEED="machine:$(tr -d ' \n\r' < /etc/machine-id):${OS_ARCH}"
+  elif [ "$OS" = "Darwin" ] && command -v ioreg >/dev/null 2>&1; then
+    UUID="$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatformUUID/{print $4; exit}')"
+    NODE_SEED="darwin:${UUID:-$(hostname)}:${OS_ARCH}"
+  else
+    NODE_SEED="host:$(hostname):${OS_ARCH}"
+  fi
+  NODE_ID="$(printf 'NID1%s' "$NODE_SEED" | "$WORK/omsci_witness_prove")"
+  ROW="$(grep '\[SU2_4D\]' "$WORK/su2_out.txt" | tail -n 1)"
+  LAT_L="$(printf '%s\n' "$ROW" | sed -n 's/.*L=\([0-9]*\).*/\1/p')"
+  BETA_M="$(printf '%s\n' "$ROW" | sed -n 's/.*beta_m=\([0-9]*\).*/\1/p')"
+  TRAJ="$(printf '%s\n' "$ROW" | sed -n 's/.*traj=\([0-9]*\).*/\1/p')"
+  PLAQ_U="$(printf '%s\n' "$ROW" | sed -n 's/.*plaq_u=\([-0-9]*\).*/\1/p')"
+  APE_C0="$(printf '%s\n' "$ROW" | sed -n 's/.*ape_c0=\([-0-9]*\).*/\1/p')"
+  APE_C1="$(printf '%s\n' "$ROW" | sed -n 's/.*ape_c1=\([-0-9]*\).*/\1/p')"
+  GAP_LO="$(printf '%s\n' "$ROW" | sed -n 's/.*gap_lo_m=\([0-9]*\).*/\1/p')"
+  DIGEST="$(printf '%s\n' "$ROW" | sed -n 's/.*digest=0x\([0-9a-f]*\).*/\1/p')"
+  CHAL="$(curl -fsSL --max-time 15 "${WITNESS_URL}/challenge")"
+  NONCE="$(printf '%s\n' "$CHAL" | awk '{print $2}')"
+  OFF="$(printf '%s\n' "$CHAL" | awk '{print $3}')"
+  B0=$(( (OFF / 16777216) % 256 ))
+  B1=$(( (OFF / 65536) % 256 ))
+  B2=$(( (OFF / 256) % 256 ))
+  B3=$(( OFF % 256 ))
+  O0="$(printf '%03o' "$B0")"
+  O1="$(printf '%03o' "$B1")"
+  O2="$(printf '%03o' "$B2")"
+  O3="$(printf '%03o' "$B3")"
+  PROOF="$({ printf 'PRV1%s%s' "$NONCE" "$NODE_ID"; printf "\\${O0}\\${O1}\\${O2}\\${O3}"; cat "$WORK/all_capsules.bin"; } | "$WORK/omsci_witness_prove")"
+  RESP="$(curl -fsSL --max-time 15 -X POST \
+    -H "Content-Type: application/x-www-form-urlencoded" \
+    --data "node_id=${NODE_ID}&os_arch=${OS_ARCH}&lat_l=${LAT_L}&beta_m=${BETA_M}&traj=${TRAJ}&plaq_u=${PLAQ_U}&ape_c0=${APE_C0}&ape_c1=${APE_C1}&gap_lo_m=${GAP_LO}&digest=${DIGEST}&nonce=${NONCE}&proof=${PROOF}" \
+    "$COLLIDER_URL")"
+  echo "COLLIDER_SHARD_SUBMIT_PASS url=$COLLIDER_URL L=$LAT_L beta_m=$BETA_M digest=0x$DIGEST resp=$RESP"
 fi

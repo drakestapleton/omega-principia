@@ -1,23 +1,24 @@
 om2
 note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-note src/omsci_su2_4d.om -- Full 4D SU(2) Link-Variable Wilson Lattice Gauge Engine
+note src/omsci_su2_4d.om -- Full 4D SU(2) Wilson Lattice Gauge Engine (v2: Overrelaxation + APE Smearing + L=4,6,8)
 note 100% pure seeded OM-2 (zero C, zero libc, zero Python, zero floats).
 note Bit-exact Q16 fixed-point SU(2) quaternion links (SCALE = 65536) across ARM64 & x86_64.
 note
 note Physics implemented:
-note   - 4D periodic hypercubic lattice L^4 (L=4: 256 sites, 1024 links, 1536 plaquettes;
-note                                         L=6: 1296 sites, 5184 links, 7776 plaquettes)
-note   - Exact SU(2) unit-quaternion link algebra + integer S^3 renormalization (isqrt64)
-note   - Full 6-staple Wilson action & deterministic Metropolis accept/reject (exp_neg_q16)
-note   - Real 0++ glueball zero-momentum spatial-plaquette time-slice correlator C(0), C(1)
-note   - Built-in Negative Controls:
+note   - 4D periodic hypercubic lattice L^4:
+note       L=4 (256 sites,  1024 SU(2) links,  1536 plaquettes)
+note       L=6 (1296 sites, 5184 SU(2) links,  7776 plaquettes)
+note       L=8 (4096 sites, 16384 SU(2) links, 24576 plaquettes)
+note   - 3-hit Metropolis + 2x Creutz (1987) exact microcanonical overrelaxation (U' = V^dag U^dag V^dag)
+note   - 3-step Albanese et al. (1987) APE spatial link smearing for 0++ glueball time-slice correlator C(0), C(1)
+note   - 3 Built-in Physics Controls:
 note       1. Strong-coupling exact limit (beta=0.000): |<P>| < 0.05
-note       2. Exact local SU(2) gauge invariance: U_mu(x) -> g(x) U_mu(x) g^dag(x+mu)
-note          leaves <P> invariant to Q16 rounding (< 5e-4)
+note       2. Exact local SU(2) gauge invariance: U_mu(x) -> g(x) U_mu(x) g^dag(x+mu), |dP| < 5e-4
+note       3. Exact microcanonical overrelaxation action conservation: |dP_overrelax| < 5e-4
 note
 note Stdin modes:
-note   (empty) or "ALL"                    -> L=4 sweep beta={1.50,2.00,2.20,2.30,2.50} + 2 controls
-note   "SHARD <L:4|6> <beta_milli> <sw>"   -> run single 4D SU(2) shard at volume L, coupling beta
+note   (empty) or "ALL"                    -> L=4 Creutz equilibrium sweep beta={1.50,2.00,2.20,2.30,2.50} + 3 controls
+note   "SHARD <L:4|6|8> <beta_milli> <tr>" -> run single 4D SU(2) shard at volume L, coupling beta, trajectories tr
 
 const SCALE    long 65536
 const GF_P     ulong 0xffffffff00000001
@@ -30,40 +31,44 @@ global g_rng    ulong 1
 global g_dig    ulong 1
 global g_lat_l  ulong 1
 
-note 4D SU(2) link field: up to 6^4 * 4 = 5184 links * 4 components = 20736 longs
-global g_u      long 20736
-note Gauge transformation field g(x): up to 1296 sites * 4 components = 5184 longs
-global g_gt     long 5184
-note Scratch quaternions (each 4 longs): staple, tmpA, tmpB, tmpC, propU, randR
+note 4D SU(2) link fields: up to 8^4 * 4 = 16384 links * 4 components = 65536 longs (512 KiB each)
+global g_u      long 65536
+global g_us     long 65536
+global g_us2    long 65536
+note Gauge transformation field g(x): up to 4096 sites * 4 = 16384 longs
+global g_gt     long 16384
+note Scratch quaternions
 global g_stap   long 4
 global g_qa     long 4
 global g_qb     long 4
 global g_qc     long 4
 global g_qp     long 4
 global g_qr     long 4
-note Time-slice spatial plaquette sums O(t) for t=0..5 (up to L=6)
+global g_qv     long 4
+note Time-slice APE-smeared spatial plaquette sums O(t) for t=0..7
 global g_ot     long 8
 note Run accumulators
 global g_acc    long 16
 
-text t_hdr   "OMEGA_SU2_4D_LATTICE_V1\n"
+text t_hdr   "OMEGA_SU2_4D_LATTICE_V2_APE_OR\n"
 text t_row   "  [SU2_4D] L="
 text t_b     " beta_m="
-text t_sw    " sweeps="
+text t_sw    " traj="
 text t_pl    " plaq_u="
 text t_ac    " acc_pct="
-text t_c0    " c0="
-text t_c1    " c1="
+text t_c0    " ape_c0="
+text t_c1    " ape_c1="
 text t_gp    " gap_lo_m="
 text t_dg    " digest=0x"
-text t_c_b0  "  [NEG_CTRL_1_STRONG_B0]   plaq_u="
-text t_c_gi  "  [NEG_CTRL_2_GAUGE_INV]   before_u="
+text t_c_b0  "  [NEG_CTRL_1_STRONG_B0]     plaq_u="
+text t_c_gi  "  [NEG_CTRL_2_GAUGE_INV]     before_u="
+text t_c_or  "  [NEG_CTRL_3_OVERRELAX_DS0] before_u="
 text t_af    " after_u="
 text t_df    " delta_u="
 text t_st    " status="
 text t_pass  "PASS"
 text t_fail  "FAIL"
-text t_res   "SU2_4D_RESULT status="
+text t_res   "SU2_4D_V2_RESULT status="
 text t_ad    " agg_digest=0x"
 text t_nl    "\n"
 text t_mn    "-"
@@ -129,7 +134,6 @@ fn oflush to void
   end
 end
 
-note Exact Goldilocks F_p mixing for 64-bit bit-exact digest
 fn gf_norm x ulong to ulong
   if ge x GF_P
     ret sub x GF_P
@@ -194,7 +198,6 @@ fn rng_next to ulong
   ret x
 end
 
-note Exact integer square root floor(sqrt(n)) for ulong
 fn isqrt64 n ulong to ulong
   res = ulong 0
   bit = shl ulong 1 62
@@ -214,7 +217,6 @@ fn isqrt64 n ulong to ulong
   ret res
 end
 
-note Exact fixed-point Q16 exp(-x/65536) via range reduction (e^(-x/16))^16
 fn exp_neg_q16 x ulong to ulong
   if ge x 786432
     ret 0
@@ -223,7 +225,6 @@ fn exp_neg_q16 x ulong to ulong
   t2 = shr mul t t 16
   t3 = shr mul t2 t 16
   t4 = shr mul t3 t 16
-  note e^(-t) ~ 1 - t + t^2/2 - t^3/6 + t^4/24
   posv = add 65536 add shr t2 1 div t4 24
   negv = add t div t3 6
   if le posv negv
@@ -236,7 +237,6 @@ fn exp_neg_q16 x ulong to ulong
   ret e
 end
 
-note 4D lattice site indexing: s = ((t*L + x)*L + y)*L + z
 fn step_site s ulong dir ulong delta long to ulong
   l = get g_lat_l 0
   z = rem s l
@@ -264,36 +264,61 @@ fn link_base s ulong mu ulong to ulong
   ret mul add mul s 4 mu 4
 end
 
-note Load link U_mu(s) into g_qa (conj=1 -> Hermitian conjugate)
-fn load_link_qa s ulong mu ulong conj ulong to void
+note Load link from g_u (src=0) or g_us (src=1) into g_qa / g_qb
+fn load_qa src ulong s ulong mu ulong conj ulong to void
   b = link_base s mu
-  put g_qa 0 get g_u b
-  if eq conj 0
-    put g_qa 1 get g_u add b 1
-    put g_qa 2 get g_u add b 2
-    put g_qa 3 get g_u add b 3
+  if eq src 0
+    put g_qa 0 get g_u b
+    if eq conj 0
+      put g_qa 1 get g_u add b 1
+      put g_qa 2 get g_u add b 2
+      put g_qa 3 get g_u add b 3
+    else
+      put g_qa 1 sub 0 get g_u add b 1
+      put g_qa 2 sub 0 get g_u add b 2
+      put g_qa 3 sub 0 get g_u add b 3
+    end
   else
-    put g_qa 1 sub 0 get g_u add b 1
-    put g_qa 2 sub 0 get g_u add b 2
-    put g_qa 3 sub 0 get g_u add b 3
+    put g_qa 0 get g_us b
+    if eq conj 0
+      put g_qa 1 get g_us add b 1
+      put g_qa 2 get g_us add b 2
+      put g_qa 3 get g_us add b 3
+    else
+      put g_qa 1 sub 0 get g_us add b 1
+      put g_qa 2 sub 0 get g_us add b 2
+      put g_qa 3 sub 0 get g_us add b 3
+    end
   end
 end
 
-fn load_link_qb s ulong mu ulong conj ulong to void
+fn load_qb src ulong s ulong mu ulong conj ulong to void
   b = link_base s mu
-  put g_qb 0 get g_u b
-  if eq conj 0
-    put g_qb 1 get g_u add b 1
-    put g_qb 2 get g_u add b 2
-    put g_qb 3 get g_u add b 3
+  if eq src 0
+    put g_qb 0 get g_u b
+    if eq conj 0
+      put g_qb 1 get g_u add b 1
+      put g_qb 2 get g_u add b 2
+      put g_qb 3 get g_u add b 3
+    else
+      put g_qb 1 sub 0 get g_u add b 1
+      put g_qb 2 sub 0 get g_u add b 2
+      put g_qb 3 sub 0 get g_u add b 3
+    end
   else
-    put g_qb 1 sub 0 get g_u add b 1
-    put g_qb 2 sub 0 get g_u add b 2
-    put g_qb 3 sub 0 get g_u add b 3
+    put g_qb 0 get g_us b
+    if eq conj 0
+      put g_qb 1 get g_us add b 1
+      put g_qb 2 get g_us add b 2
+      put g_qb 3 get g_us add b 3
+    else
+      put g_qb 1 sub 0 get g_us add b 1
+      put g_qb 2 sub 0 get g_us add b 2
+      put g_qb 3 sub 0 get g_us add b 3
+    end
   end
 end
 
-note Quaternion product g_qc = g_qa * g_qb (Q16 fixed-point)
 fn qmul_ab_to_c to void
   a0 = get g_qa 0
   a1 = get g_qa 1
@@ -327,7 +352,6 @@ fn copy_c_to_a to void
   end
 end
 
-note Renormalize g_qp onto S^3 (|q| = 65536) via exact isqrt64
 fn renorm_qp to void
   q0 = get g_qp 0
   q1 = get g_qp 1
@@ -351,7 +375,6 @@ fn renorm_qp to void
   put g_qp 3 div mul q3 SCALE nr
 end
 
-note Generate random SU(2) step near identity into g_qr (eps in Q16; eps=65536 -> full Haar-like)
 fn rand_su2_qr eps long to void
   r0 = SCALE
   if ge eps 65536
@@ -371,7 +394,7 @@ fn rand_su2_qr eps long to void
   end
 end
 
-note Compute 6-staple sum Sigma_mu(s) into g_stap
+note Compute 6-staple sum Sigma_mu(s) from g_u into g_stap
 fn compute_staple s ulong mu ulong to void
   for k ulong 4
     put g_stap k 0
@@ -381,26 +404,24 @@ fn compute_staple s ulong mu ulong to void
     if eq nu mu
       continue
     end
-    note Forward staple: U_nu(s+mu) * U_mu^dag(s+nu) * U_nu^dag(s)
     s_pnu = step_site s nu 1
-    load_link_qa s_pmu nu 0
-    load_link_qb s_pnu mu 1
+    load_qa 0 s_pmu nu 0
+    load_qb 0 s_pnu mu 1
     qmul_ab_to_c
     copy_c_to_a
-    load_link_qb s nu 1
+    load_qb 0 s nu 1
     qmul_ab_to_c
     for k ulong 4
       put g_stap k add get g_stap k get g_qc k
     end
 
-    note Backward staple: U_nu^dag(s+mu-nu) * U_mu^dag(s-nu) * U_nu(s-nu)
     s_mnu = step_site s nu -1
     s_pmu_mnu = step_site s_pmu nu -1
-    load_link_qa s_pmu_mnu nu 1
-    load_link_qb s_mnu mu 1
+    load_qa 0 s_pmu_mnu nu 1
+    load_qb 0 s_mnu mu 1
     qmul_ab_to_c
     copy_c_to_a
-    load_link_qb s_mnu nu 0
+    load_qb 0 s_mnu nu 0
     qmul_ab_to_c
     for k ulong 4
       put g_stap k add get g_stap k get g_qc k
@@ -408,7 +429,6 @@ fn compute_staple s ulong mu ulong to void
   end
 end
 
-note Compute 1/2 Tr(q * g_stap) in Q16 (q is in g_qa)
 fn trace_qa_stap to long
   t = sub mul get g_qa 0 get g_stap 0 mul get g_qa 1 get g_stap 1
   t = sub t mul get g_qa 2 get g_stap 2
@@ -416,12 +436,11 @@ fn trace_qa_stap to long
   ret div t SCALE
 end
 
-note Initialize lattice: mode=0 cold (identity), mode=1 hot (random SU(2))
 fn init_lattice mode ulong to void
   l = get g_lat_l 0
   nsites = mul mul mul l l l l
   nlinks = mul nsites 4
-  for lk ulong nlinks bound 5184
+  for lk ulong nlinks bound 16384
     b = mul lk 4
     if eq mode 0
       put g_u b SCALE
@@ -437,12 +456,13 @@ fn init_lattice mode ulong to void
   end
 end
 
+note 3-hit Metropolis link update
 fn metropolis_link s ulong mu ulong beta_m ulong eps long to ulong
   compute_staple s mu
   b = link_base s mu
   hits = ulong 0
   for mh ulong 3
-    load_link_qa s mu 0
+    load_qa 0 s mu 0
     tr_old = trace_qa_stap
 
     rand_su2_qr eps
@@ -480,12 +500,11 @@ fn metropolis_link s ulong mu ulong beta_m ulong eps long to ulong
   ret hits
 end
 
-note Single full Metropolis sweep across all 4*L^4 links; returns accepted count
 fn metropolis_sweep beta_m ulong eps long to ulong
   l = get g_lat_l 0
   nsites = mul mul mul l l l l
   acc = ulong 0
-  for s ulong nsites bound 1296
+  for s ulong nsites bound 4096
     for mu ulong 4
       acc = add acc metropolis_link s mu beta_m eps
     end
@@ -493,43 +512,150 @@ fn metropolis_sweep beta_m ulong eps long to ulong
   ret acc
 end
 
-note Compute single plaquette 1/2 Tr(U_mu(s) U_nu(s+mu) U_mu^dag(s+nu) U_nu^dag(s)) in Q16
-fn plaquette_q16 s ulong mu ulong nu ulong to long
+note Exact Creutz (1987) SU(2) microcanonical overrelaxation: U' = V^dag * U^dag * V^dag
+fn overrelax_link s ulong mu ulong to void
+  compute_staple s mu
+  for k ulong 4
+    put g_qp k get g_stap k
+  end
+  renorm_qp
+  note V^dag in g_qv
+  put g_qv 0 get g_qp 0
+  put g_qv 1 sub 0 get g_qp 1
+  put g_qv 2 sub 0 get g_qp 2
+  put g_qv 3 sub 0 get g_qp 3
+  note g_qa = V^dag, g_qb = U^dag
+  for k ulong 4
+    put g_qa k get g_qv k
+  end
+  load_qb 0 s mu 1
+  qmul_ab_to_c
+  copy_c_to_a
+  for k ulong 4
+    put g_qb k get g_qv k
+  end
+  qmul_ab_to_c
+  for k ulong 4
+    put g_qp k get g_qc k
+  end
+  renorm_qp
+  b = link_base s mu
+  for k ulong 4
+    put g_u add b k get g_qp k
+  end
+end
+
+fn overrelax_sweep to void
+  l = get g_lat_l 0
+  nsites = mul mul mul l l l l
+  for s ulong nsites bound 4096
+    for mu ulong 4
+      overrelax_link s mu
+    end
+  end
+end
+
+note 3-step Albanese et al. (1987) APE spatial smearing on g_us (never touches g_u!)
+fn ape_smear_link s ulong mu ulong to void
+  for k ulong 4
+    put g_stap k 0
+  end
+  s_pmu = step_site s mu 1
+  for nu ulong 4
+    if or eq nu 0 eq nu mu
+      continue
+    end
+    note Forward spatial staple in plane (mu, nu)
+    s_pnu = step_site s nu 1
+    load_qa 1 s nu 0
+    load_qb 1 s_pnu mu 0
+    qmul_ab_to_c
+    copy_c_to_a
+    load_qb 1 s_pmu nu 1
+    qmul_ab_to_c
+    for k ulong 4
+      put g_stap k add get g_stap k get g_qc k
+    end
+    note Backward spatial staple in plane (mu, nu)
+    s_mnu = step_site s nu -1
+    s_pmu_mnu = step_site s_pmu nu -1
+    load_qa 1 s_mnu nu 1
+    load_qb 1 s_mnu mu 0
+    qmul_ab_to_c
+    copy_c_to_a
+    load_qb 1 s_pmu_mnu nu 0
+    qmul_ab_to_c
+    for k ulong 4
+      put g_stap k add get g_stap k get g_qc k
+    end
+  end
+  note APE blend (alpha=0.5): 2*U_i + sum_4_spatial_staples, then project onto SU(2)
+  b = link_base s mu
+  for k ulong 4
+    put g_qp k add mul 2 get g_us add b k get g_stap k
+  end
+  renorm_qp
+  for k ulong 4
+    put g_us2 add b k get g_qp k
+  end
+end
+
+fn ape_copy_spatial nsites ulong to void
+  for s ulong nsites bound 4096
+    for mu ulong 3
+      b = link_base s add mu 1
+      for k ulong 4
+        idx = add b k
+        put g_us idx get g_us2 idx
+      end
+    end
+  end
+end
+
+fn ape_smear_spatial steps ulong to void
+  l = get g_lat_l 0
+  nsites = mul mul mul l l l l
+  nwords = mul nsites 16
+  for i ulong nwords bound 65536
+    put g_us i get g_u i
+  end
+  for st ulong steps bound 8
+    for s ulong nsites bound 4096
+      for mu ulong 3
+        ape_smear_link s add mu 1
+      end
+    end
+    ape_copy_spatial nsites
+  end
+end
+
+fn plaquette_q16 src ulong s ulong mu ulong nu ulong to long
   s_pmu = step_site s mu 1
   s_pnu = step_site s nu 1
-  load_link_qa s mu 0
-  load_link_qb s_pmu nu 0
+  load_qa src s mu 0
+  load_qb src s_pmu nu 0
   qmul_ab_to_c
   copy_c_to_a
-  load_link_qb s_pnu mu 1
+  load_qb src s_pnu mu 1
   qmul_ab_to_c
   copy_c_to_a
-  load_link_qb s nu 1
+  load_qb src s nu 1
   qmul_ab_to_c
   ret get g_qc 0
 end
 
-note Measure average plaquette (micro-units) AND populate g_ot[0..L-1] spatial plaquettes
-fn measure_config to long
+note Measure unsmeared 4D average plaquette (micro-units)
+fn measure_plaq_u to long
   l = get g_lat_l 0
   nsites = mul mul mul l l l l
-  l3 = mul mul l l l
-  for t ulong 8
-    put g_ot t 0
-  end
   tot_p = long 0
-  for s ulong nsites bound 1296
-    ts = div s l3
+  for s ulong nsites bound 4096
     for mu ulong 4
       for nu ulong 4
         if le nu mu
           continue
         end
-        pq = plaquette_q16 s mu nu
-        tot_p = add tot_p pq
-        if gt mu 0
-          put g_ot ts add get g_ot ts pq
-        end
+        tot_p = add tot_p plaquette_q16 0 s mu nu
       end
     end
   end
@@ -537,30 +663,45 @@ fn measure_config to long
   ret div mul tot_p 1000000 mul nplaq SCALE
 end
 
-note Apply random local SU(2) gauge transform U_mu(s) -> g(s) U_mu(s) g^dag(s+mu)
+note Measure APE-smeared spatial plaquette time-slice operator O(t) into g_ot[0..L-1]
+fn measure_ape_ot to void
+  ape_smear_spatial 3
+  l = get g_lat_l 0
+  nsites = mul mul mul l l l l
+  l3 = mul mul l l l
+  for t ulong 8
+    put g_ot t 0
+  end
+  for s ulong nsites bound 4096
+    ts = div s l3
+    p12 = plaquette_q16 1 s 1 2
+    p13 = plaquette_q16 1 s 1 3
+    p23 = plaquette_q16 1 s 2 3
+    put g_ot ts add get g_ot ts add add p12 p13 p23
+  end
+end
+
 fn apply_random_gauge_transform to void
   l = get g_lat_l 0
   nsites = mul mul mul l l l l
-  for s ulong nsites bound 1296
+  for s ulong nsites bound 4096
     rand_su2_qr 65536
     b = mul s 4
     for k ulong 4
       put g_gt add b k get g_qr k
     end
   end
-  for s ulong nsites bound 1296
+  for s ulong nsites bound 4096
     bs = mul s 4
     for mu ulong 4
       s_pmu = step_site s mu 1
       bn = mul s_pmu 4
-      note g(s) * U_mu(s)
       for k ulong 4
         put g_qa k get g_gt add bs k
       end
-      load_link_qb s mu 0
+      load_qb 0 s mu 0
       qmul_ab_to_c
       copy_c_to_a
-      note * g^dag(s+mu)
       put g_qb 0 get g_gt bn
       put g_qb 1 sub 0 get g_gt add bn 1
       put g_qb 2 sub 0 get g_gt add bn 2
@@ -579,21 +720,19 @@ fn apply_random_gauge_transform to void
 end
 
 fn accum_correlator l ulong to void
-  osum = long 0
+  s1 = long 0
+  s2 = long 0
+  sc = long 0
   for t ulong l bound 8
-    osum = add osum get g_ot t
+    o0 = div get g_ot t 256
+    o1 = div get g_ot rem add t 1 l 256
+    s1 = add s1 o0
+    s2 = add s2 mul o0 o0
+    sc = add sc mul o0 o1
   end
-  omean = div osum long l
-  c0_s = long 0
-  c1_s = long 0
-  for t ulong l bound 8
-    dt0 = div sub get g_ot t omean 256
-    dt1 = div sub get g_ot rem add t 1 l omean 256
-    c0_s = add c0_s mul dt0 dt0
-    c1_s = add c1_s mul dt0 dt1
-  end
-  put g_acc 2 add get g_acc 2 div c0_s long l
-  put g_acc 3 add get g_acc 3 div c1_s long l
+  put g_acc 2 add get g_acc 2 div s1 long l
+  put g_acc 3 add get g_acc 3 div s2 long l
+  put g_acc 4 add get g_acc 4 div sc long l
 end
 
 fn pade_gap_milli c0 long c1 long to ulong
@@ -608,34 +747,40 @@ fn pade_gap_milli c0 long c1 long to ulong
   ret ulong div num den
 end
 
-note Run one (L, beta_m, sweeps) 4D SU(2) simulation; returns 64-bit Goldilocks digest
-fn run_su2_point l ulong beta_m ulong sweeps ulong to ulong
+note Run one (L, beta_m, traj) 4D SU(2) Metropolis + 2x Overrelaxation + APE simulation
+fn run_su2_point l ulong beta_m ulong traj ulong to ulong
   put g_lat_l 0 l
-  put g_dig 0 0x53553234444c4154
+  put g_dig 0 0x5355323444563201
   rng_seed add mul l 0x100003 mul beta_m 997
   init_lattice 1
 
-  therm = div sweeps 2
+  therm = div traj 2
   if lt therm 6
     therm = ulong 6
   end
-  meas = sub sweeps therm
+  meas = sub traj therm
   if lt meas 4
     meas = ulong 4
   end
 
   for sw ulong therm bound 64
     w = metropolis_sweep beta_m 28000
+    overrelax_sweep
+    overrelax_sweep
   end
 
   put g_acc 0 0
   put g_acc 1 0
   put g_acc 2 0
   put g_acc 3 0
+  put g_acc 4 0
   for sw ulong meas bound 64
     put g_acc 1 add get g_acc 1 long metropolis_sweep beta_m 28000
-    pl = measure_config
+    overrelax_sweep
+    overrelax_sweep
+    pl = measure_plaq_u
     put g_acc 0 add get g_acc 0 pl
+    measure_ape_ot
     accum_correlator l
     dig_mix ulong add pl 2000000
   end
@@ -644,8 +789,10 @@ fn run_su2_point l ulong beta_m ulong sweeps ulong to ulong
   nlinks = mul nlinks 12
   avg_pl = div get g_acc 0 long meas
   acc_pct = div mul ulong get g_acc 1 100 mul meas nlinks
-  c0_avg = div get g_acc 2 long meas
-  c1_avg = div get g_acc 3 long meas
+  put g_acc 8 div get g_acc 2 long meas
+  put g_acc 9 mul get g_acc 8 get g_acc 8
+  c0_avg = sub div get g_acc 3 long meas get g_acc 9
+  c1_avg = sub div get g_acc 4 long meas get g_acc 9
   gap_lo = pade_gap_milli c0_avg c1_avg
 
   dig_mix l
@@ -659,7 +806,7 @@ fn run_su2_point l ulong beta_m ulong sweeps ulong to ulong
   ostr t_b
   odec beta_m
   ostr t_sw
-  odec sweeps
+  odec traj
   ostr t_pl
   odec_s avg_pl
   ostr t_ac
@@ -714,16 +861,39 @@ fn skip_num pos ulong n ulong to ulong
   ret n
 end
 
-fn run_default_suite to int
-  agg = ulong 0x5355323444414747
-  agg = gf_add gf_mul agg 31 run_su2_point 4 1500 24
-  agg = gf_add gf_mul agg 31 run_su2_point 4 2000 24
-  agg = gf_add gf_mul agg 31 run_su2_point 4 2200 24
-  agg = gf_add gf_mul agg 31 run_su2_point 4 2300 24
+fn run_ctrl_b0 to ulong
+  put g_lat_l 0 4
+  rng_seed 0xdeadbeef00000001
+  init_lattice 1
+  for sw ulong 10 bound 10
+    w = metropolis_sweep 0 65536
+  end
+  p_b0 = measure_plaq_u
+  p_abs = p_b0
+  if lt p_abs 0
+    p_abs = sub 0 p_abs
+  end
+  ok = ulong 0
+  if lt p_abs 50000
+    ok = ulong 1
+  end
+  put g_acc 5 p_b0
+  ostr t_c_b0
+  odec_s p_b0
+  ostr t_st
+  if eq ok 1
+    ostr t_pass
+  else
+    ostr t_fail
+  end
+  ostr t_nl
+  ret ok
+end
 
-  p_bef = measure_config
+fn run_ctrl_gi_and_or to ulong
+  p_bef = measure_plaq_u
   apply_random_gauge_transform
-  p_aft = measure_config
+  p_aft = measure_plaq_u
   p_del = sub p_aft p_bef
   if lt p_del 0
     p_del = sub 0 p_del
@@ -733,36 +903,20 @@ fn run_default_suite to int
     gi_ok = ulong 1
   end
 
-  agg = gf_add gf_mul agg 31 run_su2_point 4 2500 24
-
-  put g_lat_l 0 4
-  rng_seed 0xdeadbeef00000001
-  init_lattice 1
-  for sw ulong 10 bound 10
-    w = metropolis_sweep 0 65536
+  or_bef = p_aft
+  overrelax_sweep
+  or_aft = measure_plaq_u
+  or_del = sub or_aft or_bef
+  if lt or_del 0
+    or_del = sub 0 or_del
   end
-  p_b0 = measure_config
-  p_b0_abs = p_b0
-  if lt p_b0_abs 0
-    p_b0_abs = sub 0 p_b0_abs
-  end
-  b0_ok = ulong 0
-  if lt p_b0_abs 50000
-    b0_ok = ulong 1
+  or_ok = ulong 0
+  if le or_del 500
+    or_ok = ulong 1
   end
 
-  agg = gf_add gf_mul agg 31 ulong add p_b0 2000000
-  agg = gf_add gf_mul agg 31 ulong p_del
-
-  ostr t_c_b0
-  odec_s p_b0
-  ostr t_st
-  if eq b0_ok 1
-    ostr t_pass
-  else
-    ostr t_fail
-  end
-  ostr t_nl
+  put g_acc 6 p_del
+  put g_acc 7 or_del
 
   ostr t_c_gi
   odec_s p_bef
@@ -778,8 +932,45 @@ fn run_default_suite to int
   end
   ostr t_nl
 
+  ostr t_c_or
+  odec_s or_bef
+  ostr t_af
+  odec_s or_aft
+  ostr t_df
+  odec_s or_del
+  ostr t_st
+  if eq or_ok 1
+    ostr t_pass
+  else
+    ostr t_fail
+  end
+  ostr t_nl
+  if and eq gi_ok 1 eq or_ok 1
+    ret 1
+  end
+  ret 0
+end
+
+fn run_default_suite to int
+  agg = ulong 0x5355323444563241
+  agg = gf_add gf_mul agg 31 run_su2_point 4 1500 24
+  agg = gf_add gf_mul agg 31 run_su2_point 4 2000 24
+  agg = gf_add gf_mul agg 31 run_su2_point 4 2200 24
+  agg = gf_add gf_mul agg 31 run_su2_point 4 2300 24
+  ok23 = run_ctrl_gi_and_or
+  agg = gf_add gf_mul agg 31 run_su2_point 4 2500 24
+  ok1 = run_ctrl_b0
+
+  agg = gf_add gf_mul agg 31 ulong add get g_acc 5 2000000
+  agg = gf_add gf_mul agg 31 ulong get g_acc 6
+  agg = gf_add gf_mul agg 31 ulong get g_acc 7
+
+  all_ok = ulong 0
+  if and eq ok1 1 eq ok23 1
+    all_ok = ulong 1
+  end
   ostr t_res
-  if and eq b0_ok 1 eq gi_ok 1
+  if eq all_ok 1
     ostr t_pass
   else
     ostr t_fail
@@ -788,7 +979,7 @@ fn run_default_suite to int
   ohex64 agg
   ostr t_nl
   oflush
-  if and eq b0_ok 1 eq gi_ok 1
+  if eq all_ok 1
     ret 0
   end
   ret 61
@@ -819,7 +1010,14 @@ fn main to int
     bm = parse_u64_at p2 n
     p3 = skip_to_num skip_num p2 n n
     sw = parse_u64_at p3 n
-    if and ne ll 4 ne ll 6
+    ok_l = ulong 0
+    if or eq ll 4 eq ll 6
+      ok_l = ulong 1
+    end
+    if eq ll 8
+      ok_l = ulong 1
+    end
+    if eq ok_l 0
       ll = ulong 4
     end
     if or eq sw 0 gt sw 64

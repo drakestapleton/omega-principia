@@ -96,7 +96,8 @@ if sh "$WORK/interplane.io/scripts/fetch-papers.sh" --save "$WORK/zenodo-fx" "$W
     FETCHED_DATE="$(awk '/^fetched /{print $2; exit}' "$WORK/papers.snapshot")"
     cp "$WORK/papers.snapshot" "$WORK/interplane.io/content/papers.snapshot"
     if [ -f "$WORK/zenodo-fx/response-1.json" ]; then
-      cp "$WORK/zenodo-fx/response-1.json" "$WORK/interplane.io/tests/fixtures/zenodo/response-1.json"
+      rm -f "$WORK/interplane.io/tests/fixtures/zenodo"/response-*.json
+      cp "$WORK/zenodo-fx"/response-*.json "$WORK/interplane.io/tests/fixtures/zenodo/"
     fi
   else
     echo "WARN: Zenodo snapshot contains em/en-dash escape; keeping prior papers.snapshot" >&2
@@ -205,7 +206,7 @@ if [ -n "$(git status --porcelain)" ]; then
   ./target/site verify dist dist-hop
   sh scripts/tests/check-claims.sh --hop content/hop.release.txt dist dist-hop
   OMEGA_GIT=/nonexistent OMC="$OMC" sh scripts/tests/check-site.sh
-  git add content/library/index.html content/index.html content/papers.snapshot tests/fixtures/zenodo/response-1.json docs/CLAIMS.md
+  git add content/library/index.html content/index.html content/papers.snapshot tests/fixtures/zenodo/ docs/CLAIMS.md
   git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
   git push origin HEAD:main
   "$HOME/.local/lib/bazinga-git/sync.sh" interplane.io || true

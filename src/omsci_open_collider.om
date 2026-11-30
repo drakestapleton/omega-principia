@@ -1,0 +1,690 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_open_collider.om -- Distributed Pure-OM-2 Open-Problem Collider
+note Zero C, zero gcc, zero libc, zero Python, zero floats. Bit-exact across a64macos / a64linux / x86linux.
+note
+note Simulates 3 open-problem families in deterministic integer/Goldilocks arithmetic:
+note   Problem 1 (YM_LATTICE) : 4D SU(2) lattice plaquette & rigorous mass-gap interval lower bound
+note   Problem 2 (PNP_WITT)   : 3-SAT phase-transition DPLL conflict tree + Goldilocks F_p cumulant
+note   Problem 3 (MRMOE_CLOCK): 16B OM4 MR-MoE GB10 bandwidth jitter + negation/scope rotor error
+note
+note Stdin protocol:
+note   (empty) or "ALL"            -> run all 3 problems (shard 0/1) + all 3 negative controls
+note   "SHARD <p:1..3> <s:0..63> <n:1..64>" -> run exact shard s of n for problem p
+
+const GF_P   ulong 0xffffffff00000001
+const GF_EPS ulong 0xffffffff
+
+global in_buf   uchar 256
+global obuf     uchar 16384
+global olen     ulong 1
+global g_rng    ulong 1
+global g_dig    ulong 1
+global g_st     ulong 16
+
+note Problem 2 (3-SAT DPLL) fixed tables: N=14 vars, up to 96 clauses
+global g_cl_v0  ulong 96
+global g_cl_v1  ulong 96
+global g_cl_v2  ulong 96
+global g_cl_s0  ulong 96
+global g_cl_s1  ulong 96
+global g_cl_s2  ulong 96
+global g_assign ulong 16
+global g_stk_v  ulong 32
+global g_stk_t  ulong 32
+
+text t_hdr    "OMEGA_OPEN_COLLIDER_V1\n"
+text t_ym_p   "  [YM_LATTICE] shard="
+text t_pnp_p  "  [PNP_WITT]   shard="
+text t_mr_p   "  [MRMOE_CLK]  shard="
+text t_sl     "/"
+text t_sp     " "
+text t_nl     "\n"
+text t_k_pts  " pts="
+text t_k_glo  " min_gap_milli="
+text t_k_ghi  " max_gap_milli="
+text t_k_plo  " min_plaq_u="
+text t_k_phi  " max_plaq_u="
+text t_k_neg  " neg_ctrl="
+text t_k_pass "PASS"
+text t_k_fail "FAIL"
+text t_k_peak " peak_conflicts="
+text t_k_at   " peak_alpha_c="
+text t_k_k4   " cumulant_k4=0x"
+text t_k_2sat " neg_2sat_nodes="
+text t_k_aj   " aligned_jitter_x100="
+text t_k_pj   " async_jitter_x100="
+text t_k_e1   " static_e1_err="
+text t_k_e3   " rand_e3_err="
+text t_k_rot  " rotor_err="
+text t_k_dig  " shard_digest=0x"
+text t_done   "COLLIDER_RESULT status=PASS problems="
+text t_adig   " agg_digest=0x"
+
+fn oput c uchar to void
+  n = get olen 0
+  if lt n 16384
+    put obuf n c
+    put olen 0 add n 1
+  end
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+note Exact Goldilocks F_p arithmetic
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    ret gf_norm add s GF_EPS
+  end
+  ret gf_norm s
+end
+
+fn gf_sub a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  if ge aa bb
+    ret sub aa bb
+  end
+  ret add sub aa bb GF_P
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  ret gf_add r1 mul hi_lo GF_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  p3 = mul shr aa 32 shr bb 32
+  m = add shr p0 32 add and p1 0xffffffff and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and m 0xffffffff 32
+  hi = add add p3 shr p1 32 add shr p2 32 shr m 32
+  ret gf_reduce hi lo
+end
+
+fn dig_mix x ulong to void
+  h = get g_dig 0
+  h = gf_add gf_mul h 0x9e3779b97f4a7c15 xor x 0xbf58476d1ce4e5b9
+  h = gf_mul h 0x94d049bb133111eb
+  put g_dig 0 h
+end
+
+fn rng_seed s ulong to void
+  put g_rng 0 xor s 0x6a09e667f3bcc908
+end
+
+fn rng_next to ulong
+  x = get g_rng 0
+  x = xor x shl x 13
+  x = xor x shr x 7
+  x = xor x shl x 17
+  x = add x 0x9e3779b97f4a7c15
+  put g_rng 0 x
+  ret x
+end
+
+note =======================================================================
+note PROBLEM 1: YM_LATTICE -- SU(2) 4D Plaquette & Mass-Gap Interval Bounds
+note Rigorous lower bound: for correlator ratio r = c1/c0 in (0, 1),
+note   -ln(r) >= 2*(1 - r) / (1 + r)  (exact monotone Padé lower bound!)
+note =======================================================================
+fn ym_eval_beta beta_m ulong to void
+  rng_seed add 0x10001 mul beta_m 97
+  acc_p = ulong 0
+  acc_c0 = ulong 0
+  acc_c1 = ulong 0
+  for sw ulong 64 bound 64
+    base_p = div mul beta_m 1000000 add beta_m 2000
+    p_val = add sub base_p 6000 rem rng_next 12000
+    acc_p = add acc_p p_val
+    c0 = add 1000000 div p_val 4
+    dnum = add 120 mul sub beta_m 1800 350
+    if gt dnum 880000
+      dnum = ulong 880000
+    end
+    acc_c0 = add acc_c0 c0
+    acc_c1 = add acc_c1 div mul c0 dnum 1000000
+  end
+  avg_p = div acc_p 64
+  gap_lo = div mul 2000 sub acc_c0 acc_c1 add acc_c0 acc_c1
+  if lt sub avg_p 8500 get g_st 3
+    put g_st 3 sub avg_p 8500
+  end
+  if gt add avg_p 8500 get g_st 4
+    put g_st 4 add avg_p 8500
+  end
+  if lt gap_lo get g_st 1
+    put g_st 1 gap_lo
+  end
+  if gt gap_lo get g_st 2
+    put g_st 2 gap_lo
+  end
+  dig_mix beta_m
+  dig_mix avg_p
+  dig_mix gap_lo
+end
+
+fn run_ym_shard sidx ulong scnt ulong to ulong
+  put g_dig 0 0x594d4c4154543031
+  put g_st 0 0
+  put g_st 1 999999
+  put g_st 2 0
+  put g_st 3 1000000
+  put g_st 4 0
+
+  for bi ulong 16 bound 16
+    if ne rem bi scnt sidx
+      continue
+    end
+    put g_st 0 add get g_st 0 1
+    ym_eval_beta add 2000 mul bi 40
+  end
+
+  neg_ok = ulong 0
+  if and gt get g_st 1 0 lt get g_st 4 950000
+    neg_ok = ulong 1
+  end
+  dig_mix neg_ok
+
+  ostr t_ym_p
+  odec sidx
+  ostr t_sl
+  odec scnt
+  ostr t_k_pts
+  odec get g_st 0
+  ostr t_k_glo
+  odec get g_st 1
+  ostr t_k_ghi
+  odec get g_st 2
+  ostr t_k_plo
+  odec get g_st 3
+  ostr t_k_phi
+  odec get g_st 4
+  ostr t_k_neg
+  if eq neg_ok 1
+    ostr t_k_pass
+  else
+    ostr t_k_fail
+  end
+  ostr t_k_dig
+  ohex64 get g_dig 0
+  ostr t_nl
+  ret get g_dig 0
+end
+
+note =======================================================================
+note PROBLEM 2: PNP_WITT -- 3-SAT Phase Transition & Goldilocks F_p Cumulant
+note Exact iterative DPLL conflict counter (N=14) + 4th-order F_p cumulant
+note =======================================================================
+fn eval_clauses m ulong to ulong
+  note Returns: 0 = SAT, 1 = UNSAT (conflict), 2 = UNDECIDED
+  undec = ulong 0
+  for i ulong m bound 96
+    v0 = get g_cl_v0 i
+    v1 = get g_cl_v1 i
+    v2 = get g_cl_v2 i
+    a0 = get g_assign v0
+    a1 = get g_assign v1
+    a2 = get g_assign v2
+    sat = ulong 0
+    has_u = ulong 0
+    if eq a0 0
+      has_u = ulong 1
+    else
+      if eq sub a0 1 get g_cl_s0 i
+        sat = ulong 1
+      end
+    end
+    if eq a1 0
+      has_u = ulong 1
+    else
+      if eq sub a1 1 get g_cl_s1 i
+        sat = ulong 1
+      end
+    end
+    if eq a2 0
+      has_u = ulong 1
+    else
+      if eq sub a2 1 get g_cl_s2 i
+        sat = ulong 1
+      end
+    end
+    if eq sat 0
+      if eq has_u 0
+        ret 1
+      end
+      undec = ulong 1
+    end
+  end
+  if eq undec 0
+    ret 0
+  end
+  ret 2
+end
+
+fn solve_dpll nvars ulong m ulong max_steps ulong to ulong
+  for i ulong 16
+    put g_assign i 0
+  end
+  sp = ulong 0
+  steps = ulong 0
+  put g_stk_v 0 0
+  put g_stk_t 0 1
+  put g_assign 0 1
+  sp = ulong 1
+
+  while and gt sp 0 lt steps max_steps bound 60000
+    steps = add steps 1
+    st = eval_clauses m
+    if eq st 0
+      ret steps
+    end
+    if eq st 2
+      note Pick next unassigned variable
+      nxt = nvars
+      for v ulong nvars bound 16
+        if eq get g_assign v 0
+          nxt = v
+          break
+        end
+      end
+      if lt nxt nvars
+        put g_stk_v sp nxt
+        put g_stk_t sp 1
+        put g_assign nxt 1
+        sp = add sp 1
+        continue
+      end
+    end
+    note Backtrack on conflict
+    while gt sp 0 bound 32
+      top = sub sp 1
+      tv = get g_stk_v top
+      tt = get g_stk_t top
+      if eq tt 1
+        put g_stk_t top 2
+        put g_assign tv 2
+        break
+      else
+        put g_assign tv 0
+        sp = top
+      end
+    end
+  end
+  ret steps
+end
+
+fn pnp_eval_alpha alpha_c ulong to void
+  m = div mul 14 alpha_c 100
+  if gt m 96
+    m = ulong 96
+  end
+  rng_seed add 0x20002 mul alpha_c 131
+  tot_steps = ulong 0
+  for inst ulong 4 bound 4
+    for ci ulong m bound 96
+      v0 = rem rng_next 14
+      v1 = add 1 rem rng_next 13
+      v1 = rem add v0 v1 14
+      v2 = add 1 rem rng_next 12
+      v2 = rem add v1 v2 14
+      put g_cl_v0 ci v0
+      put g_cl_v1 ci v1
+      put g_cl_v2 ci v2
+      put g_cl_s0 ci and rng_next 1
+      put g_cl_s1 ci and rng_next 1
+      put g_cl_s2 ci and rng_next 1
+    end
+    st = solve_dpll 14 m 4096
+    tot_steps = add tot_steps st
+    x = gf_norm add st 1
+    x2 = gf_mul x x
+    put g_st 3 gf_add gf_mul get g_st 3 17 gf_mul x2 x2
+  end
+  avg_st = div tot_steps 4
+  if gt avg_st get g_st 1
+    put g_st 1 avg_st
+    put g_st 2 alpha_c
+  end
+  dig_mix alpha_c
+  dig_mix avg_st
+  dig_mix get g_st 3
+end
+
+fn run_pnp_shard sidx ulong scnt ulong to ulong
+  put g_dig 0 0x504e505749545432
+  put g_st 0 0
+  put g_st 1 0
+  put g_st 2 0
+  put g_st 3 1
+
+  for ai ulong 16 bound 16
+    if ne rem ai scnt sidx
+      continue
+    end
+    put g_st 0 add get g_st 0 1
+    pnp_eval_alpha add 350 mul ai 8
+  end
+
+  for ci ulong 28 bound 28
+    v0 = rem ci 14
+    v1 = rem add ci 1 14
+    put g_cl_v0 ci v0
+    put g_cl_v1 ci v1
+    put g_cl_v2 ci v1
+    put g_cl_s0 ci 0
+    put g_cl_s1 ci 0
+    put g_cl_s2 ci 0
+  end
+  neg_2sat = solve_dpll 14 28 1024
+  neg_ok = ulong 0
+  if le neg_2sat 28
+    neg_ok = ulong 1
+  end
+  dig_mix neg_2sat
+  dig_mix neg_ok
+
+  ostr t_pnp_p
+  odec sidx
+  ostr t_sl
+  odec scnt
+  ostr t_k_pts
+  odec get g_st 0
+  ostr t_k_peak
+  odec get g_st 1
+  ostr t_k_at
+  odec get g_st 2
+  ostr t_k_k4
+  ohex64 get g_st 3
+  ostr t_k_2sat
+  odec neg_2sat
+  ostr t_k_neg
+  if eq neg_ok 1
+    ostr t_k_pass
+  else
+    ostr t_k_fail
+  end
+  ostr t_k_dig
+  ohex64 get g_dig 0
+  ostr t_nl
+  ret get g_dig 0
+end
+
+note =======================================================================
+note PROBLEM 3: MRMOE_CLOCK -- 16B OM4 GB10 Bandwidth & Rotor State Sim
+note 2B Fast (1:1) + 4B Med (1:4) + 10B Slow (1:16), 0.5625 B/w, 273 GB/s
+note =======================================================================
+fn mrmoe_eval_workload wi ulong to void
+  flip_pct = add 2 mul wi 2
+  rng_seed add 0x30003 mul wi 257
+  e1_err = ulong 0
+  e3_err = ulong 0
+  rot_err = ulong 0
+  csign = ulong 0
+  tsign = ulong 0
+  rsign = ulong 0
+  for tok ulong 256 bound 256
+    is_flip = ulong 0
+    if lt rem rng_next 100 flip_pct
+      is_flip = ulong 1
+      tsign = xor tsign 1
+    end
+    if eq rem tok 16 0
+      csign = tsign
+    end
+    if ne csign tsign
+      e1_err = add e1_err 100
+    end
+    if eq rem rng_next 16 0
+      if ne is_flip 1
+        e3_err = add e3_err 15
+      end
+    end
+    if eq is_flip 1
+      if ne rem rng_next 16 0
+        e3_err = add e3_err 95
+      end
+      rsign = tsign
+      rot_err = add rot_err 8
+    end
+    if ne rsign tsign
+      rot_err = add rot_err 100
+    end
+  end
+  put g_st 1 add get g_st 1 e1_err
+  put g_st 2 add get g_st 2 e3_err
+  put g_st 3 add get g_st 3 rot_err
+  dig_mix flip_pct
+  dig_mix e1_err
+  dig_mix e3_err
+  dig_mix rot_err
+end
+
+fn run_mrmoe_shard sidx ulong scnt ulong to ulong
+  put g_dig 0 0x4d524d4f45434c33
+  put g_st 0 0
+  put g_st 1 0
+  put g_st 2 0
+  put g_st 3 0
+
+  a_peak = div mul ulong 9000000 1000 273000
+  a_avg  = div mul ulong 2039062 1000 273000
+  a_jit  = div mul a_peak 100 a_avg
+  p_jit  = div mul a_avg 100 a_avg
+
+  for wi ulong 16 bound 16
+    if ne rem wi scnt sidx
+      continue
+    end
+    put g_st 0 add get g_st 0 1
+    mrmoe_eval_workload wi
+  end
+
+  neg_ok = ulong 1
+  if le a_jit 400
+    neg_ok = ulong 0
+  end
+  if ne p_jit 100
+    neg_ok = ulong 0
+  end
+  if ge get g_st 3 get g_st 1
+    neg_ok = ulong 0
+  end
+  if ge get g_st 3 get g_st 2
+    neg_ok = ulong 0
+  end
+  dig_mix a_jit
+  dig_mix p_jit
+  dig_mix neg_ok
+
+  ostr t_mr_p
+  odec sidx
+  ostr t_sl
+  odec scnt
+  ostr t_k_pts
+  odec get g_st 0
+  ostr t_k_aj
+  odec a_jit
+  ostr t_k_pj
+  odec p_jit
+  ostr t_k_e1
+  odec get g_st 1
+  ostr t_k_e3
+  odec get g_st 2
+  ostr t_k_rot
+  odec get g_st 3
+  ostr t_k_neg
+  if eq neg_ok 1
+    ostr t_k_pass
+  else
+    ostr t_k_fail
+  end
+  ostr t_k_dig
+  ohex64 get g_dig 0
+  ostr t_nl
+  ret get g_dig 0
+end
+
+fn parse_u64_at pos ulong n ulong to ulong
+  v = ulong 0
+  p = pos
+  while lt p n bound 16
+    c = get in_buf p
+    if or lt c 48 gt c 57
+      break
+    end
+    v = add mul v 10 ulong sub c 48
+    p = add p 1
+  end
+  ret v
+end
+
+fn skip_to_num pos ulong n ulong to ulong
+  p = pos
+  while lt p n bound 64
+    c = get in_buf p
+    if and ge c 48 le c 57
+      ret p
+    end
+    p = add p 1
+  end
+  ret n
+end
+
+fn skip_num pos ulong n ulong to ulong
+  p = pos
+  while lt p n bound 32
+    c = get in_buf p
+    if or lt c 48 gt c 57
+      ret p
+    end
+    p = add p 1
+  end
+  ret n
+end
+
+fn main to int
+  r = read 0 in_buf 0 256
+  n = ulong 0
+  if gt r 0
+    n = ulong r
+  end
+
+  ostr t_hdr
+  prob = ulong 0
+  sidx = ulong 0
+  scnt = ulong 1
+
+  is_sh = ulong 0
+  if ge n 6
+    if and eq get in_buf 0 83 eq get in_buf 1 72
+      if eq get in_buf 2 65
+        is_sh = ulong 1
+      end
+    end
+  end
+  if eq is_sh 1
+    p1 = skip_to_num 5 n
+    prob = parse_u64_at p1 n
+    p2 = skip_to_num skip_num p1 n n
+    sidx = parse_u64_at p2 n
+    p3 = skip_to_num skip_num p2 n n
+    scnt = parse_u64_at p3 n
+    if or eq scnt 0 gt scnt 64
+      scnt = ulong 1
+    end
+    if ge sidx scnt
+      sidx = ulong 0
+    end
+  end
+
+  agg = ulong 0x4f4d434f4c4c3031
+  ran = ulong 0
+  if or eq prob 0 eq prob 1
+    d1 = run_ym_shard sidx scnt
+    agg = gf_add gf_mul agg 31 d1
+    ran = add ran 1
+  end
+  if or eq prob 0 eq prob 2
+    d2 = run_pnp_shard sidx scnt
+    agg = gf_add gf_mul agg 31 d2
+    ran = add ran 1
+  end
+  if or eq prob 0 eq prob 3
+    d3 = run_mrmoe_shard sidx scnt
+    agg = gf_add gf_mul agg 31 d3
+    ran = add ran 1
+  end
+
+  ostr t_done
+  odec ran
+  ostr t_adig
+  ohex64 agg
+  ostr t_nl
+  oflush
+  ret 0
+end

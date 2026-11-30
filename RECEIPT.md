@@ -182,6 +182,13 @@
   - **Verification Receipts:** Persisted in [`receipts/dfs_hybrid_frontier_checks.md`](receipts/dfs_hybrid_frontier_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24670612`** (`https://zenodo.org/records/24670612`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
   - **Lean 4.36.0 `proofs/SuperShannonDfsHybridFrontier.lean`:** `14/14` theorems PASS (`298/298` gate cumulative; `326/326` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`86/86` gate cumulative; `94/94` Library total).
+- **Paper #27 — *`omega-inspector`: A Unified `< 200 KiB` Pure Seeded `OM-2` Causal Debugger, Minimax Poset Bisector, Static `.om` Scanner, and Local Proof-Carrying HUD* (`paper/omega_inspector_capstone.pdf`, `88 KiB`, `0` Overfull `\hbox`):**
+  - **Standalone `< 200 KiB` Pure Seeded `OM-2` CLI + Embedded Mouse-First HUD:** `198,928 B` Apple Silicon (`@ng a64 macho`) and `170,380 B` Linux AArch64 static ELF (`github.com/drakestapleton/omega-inspector` `v1.0.0`, Interplane `116dafa`, Homebrew `homebrew-omega` `4cfc7b7`).
+  - **Automated Verification & Live Wiring:** `204/204` E2E PASS (`0` failures), Chrome CDP real-mouse HUD `PASS` (`requests=16`, `external=0`, `controls=all_pointer`), live wiring into `omega-fleet` (`55fbe4b`), `hop` (`b05edac`), and Spark `omega-router` (`:18090`, `0` new kernel Xid events).
+  - **3-Node Bit-Exact Capsule Parity:** `paper/omega_inspector_capstone.omp` (`672 B`, `SHA-256: b36e1dd5f6ff918c7d6cd558cca41a34895d3d6e1e23a52c2d52699624f43129`, `x0=0xd7733d1782e49770`, `root=0x5fda721bb36b04f0`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
+  - **Verification Receipts:** Persisted in [`receipts/wolfram_omega_inspector_checks.md`](receipts/wolfram_omega_inspector_checks.md) (`0` warnings).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24670635`** (`https://zenodo.org/records/24670635`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/OmegaInspectorComposition.lean`:** `12/12` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-pipeline negative controls refuted.
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
   - Pure seeded `OM-2` fail-closed generator verifying all 26 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 

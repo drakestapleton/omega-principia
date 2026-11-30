@@ -86,6 +86,27 @@ PYEOF
   fi
 fi
 
+# Auto-refresh Pi 5 hub /mnt/omega-sd/om-strand-hub/omp_canon.bin whenever verify_node.sh capsules change
+git --git-dir="$PRINCIPIA_GIT" show main:verify_node.sh > "$WORK/verify_node.sh"
+python3 - "$PRINCIPIA_GIT" "$WORK/verify_node.sh" "$WORK/omp_canon.bin" <<'PYCAN'
+import re, subprocess, sys
+git_dir, vn, out_p = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(vn).read()
+m = re.search(r"CAPSULES=\"(.*?)\"", s, re.S)
+rels = [l.strip().replace("$ROOT/", "") for l in m.group(1).splitlines() if l.strip()]
+buf = bytearray()
+for r in rels:
+    buf.extend(subprocess.check_output(["git", f"--git-dir={git_dir}", "show", f"main:{r}"]))
+open(out_p, "wb").write(buf)
+PYCAN
+NEW_CSHA="$(sha256sum "$WORK/omp_canon.bin" | awk '{print $1}')"
+CUR_CSHA="$(ssh -o BatchMode=yes -o ConnectTimeout=8 hub "sha256sum /mnt/omega-sd/om-strand-hub/omp_canon.bin 2>/dev/null | awk '{print \$1}'" || echo "")"
+if [ -n "$NEW_CSHA" ] && [ "$NEW_CSHA" != "$CUR_CSHA" ]; then
+  scp -q -o ConnectTimeout=8 "$WORK/omp_canon.bin" hub:/tmp/omp_canon_sync.bin
+  ssh -o BatchMode=yes -o ConnectTimeout=8 hub "sudo install -m 644 /tmp/omp_canon_sync.bin /mnt/omega-sd/om-strand-hub/omp_canon.bin && rm -f /tmp/omp_canon_sync.bin && sudo systemctl restart omega-strand-hub.service"
+  echo "WITNESS_CANON_SYNC_OK sha256=${NEW_CSHA:0:12}"
+fi
+
 echo "=== [3/4] Auto-syncing interplane.io (/library/, /, /papers/) ==="
 git clone -q "$INTERPLANE_GIT" "$WORK/interplane.io"
 ORCID_PAPERS=""

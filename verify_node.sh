@@ -129,6 +129,7 @@ $ROOT/paper/point_of_failure_collider.omp
 $ROOT/paper/super_shannon_quantum_sorting.omp
 $ROOT/paper/quantum_circuit_decoherence_lookahead.omp
 $ROOT/paper/horizon_lookahead_admissible_idastar.omp
+$ROOT/paper/su2_4d_lattice.omp
 "
 
 CNT=0

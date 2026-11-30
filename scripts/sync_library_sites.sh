@@ -130,6 +130,19 @@ open(claims_p, "w").write(claims)
 idx_p = os.path.join(ip_dir, "content/index.html")
 idx = open(idx_p).read()
 idx = re.sub(r"Library of Liberty \(\d+ DOIs\)", f"Library of Liberty ({live_dois} DOIs)", idx)
+if "https://interplane.io/strands/witness" not in idx:
+    idx = idx.replace(
+        '<a class="btn btn-ghost btn-lg" href="/library/">Library of Liberty</a>',
+        f'<a class="btn btn-ghost btn-lg" href="/library/">Library of Liberty</a><a class="btn btn-ghost btn-lg" href="https://interplane.io/strands/witness">Witness Network ({nodes} Nodes)</a>',
+        1,
+    )
+    idx = idx.replace(
+        f'<a href="/library/">Library of Liberty ({live_dois} DOIs)</a>',
+        f'<a href="/library/">Library of Liberty ({live_dois} DOIs)</a> &middot; <a href="https://interplane.io/strands/witness">Open Witness Network ({nodes} Nodes)</a>',
+        1,
+    )
+else:
+    idx = re.sub(r"Witness Network \(\d+ Nodes\)", f"Witness Network ({nodes} Nodes)", idx)
 open(idx_p, "w").write(idx)
 
 # 3. Parse chambers and cards from omega-principia docs/index.html
@@ -301,6 +314,19 @@ fl_p = os.path.join(ai_dir, "om/site/floor.om")
 fl = open(fl_p).read()
 fl = re.sub(r'>\d+ Papers</a>', f'>{orcid_papers} Papers</a>', fl)
 fl = re.sub(r'read all \d+ Zenodo papers', f'read all {orcid_papers} Zenodo papers', fl)
+if "https://interplane.io/strands/witness" not in fl:
+    fl = fl.replace(
+        '<a class=\"button button-secondary home-btn-lg\" href=\"/library/\">Library of Liberty</a>',
+        f'<a class=\"button button-secondary home-btn-lg\" href=\"/library/\">Library of Liberty</a><a class=\"button button-secondary home-btn-lg\" href=\"https://interplane.io/strands/witness\">Witness Network ({nodes} Nodes)</a>',
+        1,
+    )
+    fl = fl.replace(
+        '<a href=\"/library/\">Library of Liberty</a>',
+        f'<a href=\"/library/\">Library of Liberty</a> &middot; <a href=\"https://interplane.io/strands/witness\">Open Witness Network ({nodes} Nodes)</a>',
+        1,
+    )
+else:
+    fl = re.sub(r"Witness Network \(\d+ Nodes\)", f"Witness Network ({nodes} Nodes)", fl)
 open(fl_p, "w").write(fl)
 
 # 3. Update Library of Liberty metadata counts across all 5 synced files

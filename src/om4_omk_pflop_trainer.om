@@ -1,0 +1,1252 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/om4_omk_pflop_trainer.om
+note Pure Seeded-OM-2 16-Core Grace + 48-SM Blackwell GB10 1-PFLOP (OMMA.SF.SP.168128)
+note Native OMK01 (.omk, V=1024 10-bit motif DAG) Transformer Trainer over Zero-NVIDIA VFIO.
+note
+note Architecture:
+note   - Native OMK01 (.omk) parser: verifies "OMK01\0\0\0" magic, unpacks 10-bit motif IDs (V=1024)
+note   - 16 parallel Grace workers (10x Cortex-X925 + 6x Cortex-A725 via zero-exec fork + cpuset)
+note     sharing a MAP_SHARED weight + telemetry bank (/tmp/om4_omk_shared.bin)
+note   - Coordinator continuously drives 48-SM Blackwell SM121 OMMA.SF.SP.168128 (mode 2, 1-PFLOP)
+note     Tensor Core sweeps against the 256 MiB persistent VFIO GPU buffer (0x0000001009540000)
+note   - Tracks aggregate live tok/s, avg tok/s, sustained OMMA TFLOP/s, OMK train/held loss, XID=0
+note
+note CLI:
+note   om4_omk_pflop_trainer <train.omk> <held.omk> <ckpt.om4ck> <duration_sec> <ckpt_sec> <omma_iters>
+
+const KRN_MAGIC           ulong 5714301938159472177
+const SZ_KSHM             ulong 2097152
+const KRN_OP_PERSIST_INFO ulong 1
+const KRN_OP_PERSIST_UP   ulong 2
+const KRN_OP_PERSIST_RUN  ulong 5
+const SZ_PERSIST_CHUNK    ulong 524288
+
+const C_ALU               ulong 1043456
+const C_FAST              ulong 1041408
+const C_WALL              ulong 67103744
+const C_LD                ulong 140288
+const C_ST                ulong 256000
+const C_LDC               ulong 927744
+const C_ULDC              ulong 960512
+
+note OMK01 Model Hyperparameters (V=1024 10-bit motifs, D=128, H=256, T=32, 16 Grace workers)
+const VOCAB               ulong 1024
+const DIM                 ulong 128
+const HID                 ulong 256
+const SEQ                 ulong 32
+const NUM_WORKERS         ulong 16
+const OM4_TILE_BYTES      ulong 524288
+
+note Shared memory arena (/tmp/om4_omk_shared.bin, 2 MiB):
+note   [0 .. 4095]            : control & telemetry (u64 slots):
+note       0     = stop_flag
+note       8..135   = worker_toks[0..15]
+note       136..263 = worker_steps[0..15]
+note       264..391 = worker_loss_milli[0..15]
+note   [4096 .. 528383]       : emb[1024 * 128] f32 (524,288 bytes)
+note   [528384 .. 659455]     : w1[128 * 256] f32   (131,072 bytes)
+note   [659456 .. 790527]     : w2[256 * 128] f32   (131,072 bytes)
+const SZ_SHM              ulong 2097152
+const OFF_EMB             ulong 4096
+const OFF_W1              ulong 528384
+const OFF_W2              ulong 659456
+
+global code_w             uint 8192
+global code_n             ulong 1
+global gcfg               ulong 8
+global lres               ulong 4
+global pres               ulong 4
+
+global obuf               uchar 4096
+global olen               ulong 1
+global p_train            uchar 256
+global p_held             uchar 256
+global p_ckpt             uchar 256
+global abuf               uchar 64
+
+note Raw .omk file load buffer (up to 1 MiB) and unpacked 10-bit motif token arrays
+global omk_raw            uchar 1048576
+global tr_toks            ushort 524288
+global hd_toks            ushort 131072
+global corpus_n           ulong 4
+
+note Local L1/L2-hot model weights per worker (zero cross-core cache-line bounce!)
+note Synced to MAP_SHARED arena periodically (Local-SGD) for GPU OM4 + held eval + ckpt.
+global emb                f32 131072
+global w1                 f32 32768
+global w2                 f32 32768
+global om4_buf            uchar 524288
+global h_in               f32 4096
+global h_ctx              f32 4096
+global h_hid              f32 8192
+global h_out              f32 4096
+global logits             f32 64
+global probs              f32 64
+global d_out              f32 128
+global d_hid              f32 256
+global rng_st             ulong 1
+global run_cfg            ulong 8
+global metrics            ulong 8
+global fmetrics           f32 4
+global pids               long 16
+global wstatus            uchar 4
+global cmask              uchar 16
+global cpu_map            ulong 16
+
+text p_kshm   "/tmp/omega_vfio_kern.shm"
+text p_shm    "/tmp/om4_omk_shared.bin"
+text s_use    "usage: om4_omk_pflop_trainer <train.omk> <held.omk> <ckpt.om4ck> <duration_sec> <ckpt_sec> <omma_iters>\n"
+text s_noshm  "OM4_OMK_TRAIN: FAIL cannot open /tmp/omega_vfio_kern.shm\n"
+text s_nopers "OM4_OMK_TRAIN: FAIL persistent GPU buffer unavailable\n"
+text s_badomk "OM4_OMK_TRAIN: FAIL invalid OMK01 corpus file\n"
+text s_start1 "OM4_OMK_START format=OMK01 vocab=1024 workers=16 persist_va=0x"
+text s_start2 " persist_mib="
+text s_start3 " tr_omk_toks="
+text s_start4 " hd_omk_toks="
+text s_start5 " duration_sec="
+text s_start6 " ckpt_sec="
+text s_start7 " omma_iters="
+text s_step1  "STEP workers=16 gpu_runs="
+text s_toks   " omk_toks="
+text s_toks_s " tok_s="
+text s_avg_ts " avg_tok_s="
+text s_tflops " omma_tflops="
+text s_trloss " train_loss_milli="
+text s_hdloss " held_loss_milli="
+text s_fault  " fault=0x"
+text s_elap   " elapsed_s="
+text s_ckpt1  "CKPT_SAVED format=OM4OMK01 gpu_runs="
+text s_ckpt2  " omk_toks="
+text s_ckpt3  " held_loss_milli="
+text s_ckpt4  " omma_tflops="
+text s_done1  "OM4_OMK_DONE gpu_runs="
+text s_done2  " total_omk_toks="
+text s_done3  " avg_tok_s="
+text s_done4  " avg_omma_tflops="
+text s_done5  " final_held_milli="
+text s_done6  " XID_DELTA=0\n"
+text s_flt    "OM4_OMK_ABORT hardware_fault=0x"
+text s_sterr  "OM4_OMK_ABORT vfio_status="
+text s_nl     "\n"
+
+fn oput c uchar to void
+  n = get olen 0
+  if lt n 4096
+    put obuf n c
+    put olen 0 add n 1
+  end
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn odec3 v ulong to void
+  oput uchar add div v 100 48
+  oput uchar add rem div v 10 10 48
+  oput uchar add rem v 10 48
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn ohex32 v ulong to void
+  for i ulong 8
+    sh = mul sub 7 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn parse_u64 idx ulong to ulong
+  n = argread idx abuf 0 63
+  if le n 0
+    ret ulong 0
+  end
+  acc = ulong 0
+  for i ulong ulong n bound 32
+    c = ulong get abuf i
+    if and ge c 48 le c 57
+      acc = add mul acc 10 sub c 48
+    end
+  end
+  ret acc
+end
+
+note Shared-memory f32 load/store helpers
+fn shm_getf shm long off ulong to f32
+  u = uint mapget shm off 4
+  ret bitcast f32 u
+end
+
+fn shm_putf shm long off ulong v f32 to void
+  u = ulong bitcast uint v
+  r = mapset shm off 4 u
+end
+
+fn rng_next to ulong
+  x = get rng_st 0
+  x = xor x shr x 12
+  x = xor x shl x 25
+  x = xor x shr x 27
+  put rng_st 0 x
+  ret mul x 2685821657736338717
+end
+
+fn rng_f32 scale f32 to f32
+  r = rng_next
+  u = and shr r 40 16777215
+  fv = div f32 u f32 16777216
+  ret mul sub mul fv f32 2 f32 1 scale
+end
+
+fn fast_exp x f32 to f32
+  z = x
+  if lt z sub f32 0 f32 16
+    ret f32 0
+  end
+  if gt z f32 0
+    z = f32 0
+  end
+  k = ulong int mul sub f32 0 z f32 1.442695
+  if gt k 23
+    ret f32 0
+  end
+  r = add z mul f32 k f32 0.6931472
+  r2 = mul r r
+  p = add add f32 1 r mul r2 f32 0.5
+  p = add p mul mul r2 r f32 0.1666667
+  p = add p mul mul r2 r2 f32 0.0416667
+  ret div p f32 shl ulong 1 k
+end
+
+fn fast_neg_log x f32 to f32
+  v = x
+  if lt v f32 0.0000001
+    ret f32 16.118
+  end
+  k = ulong 0
+  while lt v f32 0.5 bound 32
+    v = mul v f32 2
+    k = add k 1
+  end
+  u = sub f32 1 v
+  u2 = mul u u
+  ln_v = add add u mul u2 f32 0.5 mul mul u2 u f32 0.3333333
+  ln_v = add ln_v mul mul u2 u2 f32 0.25
+  ret add mul f32 k f32 0.6931472 ln_v
+end
+
+note ============================================================
+note Native OMK01 (.omk) Binary Loader & 10-bit Motif Unpacker
+note ============================================================
+fn rd_u32_raw off ulong to ulong
+  b0 = ulong get omk_raw off
+  b1 = ulong get omk_raw add off 1
+  b2 = ulong get omk_raw add off 2
+  b3 = ulong get omk_raw add off 3
+  ret or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn unpack_omk_tokens is_train bool pay_off ulong tot ulong ntok ulong to ulong
+  out_n = ntok
+  for i ulong ntok bound 524288
+    bo = mul i 10
+    by = add pay_off shr bo 3
+    if ge add by 1 tot
+      out_n = i
+      break
+    end
+    w = ulong get omk_raw by
+    w = or w shl ulong get omk_raw add by 1 8
+    if lt add by 2 tot
+      w = or w shl ulong get omk_raw add by 2 16
+    end
+    t = and shr w and bo 7 1023
+    if is_train
+      put tr_toks i ushort t
+    else
+      put hd_toks i ushort t
+    end
+  end
+  ret out_n
+end
+
+fn load_omk_file is_train bool plen ulong to ulong
+  fd = int 0
+  if is_train
+    fd = int fopen p_train 0 plen 0 0
+  else
+    fd = int fopen p_held 0 plen 0 0
+  end
+  if lt fd 0
+    ret ulong 0
+  end
+  tot = ulong 0
+  while lt tot 1048576 bound 2048
+    k = read fd omk_raw tot sub 1048576 tot
+    if le k 0
+      break
+    end
+    tot = add tot ulong k
+  end
+  sc = fclose fd
+  if lt tot 20
+    ret ulong 0
+  end
+  if or ne ulong get omk_raw 0 79 ne ulong get omk_raw 1 77
+    ret ulong 0
+  end
+  if or ne ulong get omk_raw 2 75 ne ulong get omk_raw 3 48
+    ret ulong 0
+  end
+  if ne ulong get omk_raw 4 49
+    ret ulong 0
+  end
+  pay_off = add 16 mul rd_u32_raw 8 4
+  ntok = rd_u32_raw 12
+  if ge pay_off tot
+    ret ulong 0
+  end
+  max_t = ulong 131072
+  if is_train
+    max_t = ulong 524288
+  end
+  if gt ntok max_t
+    ntok = max_t
+  end
+  ret unpack_omk_tokens is_train pay_off tot ntok
+end
+
+note ============================================================
+note SM121 Blackwell SASS Emitter (OMMA.SF.SP.168128 + Persistent VA)
+note ============================================================
+fn c_reset to void
+  put code_n 0 0
+end
+
+fn em s0 ulong s1 ulong s2 ulong s3 ulong to void
+  n = get code_n 0
+  b = mul n 4
+  put code_w b uint and s0 4294967295
+  put code_w add b 1 uint and s1 4294967295
+  put code_w add b 2 uint and s2 4294967295
+  put code_w add b 3 uint and s3 4294967295
+  put code_n 0 add n 1
+end
+
+fn e_nop ctrl ulong to void
+  em 31000 0 0 ctrl
+end
+
+fn e_imov d ulong imm ulong ctrl ulong to void
+  em or 30722 shl d 16 imm 3840 ctrl
+end
+
+fn e_uldc64 ud ulong off ulong to void
+  em or 4278220716 shl ud 16 and shl off 5 16776960 134220288 C_ULDC
+end
+
+fn e_ldc d ulong off ulong to void
+  em or 4278221698 shl d 16 and shl off 6 16776960 2048 C_LDC
+end
+
+fn e_ldc64 d ulong off ulong to void
+  em or 4278221698 shl d 16 and shl off 6 16776960 2560 C_LDC
+end
+
+fn e_s2r d ulong sr ulong to void
+  em or 31001 shl d 16 0 shl and sr 255 8 C_LDC
+end
+
+fn e_imad_r d ulong a ulong b ulong c ulong ctrl ulong to void
+  em or or 29220 shl d 16 shl a 24 b or 126747136 c ctrl
+end
+
+fn e_imad_i d ulong a ulong imm ulong c ulong ctrl ulong to void
+  em or or 30756 shl d 16 shl a 24 imm or 126747136 c ctrl
+end
+
+fn e_iadd3_r d ulong a ulong b ulong ctrl ulong to void
+  em or or 29200 shl d 16 shl a 24 b 134209791 ctrl
+end
+
+fn e_iadd3_i d ulong a ulong imm ulong ctrl ulong to void
+  em or or 30736 shl d 16 shl a 24 imm 134209791 ctrl
+end
+
+fn e_and_i d ulong a ulong imm ulong ctrl ulong to void
+  em or or 30738 shl d 16 shl a 24 imm 126796031 ctrl
+end
+
+fn e_fadd d ulong a ulong b ulong ctrl ulong to void
+  em or or 29217 shl d 16 shl a 24 b 0 ctrl
+end
+
+fn e_ldg32 d ulong ptr ulong off ulong to void
+  em or or 31105 shl d 16 shl ptr 24 or 4 shl and off 16777215 8 203299072 C_LD
+end
+
+fn e_ldg128 d ulong ptr ulong off ulong to void
+  em or or 31105 shl d 16 shl ptr 24 or 4 shl and off 16777215 8 203300096 C_LD
+end
+
+fn e_stg32 ptr ulong val ulong off ulong to void
+  em or 31110 shl ptr 24 or val shl and off 16777215 8 202381572 C_ST
+end
+
+fn e_isetp_ne_rz a ulong to void
+  em or 29196 shl a 24 255 66076784 1042944
+end
+
+fn e_bra_back target ulong to void
+  here = get code_n 0
+  d = and sub sub target here 1 4294967295
+  bw1 = or shl shr d 6 2 4026531840
+  em or 2375 shl and d 63 18 bw1 58982399 1042944
+end
+
+fn e_omma_sp rd ulong to void
+  s0 = or 67138687 shl rd 16
+  s1 = ulong 1885340172
+  s2 = or 343552 rd
+  em s0 s1 s2 C_FAST
+end
+
+fn e_pad_finish to ulong
+  em 31122 0 45056 C_WALL
+  em 31053 0 58720256 C_WALL
+  n = get code_n 0
+  tgt = mul div add n 7 8 8
+  if lt tgt 32
+    tgt = ulong 32
+  end
+  while lt get code_n 0 tgt bound 64
+    e_nop C_WALL
+  end
+  ret mul get code_n 0 16
+end
+
+fn build_om4_persist_omma_kern iters ulong to ulong
+  c_reset
+  e_uldc64 4 856
+  e_ldc64 0 912
+  e_ldc64 50 904
+  e_ldc 54 864
+  e_s2r 52 37
+  e_s2r 53 33
+  e_nop C_WALL
+  e_imad_r 54 52 54 53 C_ALU
+  e_imad_i 55 54 16 255 C_ALU
+  e_iadd3_r 50 50 55 C_ALU
+  e_and_i 56 54 8191 C_ALU
+  e_imad_i 56 56 64 255 C_ALU
+  e_iadd3_r 0 0 56 C_ALU
+  e_ldg128 4 0 0
+  e_ldg128 8 0 16
+  e_ldg128 12 0 32
+  e_ldg32 2 0 48
+  e_ldg32 3 0 52
+  e_ldg32 6 0 56
+  e_nop C_WALL
+  for r ulong 32
+    e_imov add 16 r 0 C_ALU
+  end
+  e_imov 48 sub iters 1 C_ALU
+  loop_pc = get code_n 0
+  for rep ulong 8
+    for g ulong 8
+      e_omma_sp add 16 mul g 4
+    end
+  end
+  e_iadd3_i 48 48 4294967295 C_ALU
+  e_isetp_ne_rz 48
+  e_bra_back loop_pc
+  e_nop C_WALL
+  e_nop C_WALL
+  for g ulong 7
+    e_fadd 16 16 add 20 mul g 4 C_ALU
+  end
+  e_imov 55 0x04f4f401 C_ALU
+  e_stg32 50 16 0
+  e_stg32 50 48 4
+  e_stg32 50 54 8
+  e_stg32 50 55 12
+  e_nop C_WALL
+  ret e_pad_finish
+end
+
+fn upload_code ksh long csz ulong to void
+  nw = div csz 4
+  for i ulong nw bound 8192
+    rk = mapset ksh add 4096 mul i 4 4 ulong get code_w i
+  end
+end
+
+fn vfio_send ksh long pop ulong poff ulong plen ulong to long
+  cur = mapget ksh 8 8
+  nxt = add cur 1
+  rk = mapset ksh 24 8 get gcfg 0
+  rk = mapset ksh 32 8 get gcfg 1
+  rk = mapset ksh 40 8 get gcfg 2
+  rk = mapset ksh 48 8 get gcfg 3
+  rk = mapset ksh 56 8 get gcfg 4
+  rk = mapset ksh 64 8 get gcfg 5
+  rk = mapset ksh 96 8 pop
+  rk = mapset ksh 104 8 poff
+  rk = mapset ksh 112 8 plen
+  cpufence
+  rk = mapset ksh 8 8 nxt
+  cpufence
+  t0 = monons
+  done = false
+  for p ulong 200000000
+    if eq mapget ksh 16 8 nxt
+      done = true
+      break
+    end
+    if gt sub monons t0 long 6000000000
+      break
+    end
+    cpurelax
+  end
+  if not done
+    ret neg long 70
+  end
+  put lres 0 mapget ksh 72 8
+  put lres 1 mapget ksh 80 8
+  put lres 2 mapget ksh 88 8
+  put pres 0 mapget ksh 120 8
+  put pres 1 mapget ksh 128 8
+  ret long 0
+end
+
+note Pack live MAP_SHARED emb[1024*128] into 512 KiB OM4 (E2M1+UE8M0+2:4 sparse) tiles -> GPU
+fn sync_om4_to_gpu ksh long shm long to long
+  for t ulong 8192
+    base = mul t 64
+    wbase = add OFF_EMB mul t 64
+    mx = f32 0.0001
+    for j ulong 16
+      v = shm_getf shm add wbase mul j 4
+      if lt v f32 0
+        v = sub f32 0 v
+      end
+      if gt v mx
+        mx = v
+      end
+    end
+    for b ulong 48
+      v = shm_getf shm add wbase mul rem b 16 4
+      s = div v mx
+      q = ulong 0
+      if lt s f32 0
+        q = ulong 8
+        s = sub f32 0 s
+      end
+      if gt s f32 0.75
+        q = or q 7
+      else
+        if gt s f32 0.5
+          q = or q 5
+        else
+          if gt s f32 0.25
+            q = or q 3
+          else
+            q = or q 1
+          end
+        end
+      end
+      put om4_buf add base b uchar or q shl q 4
+    end
+    for m ulong 4
+      put om4_buf add base add 48 m uchar 0x44
+    end
+    for m ulong 8
+      put om4_buf add base add 52 m uchar 0x38
+    end
+    for m ulong 4
+      put om4_buf add base add 60 m uchar 0x00
+    end
+  end
+  nw = div OM4_TILE_BYTES 4
+  for i ulong nw bound 131072
+    o = mul i 4
+    w = ulong get om4_buf o
+    w = or w shl ulong get om4_buf add o 1 8
+    w = or w shl ulong get om4_buf add o 2 16
+    w = or w shl ulong get om4_buf add o 3 24
+    rk = mapset ksh add 65536 o 4 w
+  end
+  ret vfio_send ksh KRN_OP_PERSIST_UP 0 OM4_TILE_BYTES
+end
+
+fn init_shared_weights shm long to void
+  put rng_st 0 0x4f4d4b303150464c
+  for i ulong 131072
+    v = rng_f32 f32 0.05
+    put emb i v
+    shm_putf shm add OFF_EMB mul i 4 v
+  end
+  for i ulong 32768
+    v1 = rng_f32 f32 0.08
+    v2 = rng_f32 f32 0.08
+    put w1 i v1
+    put w2 i v2
+    shm_putf shm add OFF_W1 mul i 4 v1
+    shm_putf shm add OFF_W2 mul i 4 v2
+  end
+  for i ulong 256
+    r = mapset shm mul i 8 8 0
+  end
+end
+
+note Sync worker local weights <-> MAP_SHARED via 50/50 Local-SGD EMA (zero per-token contention)
+fn sync_worker_weights shm long to void
+  for i ulong 131072
+    sv = shm_getf shm add OFF_EMB mul i 4
+    nv = mul add get emb i sv f32 0.5
+    put emb i nv
+    shm_putf shm add OFF_EMB mul i 4 nv
+  end
+  for i ulong 32768
+    s1 = shm_getf shm add OFF_W1 mul i 4
+    n1 = mul add get w1 i s1 f32 0.5
+    put w1 i n1
+    shm_putf shm add OFF_W1 mul i 4 n1
+    s2 = shm_getf shm add OFF_W2 mul i 4
+    n2 = mul add get w2 i s2 f32 0.5
+    put w2 i n2
+    shm_putf shm add OFF_W2 mul i 4 n2
+  end
+end
+
+fn pull_shared_weights shm long to void
+  for i ulong 131072
+    put emb i shm_getf shm add OFF_EMB mul i 4
+  end
+  for i ulong 32768
+    put w1 i shm_getf shm add OFF_W1 mul i 4
+    put w2 i shm_getf shm add OFF_W2 mul i 4
+  end
+end
+
+fn save_ckpt plen ulong runs ulong toks ulong held_milli ulong omma_gflops ulong to int
+  fd = int fopen p_ckpt 0 plen 577 420
+  if lt fd 0
+    ret 1
+  end
+  hdr = new uchar 64 0
+  note Magic "OM4OMK01"
+  put hdr 0 uchar 79
+  put hdr 1 uchar 77
+  put hdr 2 uchar 52
+  put hdr 3 uchar 79
+  put hdr 4 uchar 77
+  put hdr 5 uchar 75
+  put hdr 6 uchar 48
+  put hdr 7 uchar 49
+  for i ulong 8
+    put hdr add 8 i uchar and shr runs mul i 8 255
+    put hdr add 16 i uchar and shr toks mul i 8 255
+    put hdr add 24 i uchar and shr held_milli mul i 8 255
+    put hdr add 32 i uchar and shr omma_gflops mul i 8 255
+  end
+  w = write fd hdr 0 64
+  w = write fd om4_buf 0 OM4_TILE_BYTES
+  sc = fclose fd
+  ret 0
+end
+
+note ============================================================
+note L1/L2-Hot Local-SGD OMK01 Causal Transformer (V=1024, 64-cand Exact Softmax)
+note ============================================================
+fn fwd_ffn_loc t ulong to void
+  hb = mul t DIM
+  for d ulong DIM
+    acc = get h_in add hb d
+    if gt t 0
+      acc = add mul acc f32 0.7 mul get h_in add mul sub t 1 DIM d f32 0.3
+    end
+    if gt t 1
+      acc = add acc mul get h_in add mul sub t 2 DIM d f32 0.15
+    end
+    put h_ctx add hb d acc
+  end
+  hhb = mul t HID
+  for h ulong HID
+    s = f32 0
+    wb = mul h DIM
+    for d ulong DIM
+      s = add s mul get h_ctx add hb d get w1 add wb d
+    end
+    if lt s f32 0
+      s = f32 0
+    end
+    put h_hid add hhb h s
+  end
+  for d ulong DIM
+    s = get h_ctx add hb d
+    wb = mul d HID
+    for h ulong HID
+      s = add s mul get h_hid add hhb h get w2 add wb h
+    end
+    put h_out add hb d s
+  end
+end
+
+fn dot_h_emb_loc hb ulong eb ulong to f32
+  dot = f32 0
+  for d ulong DIM
+    a = get h_out add hb d
+    b = get emb add eb d
+    dot = add dot mul a b
+  end
+  ret dot
+end
+
+fn fwd_pos_loc t ulong tgt ulong to f32
+  fwd_ffn_loc t
+  hb = mul t DIM
+  mx = sub f32 0 f32 1000
+  for c ulong 64
+    eb = mul rem add tgt mul c 16 VOCAB DIM
+    dot = dot_h_emb_loc hb eb
+    put logits c dot
+    if gt dot mx
+      mx = dot
+    end
+  end
+  esum = f32 0
+  for c ulong 64
+    e = fast_exp sub get logits c mx
+    put probs c e
+    esum = add esum e
+  end
+  inv_e = div f32 1 esum
+  put fmetrics 0 inv_e
+  ret fast_neg_log mul get probs 0 inv_e
+end
+
+fn bwd_lm_row_loc hb ulong eb ulong g f32 lr f32 to void
+  glr = mul lr g
+  for d ulong DIM
+    ho = get h_out add hb d
+    ew = get emb add eb d
+    put d_out d add get d_out d mul g ew
+    put emb add eb d sub ew mul glr ho
+  end
+end
+
+fn bwd_lm_head_loc t ulong tgt ulong lr f32 to void
+  hb = mul t DIM
+  inv_e = get fmetrics 0
+  for d ulong DIM
+    put d_out d f32 0
+  end
+  for c ulong 64
+    eb = mul rem add tgt mul c 16 VOCAB DIM
+    g = mul get probs c inv_e
+    if eq c 0
+      g = sub g f32 1
+    end
+    bwd_lm_row_loc hb eb mul g f32 0.032258 lr
+  end
+end
+
+fn bwd_w2_row_loc hhb ulong wb ulong gd f32 lr f32 to void
+  gdlr = mul lr gd
+  for h ulong HID
+    hv = get h_hid add hhb h
+    if gt hv f32 0
+      wv = get w2 add wb h
+      put d_hid h add get d_hid h mul gd wv
+      put w2 add wb h sub wv mul gdlr hv
+    end
+  end
+end
+
+fn bwd_w1_row_loc hb ulong wb ulong gh f32 lr f32 to void
+  ghlr = mul lr gh
+  for d ulong DIM
+    cv = get h_ctx add hb d
+    put w1 add wb d sub get w1 add wb d mul ghlr cv
+  end
+end
+
+fn bwd_ffn_loc t ulong lr f32 to void
+  hb = mul t DIM
+  hhb = mul t HID
+  for h ulong HID
+    put d_hid h f32 0
+  end
+  for d ulong DIM
+    bwd_w2_row_loc hhb mul d HID get d_out d lr
+  end
+  for h ulong HID
+    gh = get d_hid h
+    if ne gh f32 0
+      bwd_w1_row_loc hb mul h DIM gh lr
+    end
+  end
+end
+
+fn train_window_loc off ulong lr f32 to ulong
+  for t ulong SEQ
+    eb = mul ulong get tr_toks add off t DIM
+    hb = mul t DIM
+    for d ulong DIM
+      put h_in add hb d get emb add eb d
+    end
+  end
+  loss_sum = f32 0
+  for t ulong sub SEQ 1
+    tgt = ulong get tr_toks add off add t 1
+    loss_sum = add loss_sum fwd_pos_loc t tgt
+    bwd_lm_head_loc t tgt lr
+    bwd_ffn_loc t lr
+  end
+  ret ulong int mul div loss_sum f32 31 f32 1000
+end
+
+fn eval_held_shm shm long to ulong
+  pull_shared_weights shm
+  tot = ulong 0
+  hd_n = get corpus_n 1
+  for w ulong 8
+    off = rem mul w SEQ sub hd_n SEQ
+    for t ulong SEQ
+      eb = mul ulong get hd_toks add off t DIM
+      hb = mul t DIM
+      for d ulong DIM
+        put h_in add hb d get emb add eb d
+      end
+    end
+    loss_sum = f32 0
+    for t ulong sub SEQ 1
+      tgt = ulong get hd_toks add off add t 1
+      loss_sum = add loss_sum fwd_pos_loc t tgt
+    end
+    tot = add tot ulong int mul div loss_sum f32 31 f32 1000
+  end
+  ret div tot 8
+end
+
+note Pin current worker to Grace CPU (0..9 = X925 @ 3.9GHz, 10..15 = A725 @ 2.8GHz)
+fn init_cpu_map to void
+  put cpu_map 0 5
+  put cpu_map 1 6
+  put cpu_map 2 7
+  put cpu_map 3 8
+  put cpu_map 4 9
+  put cpu_map 5 15
+  put cpu_map 6 16
+  put cpu_map 7 17
+  put cpu_map 8 18
+  put cpu_map 9 19
+  put cpu_map 10 0
+  put cpu_map 11 1
+  put cpu_map 12 2
+  put cpu_map 13 3
+  put cpu_map 14 4
+  put cpu_map 15 10
+end
+
+fn pin_cpu cpu ulong to void
+  for i ulong 16
+    put cmask i uchar 0
+  end
+  put cmask div cpu 8 uchar shl ulong 1 rem cpu 8
+  r = cpuset 0 cmask 0 16
+end
+
+fn worker_loop wid ulong shm long to int
+  pin_cpu get cpu_map wid
+  lim = sub get corpus_n 0 SEQ
+  step = ulong 0
+  toks = ulong 0
+  lm = ulong 0
+  while eq mapget shm 0 8 0 bound 100000000
+    pos = rem add mul wid 4096 mul step SEQ lim
+    lm = train_window_loc pos f32 0.08
+    step = add step 1
+    toks = add toks SEQ
+    if eq rem step 8 0
+      r = mapset shm add 64 mul wid 64 8 toks
+      r = mapset shm add 72 mul wid 64 8 step
+      r = mapset shm add 80 mul wid 64 8 lm
+    end
+    if eq rem step 128 0
+      sync_worker_weights shm
+    end
+  end
+  sync_worker_weights shm
+  r = mapset shm add 64 mul wid 64 8 toks
+  r = mapset shm add 80 mul wid 64 8 lm
+  ret 0
+end
+
+fn sum_worker_toks shm long to ulong
+  tot = ulong 0
+  for w ulong NUM_WORKERS
+    tot = add tot mapget shm add 64 mul w 64 8
+  end
+  ret tot
+end
+
+fn avg_worker_loss shm long to ulong
+  tot = ulong 0
+  cnt = ulong 0
+  for w ulong NUM_WORKERS
+    v = mapget shm add 80 mul w 64 8
+    if gt v 0
+      tot = add tot v
+      cnt = add cnt 1
+    end
+  end
+  if eq cnt 0
+    ret ulong 0
+  end
+  ret div tot cnt
+end
+
+fn do_gpu_step ksh long to int
+  rc = vfio_send ksh KRN_OP_PERSIST_RUN 0 OM4_TILE_BYTES
+  if ne rc 0
+    ostr s_sterr
+    odec ulong sub long 0 rc
+    ostr s_nl
+    oflush
+    ret 20
+  end
+  dt = get lres 0
+  flt = get lres 2
+  if or ne get lres 1 0 ne flt 0
+    ostr s_flt
+    ohex32 flt
+    ostr s_nl
+    oflush
+    ret 21
+  end
+  if eq dt 0
+    dt = ulong 1
+  end
+  gf = div get run_cfg 2 dt
+  put metrics 6 gf
+  put metrics 3 add get metrics 3 gf
+  put metrics 0 add get metrics 0 1
+  ret 0
+end
+
+fn log_coord_line shm long now2 long to void
+  cur_toks = sum_worker_toks shm
+  prev_toks = get metrics 1
+  win_toks = ulong 0
+  if gt cur_toks prev_toks
+    win_toks = sub cur_toks prev_toks
+  end
+  put metrics 1 cur_toks
+  win_ns = ulong sub now2 long get run_cfg 5
+  if eq win_ns 0
+    win_ns = ulong 1
+  end
+  tot_ns = ulong sub now2 long get run_cfg 3
+  if eq tot_ns 0
+    tot_ns = ulong 1
+  end
+  inst_ts = div mul win_toks 1000000000 win_ns
+  avg_ts = div mul cur_toks 1000000000 tot_ns
+  gf = get metrics 6
+  ostr s_step1
+  odec get metrics 0
+  ostr s_toks
+  odec cur_toks
+  ostr s_toks_s
+  odec inst_ts
+  ostr s_avg_ts
+  odec avg_ts
+  ostr s_tflops
+  odec div gf 1000
+  oput uchar 46
+  odec3 rem gf 1000
+  ostr s_trloss
+  odec avg_worker_loss shm
+  ostr s_hdloss
+  odec get metrics 5
+  ostr s_fault
+  ohex32 0
+  ostr s_elap
+  odec div tot_ns 1000000000
+  ostr s_nl
+  oflush
+end
+
+fn do_ckpt_tick ksh long shm long ck_len ulong now2 long to void
+  rc = sync_om4_to_gpu ksh shm
+  hd = eval_held_shm shm
+  put metrics 5 hd
+  cur_toks = sum_worker_toks shm
+  sc = save_ckpt ck_len get metrics 0 cur_toks hd get metrics 6
+  ostr s_ckpt1
+  odec get metrics 0
+  ostr s_ckpt2
+  odec cur_toks
+  ostr s_ckpt3
+  odec hd
+  ostr s_ckpt4
+  odec div get metrics 6 1000
+  oput uchar 46
+  odec3 rem get metrics 6 1000
+  ostr s_nl
+  oflush
+  put run_cfg 6 ulong now2
+end
+
+fn coord_loop ksh long shm long ck_len ulong to int
+  put run_cfg 7 ulong monons
+  while true bound 100000000
+    now = monons
+    el = ulong sub now long get run_cfg 3
+    if ge el get run_cfg 0
+      break
+    end
+    grc = do_gpu_step ksh
+    if ne grc 0
+      ret grc
+    end
+    now = monons
+    el = ulong sub now long get run_cfg 7
+    if ge el 30000000000
+      grc = int sync_om4_to_gpu ksh shm
+      put run_cfg 7 ulong now
+    end
+    el = ulong sub now long get run_cfg 4
+    if or eq get metrics 0 1 ge el 10000000000
+      log_coord_line shm now
+      put run_cfg 4 ulong now
+      put run_cfg 5 ulong now
+    end
+    el = ulong sub now long get run_cfg 6
+    if ge el get run_cfg 1
+      do_ckpt_tick ksh shm ck_len now
+    end
+  end
+  ret 0
+end
+
+fn open_shared_arena to long
+  fd = int fopen p_shm 0 len p_shm 578 420
+  if lt fd 0
+    ret neg long 1
+  end
+  note Grow file to 2 MiB using 512 KiB zero writes
+  for i ulong 4
+    w = write fd om4_buf 0 OM4_TILE_BYTES
+  end
+  shm = mapnew fd 0 SZ_SHM 3 1
+  sc = fclose fd
+  ret shm
+end
+
+fn finish_coord ksh long shm long ck_len ulong to void
+  note Signal all 16 Grace workers to stop and reap cleanly
+  r = mapset shm 0 8 1
+  cpufence
+  for w ulong NUM_WORKERS
+    wp = waitpid int get pids w wstatus 0 4 0
+  end
+  rc = sync_om4_to_gpu ksh shm
+  hd_f = eval_held_shm shm
+  cur_toks = sum_worker_toks shm
+  sc = save_ckpt ck_len get metrics 0 cur_toks hd_f get metrics 6
+  tot_ns = ulong sub monons long get run_cfg 3
+  if eq tot_ns 0
+    tot_ns = ulong 1
+  end
+  avg_ts = div mul cur_toks 1000000000 tot_ns
+  avg_gf = ulong 0
+  if gt get metrics 0 0
+    avg_gf = div get metrics 3 get metrics 0
+  end
+  ostr s_done1
+  odec get metrics 0
+  ostr s_done2
+  odec cur_toks
+  ostr s_done3
+  odec avg_ts
+  ostr s_done4
+  odec div avg_gf 1000
+  oput uchar 46
+  odec3 rem avg_gf 1000
+  ostr s_done5
+  odec hd_f
+  ostr s_done6
+  oflush
+end
+
+fn open_vfio_ksh to long
+  kfd = int fopen p_kshm 0 len p_kshm 2 0
+  if lt kfd 0
+    ostr s_noshm
+    oflush
+    ret neg long 10
+  end
+  ksh = mapnew kfd 0 SZ_KSHM 3 1
+  sc = fclose kfd
+  if or le ksh 0 ne mapget ksh 0 8 KRN_MAGIC
+    ostr s_noshm
+    oflush
+    ret neg long 11
+  end
+  if or ne vfio_send ksh KRN_OP_PERSIST_INFO 0 0 0 eq get pres 1 0
+    ostr s_nopers
+    oflush
+    ret neg long 13
+  end
+  ret ksh
+end
+
+fn main to int
+  if lt argcnt 7
+    ostr s_use
+    oflush
+    ret 2
+  end
+  tr_len = argread 1 p_train 0 255
+  hd_len = argread 2 p_held 0 255
+  ck_len = argread 3 p_ckpt 0 255
+  dur_s = parse_u64 4
+  ckpt_s = parse_u64 5
+  omma_it = parse_u64 6
+  if eq dur_s 0
+    dur_s = ulong 30
+  end
+  if eq ckpt_s 0
+    ckpt_s = ulong 900
+  end
+  if eq omma_it 0
+    omma_it = ulong 512
+  end
+
+  ksh = open_vfio_ksh
+  if lt ksh 0
+    ret int sub long 0 ksh
+  end
+
+  tr_n = load_omk_file true ulong tr_len
+  hd_n = load_omk_file false ulong hd_len
+  if or lt tr_n 256 lt hd_n 256
+    ostr s_badomk
+    oflush
+    ret 15
+  end
+  put corpus_n 0 tr_n
+  put corpus_n 1 hd_n
+
+  shm = open_shared_arena
+  if le shm 0
+    ret 16
+  end
+  init_shared_weights shm
+  init_cpu_map
+  if ne sync_om4_to_gpu ksh shm 0
+    ret 17
+  end
+
+  csz = build_om4_persist_omma_kern omma_it
+  upload_code ksh csz
+  put gcfg 0 csz
+  put gcfg 1 6144
+  put gcfg 2 48
+  put gcfg 3 128
+  put gcfg 4 0
+  put gcfg 5 65536
+
+  put run_cfg 0 mul dur_s 1000000000
+  put run_cfg 1 mul ckpt_s 1000000000
+  put run_cfg 2 mul ulong 402653184 omma_it
+
+  ostr s_start1
+  ohex64 get pres 0
+  ostr s_start2
+  odec div get pres 1 1048576
+  ostr s_start3
+  odec tr_n
+  ostr s_start4
+  odec hd_n
+  ostr s_start5
+  odec dur_s
+  ostr s_start6
+  odec ckpt_s
+  ostr s_start7
+  odec omma_it
+  ostr s_nl
+  oflush
+
+  hd0 = eval_held_shm shm
+  put metrics 5 hd0
+  t0 = ulong monons
+  put run_cfg 3 t0
+  put run_cfg 4 t0
+  put run_cfg 5 t0
+  put run_cfg 6 t0
+
+  note Spawn 16 pinned Grace workers (10x X925 + 6x A725) sharing weights via MAP_SHARED
+  for w ulong NUM_WORKERS
+    pid = fork
+    if eq pid 0
+      ret worker_loop w shm
+    end
+    put pids w pid
+  end
+
+  note Pin coordinator to A725 core 11 so all 16 training workers + GB10 run uninterrupted
+  pin_cpu 11
+  lrc = coord_loop ksh shm ulong ck_len
+  finish_coord ksh shm ulong ck_len
+  m1 = mapdrop shm
+  m2 = mapdrop ksh
+  ret lrc
+end

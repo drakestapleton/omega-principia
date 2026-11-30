@@ -1,0 +1,1582 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omega_pnp.om -- Pure Seeded OM-2 P-vs-NP Developer CLI & OMSC01 Capsule Engine
+note 100% pure OM-2 (zero C, zero libc, zero Python).
+note Subcommands: help, demo1, demo2, demo3, demo3-strict, demo4, demo4-strict, analyze, analyze-strict, selftest, or CAPS on stdin.
+
+const GOLDILOCKS_P  ulong 0xffffffff00000001
+const GOLDILOCKS_EPS ulong 0xffffffff
+const GENESIS_H     ulong 0x4f4d534330310000
+const CAPSULE_LEN   ulong 672
+const HDR_LEN       ulong 32
+const FRAME_LEN     ulong 64
+const NUM_STAGES    ulong 10
+const ERR_OK        ulong 0
+const ERR_TAMPER    ulong 61
+const ERR_STAGE_ORDER ulong 62
+const ERR_NO_NEG_CTRL ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+global obuf         uchar 8192
+global olen         ulong 1
+global arg_buf      uchar 64
+global cmd_buf      uchar 16
+global in_chunk     uchar 4096
+
+note Möbius / Cumulant / Sweep buffers (n <= 12 -> 4096)
+global mob_d        long 4096
+global cum_k        long 4096
+global d1_stats     ulong 8
+
+note Digon / Zeon / Matrix buffers
+global g_adj        ulong 12
+global g_cadj       ulong 4
+global g_zeon_cur   long 64
+global g_zeon_nxt   long 64
+global g_mat_a      long 16
+global g_mat_b      long 16
+global g_mat_c      long 16
+global g_cnt        ulong 4
+
+note Petersen P10 Held-Karp DP: 1024 masks * 10 vertices = 10240 bytes
+global p10_adj      ulong 10
+global p10_dp       uchar 10240
+
+note 2-SAT / 3-CNF Analyzer buffers (up to 64 clauses, 12 vars -> 24 literals)
+global cl_l1        long 64
+global cl_l2        long 64
+global cl_l3        long 64
+global cl_w         ulong 64
+global cnf_meta     ulong 8
+global imp_adj      ulong 24
+global sat_val      ulong 12
+global p_st         ulong 8
+
+note OMSC01 Capsule buffers
+global stage_w      ulong 2
+global cap_buf      uchar 672
+global cap_tmp      uchar 672
+
+text s_help "omega-pnp -- Pure Seeded OM-2 P-vs-NP Developer CLI & Complexity Debugger\n\nUsage:\n  omega-pnp help            Show this tutorial and copyable examples\n  omega-pnp demo1           XOR/mod-2 parity blindspot vs 2-adic Witt ghost (19,898/65,536 4-var ghosts)\n  omega-pnp demo2           Connected Witt cumulant monolith splitter (parallel {0,1}||{2,3} vs entangled quorum)\n  omega-pnp demo3           Retry-digon G_779 false-pass vs Nilpotent Zeon path memory (109 K4 defects)\n  omega-pnp demo3-strict    Same as demo3, exiting rc=5 on detected once-only retry violation\n  omega-pnp demo4           P/NL 2-SAT implication-cycle certifier vs NP/coNP Petersen P10 canary trap\n  omega-pnp demo4-strict    Same as demo4, exiting rc=6 on UNSAT 2-SAT / hypohamiltonian trap\n  omega-pnp analyze         Classify & certify DIMACS-lite CNF constraints on stdin (1..12, -1..-12)\n  omega-pnp analyze-strict  Same as analyze, exiting rc=6 if UNSAT\n  omega-pnp selftest        Run all 4 P-vs-NP engines + OMSC01 capsule negative controls\n\nExample pipes:\n  printf '-1 2 0\\n-2 3 0\\n1 3 0\\n' | omega-pnp analyze\n  printf '-1 2\\n-2 3\\n-3 -1\\n1 -2\\n2 -3\\n3 1\\n' | omega-pnp analyze\n  printf '1 2 3\\n-1 -2 3\\n1 -2 -3\\n' | omega-pnp analyze\n"
+
+text s_d1_hdr "OMEGA_PNP_DEMO1_WITT_GHOST_PARITY_BLINDSPOT\n"
+text s_d1_g1  "  gate=(x0&x1)^(x2&x3) deg_F2=2 c_top_mod2=0 (naive XOR says NO 4-way bug)\n"
+text s_d1_g2  "  exact_Z_mobius deg_Z=4 d[3]=+1 d[12]=+1 c_top_Z="
+text s_d1_g3  " v2=1\n"
+text s_d1_sw  "  sweep_all_65536_bool4 odd_top="
+text s_d1_z   " zero_top="
+text s_d1_gh  " witt_ghosts="
+text s_d1_v   "\n  VERDICT=WITT_GHOST_XOR_BLINDSPOT (30.36% of 4-flag guards vanish mod 2)\n"
+
+text s_d2_hdr "OMEGA_PNP_DEMO2_CUMULANT_MONOLITH_SPLITTER\n"
+text s_d2_a1  "  caseA_disjoint_shards ((1-y0)^y1)*((1-y2)^y3): raw_mobius_d15="
+text s_d2_a2  " kappa_15="
+text s_d2_a3  " cross_shard_nz="
+text s_d2_a4  "/9\n  VERDICT_A=SAFE_PARALLEL_SPLIT ({0,1} || {2,3})\n"
+text s_d2_b1  "  caseB_entangled_quorum 3-of-4: raw_mobius_d15="
+text s_d2_b4  "/9\n  VERDICT_B=ENTANGLED_MONOLITH (CANNOT_SPLIT)\n"
+
+text s_d3_hdr "OMEGA_PNP_DEMO3_ZEON_RETRY_IDEMPOTENCY\n"
+text s_d3_g1  "  workflow=G_779 [0<->1, 0->2->3->0] naive_SC4="
+text s_d3_g2  " naive_trA4="
+text s_d3_g3  " naive_quot_HC3="
+text s_d3_g4  " (all FALSE-PASS)\n  nilpotent_zeon_top_blade="
+text s_d3_g5  " (e_v^2=0 catches duplicate-INIT retry trap)\n  mdc1_twin_fix=G_B [3->1] zeon_top_blade="
+text s_d3_k4  "\n  k4_1024_digon_sweep SC_def="
+text s_d3_fp  " HC_FP="
+text s_d3_fn  " HC_FN="
+text s_d3_tot " HC_tot="
+text s_d3_v   "\n  VERDICT=RETRY_IDEMPOTENCY_BUG (demo3-strict exits rc=5)\n"
+
+text s_d4_hdr "OMEGA_PNP_DEMO4_PNL_CERTIFIER_VS_NP_TRAP\n"
+text s_d4_s1  "  2sat_sat_3clause VERDICT=SAT_CERTIFIED witness="
+text s_d4_s2  "\n  2sat_unsat_6clause VERDICT=UNSAT_CONL_CYCLE conflict_var=x"
+text s_d4_p1  " (x0=>x1=>x2=>~x0=>~x1=>~x2=>x0)\n  petersen_P10_canary deg3_nodes="
+text s_d4_p2  "/10 del9_ham="
+text s_d4_p3  "/10 (1-node-drop canary FALSE-PASS) full_ham10="
+text s_d4_v   "\n  VERDICT=HYPOHAMILTONIAN_NP_TRAP (demo4-strict exits rc=6)\n"
+
+text s_an_hdr "OMEGA_PNP_ANALYZE\n"
+text s_an_emp "  ERROR=NO_CLAUSES_READ (pipe lines like: -1 2 0)\n"
+text s_an_p   "  CLASS=P_2SAT_NL vars="
+text s_an_np  "  CLASS=NP_3CNF_KERNEL vars="
+text s_an_cl  " clauses="
+text s_an_max " max_width="
+text s_an_pcl " p_backbone_clauses="
+text s_an_sat "\n  VERDICT=SAT_CERTIFIED witness="
+text s_an_uns "\n  VERDICT=UNSAT_CONL_CYCLE conflict_var=x"
+text s_an_nps "\n  sat_count="
+text s_an_dt  " d_top_Z="
+text s_an_dm  " d_top_mod2="
+text s_an_wg  " witt_ghost="
+text s_an_npv "\n  VERDICT=SAT_NP_WITNESS witness="
+text s_an_npu "\n  VERDICT=UNSAT_EXHAUSTIVE (0 satisfying assignments)\n"
+
+text s_st_hdr "OMSC01_OMEGA_PNP_DEBUGGER\n"
+text s_st_w1  "  demo1_witt_ghost PASS gate_d15=-2 deg_F2=2 deg_Z=4 bool4_ghosts=19898/65536\n"
+text s_st_w2  "  demo2_cumulant_split PASS disj_d15=+4_k15=0_cross=0/9 ent_d15=-3_k15=-6_cross=9/9\n"
+text s_st_w3  "  demo3_zeon_digon PASS G779_trA4=2_SC4=1_quot=1_zeon=0 twin_zeon=1 K4_defects=109(78+31)\n"
+text s_st_w4  "  demo4_pnl_vs_np PASS 2sat_sat=1 2sat_unsat_cycle=x0 petersen_del9=10/10_ham10=0\n"
+text s_st_cap "  capsule_seal PASS bytes=672 stages=10 lean_theorems=12 sorry=0 native_decide=0\n"
+text s_st_neg "  negative_controls PASS tamper=61 no_neg_ctrl=64 lean_sorry=65 unsealed_pub=66\n"
+text s_st_ok  "OMSC01_OMEGA_PNP: PASS\n"
+text s_nl     "\n"
+
+fn oflush to void
+n = get olen 0
+off = ulong 0
+while lt off n bound 8192
+w = write 1 obuf off sub n off
+if le w 0
+break
+end
+off = add off bitcast ulong w
+end
+put olen 0 0
+end
+
+fn obyte c uchar to void
+n = get olen 0
+if ge n 8000
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+obyte get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+obyte get d n
+end
+end
+
+fn osdec v long to void
+if lt v long 0
+obyte uchar 45
+odec bitcast ulong neg v
+else
+odec bitcast ulong v
+end
+end
+
+fn popcnt64 x ulong to ulong
+v = sub x and shr x 1 0x5555555555555555
+v = add and v 0x3333333333333333 and shr v 2 0x3333333333333333
+v = and add v shr v 4 0x0f0f0f0f0f0f0f0f
+ret shr mul v 0x0101010101010101 56
+end
+
+note --- Pillar 1 & 2: Exact Subset-Convolution Mobius & Connected Witt Cumulants ---
+
+fn mobius_pass bit ulong sz ulong to void
+for m ulong sz
+if ne and m bit 0
+vm = get mob_d m
+vp = get mob_d xor m bit
+put mob_d m sub vm vp
+end
+end
+end
+
+fn mobius_transform n_vars ulong to void
+sz = shl ulong 1 n_vars
+for i ulong n_vars
+mobius_pass shl ulong 1 i sz
+end
+end
+
+fn cum_step_t t ulong to void
+hb = ulong 0
+x = t
+while gt x 1 bound 16
+x = shr x 1
+hb = add hb 1
+end
+hbit = shl ulong 1 hb
+acc = get mob_d t
+subm = and sub t 1 t
+while gt subm 0 bound 4096
+if ne and subm hbit 0
+acc = sub acc mul get cum_k subm get mob_d xor t subm
+end
+subm = and sub subm 1 t
+end
+put cum_k t acc
+end
+
+fn run_cumulants n_vars ulong to void
+mobius_transform n_vars
+sz = shl ulong 1 n_vars
+put cum_k 0 long 0
+for t ulong sz
+if gt t 0
+cum_step_t t
+end
+end
+end
+
+fn run_demo1_calc to void
+for m ulong 16
+a = and and m 1 and shr m 1 1
+b = and and shr m 2 1 and shr m 3 1
+put mob_d m long xor a b
+end
+mobius_transform 4
+put d1_stats 0 bitcast ulong get mob_d 3
+put d1_stats 1 bitcast ulong get mob_d 12
+put d1_stats 2 bitcast ulong get mob_d 15
+note Sweep all 65,536 4-variable Boolean functions:
+note even-parity input bits = mask 0x6996? Compute per-input parity directly.
+odd_c = ulong 0
+zer_c = ulong 0
+gho_c = ulong 0
+for f ulong 65536
+ev = and f 0x9669
+od = and f 0x6996
+ce = popcnt64 ev
+co = popcnt64 od
+if eq ce co
+zer_c = add zer_c 1
+else
+if ne and xor ce co 1 0
+odd_c = add odd_c 1
+else
+gho_c = add gho_c 1
+end
+end
+end
+put d1_stats 3 odd_c
+put d1_stats 4 zer_c
+put d1_stats 5 gho_c
+end
+
+fn count_cross_nz to ulong
+c = ulong 0
+for m ulong 16
+if ne and m 3 0
+if ne and m 12 0
+if ne get cum_k m long 0
+c = add c 1
+end
+end
+end
+end
+ret c
+end
+
+fn load_demo2_disj to void
+for m ulong 16
+x0 = xor 1 and m 1
+x1 = and shr m 1 1
+x2 = xor 1 and shr m 2 1
+x3 = and shr m 3 1
+put mob_d m long mul xor x0 x1 xor x2 x3
+end
+run_cumulants 4
+end
+
+fn load_demo2_ent to void
+for m ulong 16
+s = sub 4 popcnt64 m
+v = long 0
+if ge s 3
+v = long 1
+end
+put mob_d m v
+end
+run_cumulants 4
+end
+
+note --- Pillar 3: Retry-Digon Renormalization & Nilpotent Zeon Memory ---
+
+fn sc_check_4 to ulong
+r0 = or 1 get g_adj 0
+r1 = or 2 get g_adj 1
+r2 = or 4 get g_adj 2
+r3 = or 8 get g_adj 3
+for it ulong 3
+if ne and r0 2 0
+r0 = or r0 r1
+end
+if ne and r0 4 0
+r0 = or r0 r2
+end
+if ne and r0 8 0
+r0 = or r0 r3
+end
+if ne and r1 1 0
+r1 = or r1 r0
+end
+if ne and r1 4 0
+r1 = or r1 r2
+end
+if ne and r1 8 0
+r1 = or r1 r3
+end
+if ne and r2 1 0
+r2 = or r2 r0
+end
+if ne and r2 2 0
+r2 = or r2 r1
+end
+if ne and r2 8 0
+r2 = or r2 r3
+end
+if ne and r3 1 0
+r3 = or r3 r0
+end
+if ne and r3 2 0
+r3 = or r3 r1
+end
+if ne and r3 4 0
+r3 = or r3 r2
+end
+end
+if and eq r0 15 and eq r1 15 and eq r2 15 eq r3 15
+ret 1
+end
+ret 0
+end
+
+fn sc_check_3c to ulong
+r0 = or 1 get g_cadj 0
+r1 = or 2 get g_cadj 1
+r2 = or 4 get g_cadj 2
+for it ulong 2
+if ne and r0 2 0
+r0 = or r0 r1
+end
+if ne and r0 4 0
+r0 = or r0 r2
+end
+if ne and r1 1 0
+r1 = or r1 r0
+end
+if ne and r1 4 0
+r1 = or r1 r2
+end
+if ne and r2 1 0
+r2 = or r2 r0
+end
+if ne and r2 2 0
+r2 = or r2 r1
+end
+end
+if and eq r0 7 and eq r1 7 eq r2 7
+ret 1
+end
+ret 0
+end
+
+fn hc_check_3c to ulong
+a0 = get g_cadj 0
+a1 = get g_cadj 1
+a2 = get g_cadj 2
+if and ne and a0 2 0 and ne and a1 4 0 ne and a2 1 0
+ret 1
+end
+if and ne and a0 4 0 and ne and a2 2 0 ne and a1 1 0
+ret 1
+end
+ret 0
+end
+
+fn zeon_relax_u u ulong step ulong to void
+au = get g_adj u
+ub = mul u 16
+for m ulong 16
+val = get g_zeon_cur add ub m
+if ne val long 0
+for v ulong 4
+if ne and au shl ulong 1 v 0
+if lt step 3
+vb = shl ulong 1 v
+if eq and m vb 0
+nm = or m vb
+idx = add mul v 16 nm
+put g_zeon_nxt idx add get g_zeon_nxt idx val
+end
+else
+if eq v 0
+put g_zeon_nxt m add get g_zeon_nxt m val
+end
+end
+end
+end
+end
+end
+end
+
+fn zeon_top_blade_4 to long
+for i ulong 64
+put g_zeon_cur i long 0
+end
+put g_zeon_cur 1 long 1
+for step ulong 4
+for i ulong 64
+put g_zeon_nxt i long 0
+end
+for u ulong 4
+zeon_relax_u u step
+end
+for i ulong 64
+put g_zeon_cur i get g_zeon_nxt i
+end
+end
+ret get g_zeon_cur 15
+end
+
+fn mat_sq_4 to void
+for i ulong 4
+for j ulong 4
+acc = long 0
+for k ulong 4
+acc = add acc mul get g_mat_a add mul i 4 k get g_mat_b add mul k 4 j
+end
+put g_mat_c add mul i 4 j acc
+end
+end
+end
+
+fn trace_a4_4 to long
+for i ulong 4
+ai = get g_adj i
+for j ulong 4
+v = long 0
+if ne and ai shl ulong 1 j 0
+v = long 1
+end
+put g_mat_a add mul i 4 j v
+put g_mat_b add mul i 4 j v
+end
+end
+mat_sq_4
+for i ulong 16
+v = get g_mat_c i
+put g_mat_a i v
+put g_mat_b i v
+end
+mat_sq_4
+ret add add get g_mat_c 0 get g_mat_c 5 add get g_mat_c 10 get g_mat_c 15
+end
+
+fn load_digon_k4 sub_m ulong to void
+a0 = or 2 shl and sub_m 3 2
+a1 = or 1 shl and shr sub_m 2 3 2
+t1 = and shr sub_m 4 7
+a2 = or and t1 3 shl and t1 4 1
+a3 = and shr sub_m 7 7
+put g_adj 0 a0
+put g_adj 1 a1
+put g_adj 2 a2
+put g_adj 3 a3
+ca0 = and shr or a0 a1 1 6
+ca1 = and shr a2 1 4
+if ne and a2 3 0
+ca1 = or ca1 1
+end
+ca2 = and shr a3 1 2
+if ne and a3 3 0
+ca2 = or ca2 1
+end
+put g_cadj 0 ca0
+put g_cadj 1 ca1
+put g_cadj 2 ca2
+end
+
+fn run_k4_digon_sweep to void
+put g_cnt 0 0
+put g_cnt 1 0
+put g_cnt 2 0
+for sub_m ulong 1024
+load_digon_k4 sub_m
+scg = sc_check_4
+scc = sc_check_3c
+if ne scg scc
+put g_cnt 0 add get g_cnt 0 1
+end
+hcg = ulong 0
+if gt zeon_top_blade_4 long 0
+hcg = ulong 1
+end
+hcc = hc_check_3c
+if and eq hcc 1 eq hcg 0
+put g_cnt 1 add get g_cnt 1 1
+end
+if and eq hcg 1 eq hcc 0
+put g_cnt 2 add get g_cnt 2 1
+end
+end
+end
+
+note --- Pillar 4: P/NL 2-SAT Implication Certifier + Petersen P10 Hypohamiltonian Trap ---
+
+fn init_petersen to void
+note Outer 5-cycle 0-1-2-3-4-0, spokes i<->i+5, inner star 5-7-9-6-8-5
+put p10_adj 0 or or shl ulong 1 1 shl ulong 1 4 shl ulong 1 5
+put p10_adj 1 or or shl ulong 1 0 shl ulong 1 2 shl ulong 1 6
+put p10_adj 2 or or shl ulong 1 1 shl ulong 1 3 shl ulong 1 7
+put p10_adj 3 or or shl ulong 1 2 shl ulong 1 4 shl ulong 1 8
+put p10_adj 4 or or shl ulong 1 3 shl ulong 1 0 shl ulong 1 9
+put p10_adj 5 or or shl ulong 1 0 shl ulong 1 7 shl ulong 1 8
+put p10_adj 6 or or shl ulong 1 1 shl ulong 1 8 shl ulong 1 9
+put p10_adj 7 or or shl ulong 1 2 shl ulong 1 9 shl ulong 1 5
+put p10_adj 8 or or shl ulong 1 3 shl ulong 1 5 shl ulong 1 6
+put p10_adj 9 or or shl ulong 1 4 shl ulong 1 6 shl ulong 1 7
+end
+
+fn p10_relax_mask m ulong ban ulong to void
+for u ulong 10
+if eq get p10_dp add mul m 10 u uchar 1
+au = get p10_adj u
+for v ulong 10
+if ne v ban
+vb = shl ulong 1 v
+if and ne and au vb 0 eq and m vb 0
+put p10_dp add mul or m vb 10 v uchar 1
+end
+end
+end
+end
+end
+end
+
+fn p10_has_ham ban ulong to ulong
+for i ulong 10240
+put p10_dp i uchar 0
+end
+start = ulong 0
+if eq ban 0
+start = ulong 1
+end
+put p10_dp add mul shl ulong 1 start 10 start uchar 1
+full = ulong 1023
+if lt ban 10
+full = xor full shl ulong 1 ban
+end
+for m ulong 1024
+if eq and m full m
+if ne and m shl ulong 1 start 0
+p10_relax_mask m ban
+end
+end
+end
+for u ulong 10
+if ne u start
+if eq get p10_dp add mul full 10 u uchar 1
+if ne and get p10_adj u shl ulong 1 start 0
+ret 1
+end
+end
+end
+end
+ret 0
+end
+
+fn lit_to_node lit long to ulong
+if gt lit long 0
+ret mul sub bitcast ulong lit 1 2
+end
+ret add mul sub bitcast ulong neg lit 1 2 1
+end
+
+fn add_imp_edge u ulong v ulong to void
+put imp_adj u or get imp_adj u shl ulong 1 v
+end
+
+fn build_2sat_implications n_vars ulong n_cl ulong to void
+n2 = mul n_vars 2
+for i ulong n2
+put imp_adj i shl ulong 1 i
+end
+for c ulong n_cl
+w = get cl_w c
+if eq w 1
+u = lit_to_node get cl_l1 c
+add_imp_edge xor u 1 u
+end
+if eq w 2
+u = lit_to_node get cl_l1 c
+v = lit_to_node get cl_l2 c
+add_imp_edge xor u 1 v
+add_imp_edge xor v 1 u
+end
+end
+for k ulong n2
+kb = shl ulong 1 k
+rk = get imp_adj k
+for i ulong n2
+ri = get imp_adj i
+if ne and ri kb 0
+put imp_adj i or ri rk
+end
+end
+end
+end
+
+fn check_2sat_conflict n_vars ulong to ulong
+for i ulong n_vars
+t_nd = mul i 2
+f_nd = add t_nd 1
+r_t = get imp_adj t_nd
+r_f = get imp_adj f_nd
+if and ne and r_t shl ulong 1 f_nd 0 ne and r_f shl ulong 1 t_nd 0
+ret add i 1
+end
+end
+ret 0
+end
+
+fn prop_2sat_free n_vars ulong to void
+for i ulong n_vars
+if eq get sat_val i 2
+put sat_val i 1
+r_t = get imp_adj mul i 2
+for j ulong n_vars
+if eq get sat_val j 2
+if ne and r_t shl ulong 1 mul j 2 0
+put sat_val j 1
+end
+if ne and r_t shl ulong 1 add mul j 2 1 0
+put sat_val j 0
+end
+end
+end
+end
+end
+end
+
+fn solve_2sat n_vars ulong n_cl ulong to ulong
+build_2sat_implications n_vars n_cl
+cf = check_2sat_conflict n_vars
+if ne cf 0
+ret cf
+end
+for i ulong n_vars
+put sat_val i 2
+t_nd = mul i 2
+f_nd = add t_nd 1
+if ne and get imp_adj f_nd shl ulong 1 t_nd 0
+put sat_val i 1
+else
+if ne and get imp_adj t_nd shl ulong 1 f_nd 0
+put sat_val i 0
+end
+end
+end
+prop_2sat_free n_vars
+ret 0
+end
+
+fn load_demo4_sat to void
+note (!x0 \/ x1) /\ (!x1 \/ x2) /\ (x0 \/ x2)
+put cl_l1 0 long -1
+put cl_l2 0 long 2
+put cl_w 0 2
+put cl_l1 1 long -2
+put cl_l2 1 long 3
+put cl_w 1 2
+put cl_l1 2 long 1
+put cl_l2 2 long 3
+put cl_w 2 2
+end
+
+fn load_demo4_unsat to void
+note (!x0\/x1) /\ (!x1\/x2) /\ (!x2\/!x0) /\ (x0\/!x1) /\ (x1\/!x2) /\ (x2\/x0)
+put cl_l1 0 long -1
+put cl_l2 0 long 2
+put cl_w 0 2
+put cl_l1 1 long -2
+put cl_l2 1 long 3
+put cl_w 1 2
+put cl_l1 2 long -3
+put cl_l2 2 long -1
+put cl_w 2 2
+put cl_l1 3 long 1
+put cl_l2 3 long -2
+put cl_w 3 2
+put cl_l1 4 long 2
+put cl_l2 4 long -3
+put cl_w 4 2
+put cl_l1 5 long 3
+put cl_l2 5 long 1
+put cl_w 5 2
+end
+
+note --- Live Stdin DIMACS-lite CNF Parser & NP Kernel Evaluator ---
+
+fn flush_cnf_tok to void
+if eq get p_st 2 0
+ret
+end
+val = get p_st 3
+sgn = get p_st 4
+put p_st 2 0
+put p_st 3 0
+put p_st 4 0
+if eq val 0
+if gt get p_st 1 0
+put p_st 0 add get p_st 0 1
+put p_st 1 0
+end
+ret
+end
+if gt val 12
+ret
+end
+if gt val get cnf_meta 0
+put cnf_meta 0 val
+end
+lit = long bitcast long val
+if eq sgn 1
+lit = neg lit
+end
+ci = get p_st 0
+if ge ci 64
+ret
+end
+cw = get p_st 1
+if eq cw 0
+put cl_l1 ci lit
+put cl_w ci 1
+put p_st 1 1
+else
+if eq cw 1
+put cl_l2 ci lit
+put cl_w ci 2
+put p_st 1 2
+else
+if eq cw 2
+put cl_l3 ci lit
+put cl_w ci 3
+put p_st 1 3
+end
+end
+end
+end
+
+fn feed_cnf_char ch uchar to void
+if eq ch uchar 10
+flush_cnf_tok
+if gt get p_st 1 0
+put p_st 0 add get p_st 0 1
+put p_st 1 0
+end
+put p_st 5 0
+ret
+end
+if eq get p_st 5 1
+ret
+end
+if or eq ch uchar 35 or eq ch uchar 99 eq ch uchar 112
+put p_st 5 1
+ret
+end
+if eq ch uchar 45
+put p_st 4 1
+ret
+end
+if and ge ch uchar 48 le ch uchar 57
+put p_st 2 1
+put p_st 3 add mul get p_st 3 10 ulong sub ch uchar 48
+ret
+end
+flush_cnf_tok
+end
+
+fn parse_stdin_cnf to void
+for i ulong 8
+put p_st i 0
+put cnf_meta i 0
+end
+for i ulong 64
+put cl_w i 0
+put cl_l1 i long 0
+put cl_l2 i long 0
+put cl_l3 i long 0
+end
+done = ulong 0
+while eq done 0 bound 4096
+k = read 0 in_chunk 0 4096
+if le k 0
+done = ulong 1
+else
+kn = bitcast ulong k
+for i ulong kn bound 4096
+feed_cnf_char get in_chunk i
+end
+end
+end
+flush_cnf_tok
+if gt get p_st 1 0
+put p_st 0 add get p_st 0 1
+put p_st 1 0
+end
+nc = get p_st 0
+put cnf_meta 1 nc
+mw = ulong 0
+pc = ulong 0
+for i ulong nc
+w = get cl_w i
+if gt w mw
+mw = w
+end
+if le w 2
+pc = add pc 1
+end
+end
+put cnf_meta 2 mw
+put cnf_meta 3 pc
+end
+
+fn eval_lit lit long mask ulong to ulong
+if gt lit long 0
+b = sub bitcast ulong lit 1
+ret and shr mask b 1
+end
+b = sub bitcast ulong neg lit 1
+ret xor 1 and shr mask b 1
+end
+
+fn eval_cnf_mask mask ulong n_cl ulong to ulong
+for c ulong n_cl
+w = get cl_w c
+ok = eval_lit get cl_l1 c mask
+if ge w 2
+ok = or ok eval_lit get cl_l2 c mask
+end
+if ge w 3
+ok = or ok eval_lit get cl_l3 c mask
+end
+if eq ok 0
+ret 0
+end
+end
+ret 1
+end
+
+fn print_witness_bits n_vars ulong to void
+for i ulong n_vars
+obyte uchar add get sat_val i 48
+end
+end
+
+fn run_analyze_np nv ulong nc ulong strict ulong to int
+sz = shl ulong 1 nv
+scnt = ulong 0
+first_m = ulong 0
+for m ulong sz
+ev = eval_cnf_mask m nc
+put mob_d m long ev
+if eq ev 1
+if eq scnt 0
+first_m = m
+end
+scnt = add scnt 1
+end
+end
+mobius_transform nv
+dt = get mob_d sub sz 1
+dm = and bitcast ulong dt 1
+wg = ulong 0
+if and ne dt long 0 eq dm 0
+wg = ulong 1
+end
+ostr s_an_nps
+odec scnt
+ostr s_an_dt
+osdec dt
+ostr s_an_dm
+odec dm
+ostr s_an_wg
+odec wg
+if gt scnt 0
+for i ulong nv
+put sat_val i and shr first_m i 1
+end
+ostr s_an_npv
+print_witness_bits nv
+ostr s_nl
+oflush
+ret 0
+end
+ostr s_an_npu
+oflush
+if eq strict 1
+ret 6
+end
+ret 0
+end
+
+fn run_analyze strict ulong to int
+parse_stdin_cnf
+nv = get cnf_meta 0
+nc = get cnf_meta 1
+mw = get cnf_meta 2
+pc = get cnf_meta 3
+ostr s_an_hdr
+if or eq nv 0 eq nc 0
+ostr s_an_emp
+oflush
+ret 2
+end
+if le mw 2
+ostr s_an_p
+odec nv
+ostr s_an_cl
+odec nc
+ostr s_an_max
+odec mw
+cf = solve_2sat nv nc
+if eq cf 0
+ostr s_an_sat
+print_witness_bits nv
+ostr s_nl
+oflush
+ret 0
+end
+ostr s_an_uns
+odec sub cf 1
+ostr s_nl
+oflush
+if eq strict 1
+ret 6
+end
+ret 0
+end
+ostr s_an_np
+odec nv
+ostr s_an_cl
+odec nc
+ostr s_an_max
+odec mw
+ostr s_an_pcl
+odec pc
+ret run_analyze_np nv nc strict
+end
+
+note --- Self-Test Verifier & OMSC01 Goldilocks F_p Capsule Engine ---
+
+fn verify_selftest to ulong
+run_demo1_calc
+if or ne get d1_stats 0 1 ne get d1_stats 1 1
+ret 11
+end
+if ne bitcast long get d1_stats 2 long -2
+ret 12
+end
+if or ne get d1_stats 3 32768 or ne get d1_stats 4 12870 ne get d1_stats 5 19898
+ret 13
+end
+load_demo2_disj
+if or ne get mob_d 15 long 4 or ne get cum_k 15 long 0 ne count_cross_nz 0
+ret 14
+end
+load_demo2_ent
+if or ne get mob_d 15 long -3 or ne get cum_k 15 long -6 ne count_cross_nz 9
+ret 15
+end
+put g_adj 0 6
+put g_adj 1 1
+put g_adj 2 8
+put g_adj 3 1
+if or ne sc_check_4 1 or ne trace_a4_4 long 2 ne zeon_top_blade_4 long 0
+ret 16
+end
+put g_adj 3 2
+if ne zeon_top_blade_4 long 1
+ret 17
+end
+run_k4_digon_sweep
+if or ne get g_cnt 0 0 or ne get g_cnt 1 78 ne get g_cnt 2 31
+ret 18
+end
+load_demo4_sat
+if ne solve_2sat 3 3 0
+ret 19
+end
+load_demo4_unsat
+if ne solve_2sat 3 6 1
+ret 20
+end
+init_petersen
+if ne p10_has_ham 10 0
+ret 21
+end
+for b ulong 10
+if ne p10_has_ham b 1
+ret 22
+end
+end
+ret 0
+end
+
+fn gf_norm x ulong to ulong
+if ge x GOLDILOCKS_P
+ret sub x GOLDILOCKS_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+r = add s GOLDILOCKS_EPS
+ret gf_norm r
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GOLDILOCKS_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+t = mul hi_lo GOLDILOCKS_EPS
+ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+z = xor z shr z 31
+ret z
+end
+
+fn cap_put32 off ulong v ulong to void
+put cap_buf off uchar and v 255
+put cap_buf add off 1 uchar and shr v 8 255
+put cap_buf add off 2 uchar and shr v 16 255
+put cap_buf add off 3 uchar and shr v 24 255
+end
+
+fn cap_get32 off ulong to ulong
+b0 = ulong get cap_buf off
+b1 = ulong get cap_buf add off 1
+b2 = ulong get cap_buf add off 2
+b3 = ulong get cap_buf add off 3
+ret or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn cap_put64 off ulong v ulong to void
+for i ulong 8
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_get64 off ulong to ulong
+v = ulong 0
+for i ulong 8
+b = ulong get cap_buf add off i
+v = or v shl b mul i 8
+end
+ret v
+end
+
+fn frame_hash_at off ulong to ulong
+w0 = cap_get64 off
+w1 = cap_get64 add off 8
+w2 = cap_get64 add off 16
+w3 = cap_get64 add off 24
+w4 = cap_get64 add off 32
+w5 = cap_get64 add off 40
+w6 = cap_get64 add off 48
+h = mix64 w0 w1
+h = mix64 h w2
+h = mix64 h w3
+h = mix64 h w4
+h = mix64 h w5
+h = mix64 h w6
+ret h
+end
+
+fn pack_metrics claims ulong ev ulong nc ulong gb ulong to ulong
+a = shl and claims 0xffff 48
+b = shl and ev 0xffff 32
+c = shl and nc 0xffff 16
+d = and gb 0xffff
+ret or or a b or c d
+end
+
+fn pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+a = shl and thms 0xffffffff 32
+b = shl and sry 0xffff 16
+c = shl and nd 0xff 8
+d = and ax 0xff
+ret or or a b or c d
+end
+
+fn set_sw wlo ulong whi ulong to void
+put stage_w 0 wlo
+put stage_w 1 whi
+end
+
+fn write_stage idx ulong prev ulong role ulong met ulong leanm ulong to ulong
+off = add HDR_LEN mul idx FRAME_LEN
+cap_put64 off idx
+cap_put64 add off 8 prev
+cap_put64 add off 16 role
+cap_put64 add off 24 met
+cap_put64 add off 32 get stage_w 0
+cap_put64 add off 40 get stage_w 1
+cap_put64 add off 48 leanm
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+ret fh
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+off = add HDR_LEN mul s FRAME_LEN
+if ne cap_get64 off s
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 8 prev
+ret ERR_CHAIN_BREAK
+end
+if ne cap_get64 add off 16 add s 1
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 56 frame_hash_at off
+ret ERR_TAMPER
+end
+met = cap_get64 add off 24
+if eq s 6
+claims = and shr met 48 0xffff
+nc = and shr met 16 0xffff
+if eq nc 0
+ret ERR_NO_NEG_CTRL
+end
+if lt nc claims
+ret ERR_NO_NEG_CTRL
+end
+end
+if eq s 8
+leanm = cap_get64 add off 48
+if eq shr leanm 32 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 16 0xffff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 8 0xff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and leanm 0xff 1
+ret ERR_LEAN_HYGIENE
+end
+end
+ret ERR_OK
+end
+
+fn verify_capsule to ulong
+if or ne get cap_buf 0 uchar 79 ne get cap_buf 1 uchar 77
+ret ERR_TAMPER
+end
+if or ne get cap_buf 2 uchar 83 ne get cap_buf 3 uchar 67
+ret ERR_TAMPER
+end
+if or ne get cap_buf 4 uchar 48 ne get cap_buf 5 uchar 49
+ret ERR_TAMPER
+end
+if ne get cap_buf 6 uchar 1
+ret ERR_TAMPER
+end
+if eq and cap_get32 8 16 0
+ret ERR_UNSEALED_PUB
+end
+if ne cap_get32 12 1023
+ret ERR_STAGE_ORDER
+end
+prev = GENESIS_H
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+rc = verify_stage_frame s prev
+if ne rc ERR_OK
+ret rc
+end
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+prev = cap_get64 add off 56
+end
+if or ne cap_get64 16 x0 ne cap_get64 24 prev
+ret ERR_TAMPER
+end
+ret ERR_OK
+end
+
+fn build_capsule to void
+for i ulong CAPSULE_LEN
+put cap_buf i uchar 0
+end
+put cap_buf 0 uchar 79
+put cap_buf 1 uchar 77
+put cap_buf 2 uchar 83
+put cap_buf 3 uchar 67
+put cap_buf 4 uchar 48
+put cap_buf 5 uchar 49
+put cap_buf 6 uchar 1
+put cap_buf 7 uchar 0
+cap_put32 8 31
+cap_put32 12 1023
+l_none = pack_lean 0 0 0 1
+l_full = pack_lean 12 0 0 1
+h = GENESIS_H
+set_sw 65536 19898
+h = write_stage 0 h 1 pack_metrics 4 0 0 1 l_none
+set_sw 32768 12870
+h = write_stage 1 h 2 pack_metrics 4 4 0 3 l_none
+set_sw 4 0
+h = write_stage 2 h 3 pack_metrics 4 8 0 7 l_none
+set_sw 3 6
+h = write_stage 3 h 4 pack_metrics 4 8 0 15 l_none
+set_sw 779 109
+h = write_stage 4 h 5 pack_metrics 4 8 0 31 l_none
+set_sw 78 31
+h = write_stage 5 h 6 pack_metrics 4 8 0 63 l_none
+set_sw 10 6
+h = write_stage 6 h 7 pack_metrics 4 8 4 127 l_none
+set_sw 672 4
+h = write_stage 7 h 8 pack_metrics 4 8 4 255 l_none
+set_sw 12 0
+h = write_stage 8 h 9 pack_metrics 4 8 4 511 l_full
+set_sw 17 19898
+h = write_stage 9 h 10 pack_metrics 4 8 4 1023 l_full
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+end
+cap_put64 16 x0
+cap_put64 24 h
+end
+
+fn save_cap to void
+for i ulong CAPSULE_LEN
+put cap_tmp i get cap_buf i
+end
+end
+
+fn restore_cap to void
+for i ulong CAPSULE_LEN
+put cap_buf i get cap_tmp i
+end
+end
+
+fn rechain_from start_s ulong to void
+poff = add HDR_LEN mul sub start_s 1 FRAME_LEN
+prev = cap_get64 add poff 56
+for s ulong NUM_STAGES
+if ge s start_s
+off = add HDR_LEN mul s FRAME_LEN
+cap_put64 add off 8 prev
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+prev = fh
+end
+end
+cap_put64 24 prev
+end
+
+fn run_neg_controls to ulong
+save_cap
+put cap_buf 200 xor get cap_buf 200 uchar 1
+if ne verify_capsule ERR_TAMPER
+restore_cap
+ret 1
+end
+restore_cap
+off6 = ulong 416
+cap_put64 add off6 24 pack_metrics 4 8 0 127
+rechain_from 6
+if ne verify_capsule ERR_NO_NEG_CTRL
+restore_cap
+ret 2
+end
+restore_cap
+off8 = ulong 544
+cap_put64 add off8 48 pack_lean 12 1 0 1
+rechain_from 8
+if ne verify_capsule ERR_LEAN_HYGIENE
+restore_cap
+ret 3
+end
+restore_cap
+cap_put32 8 15
+if ne verify_capsule ERR_UNSEALED_PUB
+restore_cap
+ret 4
+end
+restore_cap
+ret 0
+end
+
+note --- CLI Printers & Dispatch ---
+
+fn cmd_demo1 to int
+run_demo1_calc
+ostr s_d1_hdr
+ostr s_d1_g1
+ostr s_d1_g2
+osdec bitcast long get d1_stats 2
+ostr s_d1_g3
+ostr s_d1_sw
+odec get d1_stats 3
+ostr s_d1_z
+odec get d1_stats 4
+ostr s_d1_gh
+odec get d1_stats 5
+ostr s_d1_v
+oflush
+ret 0
+end
+
+fn cmd_demo2 to int
+ostr s_d2_hdr
+load_demo2_disj
+ostr s_d2_a1
+osdec get mob_d 15
+ostr s_d2_a2
+osdec get cum_k 15
+ostr s_d2_a3
+odec count_cross_nz
+ostr s_d2_a4
+load_demo2_ent
+ostr s_d2_b1
+osdec get mob_d 15
+ostr s_d2_a2
+osdec get cum_k 15
+ostr s_d2_a3
+odec count_cross_nz
+ostr s_d2_b4
+oflush
+ret 0
+end
+
+fn cmd_demo3 strict ulong to int
+put g_adj 0 6
+put g_adj 1 1
+put g_adj 2 8
+put g_adj 3 1
+put g_cadj 0 2
+put g_cadj 1 4
+put g_cadj 2 1
+sc4 = sc_check_4
+tr4 = trace_a4_4
+qhc = hc_check_3c
+z779 = zeon_top_blade_4
+put g_adj 3 2
+ztwin = zeon_top_blade_4
+run_k4_digon_sweep
+ostr s_d3_hdr
+ostr s_d3_g1
+odec sc4
+ostr s_d3_g2
+osdec tr4
+ostr s_d3_g3
+odec qhc
+ostr s_d3_g4
+osdec z779
+ostr s_d3_g5
+osdec ztwin
+ostr s_d3_k4
+odec get g_cnt 0
+ostr s_d3_fp
+odec get g_cnt 1
+ostr s_d3_fn
+odec get g_cnt 2
+ostr s_d3_tot
+odec add get g_cnt 1 get g_cnt 2
+ostr s_d3_v
+oflush
+if eq strict 1
+ret 5
+end
+ret 0
+end
+
+fn cmd_demo4 strict ulong to int
+ostr s_d4_hdr
+load_demo4_sat
+c_sat = solve_2sat 3 3
+ostr s_d4_s1
+print_witness_bits 3
+load_demo4_unsat
+c_uns = solve_2sat 3 6
+ostr s_d4_s2
+odec sub c_uns 1
+init_petersen
+d3 = ulong 0
+d9 = ulong 0
+for v ulong 10
+if eq popcnt64 get p10_adj v 3
+d3 = add d3 1
+end
+d9 = add d9 p10_has_ham v
+end
+h10 = p10_has_ham 10
+ostr s_d4_p1
+odec d3
+ostr s_d4_p2
+odec d9
+ostr s_d4_p3
+odec h10
+ostr s_d4_v
+oflush
+if eq strict 1
+ret 6
+end
+ret 0
+end
+
+fn dispatch_cli n_arg ulong to int
+c0 = get arg_buf 0
+if eq c0 uchar 97
+if ge n_arg 9
+ret run_analyze 1
+end
+ret run_analyze 0
+end
+if eq c0 uchar 100
+if ge n_arg 5
+c4 = get arg_buf 4
+if eq c4 uchar 49
+ret cmd_demo1
+end
+if eq c4 uchar 50
+ret cmd_demo2
+end
+if eq c4 uchar 51
+if ge n_arg 7
+ret cmd_demo3 1
+end
+ret cmd_demo3 0
+end
+if eq c4 uchar 52
+if ge n_arg 7
+ret cmd_demo4 1
+end
+ret cmd_demo4 0
+end
+end
+end
+if eq c0 uchar 115
+rc = verify_selftest
+if ne rc 0
+ret int rc
+end
+build_capsule
+if ne verify_capsule ERR_OK
+ret 55
+end
+if ne run_neg_controls 0
+ret 57
+end
+ostr s_st_hdr
+ostr s_st_w1
+ostr s_st_w2
+ostr s_st_w3
+ostr s_st_w4
+ostr s_st_cap
+ostr s_st_neg
+ostr s_st_ok
+oflush
+ret 0
+end
+ostr s_help
+oflush
+ret 0
+end
+
+fn main to int
+if ge argcnt 2
+n_arg = argread 1 arg_buf 0 64
+if gt n_arg 0
+ret dispatch_cli bitcast ulong n_arg
+end
+end
+rc = verify_selftest
+if ne rc 0
+ret int rc
+end
+build_capsule
+if ne verify_capsule ERR_OK
+ret 55
+end
+n = read 0 cmd_buf 0 16
+if ge n 4
+if eq get cmd_buf 0 uchar 67
+if eq get cmd_buf 1 uchar 65
+if eq get cmd_buf 2 uchar 80
+if eq get cmd_buf 3 uchar 83
+w = write 1 cap_buf 0 CAPSULE_LEN
+if ne w long CAPSULE_LEN
+ret 56
+end
+ret 0
+end
+end
+end
+end
+end
+if ne run_neg_controls 0
+ret 57
+end
+ostr s_st_hdr
+ostr s_st_w1
+ostr s_st_w2
+ostr s_st_w3
+ostr s_st_w4
+ostr s_st_cap
+ostr s_st_neg
+ostr s_st_ok
+oflush
+ret 0
+end

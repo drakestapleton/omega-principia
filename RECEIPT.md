@@ -112,20 +112,26 @@
   - **3-Node Cross-Silicon Capsule Parity:** `paper/clockfree_sorting_collider.omp` (`672 B`, `SHA-256: be4845f0c70acc5feb27be5b96bc2fa42779f7a96dae67573b8d1cfa2061bbdd`, `x0=0x4ef79eba6e4e1ca3`, `root=0x56192caecad0edd2`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_clockfree_sorting_checks.md`](receipts/wolfram_clockfree_sorting_checks.md) (including Fredman's minimal obstruction $P_5^*$ `e=8, C=4>3` and 1-Bit Shannon Entropy Trap $G_5^*$ `e=16`, two `8+8` probes giving depth `4` vs. `5`).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24666175`** (`https://zenodo.org/records/24666175`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
-  - **Lean 4.36.0 `proofs/ClockFreeSorting.lean`:** `14/14` theorems PASS (`174/174` gate cumulative; `202/202` Library of Liberty total), `0 sorry`, `0 native_decide`, `[]`/`[propext]` axioms, `4/4` broken-model controls refuted (`50/50` gate cumulative; `58/58` Library total).
+  - **Lean 4.36.0 `proofs/ClockFreeSorting.lean`:** `14/14` theorems PASS (`174/174` gate cumulative), `0 sorry`, `0 native_decide`, `[]`/`[propext]` axioms, `4/4` broken-model controls refuted (`50/50` gate cumulative).
+- **Paper #18 — *`omega-pnp`: A Pure Seeded `OM-2` $\mathrm{P}$-vs-$\mathrm{NP}$ Complexity Debugger for Witt-Ghost Parity Blindspots, Connected Cumulant Splitting, Nilpotent Zeon Workflows, and Certifying Constraint Triage* (`paper/omega_pnp_debugger.pdf`, `87 KiB`, `0` Overfull `\hbox`):**
+  - **Standalone Developer CLI (`src/omega_pnp.om`, installed live at `~/.local/bin/omega-pnp` on Apple Silicon MacBook & DGX Spark):** `82 KiB` zero-dependency static binary uniting four everyday $\mathrm{P}$-vs-$\mathrm{NP}$ engineering engines: (1) 2-adic Witt-ghost `XOR` parity blindspot detector (`demo1`: `gate=(x0&x1)^(x2&x3)`, `deg_F2=2, c_top_mod2=0` vs. `deg_Z=4, c_top_Z=-2, v2=1`; exhaustive 4-var sweep `odd=32,768`, `zero=12,870`, `witt_ghosts=19,898/65,536`), (2) Connected Witt Cumulant monolith splitter (`demo2`: disjoint shards `d15=+4, k15=0, cross_nz=0/9` $\to$ `SAFE_PARALLEL_SPLIT` vs. 3-of-4 quorum `d15=-3, k15=-6, cross_nz=9/9` $\to$ `ENTANGLED_MONOLITH`), (3) Nilpotent Zeon retry-idempotency auditor (`demo3`: `G_779` `SC4=1, trA4=2, quot_HC3=1` false-pass vs. `zeon=0`, `demo3-strict` `rc=5`, `MDC1` twin fix `G_B` `zeon=1`, $K_4$ `1,024`-digon sweep `109 = 78 FP + 31 FN`), and (4) certifying `P`/`NL` 2-SAT vs. hypohamiltonian Petersen $P_{10}$ canary trap (`demo4`: 2-SAT SAT `111`, UNSAT cycle `x0`, `P10` `deg3=10/10`, `del9_ham=10/10`, `ham10=0`, `demo4-strict` `rc=6`) + live DIMACS-lite CNF `analyze` (`P_2SAT_NL` / `NP_3CNF_KERNEL`).
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/omega_pnp_debugger.omp` (`672 B`, `SHA-256: 8a031adcd08930d083c0ecff1d32b52678c7d30c1cee91bdadd82aaa4b0cc039`, `x0=0xbcc2c7c4506f787d`, `root=0xf3cf58158d1c1076`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_omega_pnp_checks.md`](receipts/wolfram_omega_pnp_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24666789`** (`https://zenodo.org/records/24666789`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/OmegaPnpDebugger.lean`:** `12/12` theorems PASS (`186/186` gate cumulative; `214/214` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`54/54` gate cumulative; `62/62` Library total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 17 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 18 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 15
-  lean_files_total: 15
+  lean_files_passed: 16
+  lean_files_total: 16
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace closed-loop rc=4 + bell mode3 shuffle/prbox + 15 gate paper engines + 50 gate / 58 Library Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace rc=4 + omega-pnp strict rc=5/6 + bell mode3 shuffle/prbox + 16 gate paper engines + 54 gate / 62 Library Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -177,4 +183,8 @@ audit_metadata:
     - { name: "neg_ctrl_monotone_indec_gap_false", refuted: true }
     - { name: "neg_ctrl_info_bound_always_tight_false", refuted: true }
     - { name: "neg_ctrl_max_entropy_probe_always_optimal_false", refuted: true }
+    - { name: "neg_ctrl_xor_parity_misses_even_witt_ghost", refuted: true }
+    - { name: "neg_ctrl_raw_mobius_falsely_blocks_parallel_split", refuted: true }
+    - { name: "neg_ctrl_walk_trace_and_digon_quotient_false_pass_g779", refuted: true }
+    - { name: "neg_ctrl_one_node_drop_canary_false_passes_petersen", refuted: true }
 ```

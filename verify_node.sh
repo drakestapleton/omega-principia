@@ -118,6 +118,7 @@ $ROOT/paper/omega_trace.omp
 $ROOT/paper/clockfree_sorting_collider.omp
 $ROOT/paper/omega_pnp_debugger.omp
 $ROOT/paper/photon_pair_collider.omp
+$ROOT/paper/causal_lightcone_entropy.omp
 "
 
 CNT=0

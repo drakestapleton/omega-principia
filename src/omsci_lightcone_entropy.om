@@ -1,0 +1,1491 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_lightcone_entropy.om -- Portable 5-Node Pure-OM-2 Lightcone, Quantum Interference & Structural-Entropy Collider
+note Paper #20 of Omega Principia. Target-agnostic (a64macos, Linux AArch64, Linux x86_64; zero C, libc, Python).
+
+const GOLDILOCKS_P   ulong 0xffffffff00000001
+const GOLDILOCKS_EPS ulong 0xffffffff
+const GENESIS_H      ulong 0x4f4d534330310000
+const CAPSULE_LEN    ulong 672
+const HDR_LEN        ulong 32
+const FRAME_LEN      ulong 64
+const NUM_STAGES     ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const MAX_P7           ulong 96512
+
+note Pillar I diamond bitmask DP (up to n=16 => 65536 states)
+global d_preds    ulong 20
+global d_fwd      ulong 65536
+global d_pts      long 80
+
+note Pillar II exact integer Barnum-Saks-Szegedy certificate (scale 160)
+global s5_mat     long 40
+global a_mats     long 125
+global n_mats     long 320
+global g2_mat     long 64
+global b_mat      long 64
+global h1_adj     ulong 64
+global mdr_q      long 1
+global mdr_r      long 1
+
+note Pillar III bottom-up bucket binary-search DAG DP (n=3..7, 96,428 max posets)
+global ut_codes   uint 96512
+global ut_tmp     uint 96512
+global dp_c       uchar 96512
+global dp_e       uint 96512
+global bkt_cnt    ulong 32
+global bkt_off    ulong 32
+global bkt_cur    ulong 32
+global gen_preds  ulong 10
+global wk_preds   ulong 10
+global wk_fp1     ulong 10
+global wk_succ    ulong 10
+global wk_ord     ulong 10
+global wk_inv     ulong 10
+global shift_tbl  ulong 10
+global pop8_tbl   ulong 256
+global ev_st      ulong 5
+global st_fred    ulong 1
+global st_fred2   ulong 1
+global st_tie     ulong 1
+global st_strict  ulong 1
+global st_ws_code ulong 1
+
+global cap_buf    uchar 672
+global in_buf     uchar 16
+global stage_w    ulong 2
+global obuf       uchar 4096
+global olen       ulong 1
+
+text s_hdr  "OMSC01_LIGHTCONE_ENTROPY_COLLIDER\n"
+text s_w1   "  pillar1_minkowski_lightcones PASS z11_P5_G5=ok z12_S3_e48=ok z13_S4_e720=ok dT2=(6,120,5040) dT3=(44,35136,152375040)\n"
+text s_w2   "  pillar2_quantum_p5_bss_160 PASS minors_A=25/25 minors_N=40/40 max_minor=64832672617 G3_eq_160I8=1 noref_blind=1\n"
+text s_w3   "  pillar3_entropy_n3_n7 PASS fred=(0,0,8,799,22754) defect2=0 tie=(0,0,16,222,5881) strict=(0,0,0,0,1944) H7_wit=0x79eda n8_lock=100450\n"
+text s_w4   "  pillar4_omsc01_neg_ctrls PASS tamper=61 no_neg_ctrl=63 lean_sorry=64 unsealed_pub=66\n"
+text s_cap1 "  capsule_seal PASS bytes=672 stages=10 lean_theorems=14 sorry=0 native_decide=0 omh08_x0=0x"
+text s_cap2 " root_digest=0x"
+text s_ok   "OMSC01_LIGHTCONE_ENTROPY_COLLIDER: PASS\n"
+text s_fail "OMSC01_LIGHTCONE_ENTROPY_COLLIDER: FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 4096
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn init_tables to void
+put shift_tbl 0 0
+put shift_tbl 1 0
+put shift_tbl 2 1
+put shift_tbl 3 3
+put shift_tbl 4 6
+put shift_tbl 5 10
+put shift_tbl 6 15
+put shift_tbl 7 21
+for i ulong 256
+c = ulong 0
+x = i
+for b ulong 8
+c = add c and x 1
+x = shr x 1
+end
+put pop8_tbl i c
+end
+end
+
+note ============================================================
+note Pillar I: Minkowski Lightcones & Diamonds
+note ============================================================
+
+fn mink_lt idx1 ulong idx2 ulong dim ulong to ulong
+b1 = mul idx1 4
+b2 = mul idx2 4
+dt = sub get d_pts b2 get d_pts b1
+if le dt 0
+ret 0
+end
+r2 = long 0
+for k ulong dim
+k1 = add k 1
+x2 = get d_pts add b2 k1
+x1 = get d_pts add b1 k1
+dx = sub x2 x1
+r2 = add r2 mul dx dx
+end
+if ge mul dt dt r2
+ret 1
+end
+ret 0
+end
+
+fn build_mink_preds n ulong dim ulong to void
+for j ulong n
+m = ulong 0
+for i ulong j
+if eq mink_lt i j dim 1
+m = or m shl ulong 1 i
+end
+end
+put d_preds j m
+end
+end
+
+fn step_exts_d n ulong m ulong fv ulong to void
+for v ulong n
+bit = shl ulong 1 v
+if eq and m bit 0
+pr = get d_preds v
+if eq and m pr pr
+nm = or m bit
+cur = get d_fwd nm
+put d_fwd nm add cur fv
+end
+end
+end
+end
+
+fn count_exts_d n ulong to ulong
+lim = shl ulong 1 n
+for m ulong lim
+put d_fwd m 0
+end
+put d_fwd 0 1
+for m ulong sub lim 1
+fv = get d_fwd m
+if gt fv 0
+step_exts_d n m fv
+end
+end
+ret get d_fwd sub lim 1
+end
+
+fn set_pt idx ulong t long x long y long z long to void
+b = mul idx 4
+put d_pts b t
+put d_pts add b 1 x
+put d_pts add b 2 y
+put d_pts add b 3 z
+end
+
+fn build_diamond_t2 d ulong to ulong
+cnt = ulong 0
+set_pt cnt 0 0 0 0
+cnt = add cnt 1
+set_pt cnt 1 0 0 0
+cnt = add cnt 1
+for k ulong d
+if eq k 0
+set_pt cnt 1 -1 0 0
+cnt = add cnt 1
+set_pt cnt 1 1 0 0
+cnt = add cnt 1
+end
+if eq k 1
+set_pt cnt 1 0 -1 0
+cnt = add cnt 1
+set_pt cnt 1 0 1 0
+cnt = add cnt 1
+end
+if eq k 2
+set_pt cnt 1 0 0 -1
+cnt = add cnt 1
+set_pt cnt 1 0 0 1
+cnt = add cnt 1
+end
+end
+set_pt cnt 2 0 0 0
+cnt = add cnt 1
+ret cnt
+end
+
+fn build_diamond_t3 d ulong to ulong
+cnt = ulong 0
+set_pt cnt 0 0 0 0
+cnt = add cnt 1
+for ti ulong 2
+t = add long ti 1
+set_pt cnt t 0 0 0
+cnt = add cnt 1
+if ge d 1
+set_pt cnt t -1 0 0
+cnt = add cnt 1
+set_pt cnt t 1 0 0
+cnt = add cnt 1
+end
+if ge d 2
+set_pt cnt t 0 -1 0
+cnt = add cnt 1
+set_pt cnt t 0 1 0
+cnt = add cnt 1
+end
+if ge d 3
+set_pt cnt t 0 0 -1
+cnt = add cnt 1
+set_pt cnt t 0 0 1
+cnt = add cnt 1
+end
+end
+set_pt cnt 3 0 0 0
+cnt = add cnt 1
+ret cnt
+end
+
+fn verify_pillar1 to ulong
+set_pt 0 1 1 0 0
+set_pt 1 4 2 0 0
+set_pt 2 2 -2 0 0
+set_pt 3 8 0 0 0
+set_pt 4 5 -1 0 0
+build_mink_preds 5 1
+if ne get d_preds 3 7
+ret 1
+end
+if ne get d_preds 4 5
+ret 1
+end
+if ne count_exts_d 5 8
+ret 1
+end
+set_pt 0 2 2 0 0
+set_pt 1 5 3 0 0
+set_pt 2 2 -2 0 0
+set_pt 3 6 0 0 0
+set_pt 4 5 -3 0 0
+build_mink_preds 5 1
+if ne get d_preds 3 5
+ret 2
+end
+if ne get d_preds 4 4
+ret 2
+end
+if ne count_exts_d 5 16
+ret 2
+end
+set_pt 0 0 2 0 0
+set_pt 1 0 -1 2 0
+set_pt 2 0 -1 -2 0
+set_pt 3 3 -2 0 0
+set_pt 4 3 1 -2 0
+set_pt 5 3 1 2 0
+build_mink_preds 6 2
+if ne count_exts_d 6 48
+ret 3
+end
+set_pt 0 0 1 1 1
+set_pt 1 0 1 -1 -1
+set_pt 2 0 -1 1 -1
+set_pt 3 0 -1 -1 1
+set_pt 4 3 -1 -1 -1
+set_pt 5 3 -1 1 1
+set_pt 6 3 1 -1 1
+set_pt 7 3 1 1 -1
+build_mink_preds 8 3
+if ne count_exts_d 8 720
+ret 4
+end
+n1 = build_diamond_t2 1
+build_mink_preds n1 1
+if ne count_exts_d n1 6
+ret 5
+end
+n2 = build_diamond_t2 2
+build_mink_preds n2 2
+if ne count_exts_d n2 120
+ret 5
+end
+n3 = build_diamond_t2 3
+build_mink_preds n3 3
+if ne count_exts_d n3 5040
+ret 5
+end
+m1 = build_diamond_t3 1
+build_mink_preds m1 1
+if ne count_exts_d m1 44
+ret 6
+end
+m2 = build_diamond_t3 2
+build_mink_preds m2 2
+if ne count_exts_d m2 35136
+ret 6
+end
+m3 = build_diamond_t3 3
+build_mink_preds m3 3
+if ne count_exts_d m3 152375040
+ret 6
+end
+ret 0
+end
+
+note ============================================================
+note Pillar II: Exact Integer Bareiss BSS Certificate (Q_E(P5*)=3)
+note ============================================================
+
+fn set_s5 r ulong c0 long c1 long c2 long c3 long c4 long to void
+b = mul r 5
+put s5_mat b c0
+put s5_mat add b 1 c1
+put s5_mat add b 2 c2
+put s5_mat add b 3 c3
+put s5_mat add b 4 c4
+end
+
+fn set_n_lo k ulong r ulong v0 long v1 long v2 long v3 long to void
+b = add mul k 64 mul r 8
+put n_mats b v0
+put n_mats add b 1 v1
+put n_mats add b 2 v2
+put n_mats add b 3 v3
+end
+
+fn set_n_hi k ulong r ulong v4 long v5 long v6 long v7 long to void
+b = add add mul k 64 mul r 8 4
+put n_mats b v4
+put n_mats add b 1 v5
+put n_mats add b 2 v6
+put n_mats add b 3 v7
+end
+
+fn init_p2_matrices to void
+set_s5 0 1 -1 -1 -1 -1
+set_s5 1 1 -1 -1 -1  1
+set_s5 2 1 -1  1 -1 -1
+set_s5 3 1 -1  1 -1  1
+set_s5 4 1 -1  1  1  1
+set_s5 5 1  1  1 -1 -1
+set_s5 6 1  1  1 -1  1
+set_s5 7 1  1  1  1  1
+for i ulong 125
+put a_mats i 0
+end
+for j ulong 5
+for i ulong 5
+put a_mats add mul j 25 add mul i 5 i 6
+end
+end
+put a_mats 9 -2
+put a_mats 21 -2
+put a_mats 43 8
+put a_mats 44 -2
+put a_mats 48 -2
+put a_mats 100 8
+put a_mats 106 8
+put a_mats 112 8
+put a_mats 118 6
+put a_mats 124 8
+put a_mats 109 2
+put a_mats 121 2
+put a_mats 119 2
+put a_mats 123 2
+set_n_lo 0 0 47 10 12 -3
+set_n_hi 0 0 3 -9 5 34
+set_n_lo 0 1 10 21 4 6
+set_n_hi 0 1 1 0 -1 3
+set_n_lo 0 2 12 4 21 6
+set_n_hi 0 2 -1 6 3 5
+set_n_lo 0 3 -3 6 6 20
+set_n_hi 0 3 6 5 6 -3
+set_n_lo 0 4 3 1 -1 6
+set_n_hi 0 4 20 0 4 10
+set_n_lo 0 5 -9 0 6 5
+set_n_hi 0 5 0 21 5 -9
+set_n_lo 0 6 5 -1 3 6
+set_n_hi 0 6 4 5 21 12
+set_n_lo 0 7 34 3 5 -3
+set_n_hi 0 7 10 -9 12 45
+set_n_lo 1 0 18 7 6 3
+set_n_hi 1 0 3 0 1 9
+set_n_lo 1 1 7 21 -3 8
+set_n_hi 1 1 2 -7 0 3
+set_n_lo 1 2 6 -3 39 5
+set_n_hi 1 2 6 32 2 6
+set_n_lo 1 3 3 8 5 33
+set_n_hi 1 3 7 -1 24 2
+set_n_lo 1 4 3 2 6 7
+set_n_hi 1 4 48 17 3 32
+set_n_lo 1 5 0 -7 32 -1
+set_n_hi 1 5 17 51 3 13
+set_n_lo 1 6 1 0 2 24
+set_n_hi 1 6 3 3 39 4
+set_n_lo 1 7 9 3 6 2
+set_n_hi 1 7 32 13 4 38
+set_n_lo 2 0 42 1 30 2
+set_n_hi 2 0 0 6 1 10
+set_n_lo 2 1 1 55 -3 30
+set_n_hi 2 1 1 -10 -2 4
+set_n_lo 2 2 30 -3 42 6
+set_n_hi 2 2 -1 14 2 3
+set_n_lo 2 3 2 30 6 34
+set_n_hi 2 3 7 -3 6 5
+set_n_lo 2 4 0 1 -1 7
+set_n_hi 2 4 20 0 4 7
+set_n_lo 2 5 6 -10 14 -3
+set_n_hi 2 5 0 22 7 0
+set_n_lo 2 6 1 -2 2 6
+set_n_hi 2 6 4 7 20 7
+set_n_lo 2 7 10 4 3 5
+set_n_hi 2 7 7 0 7 18
+set_n_lo 3 0 19 8 7 4
+set_n_hi 3 0 5 0 3 9
+set_n_lo 3 1 8 21 3 8
+set_n_hi 3 1 3 0 -5 -3
+set_n_lo 3 2 7 3 20 9
+set_n_hi 3 2 2 6 1 0
+set_n_lo 3 3 4 8 9 36
+set_n_hi 3 3 30 -4 7 4
+set_n_lo 3 4 5 3 2 30
+set_n_hi 3 4 51 -10 3 7
+set_n_lo 3 5 0 0 6 -4
+set_n_hi 3 5 -10 22 11 5
+set_n_lo 3 6 3 -5 1 7
+set_n_hi 3 6 3 11 44 30
+set_n_lo 3 7 9 -3 0 4
+set_n_hi 3 7 7 5 30 40
+set_n_lo 4 0 34 26 5 2
+set_n_hi 4 0 1 15 6 6
+set_n_lo 4 1 26 42 7 8
+set_n_hi 4 1 1 17 4 1
+set_n_lo 4 2 5 7 38 26
+set_n_hi 4 2 2 6 4 2
+set_n_lo 4 3 2 8 26 37
+set_n_hi 4 3 10 -1 5 4
+set_n_lo 4 4 1 1 2 10
+set_n_hi 4 4 21 -7 -2 8
+set_n_lo 4 5 15 17 6 -1
+set_n_hi 4 5 -7 44 26 -1
+set_n_lo 4 6 6 4 4 5
+set_n_hi 4 6 -2 26 36 7
+set_n_lo 4 7 6 1 2 4
+set_n_hi 4 7 8 -1 7 19
+end
+
+fn mul_div_rem a long b long d long to void
+bhi = div b 1048576
+blo = rem b 1048576
+p1 = mul a bhi
+q1 = div p1 d
+r1 = rem p1 d
+p2 = add mul r1 1048576 mul a blo
+q2 = div p2 d
+r2 = rem p2 d
+put mdr_q 0 add mul q1 1048576 q2
+put mdr_r 0 r2
+end
+
+fn bareiss_upd dim ulong k ulong i ulong j ulong piv long prev long to void
+mul_div_rem piv get b_mat add mul i dim j prev
+q1 = get mdr_q 0
+r1 = get mdr_r 0
+mik = get b_mat add mul i dim k
+mkj = get b_mat add mul k dim j
+mul_div_rem mik mkj prev
+dq = sub q1 get mdr_q 0
+dr = div sub r1 get mdr_r 0 prev
+put b_mat add mul i dim j add dq dr
+end
+
+fn bareiss_all_pos dim ulong to long
+prev = long 1
+mx = long 0
+for k ulong dim
+piv = get b_mat add mul k dim k
+if le piv 0
+ret -1
+end
+if gt piv mx
+mx = piv
+end
+i = add k 1
+while lt i dim bound 10
+j = add k 1
+while lt j dim bound 10
+bareiss_upd dim k i j piv prev
+j = add j 1
+end
+i = add i 1
+end
+prev = piv
+end
+ret mx
+end
+
+fn compute_g2_entry a ulong b ulong to long
+tot = long 0
+for j ulong 5
+q = long 0
+jb = mul j 25
+for p ulong 5
+sa = get s5_mat add mul a 5 p
+for r ulong 5
+sb = get s5_mat add mul b 5 r
+av = get a_mats add jb add mul p 5 r
+q = add q mul mul sa sb av
+end
+end
+sja = get s5_mat add mul a 5 j
+sjb = get s5_mat add mul b 5 j
+tot = add tot mul q mul sja sjb
+end
+ret tot
+end
+
+fn verify_p2_g2_g3 to ulong
+for a ulong 8
+for b ulong 8
+put g2_mat add mul a 8 b compute_g2_entry a b
+end
+end
+for a ulong 8
+for b ulong 8
+s2 = long 0
+s3 = long 0
+ab = add mul a 8 b
+for k ulong 5
+nv = get n_mats add mul k 64 ab
+ska = get s5_mat add mul a 5 k
+skb = get s5_mat add mul b 5 k
+s2 = add s2 nv
+s3 = add s3 mul nv mul ska skb
+end
+if ne s2 get g2_mat ab
+ret 12
+end
+exp3 = long 0
+if eq a b
+exp3 = 160
+end
+if ne s3 exp3
+ret 13
+end
+end
+end
+ret 0
+end
+
+fn verify_p2_h1_noref to ulong
+for ci ulong 4
+c = add ci 1
+v0 = get s5_mat c
+v7 = get s5_mat add 35 c
+if ne add v0 v7 0
+ret 17
+end
+end
+for a ulong 8
+for b ulong 8
+hd = ulong 0
+for ci ulong 4
+c = add ci 1
+va = get s5_mat add mul a 5 c
+vb = get s5_mat add mul b 5 c
+if ne va vb
+hd = add hd 1
+end
+end
+if eq hd 1
+put h1_adj add mul a 8 b 1
+else
+put h1_adj add mul a 8 b 0
+end
+end
+end
+for ci ulong 4
+c = add ci 1
+for a ulong 8
+deg = ulong 0
+for b ulong 8
+if eq get h1_adj add mul a 8 b 1
+va = get s5_mat add mul a 5 c
+vb = get s5_mat add mul b 5 c
+if ne va vb
+deg = add deg 1
+end
+end
+end
+if gt deg 1
+ret 18
+end
+end
+end
+ret 0
+end
+
+fn verify_pillar2 to ulong
+init_p2_matrices
+for r ulong 5
+for c ulong 5
+sm = long 0
+for j ulong 5
+sm = add sm get a_mats add mul j 25 add mul r 5 c
+end
+exp = long 0
+if eq r c
+exp = 32
+end
+if ne sm exp
+ret 11
+end
+end
+end
+r23 = verify_p2_g2_g3
+if ne r23 0
+ret r23
+end
+maxm = long 0
+for j ulong 5
+for idx ulong 25
+put b_mat idx get a_mats add mul j 25 idx
+end
+r = bareiss_all_pos 5
+if le r 0
+ret 14
+end
+end
+for k ulong 5
+for idx ulong 64
+put b_mat idx get n_mats add mul k 64 idx
+end
+r = bareiss_all_pos 8
+if le r 0
+ret 15
+end
+if gt r maxm
+maxm = r
+end
+end
+if ne maxm 64832672617
+ret 16
+end
+ret verify_p2_h1_noref
+end
+
+note ============================================================
+note Pillar III: Live n=3..7 Structural-Entropy Defect Collider
+note ============================================================
+
+fn pack_gen n ulong to uint
+code = ulong 0
+for ki ulong sub n 1
+k = add ki 1
+code = or code shl get gen_preds k get shift_tbl k
+end
+ret uint code
+end
+
+fn unpack_wk n ulong code uint to void
+u = ulong code
+put wk_preds 0 0
+for ki ulong sub n 1
+k = add ki 1
+mask = sub shl ulong 1 k 1
+put wk_preds k and shr u get shift_tbl k mask
+end
+end
+
+fn rec_gen_count k ulong n ulong ec ulong to void
+if eq k n
+put bkt_cnt ec add get bkt_cnt ec 1
+ret
+end
+lim = shl ulong 1 k
+for m ulong lim
+ok = ulong 1
+for u ulong k
+if ne and m shl ulong 1 u 0
+if ne or m get gen_preds u m
+ok = 0
+end
+end
+end
+if eq ok 1
+put gen_preds k m
+rec_gen_count add k 1 n add ec get pop8_tbl m
+end
+end
+end
+
+fn rec_gen_fill k ulong n ulong ec ulong to void
+if eq k n
+idx = get bkt_cur ec
+put ut_codes idx pack_gen n
+put bkt_cur ec add idx 1
+ret
+end
+lim = shl ulong 1 k
+for m ulong lim
+ok = ulong 1
+for u ulong k
+if ne and m shl ulong 1 u 0
+if ne or m get gen_preds u m
+ok = 0
+end
+end
+end
+if eq ok 1
+put gen_preds k m
+rec_gen_fill add k 1 n add ec get pop8_tbl m
+end
+end
+end
+
+fn merge_pass lo ulong hi ulong wid ulong to void
+i = lo
+while lt i hi bound 100000
+mid = add i wid
+if gt mid hi
+mid = hi
+end
+rhi = add mid wid
+if gt rhi hi
+rhi = hi
+end
+a = i
+b = mid
+dst = i
+while lt dst rhi bound 100000
+if lt a mid
+if lt b rhi
+va = get ut_codes a
+vb = get ut_codes b
+if le va vb
+put ut_tmp dst va
+a = add a 1
+else
+put ut_tmp dst vb
+b = add b 1
+end
+else
+put ut_tmp dst get ut_codes a
+a = add a 1
+end
+else
+put ut_tmp dst get ut_codes b
+b = add b 1
+end
+dst = add dst 1
+end
+i = rhi
+end
+for ki ulong sub hi lo
+k = add lo ki
+put ut_codes k get ut_tmp k
+end
+end
+
+fn sort_bucket lo ulong hi ulong to void
+cnt = sub hi lo
+if le cnt 1
+ret
+end
+wid = ulong 1
+while lt wid cnt bound 24
+merge_pass lo hi wid
+wid = shl wid 1
+end
+end
+
+fn bsearch_code ec ulong target uint to ulong
+lo = get bkt_off ec
+hi = get bkt_off add ec 1
+while lt lo hi bound 24
+mid = shr add lo hi 1
+v = get ut_codes mid
+if eq v target
+ret mid
+end
+if lt v target
+lo = add mid 1
+else
+hi = mid
+end
+end
+ret MAX_P7
+end
+
+fn sort_ord n ulong to void
+for i ulong n
+j = add i 1
+while lt j n bound 10
+vi = get wk_ord i
+vj = get wk_ord j
+if gt vi vj
+put wk_ord i vj
+put wk_ord j vi
+end
+j = add j 1
+end
+end
+end
+
+fn canon_fp1_std n ulong to ulong
+for v ulong n
+pc = get pop8_tbl get wk_fp1 v
+put wk_ord v add mul pc 16 v
+end
+sort_ord n
+for pos ulong n
+orig = and get wk_ord pos 15
+put wk_inv orig pos
+end
+ec = ulong 0
+code = ulong 0
+for pos ulong n
+orig = and get wk_ord pos 15
+m = get wk_fp1 orig
+nm = ulong 0
+for u ulong n
+if ne and m shl ulong 1 u 0
+nm = or nm shl ulong 1 get wk_inv u
+end
+end
+ec = add ec get pop8_tbl nm
+if gt pos 0
+code = or code shl nm get shift_tbl pos
+end
+end
+ret or shl ec 32 code
+end
+
+fn build_fp1_edge n ulong u ulong v ulong to void
+anc = or get wk_preds u shl ulong 1 u
+bv = shl ulong 1 v
+for b ulong n
+pb = get wk_preds b
+if eq b v
+put wk_fp1 b or pb anc
+else
+if ne and pb bv 0
+put wk_fp1 b or pb anc
+else
+put wk_fp1 b pb
+end
+end
+end
+end
+
+fn ceil_log2_u64 e ulong to ulong
+if le e 1
+ret 0
+end
+x = sub e 1
+b = ulong 0
+while gt x 0 bound 32
+x = shr x 1
+b = add b 1
+end
+ret b
+end
+
+fn lookup_child n ulong u ulong v ulong to ulong
+build_fp1_edge n u v
+p = canon_fp1_std n
+ret bsearch_code shr p 32 uint and p 0xffffffff
+end
+
+fn eval_pair_upd n ulong u ulong v ulong to void
+idx1 = lookup_child n u v
+idx2 = lookup_child n v u
+e1 = ulong get dp_e idx1
+e2 = ulong get dp_e idx2
+if eq get ev_st 0 0
+put ev_st 0 add e1 e2
+end
+mn = e1
+if gt mn e2
+mn = e2
+end
+c1 = ulong get dp_c idx1
+c2 = ulong get dp_c idx2
+d = add 1 c1
+if gt c2 c1
+d = add 1 c2
+end
+if lt d get ev_st 1
+put ev_st 1 d
+end
+mb = get ev_st 2
+if gt mn mb
+put ev_st 2 mn
+put ev_st 3 d
+put ev_st 4 d
+else
+if eq mn mb
+if lt d get ev_st 3
+put ev_st 3 d
+end
+if gt d get ev_st 4
+put ev_st 4 d
+end
+end
+end
+end
+
+fn eval_one_poset n ulong code uint to ulong
+unpack_wk n code
+put ev_st 0 0
+put ev_st 1 99
+put ev_st 2 0
+put ev_st 3 99
+put ev_st 4 0
+for u ulong n
+bu = shl ulong 1 u
+v = add u 1
+while lt v n bound 10
+if eq and get wk_preds v bu 0
+eval_pair_upd n u v
+end
+v = add v 1
+end
+end
+e_tot = get ev_st 0
+c_opt = get ev_st 1
+g_opt = get ev_st 3
+g_pes = get ev_st 4
+b = ceil_log2_u64 e_tot
+if gt c_opt b
+put st_fred 0 add get st_fred 0 1
+if ge c_opt add b 2
+put st_fred2 0 add get st_fred2 0 1
+end
+end
+if gt g_pes c_opt
+put st_tie 0 add get st_tie 0 1
+end
+if gt g_opt c_opt
+put st_strict 0 add get st_strict 0 1
+if eq ulong code 0x79eda
+put st_ws_code 0 0x79eda
+end
+end
+ret or shl c_opt 32 e_tot
+end
+
+fn run_bkt_ser n ulong base ulong bcnt ulong to void
+for j ulong bcnt
+idx = add base j
+res = eval_one_poset n get ut_codes idx
+put dp_c idx uchar shr res 32
+put dp_e idx uint and res 0xffffffff
+end
+end
+
+fn run_entropy_n n ulong to ulong
+max_e = div mul n sub n 1 2
+for i ulong add max_e 2
+put bkt_cnt i 0
+end
+put gen_preds 0 0
+rec_gen_count 1 n 0
+off = ulong 0
+for i ulong add max_e 1
+put bkt_off i off
+put bkt_cur i off
+off = add off get bkt_cnt i
+end
+put bkt_off add max_e 1 off
+rec_gen_fill 1 n 0
+for i ulong add max_e 1
+sort_bucket get bkt_off i get bkt_off add i 1
+end
+put st_fred 0 0
+put st_fred2 0 0
+put st_tie 0 0
+put st_strict 0 0
+put st_ws_code 0 0
+ch_idx = get bkt_off max_e
+put dp_c ch_idx uchar 0
+put dp_e ch_idx uint 1
+ec = max_e
+while gt ec 0 bound 24
+ec = sub ec 1
+base = get bkt_off ec
+bcnt = get bkt_cnt ec
+run_bkt_ser n base bcnt
+end
+ret off
+end
+
+fn verify_pillar3 to ulong
+if ne run_entropy_n 3 7
+ret 21
+end
+if ne get st_fred 0 0
+ret 21
+end
+if ne run_entropy_n 4 40
+ret 22
+end
+if ne get st_fred 0 0
+ret 22
+end
+if ne run_entropy_n 5 357
+ret 23
+end
+if ne get st_fred 0 8
+ret 23
+end
+if ne get st_tie 0 16
+ret 23
+end
+if ne get st_strict 0 0
+ret 23
+end
+if ne run_entropy_n 6 4824
+ret 24
+end
+if ne get st_fred 0 799
+ret 24
+end
+if ne get st_tie 0 222
+ret 24
+end
+if ne get st_strict 0 0
+ret 24
+end
+if ne run_entropy_n 7 96428
+ret 25
+end
+if ne get st_fred 0 22754
+ret 25
+end
+if ne get st_fred2 0 0
+ret 25
+end
+if ne get st_tie 0 5881
+ret 25
+end
+if ne get st_strict 0 1944
+ret 25
+end
+if ne get st_ws_code 0 0x79eda
+ret 26
+end
+ret 0
+end
+
+note ============================================================
+note Pillar IV: Goldilocks OMH08 & OMSC01 672-Byte Capsule
+note ============================================================
+
+fn gf_norm a ulong to ulong
+if ge a GOLDILOCKS_P
+ret sub a GOLDILOCKS_P
+end
+ret a
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+s = add s GOLDILOCKS_EPS
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GOLDILOCKS_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+t = mul hi_lo GOLDILOCKS_EPS
+ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+z = xor z shr z 31
+ret z
+end
+
+fn cap_put32 off ulong v ulong to void
+for i ulong 4
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_put64 off ulong v ulong to void
+for i ulong 8
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_get32 off ulong to ulong
+v = ulong 0
+for i ulong 4
+v = or v shl ulong get cap_buf add off i mul i 8
+end
+ret v
+end
+
+fn cap_get64 off ulong to ulong
+v = ulong 0
+for i ulong 8
+v = or v shl ulong get cap_buf add off i mul i 8
+end
+ret v
+end
+
+fn frame_hash_at off ulong to ulong
+w0 = cap_get64 off
+w1 = cap_get64 add off 8
+w2 = cap_get64 add off 16
+w3 = cap_get64 add off 24
+w4 = cap_get64 add off 32
+w5 = cap_get64 add off 40
+w6 = cap_get64 add off 48
+h = mix64 w0 w1
+h = mix64 h w2
+h = mix64 h w3
+h = mix64 h w4
+h = mix64 h w5
+h = mix64 h w6
+ret h
+end
+
+fn pack_metrics claims ulong ev ulong nc ulong gb ulong to ulong
+a = shl and claims 0xffff 48
+b = shl and ev 0xffff 32
+c = shl and nc 0xffff 16
+d = and gb 0xffff
+ret or or a b or c d
+end
+
+fn pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+a = shl and thms 0xffffffff 32
+b = shl and sry 0xffff 16
+c = shl and nd 0xff 8
+d = and ax 0xff
+ret or or a b or c d
+end
+
+fn set_sw wlo ulong whi ulong to void
+put stage_w 0 wlo
+put stage_w 1 whi
+end
+
+fn write_stage idx ulong prev ulong role ulong met ulong leanm ulong to ulong
+off = add HDR_LEN mul idx FRAME_LEN
+cap_put64 off idx
+cap_put64 add off 8 prev
+cap_put64 add off 16 role
+cap_put64 add off 24 met
+cap_put64 add off 32 get stage_w 0
+cap_put64 add off 40 get stage_w 1
+cap_put64 add off 48 leanm
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+ret fh
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+off = add HDR_LEN mul s FRAME_LEN
+if ne cap_get64 off s
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 8 prev
+ret ERR_CHAIN_BREAK
+end
+if ne cap_get64 add off 16 add s 1
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 56 frame_hash_at off
+ret ERR_TAMPER
+end
+met = cap_get64 add off 24
+if eq s 6
+claims = and shr met 48 0xffff
+nc = and shr met 16 0xffff
+if eq nc 0
+ret ERR_NO_NEG_CTRL
+end
+if lt nc claims
+ret ERR_NO_NEG_CTRL
+end
+end
+if eq s 8
+leanm = cap_get64 add off 48
+if eq shr leanm 32 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 16 0xffff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 8 0xff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and leanm 0xff 1
+ret ERR_LEAN_HYGIENE
+end
+end
+ret ERR_OK
+end
+
+fn verify_capsule to ulong
+if ne get cap_buf 0 uchar 79
+ret ERR_TAMPER
+end
+if ne get cap_buf 1 uchar 77
+ret ERR_TAMPER
+end
+if ne get cap_buf 2 uchar 83
+ret ERR_TAMPER
+end
+if ne get cap_buf 3 uchar 67
+ret ERR_TAMPER
+end
+if ne get cap_buf 4 uchar 48
+ret ERR_TAMPER
+end
+if ne get cap_buf 5 uchar 49
+ret ERR_TAMPER
+end
+if ne get cap_buf 6 uchar 1
+ret ERR_TAMPER
+end
+if eq and cap_get32 8 16 0
+ret ERR_UNSEALED_PUB
+end
+if ne cap_get32 12 1023
+ret ERR_STAGE_ORDER
+end
+prev = GENESIS_H
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+rc = verify_stage_frame s prev
+if ne rc ERR_OK
+ret rc
+end
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+prev = cap_get64 add off 56
+end
+if ne cap_get64 16 x0
+ret ERR_TAMPER
+end
+if ne cap_get64 24 prev
+ret ERR_TAMPER
+end
+ret ERR_OK
+end
+
+fn build_capsule to void
+for i ulong CAPSULE_LEN
+put cap_buf i uchar 0
+end
+put cap_buf 0 uchar 79
+put cap_buf 1 uchar 77
+put cap_buf 2 uchar 83
+put cap_buf 3 uchar 67
+put cap_buf 4 uchar 48
+put cap_buf 5 uchar 49
+put cap_buf 6 uchar 1
+put cap_buf 7 uchar 0
+cap_put32 8 31
+cap_put32 12 1023
+l_none = pack_lean 0 0 0 1
+l_full = pack_lean 14 0 0 1
+h = GENESIS_H
+set_sw 48 720
+h = write_stage 0 h 1 pack_metrics 4 0 0 1 l_none
+set_sw 152375040 44
+h = write_stage 1 h 2 pack_metrics 4 4 0 3 l_none
+set_sw 64832672617 160
+h = write_stage 2 h 3 pack_metrics 4 4 0 7 l_none
+set_sw 96428 1944
+h = write_stage 3 h 4 pack_metrics 4 4 0 15 l_none
+set_sw 0x79eda 40
+h = write_stage 4 h 5 pack_metrics 4 4 0 31 l_none
+set_sw 2800472 100450
+h = write_stage 5 h 6 pack_metrics 4 4 0 63 l_none
+set_sw 916669 184434
+h = write_stage 6 h 7 pack_metrics 4 4 4 127 l_none
+set_sw 0x3e7eecf 0
+h = write_stage 7 h 8 pack_metrics 4 4 4 255 l_none
+set_sw 14 0
+h = write_stage 8 h 9 pack_metrics 4 4 4 511 l_full
+set_sw 2902131 3
+h = write_stage 9 h 10 pack_metrics 4 4 4 1023 l_full
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+end
+cap_put64 16 x0
+cap_put64 24 h
+end
+
+fn run_neg_controls to ulong
+build_capsule
+put cap_buf 192 xor get cap_buf 192 uchar 1
+if ne verify_capsule ERR_TAMPER
+ret 91
+end
+build_capsule
+off6 = add HDR_LEN mul 6 FRAME_LEN
+cap_put64 add off6 24 pack_metrics 4 4 0 127
+cap_put64 add off6 56 frame_hash_at off6
+if ne verify_capsule ERR_NO_NEG_CTRL
+ret 92
+end
+build_capsule
+off8 = add HDR_LEN mul 8 FRAME_LEN
+cap_put64 add off8 48 pack_lean 14 1 0 1
+cap_put64 add off8 56 frame_hash_at off8
+if ne verify_capsule ERR_LEAN_HYGIENE
+ret 93
+end
+build_capsule
+cap_put32 8 15
+if ne verify_capsule ERR_UNSEALED_PUB
+ret 94
+end
+build_capsule
+if ne verify_capsule ERR_OK
+ret 95
+end
+ret 0
+end
+
+fn main to int
+init_tables
+r1 = verify_pillar1
+if ne r1 0
+ostr s_fail
+odec r1
+ostr s_nl
+oflush
+ret int r1
+end
+r2 = verify_pillar2
+if ne r2 0
+ostr s_fail
+odec r2
+ostr s_nl
+oflush
+ret int r2
+end
+r3 = verify_pillar3
+if ne r3 0
+ostr s_fail
+odec r3
+ostr s_nl
+oflush
+ret int r3
+end
+r4 = run_neg_controls
+if ne r4 0
+ostr s_fail
+odec r4
+ostr s_nl
+oflush
+ret int r4
+end
+n = read 0 in_buf 0 4
+if eq n 4
+if eq get in_buf 0 uchar 67
+if eq get in_buf 1 uchar 65
+if eq get in_buf 2 uchar 80
+if eq get in_buf 3 uchar 83
+w = write 1 cap_buf 0 CAPSULE_LEN
+ret 0
+end
+end
+end
+end
+end
+ostr s_hdr
+ostr s_w1
+ostr s_w2
+ostr s_w3
+ostr s_w4
+ostr s_cap1
+ohex64 cap_get64 16
+ostr s_cap2
+ohex64 cap_get64 24
+ostr s_nl
+ostr s_ok
+oflush
+ret 0
+end

@@ -272,7 +272,7 @@ if len(chambers) >= 2:
             new_c2_cards.append((pm.group(1), sanitize_ai_card(card)))
 
 if new_c2_cards:
-    lib = re.sub(r"Papers 06 to 07, 11 to 13 &amp; 17", "Papers 06 to 07, 11 to 13, 17 &amp; " + ", ".join(n for n, _ in new_c2_cards), lib)
+    lib = re.sub(r"Papers 06 to 07[^&]*&amp; [0-9, ]+", "Papers 06 to 07, 11 to 13, 17, 19 &amp; " + ", ".join(n for n, _ in new_c2_cards), lib)
     close_c2 = '</div></section>"\n\ntext lbh2 "'
     assert close_c2 in lib, "could not find Chamber II closing token before lbh2"
     c2_defs = []

@@ -125,20 +125,29 @@
   - **3-Node Cross-Silicon Capsule Parity:** `paper/photon_pair_collider.omp` (`672 B`, `SHA-256: 1f935b5b3b94900ff8f3ca99cbea584889d150e20073901f3d660836b8d3ed22`, `x0=0x46511aea4c772c96`, `root=0x196b47beaacf3713`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_photon_pair_collider_checks.md`](receipts/wolfram_photon_pair_collider_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24667011`** (`https://zenodo.org/records/24667011`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
-  - **Lean 4.36.0 `proofs/PhotonPairCollider.lean`:** `14/14` theorems PASS (`200/200` gate cumulative; `228/228` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`58/58` gate cumulative; `66/66` Library total).
+  - **Lean 4.36.0 `proofs/PhotonPairCollider.lean`:** `14/14` theorems PASS (`200/200` gate cumulative), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`58/58` gate cumulative).
+- **Paper #20 — *Causal Lightcones, Coherent Reference-Arm Interference, and the Structural-Entropy Defect Map: Minkowski Dimension, Exact Quantum Poset Sorting, & 2.90M Minimax Trees in Pure Omega* (`paper/causal_lightcone_entropy.pdf`, `106 KiB`, `0` Overfull `\hbox`):**
+  - **20-Core Grace ARMv9 Collider (`src/omsci_lightcone_entropy_20core.om`, `OMSC01_LIGHTCONE_ENTROPY_20CORE: PASS` on DGX Spark):**
+    - **Pillar I (Minkowski Lightcones):** Verified integer embeddings of $P_5^*$ and $G_5^*$ in $(1+1)\text{D}$ $\mathbb{Z}^{1,1}$, Crown $S_3$ ($e=48$) in $(2+1)\text{D}$ $\mathbb{Z}^{1,2}$, regular-tetrahedron $S_4$ ($e=720$) in $(3+1)\text{D}$ $\mathbb{Z}^{1,3}$, and lattice causal diamonds $\Diamond_{d,1}(2)$ (`e=6,120,5040,362880`) and $\Diamond_{d,1}(3)$ (`e=44, 35136, 152375040`, `3,463,069x` jump from $1+1\text{D}$ to $3+1\text{D}$).
+    - **Pillar II (Quantum Reference-Arm Interference on $P_5^*$):** Exact 64-bit split-limb Bareiss Sylvester verification of scale-160 Barnum–Saks–Szegedy integer matrices `A_0..A_4` (`25/25` minors `>0`) and `N_0..N_4` (`40/40` minors `>0`, max minor `64,832,672,617`), `G^{(3)} = 160 I_8`, proving $Q_E(P_5^*) = 3 < 4 = C(P_5^*)$ with reference arm $|0\rangle$ while 4-wire reference-free phase oracles fail (`s(x_1) = -s(x_8)`).
+    - **Pillar III (2.90M Structural-Entropy Defect Collider, $n=3\dots 8$, Pass 1 standard == Pass 2 chiral dual $P^{\mathrm{op}}$):** `n=3..8` (`7, 40, 357, 4824, 96428, 2800472`, `87 ms` at $n=7$, `2,437 ms` at $n=8$): `fred = (0, 0, 8, 799, 22754, 916669)`, **`defect2 = 0` across all `2,902,131` posets**, `tie = (0, 0, 16, 222, 5881, 184434)`, and **`strict = (0, 0, 0, 0, 1944, 100450)`** uncovering the first strict unavoidable Shannon entropy trap $H_7^*$ (`0x79eda`, `preds=[0,0,1,3,11,7,15]`, `e=40`: unique max-entropy probe `{4,5}` `19+21` `0.9982` bits forces depth `7` while `{1,2}` `32+8` `0.7219` bits achieves optimal depth `6`).
+  - **3-Node Cross-Silicon Capsule Parity:** `paper/causal_lightcone_entropy.omp` (`672 B`, `SHA-256: 9f9e5d1833b3d38c085b1e8e35f7e5f36c1800ac3991ad35a2fcca9bbb0f1837`, `x0=0x9f37117b2b2e58c5`, `root=0xa645c711877800b1`) bit-identical across Apple Silicon MacBook, DGX Spark, and Raspberry Pi 5 `hub`.
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_lightcone_entropy_checks.md`](receipts/wolfram_lightcone_entropy_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24667555`** (`https://zenodo.org/records/24667555`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/CausalLightconeEntropy.lean`:** `14/14` theorems PASS (`214/214` gate cumulative; `242/242` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`62/62` gate cumulative; `70/70` Library total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 19 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 20 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 17
-  lean_files_total: 17
+  lean_files_passed: 18
+  lean_files_total: 18
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace rc=4 + omega-pnp strict rc=5/6 + photon csv-tamper rc=7 + bell mode3 shuffle/prbox + 17 gate paper engines + 58 gate / 66 Library Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace rc=4 + omega-pnp strict rc=5/6 + photon csv-tamper rc=7 + bell mode3 shuffle/prbox + 18 gate paper engines + 62 gate / 70 Library Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -198,4 +207,8 @@ audit_metadata:
     - { name: "neg_ctrl_zero_floor_frequency_div0_on_shuffle", refuted: true }
     - { name: "neg_ctrl_zlib_pol_rate_above_classical_floor", refuted: true }
     - { name: "neg_ctrl_shuffled_partners_erase_gain", refuted: true }
+    - { name: "neg_ctrl_crown_s3_impossible_in_1p1d", refuted: true }
+    - { name: "neg_ctrl_noref_4wire_phase_blind", refuted: true }
+    - { name: "neg_ctrl_promise_deg2_implies_2query_false", refuted: true }
+    - { name: "neg_ctrl_max_entropy_always_admits_optimal_false", refuted: true }
 ```

@@ -91,6 +91,8 @@ compile_om "$ROOT/src/omsci_sp_t3_quantum_sorting.om" "$ROOT/build/omsci_sp_t3_q
 compile_om "$ROOT/src/omsci_sp_t3_quantum_sorting_publish.om" "$ROOT/build/omsci_sp_t3_quantum_sorting_publish"
 compile_om "$ROOT/src/omsci_clockfree_lfp_hc.om" "$ROOT/build/omsci_clockfree_lfp_hc"
 compile_om "$ROOT/src/omsci_clockfree_lfp_hc_publish.om" "$ROOT/build/omsci_clockfree_lfp_hc_publish"
+compile_om "$ROOT/src/omsci_subtour_lfp.om" "$ROOT/build/omsci_subtour_lfp"
+compile_om "$ROOT/src/omsci_subtour_lfp_publish.om" "$ROOT/build/omsci_subtour_lfp_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -248,6 +250,9 @@ printf 'CAPS' | "$ROOT/build/omsci_sp_t3_quantum_sorting" > "$ROOT/paper/sp_canc
 "$ROOT/build/omsci_clockfree_lfp_hc" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_clockfree_lfp_hc" > "$ROOT/paper/clockfree_lfp_hc.omp"
 { printf 'VERI'; cat "$ROOT/paper/clockfree_lfp_hc.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_subtour_lfp" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_subtour_lfp" > "$ROOT/paper/subtour_elimination_lfp.omp"
+{ printf 'VERI'; cat "$ROOT/paper/subtour_elimination_lfp.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -333,6 +338,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/clockfree_lfp_hc.omp"; } | "$ROOT/build/omsci_clockfree_lfp_hc_publish" > "$ROOT/paper/clockfree_lfp_hc.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/clockfree_lfp_hc.omp"; } | "$ROOT/build/omsci_clockfree_lfp_hc_publish" > "$ROOT/paper/clockfree_lfp_hc.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/clockfree_lfp_hc.omp"; } | "$ROOT/build/omsci_clockfree_lfp_hc_publish" > "$ROOT/paper/clockfree_lfp_hc.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/subtour_elimination_lfp.omp"; } | "$ROOT/build/omsci_subtour_lfp_publish" > "$ROOT/paper/subtour_elimination_lfp.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/subtour_elimination_lfp.omp"; } | "$ROOT/build/omsci_subtour_lfp_publish" > "$ROOT/paper/subtour_elimination_lfp.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/subtour_elimination_lfp.omp"; } | "$ROOT/build/omsci_subtour_lfp_publish" > "$ROOT/paper/subtour_elimination_lfp.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -401,7 +409,7 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null)
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null)
   echo "  tectonic_pdf PASS (22/22 gate PDFs built: quantum_circuit_decoherence_lookahead=$(ls -lh "$ROOT/paper/quantum_circuit_decoherence_lookahead.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
@@ -435,6 +443,7 @@ fi
     src/omsci_quantum_sorting.om src/omsci_quantum_sorting_publish.om \
     src/omsci_qcircuit_lookahead.om src/omsci_qcircuit_lookahead_20core.om src/omsci_qcircuit_lookahead_publish.om \
     src/omsci_clockfree_lfp_hc.om src/omsci_clockfree_lfp_hc_publish.om \
+    src/omsci_subtour_lfp.om src/omsci_subtour_lfp_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
     proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean proofs/QuantumCircuitDecoherenceLookahead.lean \
@@ -464,6 +473,8 @@ fi
     paper/quantum_circuit_decoherence_lookahead.omp paper/quantum_circuit_decoherence_lookahead.tex paper/quantum_circuit_decoherence_lookahead.zenodo.json paper/quantum_circuit_decoherence_lookahead.cff \
     proofs/ClockFreeLfpHc.lean receipts/wolfram_clockfree_lfp_hc_checks.md \
     paper/clockfree_lfp_hc.omp paper/clockfree_lfp_hc.tex paper/clockfree_lfp_hc.zenodo.json paper/clockfree_lfp_hc.cff \
+    proofs/SubtourEliminationLfp.lean receipts/wolfram_subtour_lfp_checks.md \
+    paper/subtour_elimination_lfp.omp paper/subtour_elimination_lfp.tex paper/subtour_elimination_lfp.zenodo.json paper/subtour_elimination_lfp.cff \
     > SHA256SUMS.txt
 )
 shasum -a 256 -c "$ROOT/SHA256SUMS.txt" >/dev/null

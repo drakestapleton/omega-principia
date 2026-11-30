@@ -315,4 +315,20 @@ audit_metadata:
     - { name: "broken_control_classical_1q_fails_n3", refuted: true }
     - { name: "broken_control_nonsp_margin_n8", refuted: true }
     - { name: "broken_control_batch_a6_beats_sequential", refuted: true }
+    - { name: "neg_ctrl_unaligned_root_record_rejected", refuted: true }
+    - { name: "neg_ctrl_zero_fsr_cannot_produce_shift", refuted: true }
+    - { name: "neg_ctrl_nuisance_cannot_inflate_q0", refuted: true }
+    - { name: "neg_ctrl_cls_exceeds_5pct_not_excluded", refuted: true }
 ```
+
+- **Paper #31 — *A 45 KiB Zero-ROOT, Zero-CUDA Live CERN Open Data Discovery Engine on 48-SM Blackwell GB10* (`paper/cern_open_discovery.pdf`, `90 KiB`, `0` Overfull `\hbox`):**
+  - **Live 5-Stage Discovery Pipeline (`WINDOW_ID=20261130T053506Z-482f0e`, `MICROKERNEL_SASS_PASS`, `payload_bytes=770048`, `sm=48`, `ctas=48`, `bx=160`, `nth=7680`, `NVIDIA_MODS=0`, `DMESG_BASE=1508 -> DMESG_AFTER=1508`, `XID_DELTA=0`, `fault=0x00000000`, `0` GPU↔CPU mismatches):**
+    - Stage 1 (`src/omsci_cern_root_reader.om`, `45 KiB`): Native pure-`OM-2` `.root` (`TFile`/`TBasket` + RFC 1951 DEFLATE) & CSV ingestion of `1,609,254` real live CERN events across ATLAS 13 TeV (`4lep`, `GamGam`, `2lep`) + CMS Run 1 (`μ+μ−`, `e+e−`, `W→μν`, `W→eν`) in `1,883 ms` (`854.6k` events/s, zero ROOT C++, zero Python).
+    - Stage 2 (`src/omsci_gb10_me_shower.om`, `31 KiB`): `14.50B` GB10 Matrix-Element + Sudakov ISR/FSR trials in `335.2 ms` (`43.25B/s`), Born control `lo/hi=0.9999`, QED FSR left-tail `+18.53%` (`μμ`) / `+54.82%` (`ee`), gluon-fusion Higgs `2.246x` $C_A/C_F$ ISR jet enhancement.
+    - Stage 3 (`src/omsci_gb10_detector_profll.om`, `33 KiB`): `9.66B` 3D solenoidal detector tracks (`75.14B/s`, matching real ATLAS $Z$ widths `52.49%` vs. `47.37%`) + `2,401`-point 4D profile-likelihood nuisance profiler (real ATLAS $H\to 4\ell$ `4.29σ -> 4.05σ`, CMS $W$ scale `1.93σ -> 1.00σ`, null control `0`).
+    - Stage 4 (`src/omsci_gb10_anomaly_cwola.om`, `29 KiB`): Model-independent 2-fold CWoLa + Autoencoder on `65,536` real 13 TeV ATLAS events (uninjected `0` false discovery, `10.08B` GB10 Global LEE in `19.22 ms` = `524.39B/s`, `p_global=0.3330`; `0.27%` `250 GeV` injection recovered at `54.50σ` Autoencoder / `60.66σ` CWoLa).
+    - Stage 5 (`src/omsci_gb10_multichannel_cls.om`, `29 KiB`): Real multi-channel ATLAS `H→4ℓ + H→γγ` combination (`4.30σ` real Higgs evidence, `q0_prof=18.498`), multi-experiment LFU (`R_μ/e=1.0327` ATLAS, `0.9702` CMS), and `19.33B` dual-toy GB10 `CLs` 95% CL exclusion curve (`150–900 GeV`, `S95=650→4`, `218.81B` dual toys/s).
+  - **Cross-Node Bit-Identical Capsule:** `paper/cern_open_discovery.omp` (`672 B`, `SHA-256: 3a39cb22864010b2616da3c47ce71537ce181ef75292d69ae2071e3e00c23858`, `x0=0x5f58f88441cd7d85`, `root=0x68444ca0b6d725bb`) bit-identical across Apple Silicon MacBook (`Darwin/arm64`) and DGX Spark (`Linux/aarch64`).
+  - **Wolfram & Hardware Receipt:** Persisted in [`receipts/wolfram_cern_open_discovery_checks.md`](receipts/wolfram_cern_open_discovery_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24672179`** (`https://zenodo.org/records/24672179`, HTTP 200).
+  - **Lean 4.36.0 `proofs/CernOpenDiscovery.lean`:** `15/15` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted.

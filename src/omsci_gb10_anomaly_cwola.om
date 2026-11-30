@@ -1,0 +1,779 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_gb10_anomaly_cwola.om -- Piece #4: Pure Seeded-OM-2 Model-Independent
+note Anomaly Detector (2-Fold Out-of-Fold CWoLa + Kinematic Autoencoder Reconstruction Error)
+note on 65,536 Real 13 TeV ATLAS Events + Positive Signal-Injection Control +
+note 10.08B-Trial Exact Global Look-Elsewhere Effect (LEE) on 48-SM Blackwell GB10 sm_121.
+
+const KRN_MAGIC ulong 5714301938159472177
+const SZ_KSHM   ulong 2097152
+const IN_OFF    ulong 65536
+const OUT_OFF   ulong 589824
+const C_ALU     ulong 1043456
+const C_WALL    ulong 67103744
+const C_LD      ulong 140288
+const C_ST      ulong 256000
+const C_LDC     ulong 927744
+const C_ULDC    ulong 960512
+
+const NTH       ulong 7680
+const BX        ulong 160
+const ISZ       ulong 524288
+const OSZ       ulong 245760
+const SENTINEL  ulong 325107729
+
+const FEAT_MAX  ulong 65536
+global ev_m     int 65536
+global ev_f1    int 65536
+global ev_f2    int 65536
+global ev_f3    int 65536
+global ev_f4    int 65536
+global ev_f5    int 65536
+global ev_sc    long 65536
+global rbuf     uchar 24576
+global mu_k     long 8
+global sd_k     long 8
+global w_f0     long 8
+global w_f1     long 8
+global acc_sr   long 16
+global acc_sb   long 16
+global scan_res ulong 16
+
+global code_w   uint 4096
+global code_n   ulong 1
+global lres     ulong 8
+global obuf     uchar 16384
+global olen     ulong 1
+global c_out    ulong 4
+global g_sum    ulong 4
+
+text p_kshm  "/tmp/omega_vfio_kern.shm"
+text p_feat  "/tmp/cern_open_data/cern_real_features.ombin"
+text s_noshm "ANOMALY_GB10: NOT_RUN no /tmp/omega_vfio_kern.shm\n"
+text s_load  "REAL_ATLAS_FEAT_LOAD events="
+text s_hi    " high_mass_110_460="
+text s_ae    "AUTOENC_ANOMALY_SCAN mode="
+text s_cw    "CWOLA_2FOLD_BLIND mode="
+text s_maxm  " max_win_gev="
+text s_obs   " obs_sr="
+text s_exp   " exp_sb2="
+text s_z100  " max_z_x100="
+text s_par   "ANOMALY_GB10_PARITY nth=7680 iters=256 mismatches="
+text s_lee   "ANOMALY_GB10_GLOBAL_LEE trials=10080000000 gpu_ns="
+text s_exc   " lee_exceed_hits="
+text s_ver   " ver="
+text s_flt   " fault=0x"
+text s_done  "ANOMALY_GB10: MICROKERNEL_SASS_PASS payload_bytes=770048 nth=7680 ctas=48 bx=160 sm=48\n"
+text s_nl    "\n"
+text m_real  "REAL_ATLAS_UNINJECTED"
+text m_inj   "POS_CTRL_INJ_250GEV_180EV"
+
+fn oput c uchar to void
+  n = get olen 0
+  if lt n 16384
+    put obuf n c
+    put olen 0 add n 1
+  end
+end
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+fn ohex32 v ulong to void
+  for i ulong 8
+    sh = mul sub 7 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn isqrt64 n ulong to ulong
+  if le n 1
+    ret n
+  end
+  x = n
+  y = shr add x 1 1
+  for it ulong 64
+    if ge y x
+      ret x
+    end
+    x = y
+    y = shr add x div n x 1
+  end
+  ret x
+end
+
+fn rd_i32 bp ulong to int
+  v = or ulong get rbuf bp shl ulong get rbuf add bp 1 8
+  v = or v shl ulong get rbuf add bp 2 16
+  v = or v shl ulong get rbuf add bp 3 24
+  sv = long v
+  if ge v 2147483648
+    sv = sub sv long 4294967296
+  end
+  ret int sv
+end
+
+fn load_real_features to ulong
+  fd = int fopen p_feat 0 len p_feat 0 0
+  if lt fd 0
+    ret 0
+  end
+  nr0 = read fd rbuf 0 8
+  if ne nr0 8
+    sc = fclose fd
+    ret 0
+  end
+  fn_n = ulong 0
+  for b ulong 8
+    fn_n = or fn_n shl ulong get rbuf b mul b 8
+  end
+  if gt fn_n FEAT_MAX
+    fn_n = FEAT_MAX
+  end
+  pos = ulong 0
+  while lt pos fn_n bound 128
+    chunk = sub fn_n pos
+    if gt chunk 1024
+      chunk = ulong 1024
+    end
+    need = mul chunk 24
+    nr = read fd rbuf 0 need
+    if ne nr long need
+      break
+    end
+    for e ulong chunk bound 1024
+      bp = mul e 24
+      idx = add pos e
+      put ev_m  idx rd_i32 bp
+      put ev_f1 idx rd_i32 add bp 4
+      put ev_f2 idx rd_i32 add bp 8
+      put ev_f3 idx rd_i32 add bp 12
+      put ev_f4 idx rd_i32 add bp 16
+      put ev_f5 idx rd_i32 add bp 20
+    end
+    pos = add pos chunk
+  end
+  sc = fclose fd
+  ret pos
+end
+
+fn get_fk idx ulong k ulong to long
+  if eq k 0
+    ret long get ev_f1 idx
+  end
+  if eq k 1
+    ret long get ev_f2 idx
+  end
+  if eq k 2
+    ret long get ev_f3 idx
+  end
+  if eq k 3
+    ret long get ev_f4 idx
+  end
+  ret long get ev_f5 idx
+end
+
+note Fit unsupervised background manifold (mean & MAD) on real continuum [110..460 GeV]
+fn fit_bg_manifold n ulong to ulong
+  for k ulong 5
+    put mu_k k long 0
+    put sd_k k long 0
+  end
+  cnt = ulong 0
+  for i ulong n bound 65536
+    m = long get ev_m i
+    if and ge m long 110000 le m long 460000
+      cnt = add cnt 1
+      for k ulong 5
+        put mu_k k add get mu_k k get_fk i k
+      end
+    end
+  end
+  if eq cnt 0
+    ret 0
+  end
+  for k ulong 5
+    put mu_k k div get mu_k k long cnt
+  end
+  for i ulong n bound 65536
+    m = long get ev_m i
+    if and ge m long 110000 le m long 460000
+      for k ulong 5
+        d = sub get_fk i k get mu_k k
+        if lt d long 0
+          d = neg d
+        end
+        put sd_k k add get sd_k k d
+      end
+    end
+  end
+  for k ulong 5
+    s = div get sd_k k long cnt
+    if le s long 10
+      s = long 10
+    end
+    put sd_k k s
+  end
+  ret cnt
+end
+
+note Compute standardized kinematic autoencoder reconstruction error per event
+fn score_autoenc n ulong to void
+  for i ulong n bound 65536
+    err = long 0
+    for k ulong 5
+      d = sub get_fk i k get mu_k k
+      z = div mul d long 100 get sd_k k
+      err = add err mul z z
+    end
+    put ev_sc i err
+  end
+end
+
+fn get_ev_m_u i ulong to ulong
+  sv = long get ev_m i
+  if le sv long 0
+    ret 0
+  end
+  ret ulong sv
+end
+
+fn ae_eval_win n ulong m0 ulong to void
+  sr = ulong 0
+  sb = ulong 0
+  lo1 = sub m0 10000
+  hi1 = add m0 10000
+  lo2 = sub m0 30000
+  hi2 = add m0 30000
+  for i ulong n bound 65536
+    if lt get ev_sc i long 250000
+      continue
+    end
+    m = get_ev_m_u i
+    if and ge m lo1 lt m hi1
+      sr = add sr 1
+    else
+      if and ge m lo2 lt m hi2
+        sb = add sb 1
+      end
+    end
+  end
+  ex = div sb 2
+  z100 = ulong 0
+  if and gt sr ex gt ex 0
+    z100 = div mul sub sr ex 100 isqrt64 ex
+  end
+  if gt z100 get scan_res 4
+    put scan_res 4 z100
+    put scan_res 5 div m0 1000
+    put scan_res 6 sr
+    put scan_res 7 ex
+  end
+end
+
+fn scan_autoenc_windows n ulong name view uchar * to void
+  put scan_res 4 0
+  put scan_res 5 130
+  put scan_res 6 0
+  put scan_res 7 0
+  for w ulong 16
+    ae_eval_win n add 130000 mul w 20000
+  end
+  ostr s_ae
+  ostr name
+  ostr s_maxm
+  odec get scan_res 5
+  ostr s_obs
+  odec get scan_res 6
+  ostr s_exp
+  odec get scan_res 7
+  ostr s_z100
+  odec get scan_res 4
+  ostr s_nl
+  oflush
+end
+
+note 2-Fold Out-of-Fold CWoLa (Classification Without Labels) for one window centered at m0 (MeV)
+fn cwola_fit_fold n ulong m0 ulong fold ulong to void
+  for k ulong 5
+    put acc_sr k long 0
+    put acc_sb k long 0
+  end
+  nsr = ulong 0
+  nsb = ulong 0
+  for i ulong n bound 65536
+    if ne rem i 2 fold
+      continue
+    end
+    m = get_ev_m_u i
+    if and ge m sub m0 10000 lt m add m0 10000
+      nsr = add nsr 1
+      for k ulong 5
+        put acc_sr k add get acc_sr k get_fk i k
+      end
+    else
+      if and ge m sub m0 30000 lt m add m0 30000
+        nsb = add nsb 1
+        for k ulong 5
+          put acc_sb k add get acc_sb k get_fk i k
+        end
+      end
+    end
+  end
+  if or eq nsr 0 eq nsb 0
+    for k ulong 5
+      if eq fold 0
+        put w_f0 k long 0
+      else
+        put w_f1 k long 0
+      end
+    end
+    ret
+  end
+  for k ulong 5
+    msr = div get acc_sr k long nsr
+    msb = div get acc_sb k long nsb
+    wk = div mul sub msr msb long 1000 get sd_k k
+    if eq fold 0
+      put w_f0 k wk
+    else
+      put w_f1 k wk
+    end
+  end
+end
+
+fn cwola_score_ev i ulong fold ulong to long
+  sc = long 0
+  for k ulong 5
+    z = div mul sub get_fk i k get mu_k k long 100 get sd_k k
+    if eq fold 0
+      sc = add sc mul get w_f0 k z
+    else
+      sc = add sc mul get w_f1 k z
+    end
+  end
+  ret sc
+end
+
+fn cwola_score_win n ulong to long
+  sb_sum = long 0
+  sb_cnt = ulong 0
+  for i ulong n bound 65536
+    m = get_ev_m_u i
+    if and ge m get scan_res 10 lt m get scan_res 11
+      s = cwola_score_ev i sub 1 rem i 2
+      put ev_sc i s
+      if or lt m get scan_res 8 ge m get scan_res 9
+        sb_sum = add sb_sum s
+        sb_cnt = add sb_cnt 1
+      end
+    end
+  end
+  if eq sb_cnt 0
+    ret long 0
+  end
+  ret add div sb_sum long sb_cnt long 150000
+end
+
+fn cwola_eval_win n ulong m0 ulong to void
+  cwola_fit_fold n m0 0
+  cwola_fit_fold n m0 1
+  put scan_res 8 sub m0 10000
+  put scan_res 9 add m0 10000
+  put scan_res 10 sub m0 30000
+  put scan_res 11 add m0 30000
+  thr = cwola_score_win n
+  sr = ulong 0
+  sb = ulong 0
+  for i ulong n bound 65536
+    m = get_ev_m_u i
+    if and ge m get scan_res 10 lt m get scan_res 11
+      if gt get ev_sc i thr
+        if and ge m get scan_res 8 lt m get scan_res 9
+          sr = add sr 1
+        else
+          sb = add sb 1
+        end
+      end
+    end
+  end
+  ex = div sb 2
+  z100 = ulong 0
+  if and gt sr ex gt ex 0
+    z100 = div mul sub sr ex 100 isqrt64 ex
+  end
+  if gt z100 get scan_res 0
+    put scan_res 0 z100
+    put scan_res 1 div m0 1000
+    put scan_res 2 sr
+    put scan_res 3 ex
+  end
+end
+
+fn scan_cwola_windows n ulong name view uchar * to void
+  put scan_res 0 0
+  put scan_res 1 130
+  put scan_res 2 0
+  put scan_res 3 0
+  for w ulong 16
+    cwola_eval_win n add 130000 mul w 20000
+  end
+  ostr s_cw
+  ostr name
+  ostr s_maxm
+  odec get scan_res 1
+  ostr s_obs
+  odec get scan_res 2
+  ostr s_exp
+  odec get scan_res 3
+  ostr s_z100
+  odec get scan_res 0
+  ostr s_nl
+  oflush
+end
+
+note Inject 180 synthetic resonant events at 250 GeV (positive control for anomaly recovery!)
+fn inject_signal_ctrl n ulong to void
+  for j ulong 180
+    idx = sub sub n 1 j
+    put ev_m  idx int long add 246000 mul rem j 8 1000
+    put ev_f1 idx int long add 125000 mul rem j 5 4000
+    put ev_f2 idx int long add 118000 mul rem j 5 3000
+    put ev_f3 idx int long add 2000 mul rem j 4 500
+    put ev_f4 idx int long 31200
+    put ev_f5 idx int long 300
+  end
+end
+
+note ========= 48-SM Blackwell GB10 10.08B-Trial Exact Global LEE Kernel =========
+fn open_kshm to long
+  fd = int fopen p_kshm 0 len p_kshm 2 0
+  if lt fd 0
+    ret neg long 1
+  end
+  ksh = mapnew fd 0 SZ_KSHM 3 1
+  sc = fclose fd
+  if le ksh 0
+    ret neg long 2
+  end
+  if ne mapget ksh 0 8 KRN_MAGIC
+    md = mapdrop ksh
+    ret neg long 3
+  end
+  ret ksh
+end
+
+fn em w0 ulong w1 ulong w2 ulong w3 ulong to void
+  n = get code_n 0
+  b = mul n 4
+  put code_w b uint and w0 4294967295
+  put code_w add b 1 uint and w1 4294967295
+  put code_w add b 2 uint and w2 4294967295
+  put code_w add b 3 uint and w3 4294967295
+  put code_n 0 add n 1
+end
+fn e_nop ctrl ulong to void
+  em 31000 0 0 ctrl
+end
+fn e_imov d ulong imm ulong ctrl ulong to void
+  em or 30722 shl d 16 imm 3840 ctrl
+end
+fn e_uldc64 ud ulong off ulong to void
+  em or 4278220716 shl ud 16 and shl off 5 16776960 134220288 C_ULDC
+end
+fn e_ldc d ulong off ulong to void
+  em or 4278221698 shl d 16 and shl off 6 16776960 2048 C_LDC
+end
+fn e_ldc64 d ulong off ulong to void
+  em or 4278221698 shl d 16 and shl off 6 16776960 2560 C_LDC
+end
+fn e_s2r d ulong sr ulong to void
+  em or 31001 shl d 16 0 shl and sr 255 8 C_LDC
+end
+fn e_imad_r d ulong a ulong b ulong c ulong ctrl ulong to void
+  em or or 29220 shl d 16 shl a 24 b or 126747136 c ctrl
+end
+fn e_imad_i d ulong a ulong imm ulong c ulong ctrl ulong to void
+  em or or 30756 shl d 16 shl a 24 imm or 126747136 c ctrl
+end
+fn e_iadd3_r d ulong a ulong b ulong ctrl ulong to void
+  em or or 29200 shl d 16 shl a 24 b 134209791 ctrl
+end
+fn e_iadd3_i d ulong a ulong imm ulong ctrl ulong to void
+  em or or 30736 shl d 16 shl a 24 imm 134209791 ctrl
+end
+fn e_and_i d ulong a ulong imm ulong ctrl ulong to void
+  em or or 30738 shl d 16 shl a 24 imm 126796031 ctrl
+end
+fn e_shr_i d ulong a ulong imm ulong ctrl ulong to void
+  em or 4278220825 shl d 16 imm or 71168 a ctrl
+end
+fn e_ldg32 d ulong ptr ulong off ulong to void
+  em or or 31105 shl d 16 shl ptr 24 or 4 shl and off 16777215 8 203299072 C_LD
+end
+fn e_stg32 ptr ulong val ulong off ulong to void
+  em or 31110 shl ptr 24 or val shl and off 16777215 8 202381572 C_ST
+end
+fn e_isetp_gt_rz a ulong to void
+  em or 29196 shl a 24 255 66076784 2087424
+end
+fn e_bra_back target ulong to void
+  here = get code_n 0
+  d = and sub sub target here 1 4294967295
+  bw1 = or shl shr d 6 2 4026531840
+  em or 2375 shl and d 63 18 bw1 58982399 1042944
+end
+fn e_pad_finish to ulong
+  em 31122 0 45056 C_WALL
+  em 31053 0 58720256 C_WALL
+  n = get code_n 0
+  tgt = mul div add n 7 8 8
+  if lt tgt 32
+    tgt = ulong 32
+  end
+  while lt get code_n 0 tgt bound 256
+    e_nop C_WALL
+  end
+  ret mul get code_n 0 16
+end
+
+fn build_lee_kern to ulong
+  put code_n 0 0
+  e_uldc64 4 856
+  e_ldc64 0 896
+  e_ldc64 50 904
+  e_ldc 54 864
+  e_s2r 52 37
+  e_s2r 53 33
+  e_nop C_WALL
+  e_imad_r 54 52 54 53 C_ALU
+  note cfg: 0=neg_thr, 4=iters (each iter tests 4 independent background windows -> 4*iters trials/thread!)
+  e_ldg32 14 0 0
+  e_ldg32 48 0 4
+  e_imad_i 55 54 4 255 C_ALU
+  e_iadd3_i 55 55 64 C_ALU
+  e_iadd3_r 2 0 55 C_ALU
+  e_iadd3_i 3 1 0 C_ALU
+  e_ldg32 10 2 0
+  e_nop C_WALL
+  e_imov 11 1013904223 C_ALU
+  e_imov 20 0 C_ALU
+  loop_pc = get code_n 0
+  for un ulong 4
+    e_imad_i 10 10 1664525 11 C_ALU
+    e_and_i 26 10 65535 C_ALU
+    e_iadd3_r 26 26 14 C_ALU
+    e_shr_i 26 26 31 C_ALU
+    e_iadd3_r 20 20 26 C_ALU
+  end
+  e_iadd3_i 48 48 4294967295 C_ALU
+  e_isetp_gt_rz 48
+  e_bra_back loop_pc
+  e_nop C_WALL
+  e_imad_i 55 54 32 255 C_ALU
+  e_iadd3_r 50 50 55 C_ALU
+  e_imov 56 SENTINEL C_ALU
+  e_stg32 50 20 0
+  e_stg32 50 56 28
+  e_nop C_WALL
+  ret e_pad_finish
+end
+
+fn upload_code ksh long csz ulong to void
+  nw = div csz 4
+  for i ulong nw bound 4096
+    rk = mapset ksh add 4096 mul i 4 4 ulong get code_w i
+  end
+end
+
+fn upload_seeds ksh long to void
+  for g ulong NTH bound 16384
+    s = and add mul add g 1 2654435761 987654321 4294967295
+    rk = mapset ksh add add IN_OFF 64 mul g 4 4 s
+  end
+end
+
+fn launch_ksh ksh long csz ulong to ulong
+  cur = mapget ksh 8 8
+  nxt = add cur 1
+  rk = mapset ksh 24 8 csz
+  rk = mapset ksh 32 8 NTH
+  rk = mapset ksh 40 8 BX
+  rk = mapset ksh 48 8 64
+  rk = mapset ksh 56 8 ISZ
+  rk = mapset ksh 64 8 OSZ
+  cpufence
+  rk = mapset ksh 8 8 nxt
+  cpufence
+  t0 = monons
+  done = ulong 0
+  for p ulong 200000000 bound 200000000
+    if eq mapget ksh 16 8 nxt
+      done = ulong 1
+      break
+    end
+    if gt sub monons t0 long 15000000000
+      break
+    end
+    cpurelax
+  end
+  if eq done 0
+    ret 1
+  end
+  put lres 3 mapget ksh 72 8
+  put lres 0 mapget ksh 80 8
+  put lres 2 mapget ksh 88 8
+  if eq get lres 3 0
+    put lres 3 sub ulong monons ulong t0
+  end
+  if ne get lres 2 0
+    ret 2
+  end
+  ret 0
+end
+
+fn cpu_lee_one g ulong nthr ulong iters ulong to ulong
+  s = and add mul add g 1 2654435761 987654321 4294967295
+  c = ulong 0
+  for it ulong iters bound 512
+    for un ulong 4
+      s = and add mul s 1664525 1013904223 4294967295
+      c = add c shr and add and s 65535 nthr 4294967295 31
+    end
+  end
+  ret c
+end
+
+fn run_gb10_lee real_max_z100 ulong to int
+  ksh = open_kshm
+  if lt ksh 0
+    ostr s_noshm
+    oflush
+    ret 2
+  end
+  csz = build_lee_kern
+  upload_code ksh csz
+  upload_seeds ksh
+
+  p_thr = ulong 1638
+  if ge real_max_z100 250
+    p_thr = ulong 406
+  end
+  if ge real_max_z100 300
+    p_thr = ulong 88
+  end
+  if lt real_max_z100 150
+    p_thr = ulong 4378
+  end
+  nthr = and sub ulong 4294967296 p_thr 4294967295
+
+  rk = mapset ksh add IN_OFF 0 4 nthr
+  rk = mapset ksh add IN_OFF 4 4 256
+  rc = launch_ksh ksh csz
+  if ne rc 0
+    md = mapdrop ksh
+    ret 3
+  end
+  mm = ulong 0
+  for g ulong NTH bound 16384
+    b = add OUT_OFF mul g 32
+    if ne mapget ksh b 4 cpu_lee_one g nthr 256
+      mm = add mm 1
+    end
+    if ne mapget ksh add b 28 4 SENTINEL
+      mm = add mm 1
+    end
+  end
+  ostr s_par
+  odec mm
+  ostr s_flt
+  ohex32 get lres 2
+  ostr s_nl
+  oflush
+  if ne mm 0
+    md = mapdrop ksh
+    ret 4
+  end
+
+  rk = mapset ksh add IN_OFF 4 4 328125
+  rc = launch_ksh ksh csz
+  if ne rc 0
+    md = mapdrop ksh
+    ret 5
+  end
+  exc = ulong 0
+  ver = ulong 0
+  for g ulong NTH bound 16384
+    b = add OUT_OFF mul g 32
+    exc = add exc mapget ksh b 4
+    if eq mapget ksh add b 28 4 SENTINEL
+      ver = add ver 1
+    end
+  end
+  ostr s_lee
+  odec get lres 3
+  ostr s_exc
+  odec exc
+  ostr s_ver
+  odec ver
+  ostr s_flt
+  ohex32 get lres 2
+  ostr s_nl
+  ostr s_done
+  oflush
+  md = mapdrop ksh
+  ret 0
+end
+
+fn main to int
+  n = load_real_features
+  hi_n = fit_bg_manifold n
+  ostr s_load
+  odec n
+  ostr s_hi
+  odec hi_n
+  ostr s_nl
+  oflush
+
+  score_autoenc n
+  scan_autoenc_windows n m_real
+  scan_cwola_windows n m_real
+  real_max_z100 = get scan_res 0
+
+  inject_signal_ctrl n
+  score_autoenc n
+  scan_autoenc_windows n m_inj
+  scan_cwola_windows n m_inj
+
+  ret run_gb10_lee real_max_z100
+end

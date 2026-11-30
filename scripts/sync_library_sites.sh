@@ -316,13 +316,13 @@ fl = re.sub(r'>\d+ Papers</a>', f'>{orcid_papers} Papers</a>', fl)
 fl = re.sub(r'read all \d+ Zenodo papers', f'read all {orcid_papers} Zenodo papers', fl)
 if "https://interplane.io/strands/witness" not in fl:
     fl = fl.replace(
-        '<a class=\"button button-secondary home-btn-lg\" href=\"/library/\">Library of Liberty</a>',
-        f'<a class=\"button button-secondary home-btn-lg\" href=\"/library/\">Library of Liberty</a><a class=\"button button-secondary home-btn-lg\" href=\"https://interplane.io/strands/witness\">Witness Network ({nodes} Nodes)</a>',
+        r'<a class=\"button button-secondary home-btn-lg\" href=\"/library/\">Library of Liberty</a>',
+        rf'<a class=\"button button-secondary home-btn-lg\" href=\"/library/\">Library of Liberty</a><a class=\"button button-secondary home-btn-lg\" href=\"https://interplane.io/strands/witness\">Witness Network ({nodes} Nodes)</a>',
         1,
     )
     fl = fl.replace(
-        '<a href=\"/library/\">Library of Liberty</a>',
-        f'<a href=\"/library/\">Library of Liberty</a> &middot; <a href=\"https://interplane.io/strands/witness\">Open Witness Network ({nodes} Nodes)</a>',
+        r'<a href=\"/library/\">Library of Liberty</a>',
+        rf'<a href=\"/library/\">Library of Liberty</a> &middot; <a href=\"https://interplane.io/strands/witness\">Open Witness Network ({nodes} Nodes)</a>',
         1,
     )
 else:

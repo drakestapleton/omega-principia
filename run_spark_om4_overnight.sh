@@ -9,7 +9,7 @@ TRAIN_OMK="${TRAIN_OMK:-$RUN_DIR/data/train.omk}"
 HELD_OMK="${HELD_OMK:-$RUN_DIR/data/held.omk}"
 DUR_SEC="${DUR_SEC:-28800}"
 CKPT_SEC="${CKPT_SEC:-900}"
-OMMA_ITERS="${OMMA_ITERS:-512}"
+OMMA_ITERS="${OMMA_ITERS:-4096}"
 BOARD="${BOARD:-/home/drakestapleton/handoffs/BOARD.md}"
 LANE="agy-om4-omk-pflop-overnight"
 

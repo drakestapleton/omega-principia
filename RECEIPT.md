@@ -142,19 +142,27 @@
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_lhc_collider_checks.md`](receipts/wolfram_lhc_collider_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24667569`** (`https://zenodo.org/records/24667569`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
   - **Lean 4.36.0 `proofs/LhcCollider.lean`:** `14/14` theorems PASS (`228/228` gate cumulative; `256/256` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`66/66` gate cumulative; `74/74` Library total).
+- **Paper #22 — *Pushing Causal Sorting, Quantum Reference-Arm Interference, and Recursive Max-Entropy to Their Exact Points of Failure* (`paper/point_of_failure_collider.pdf`, `240 KiB`, `0` Overfull `\hbox`):**
+  - **Pillar I (Exact Quantum Reference-Arm Cliff on $P_5^*$):** Proves via PSD Cauchy–Schwarz that with $w_{\mathrm{ref}}^{(1)}=w_{\mathrm{ref}}^{(2)}=0$, any third-query reference weight $w < 1/8$ leaves residual overlap $|G^{(3)}[1,8]| \ge 1 - 8w > 0$, locking an exact phase transition at $w_{\mathrm{ref}}^* = 1/8$ (Wolfram `INFEASIBLE` at $1/8 - 10^{-3}$, `FEASIBLE` at $\{0,0,1/8\}$ with rank-1 $N_0 = \frac{1}{2}(e_1+e_8)(e_1+e_8)^T$).
+  - **Pillar II (Unbounded Classical Defect Break & $4/3\times$ Quantum Separation):** Breaks the single-bit classical defect ceiling cleanly at $n=10$ via $P_5^* \oplus P_5^*$ ($e=64=2^6$, $C=8=\log_2 e + 2$; $n=9$ glued reductions `GlueA` $e=49$, `GlueB` $e=55$), establishing unbounded linear defect $\Delta_{\mathrm{info}}((P_5^*)^{\oplus k}) = +k = n/5 \to \infty$ against zero-defect coherent quantum sorting $Q_E = 3k$.
+  - **Pillar III ($(1+1)\text{D}$ $H_7^*$ & 20-Core Full-Depth Recursive Greedy Breakdown, `src/omsci_failure_collider_20core.om`):** Embeds $H_7^*$ (`0x79eda`, $e=40, C=6, g_{\mathrm{rec}}=7$) in flat $(1+1)\text{D}$ $\mathbb{Z}^{1,1}$ (`21/21` pairs, unbounded $+k$ strict failure on $(H_7^*)^{\oplus k}$) and sweeps full-depth recursive max-entropy across all `2,902,128` posets ($n=3\dots 8$, `2.61 s` at $n=8$ on 20 Grace cores, Pass 1 standard == Pass 2 chiral dual PASS): unavoidable recursive failures explode from `1` root trap to `11,496` (`11.92%`) at $n=7$ and `718,410` (`25.65%`) at $n=8$, with `192` posets suffering a $+2$-query recursive failure led by `0x1ebfd98` ($e=128=2^7, C=7, g_{\mathrm{hi}}=9$).
+  - **Cross-Silicon Capsule Parity:** `paper/point_of_failure_collider.omp` (`672 B`, `SHA-256: a2d561f5091896701c62411f853a738b5521bf179185dc59504ee320fb822a7e`, `x0=0xc9bdb48537205cc6`, `root=0xfada4323e741fac8`) bit-identical across Apple Silicon MacBook (`a64macos`) and DGX Spark (`aarch64`).
+  - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_failure_collider_checks.md`](receipts/wolfram_failure_collider_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24667898`** (`https://zenodo.org/records/24667898`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/PointOfFailureCollider.lean`:** `14/14` theorems PASS (`242/242` gate cumulative; `270/270` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`70/70` gate cumulative; `78/78` Library total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 21 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 22 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 19
-  lean_files_total: 19
+  lean_files_passed: 20
+  lean_files_total: 20
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 19 gate paper engines + 66 gate / 74 Library Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 20 gate paper engines + 70 gate / 78 Library Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -222,4 +230,8 @@ audit_metadata:
     - { name: "neg_ctrl_seeded_cone_breaks_collinear_and_ir_safety", refuted: true }
     - { name: "neg_ctrl_naive_s_over_sqrt_b_inflates_significance", refuted: true }
     - { name: "neg_ctrl_unconditioned_pileup_and_drifted_bx_slip", refuted: true }
+    - { name: "neg_ctrl_zero_ref_arm_impossible", refuted: true }
+    - { name: "neg_ctrl_subthreshold_ref_arm_impossible", refuted: true }
+    - { name: "neg_ctrl_corrupted_h7_coords_rejected", refuted: true }
+    - { name: "neg_ctrl_single_bit_bound_breaks_at_n10", refuted: true }
 ```

@@ -12,6 +12,7 @@
 set -eu
 
 SHARD_CMD=""
+SU2_CMD=""
 DO_ATTEST=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -19,12 +20,16 @@ while [ "$#" -gt 0 ]; do
       SHARD_CMD="SHARD $2 $3 $4"
       shift 4
       ;;
+    --su2)
+      SU2_CMD="SHARD $2 $3 $4"
+      shift 4
+      ;;
     --attest)
       DO_ATTEST=1
       shift
       ;;
     *)
-      echo "usage: sh run_collider.sh [--shard <p:1..3> <s:0..63> <n:1..64>] [--attest]" >&2
+      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest]" >&2
       exit 2
       ;;
   esac
@@ -88,23 +93,34 @@ find_or_fetch_omc() {
 
 OMC_BIN="$(find_or_fetch_omc)"
 
-if [ "$OS" = "Darwin" ]; then
-  { printf 'target a64macos\n'; cat "$ROOT/src/omsci_open_collider.om"; } | "$OMC_BIN" > "$WORK/omsci_open_collider"
-  chmod +x "$WORK/omsci_open_collider"
-  codesign -s - -f "$WORK/omsci_open_collider" >/dev/null 2>&1
-elif [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
-  { printf 'target x86linux\n'; cat "$ROOT/src/omsci_open_collider.om"; } | "$OMC_BIN" > "$WORK/omsci_open_collider"
-  chmod +x "$WORK/omsci_open_collider"
-else
-  "$OMC_BIN" < "$ROOT/src/omsci_open_collider.om" > "$WORK/omsci_open_collider"
-  chmod +x "$WORK/omsci_open_collider"
-fi
+compile_om() {
+  src="$1"
+  out="$2"
+  if [ "$OS" = "Darwin" ]; then
+    { printf 'target a64macos\n'; cat "$src"; } | "$OMC_BIN" > "$out"
+    chmod +x "$out"
+    codesign -s - -f "$out" >/dev/null 2>&1
+  elif [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
+    { printf 'target x86linux\n'; cat "$src"; } | "$OMC_BIN" > "$out"
+    chmod +x "$out"
+  else
+    "$OMC_BIN" < "$src" > "$out"
+    chmod +x "$out"
+  fi
+}
 
 echo "COLLIDER_HOST os=$OS arch=$ARCH"
-if [ -n "$SHARD_CMD" ]; then
+if [ -n "$SU2_CMD" ]; then
+  compile_om "$ROOT/src/omsci_su2_4d.om" "$WORK/omsci_su2_4d"
+  printf '%s\n' "$SU2_CMD" | "$WORK/omsci_su2_4d"
+elif [ -n "$SHARD_CMD" ]; then
+  compile_om "$ROOT/src/omsci_open_collider.om" "$WORK/omsci_open_collider"
   printf '%s\n' "$SHARD_CMD" | "$WORK/omsci_open_collider"
 else
+  compile_om "$ROOT/src/omsci_open_collider.om" "$WORK/omsci_open_collider"
   "$WORK/omsci_open_collider" < /dev/null
+  compile_om "$ROOT/src/omsci_su2_4d.om" "$WORK/omsci_su2_4d"
+  "$WORK/omsci_su2_4d" < /dev/null
 fi
 
 if [ "$DO_ATTEST" -eq 1 ]; then

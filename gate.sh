@@ -73,6 +73,8 @@ compile_om "$ROOT/src/omega_lhc.om" "$ROOT/build/omega_lhc"
 compile_om "$ROOT/src/omsci_lhc_collider_publish.om" "$ROOT/build/omsci_lhc_collider_publish"
 compile_om "$ROOT/src/omsci_failure_collider.om" "$ROOT/build/omsci_failure_collider"
 compile_om "$ROOT/src/omsci_failure_collider_publish.om" "$ROOT/build/omsci_failure_collider_publish"
+compile_om "$ROOT/src/omsci_quantum_sorting.om" "$ROOT/build/omsci_quantum_sorting"
+compile_om "$ROOT/src/omsci_quantum_sorting_publish.om" "$ROOT/build/omsci_quantum_sorting_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -202,6 +204,9 @@ printf 'CAPS' | "$ROOT/build/omega_lhc" > "$ROOT/paper/lhc_silicon_collider.omp"
 "$ROOT/build/omsci_failure_collider" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_failure_collider" > "$ROOT/paper/point_of_failure_collider.omp"
 { printf 'VERI'; cat "$ROOT/paper/point_of_failure_collider.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_quantum_sorting" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_quantum_sorting" > "$ROOT/paper/super_shannon_quantum_sorting.omp"
+{ printf 'VERI'; cat "$ROOT/paper/super_shannon_quantum_sorting.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -260,6 +265,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/point_of_failure_collider.omp"; } | "$ROOT/build/omsci_failure_collider_publish" > "$ROOT/paper/point_of_failure_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/point_of_failure_collider.omp"; } | "$ROOT/build/omsci_failure_collider_publish" > "$ROOT/paper/point_of_failure_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/point_of_failure_collider.omp"; } | "$ROOT/build/omsci_failure_collider_publish" > "$ROOT/paper/point_of_failure_collider.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/super_shannon_quantum_sorting.omp"; } | "$ROOT/build/omsci_quantum_sorting_publish" > "$ROOT/paper/super_shannon_quantum_sorting.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/super_shannon_quantum_sorting.omp"; } | "$ROOT/build/omsci_quantum_sorting_publish" > "$ROOT/paper/super_shannon_quantum_sorting.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/super_shannon_quantum_sorting.omp"; } | "$ROOT/build/omsci_quantum_sorting_publish" > "$ROOT/paper/super_shannon_quantum_sorting.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -278,13 +286,13 @@ echo "  publish_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0"
 
 # Generate Cosmic Nocturnal Owl Library of Liberty from all 20 verified capsules + tamper negative control
 sh "$ROOT/sync_library.sh"
-cat "$ROOT/paper/inaugural.omp" "$ROOT/paper/vpvnp_audit.omp" "$ROOT/paper/silicon_collider.omp" "$ROOT/paper/pnp_witt_frontier.omp" "$ROOT/paper/pnp_quadrillion_cumulant.omp" "$ROOT/paper/omega_principia.omp" "$ROOT/paper/continuation_collider.omp" "$ROOT/paper/zero_c_edge_tls13.omp" "$ROOT/paper/driverless_smmu_vfio_gb10.omp" "$ROOT/paper/non_english_om2_droids.omp" "$ROOT/paper/wave_particle_loop.omp" "$ROOT/paper/bell_compression_collider.omp" "$ROOT/paper/clockfree_layers.omp" "$ROOT/paper/omega_trace_debugger.omp" "$ROOT/paper/oz_mrmoe.omp" "$ROOT/paper/omega_trace.omp" "$ROOT/paper/clockfree_sorting_collider.omp" "$ROOT/paper/omega_pnp_debugger.omp" "$ROOT/paper/photon_pair_collider.omp" "$ROOT/paper/causal_lightcone_entropy.omp" "$ROOT/paper/lhc_silicon_collider.omp" "$ROOT/paper/point_of_failure_collider.omp" > "$ROOT/build/all22_tampered.bin"
-printf '\377' | dd of="$ROOT/build/all22_tampered.bin" bs=1 seek=4200 count=1 conv=notrunc 2>/dev/null
+cat "$ROOT/paper/inaugural.omp" "$ROOT/paper/vpvnp_audit.omp" "$ROOT/paper/silicon_collider.omp" "$ROOT/paper/pnp_witt_frontier.omp" "$ROOT/paper/pnp_quadrillion_cumulant.omp" "$ROOT/paper/omega_principia.omp" "$ROOT/paper/continuation_collider.omp" "$ROOT/paper/zero_c_edge_tls13.omp" "$ROOT/paper/driverless_smmu_vfio_gb10.omp" "$ROOT/paper/non_english_om2_droids.omp" "$ROOT/paper/wave_particle_loop.omp" "$ROOT/paper/bell_compression_collider.omp" "$ROOT/paper/clockfree_layers.omp" "$ROOT/paper/omega_trace_debugger.omp" "$ROOT/paper/oz_mrmoe.omp" "$ROOT/paper/omega_trace.omp" "$ROOT/paper/clockfree_sorting_collider.omp" "$ROOT/paper/omega_pnp_debugger.omp" "$ROOT/paper/photon_pair_collider.omp" "$ROOT/paper/causal_lightcone_entropy.omp" "$ROOT/paper/lhc_silicon_collider.omp" "$ROOT/paper/point_of_failure_collider.omp" "$ROOT/paper/super_shannon_quantum_sorting.omp" > "$ROOT/build/all23_tampered.bin"
+printf '\377' | dd of="$ROOT/build/all23_tampered.bin" bs=1 seek=4200 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all22_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all23_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all22_tampered.bin"
+rm -f "$ROOT/build/all23_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
   echo "FAIL: tampered library capsule was not refused cleanly (rc=$LBRC)" >&2
   exit 1
@@ -328,8 +336,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null)
-  echo "  tectonic_pdf PASS (20/20 gate PDFs built: point_of_failure_collider=$(ls -lh "$ROOT/paper/point_of_failure_collider.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null)
+  echo "  tectonic_pdf PASS (21/21 gate PDFs built: super_shannon_quantum_sorting=$(ls -lh "$ROOT/paper/super_shannon_quantum_sorting.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -359,10 +367,11 @@ fi
     src/omsci_lightcone_entropy.om src/omsci_lightcone_entropy_20core.om src/omsci_lightcone_entropy_publish.om \
     src/omega_lhc.om src/omsci_lhc_collider_20core.om src/omsci_lhc_collider_publish.om \
     src/omsci_failure_collider.om src/omsci_failure_collider_20core.om src/omsci_failure_collider_publish.om \
+    src/omsci_quantum_sorting.om src/omsci_quantum_sorting_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
-    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean \
-    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md receipts/wolfram_omega_principia_checks.md receipts/wolfram_continuation_collider_checks.md receipts/wolfram_retrospective_inventions_checks.md receipts/wolfram_wave_particle_loop_checks.md receipts/wolfram_bell_compression_checks.md receipts/wolfram_clockfree_layers_checks.md receipts/wolfram_omega_trace_checks.md receipts/wolfram_clockfree_sorting_checks.md receipts/wolfram_omega_pnp_checks.md receipts/wolfram_photon_pair_collider_checks.md receipts/wolfram_lightcone_entropy_checks.md receipts/wolfram_lhc_collider_checks.md receipts/wolfram_failure_collider_checks.md \
+    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean \
+    receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md receipts/wolfram_omega_principia_checks.md receipts/wolfram_continuation_collider_checks.md receipts/wolfram_retrospective_inventions_checks.md receipts/wolfram_wave_particle_loop_checks.md receipts/wolfram_bell_compression_checks.md receipts/wolfram_clockfree_layers_checks.md receipts/wolfram_omega_trace_checks.md receipts/wolfram_clockfree_sorting_checks.md receipts/wolfram_omega_pnp_checks.md receipts/wolfram_photon_pair_collider_checks.md receipts/wolfram_lightcone_entropy_checks.md receipts/wolfram_lhc_collider_checks.md receipts/wolfram_failure_collider_checks.md receipts/wolfram_quantum_sorting_checks.md \
     gate.sh publish_zenodo.sh publish_bundle.sh alphaxiv_bridge.sh \
     paper/inaugural.omp paper/paper.tex paper/.zenodo.json paper/CITATION.cff \
     paper/vpvnp_audit.omp paper/vpvnp_audit.tex paper/vpvnp_audit.zenodo.json \
@@ -384,6 +393,7 @@ fi
     paper/causal_lightcone_entropy.omp paper/causal_lightcone_entropy.tex paper/causal_lightcone_entropy.zenodo.json paper/causal_lightcone_entropy.cff \
     paper/lhc_silicon_collider.omp paper/lhc_silicon_collider.tex paper/lhc_silicon_collider.zenodo.json paper/lhc_silicon_collider.cff \
     paper/point_of_failure_collider.omp paper/point_of_failure_collider.tex paper/point_of_failure_collider.zenodo.json paper/point_of_failure_collider.cff \
+    paper/super_shannon_quantum_sorting.omp paper/super_shannon_quantum_sorting.tex paper/super_shannon_quantum_sorting.zenodo.json paper/super_shannon_quantum_sorting.cff \
     > SHA256SUMS.txt
 )
 shasum -a 256 -c "$ROOT/SHA256SUMS.txt" >/dev/null

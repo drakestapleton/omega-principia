@@ -150,19 +150,27 @@
   - **Wolfram Cross-Checks:** Persisted in [`receipts/wolfram_failure_collider_checks.md`](receipts/wolfram_failure_collider_checks.md).
   - **Live Zenodo DOI:** **`10.5281/zenodo.24667898`** (`https://zenodo.org/records/24667898`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
   - **Lean 4.36.0 `proofs/PointOfFailureCollider.lean`:** `14/14` theorems PASS (`242/242` gate cumulative; `270/270` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`70/70` gate cumulative; `78/78` Library total).
+- **Paper #23 — *Demolishing the Fourth Wall: Super-Shannon Exact Quantum Poset Sorting ($Q_E < \log_2 e$) and Zero Quantum Fredman Defects Through $n=6$* (`paper/super_shannon_quantum_sorting.pdf`, `102 KiB`, `0` Overfull `\hbox`):**
+  - **Pillar I (Exact Integer Scale-400 Super-Shannon Certificate on `code=8185`):** On $(C_2+C_1)\oplus(C_2+C_1)$ ($n=6, e=9, d=4, C=4=\lceil\log_2 9\rceil$), verifies `25/25` Bareiss minors of $A_0\dots A_4$ (`max=441,949`), `45/45` Bareiss minors of $N_0\dots N_4$ (`max=21,055,632,368,332,800`), $\sum A_k=\mathrm{diag}([78,81,81,81,79])$, $\sum N_k=G^{(2)}$, and $G^{(3)}=400I_9$ in both pure `OM-2` and Lean 4.36.0, proving $Q_E=3<\log_2 9<4=C$ and unbounded super-Shannon separation $Q_E\le 3k<\log_2(9^k)<4k$ on $((C_2+C_1)^{\oplus 2})^{\oplus k}$.
+  - **Pillar II (Standalone Pure-`OM-2` Douglas–Rachford BSS SDP Solver & Exact Power-of-Two Break):** Validated against infeasible negative controls `ID_3` ($T=2$), `ID_4` ($T=3$, $Q_E(\mathrm{ID}_4)=4$), $P_5^*$ ($T=2$), and `8185` ($T=2$), achieves $Q_E=3<4.0000=\log_2 16<5=C$ (`max_err < 1e-6`) on `code=3945` and `4065` ($e=16=2^4, d=7$) and $Q_E\le 4$ on the shared $e=18$ grandchild of `1272`/`1264`, establishing an unbounded $5/3\times$ classical speedup and $4/3\times$ super-Shannon speedup consistent with Holevo's $\log_2(d+1)=3$ bits/query oracle-dimension ceiling.
+  - **Pillar III (Exhaustive $n=3\dots 6$ Quantum Fredman Elimination Census):** Across all `5,228` upper-triangular posets ($n=3\dots 6$), eliminates all `807/807` classical Fredman defects (`34 -> 29` via $P_5^*$, `29 -> 2` via `e<=16`, `2 -> 0` via shared `e=33 -> (15,18)`), proving **`0 / 5,228` quantum Fredman defects through $n=6$**.
+  - **Cross-Silicon Capsule Parity:** `paper/super_shannon_quantum_sorting.omp` (`672 B`, `SHA-256: e7f09377ad79c4cc0bbd88179bf714d4503cc5467e8f13e6f50610c416c17252`, `x0=0x40ca5e728c4aa224`, `root=0x0749a448be98b74e`) bit-identical across Apple Silicon MacBook (`a64macos`) and DGX Spark (`aarch64`).
+  - **Verification Receipts:** Persisted in [`receipts/wolfram_quantum_sorting_checks.md`](receipts/wolfram_quantum_sorting_checks.md).
+  - **Live Zenodo DOI:** **`10.5281/zenodo.24668872`** (`https://zenodo.org/records/24668872`, HTTP 200; alphaXiv pending web draft clear `01a22919-5059-7aa7-b37a-2fe0e00907d5`).
+  - **Lean 4.36.0 `proofs/SuperShannonQuantumSorting.lean`:** `14/14` theorems PASS (`256/256` gate cumulative; `284/284` Library of Liberty total), `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted (`74/74` gate cumulative; `82/82` Library total).
 - **The Library of Liberty (`src/omsci_library_gen.om`, `docs/index.html`, `https://www.aienos.com/library/`, `https://interplane.io/library/`):**
-  - Pure seeded `OM-2` fail-closed generator verifying all 22 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
+  - Pure seeded `OM-2` fail-closed generator verifying all 23 `672 B` `.omp` capsules (Goldilocks `omh08_x0` + 10-stage digest chain, `library_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0`) before emitting HTML/CSS/JSON.
 
 ```yaml
 audit_metadata:
   workload_scope: MICROKERNEL_SASS_PASS
   xid_delta: 0
-  lean_files_passed: 20
-  lean_files_total: 20
+  lean_files_passed: 21
+  lean_files_total: 21
   sorry_count: 0
   native_decide_count: 0
   axioms: [propext, Classical.choice, Quot.sound]
-  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 20 gate paper engines + 70 gate / 78 Library Lean 4 broken-model controls)
+  negative_control: refuted (6 core runtime controls rc=61..66 + publish/library tamper rc=61 + zenodo/alphaxiv rc=67 + clockfree/omega-trace/lhc-pileup rc=4 + omega-pnp/lhc-jets rc=5/6 + photon/lhc-daq tamper rc=7 + bell mode3 shuffle/prbox + 21 gate paper engines + 74 gate / 82 Library Lean 4 broken-model controls)
   broken_model_controls:
     - { name: "neg_ctrl_broken_skip_redteam_admits_zero_controls", refuted: true }
     - { name: "neg_ctrl_broken_lean_gate_admits_sorry", refuted: true }
@@ -234,4 +242,8 @@ audit_metadata:
     - { name: "neg_ctrl_subthreshold_ref_arm_impossible", refuted: true }
     - { name: "neg_ctrl_corrupted_h7_coords_rejected", refuted: true }
     - { name: "neg_ctrl_single_bit_bound_breaks_at_n10", refuted: true }
+    - { name: "neg_ctrl_tampered_N0_breaks_G3", refuted: true }
+    - { name: "neg_ctrl_negative_diag_rejected_by_bareiss", refuted: true }
+    - { name: "neg_ctrl_shannon_lower_bound_refuted_for_quantum", refuted: true }
+    - { name: "neg_ctrl_one_bit_per_query_refuted_on_3945", refuted: true }
 ```

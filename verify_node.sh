@@ -2,7 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 # verify_node.sh -- 1-command cross-platform OMSC01 (.omp) independent witness node verifier
 # Supports: macOS Apple Silicon (arm64), Linux AArch64 (Spark / Pi 5), Linux x86_64 (native & WSL 2)
+# Optional: pass --attest to submit a zero-IP cryptographic challenge-response attestation to
+#           https://interplane.io/strands/witness (or $WITNESS_URL).
 set -eu
+
+ATTEST=0
+for arg in "$@"; do
+  case "$arg" in
+    --attest) ATTEST=1 ;;
+    *) echo "usage: sh verify_node.sh [--attest]" >&2; exit 2 ;;
+  esac
+done
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OS="$(uname -s)"
@@ -147,3 +157,44 @@ cmp -s "$ROOT/paper/omega_trace.omp" "$WORK/regen_trace.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
 echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=2/2 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+
+if [ "$ATTEST" -eq 1 ]; then
+  WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"
+  compile_native "$ROOT/src/omsci_witness_prove.om" "$WORK/omsci_witness_prove"
+  OS_ARCH="${OS}-${ARCH}"
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    NODE_SEED="ci-provider:github-actions:${OS_ARCH}"
+  elif [ "${GITLAB_CI:-}" = "true" ]; then
+    NODE_SEED="ci-provider:gitlab-ci:${OS_ARCH}"
+  elif [ -r /etc/machine-id ]; then
+    NODE_SEED="machine:$(tr -d ' \n\r' < /etc/machine-id):${OS_ARCH}"
+  elif [ "$OS" = "Darwin" ] && command -v ioreg >/dev/null 2>&1; then
+    UUID="$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatformUUID/{print $4; exit}')"
+    NODE_SEED="darwin:${UUID:-$(hostname)}:${OS_ARCH}"
+  else
+    NODE_SEED="host:$(hostname):${OS_ARCH}"
+  fi
+  NODE_ID="$(printf 'NID1%s' "$NODE_SEED" | "$WORK/omsci_witness_prove")"
+  CHAL="$(curl -fsSL --max-time 15 "${WITNESS_URL}/challenge")"
+  CHAL_TAG="$(printf '%s\n' "$CHAL" | awk '{print $1}')"
+  NONCE="$(printf '%s\n' "$CHAL" | awk '{print $2}')"
+  OFF="$(printf '%s\n' "$CHAL" | awk '{print $3}')"
+  if [ "$CHAL_TAG" != "CHAL" ] || [ -z "$NONCE" ] || [ -z "$OFF" ]; then
+    echo "FAIL: invalid witness challenge response: $CHAL" >&2
+    exit 61
+  fi
+  B0=$(( (OFF / 16777216) % 256 ))
+  B1=$(( (OFF / 65536) % 256 ))
+  B2=$(( (OFF / 256) % 256 ))
+  B3=$(( OFF % 256 ))
+  O0="$(printf '%03o' "$B0")"
+  O1="$(printf '%03o' "$B1")"
+  O2="$(printf '%03o' "$B2")"
+  O3="$(printf '%03o' "$B3")"
+  PROOF="$({ printf 'PRV1%s%s' "$NONCE" "$NODE_ID"; printf "\\${O0}\\${O1}\\${O2}\\${O3}"; cat "$WORK/all_capsules.bin"; } | "$WORK/omsci_witness_prove")"
+  RESP="$(curl -fsSL --max-time 15 -X POST \
+    -H "Content-Type: application/x-www-form-urlencoded" \
+    --data "node_id=${NODE_ID}&os_arch=${OS_ARCH}&capsules=${CNT}&agg_sha256=${AGG_SHA}&nonce=${NONCE}&proof=${PROOF}" \
+    "$WITNESS_URL")"
+  echo "OMP_NODE_ATTEST_PASS url=$WITNESS_URL os_arch=$OS_ARCH node_id=$NODE_ID resp=$RESP"
+fi

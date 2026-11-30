@@ -30,7 +30,13 @@ LIVE_DOIS=0
 TOTAL_PAPERS="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d["total_papers"])')"
 TOTAL_LEAN="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d["total_lean_theorems"])')"
 TOTAL_CTRLS="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d["total_negative_controls"])')"
-VERIFIED_NODES="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d.get("verified_nodes", 5))')"
+LIB_NODES="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d.get("verified_nodes", 5))')"
+OPEN_WITNESS_NODES="$(curl -fsSL --max-time 10 https://interplane.io/strands/witness.json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(d.get("verified_nodes", 0)))' 2>/dev/null || echo 0)"
+if [ "$OPEN_WITNESS_NODES" -gt "$LIB_NODES" ]; then
+  VERIFIED_NODES="$OPEN_WITNESS_NODES"
+else
+  VERIFIED_NODES="$LIB_NODES"
+fi
 
 while IFS= read -r zurl; do
   [ -z "$zurl" ] && continue
@@ -84,11 +90,14 @@ echo "=== [3/4] Auto-syncing interplane.io (/library/, /, /papers/) ==="
 git clone -q "$INTERPLANE_GIT" "$WORK/interplane.io"
 ORCID_PAPERS=""
 FETCHED_DATE=""
-if sh "$WORK/interplane.io/scripts/fetch-papers.sh" "$WORK/papers.snapshot" 2>&1; then
+if sh "$WORK/interplane.io/scripts/fetch-papers.sh" --save "$WORK/zenodo-fx" "$WORK/papers.snapshot" 2>&1; then
   if ! grep -q '\\u201' "$WORK/papers.snapshot"; then
     ORCID_PAPERS="$(awk '/^records /{print $2; exit}' "$WORK/papers.snapshot")"
     FETCHED_DATE="$(awk '/^fetched /{print $2; exit}' "$WORK/papers.snapshot")"
     cp "$WORK/papers.snapshot" "$WORK/interplane.io/content/papers.snapshot"
+    if [ -f "$WORK/zenodo-fx/response-1.json" ]; then
+      cp "$WORK/zenodo-fx/response-1.json" "$WORK/interplane.io/tests/fixtures/zenodo/response-1.json"
+    fi
   else
     echo "WARN: Zenodo snapshot contains em/en-dash escape; keeping prior papers.snapshot" >&2
   fi
@@ -159,7 +168,7 @@ lib = re.sub(
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs</span>", lib)
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Lean 4 Theorems</span>", f"<strong>{total_lean} / {total_lean}</strong><span>Lean 4 Theorems</span>", lib)
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Broken-Model Controls</span>", f"<strong>{total_ctrls} / {total_ctrls}</strong><span>Broken-Model Controls</span>", lib)
-lib = re.sub(r"<strong>\d+ Nodes</strong><span>Bit-Exact \.omp Parity</span>", f"<strong>{nodes} Nodes</strong><span>Bit-Exact .omp Parity</span>", lib)
+lib = re.sub(r"<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href=\"/strands/witness\">Open Witness Network</a>)</span>", f'<strong>{nodes} Nodes</strong><span><a href="/strands/witness">Open Witness Network</a></span>', lib)
 
 # Insert any missing PAPER NN cards into their matching chamber
 ip_chambers = list(re.finditer(r'(<section class="owl-chamber">.*?<div class="owl-grid">)(.*?)(</div>\s*</section>)', lib, re.S))
@@ -196,7 +205,7 @@ if [ -n "$(git status --porcelain)" ]; then
   ./target/site verify dist dist-hop
   sh scripts/tests/check-claims.sh --hop content/hop.release.txt dist dist-hop
   OMEGA_GIT=/nonexistent OMC="$OMC" sh scripts/tests/check-site.sh
-  git add content/library/index.html content/index.html content/papers.snapshot docs/CLAIMS.md
+  git add content/library/index.html content/index.html content/papers.snapshot tests/fixtures/zenodo/response-1.json docs/CLAIMS.md
   git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
   git push origin HEAD:main
   "$HOME/.local/lib/bazinga-git/sync.sh" interplane.io || true
@@ -228,7 +237,7 @@ lib = re.sub(
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs</span>", lib)
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Lean 4 Theorems</span>", f"<strong>{total_lean} / {total_lean}</strong><span>Lean 4 Theorems</span>", lib)
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Broken-Model Controls</span>", f"<strong>{total_ctrls} / {total_ctrls}</strong><span>Broken-Model Controls</span>", lib)
-lib = re.sub(r"<strong>\d+ Nodes</strong><span>Bit-Exact \.omp Parity</span>", f"<strong>{nodes} Nodes</strong><span>Bit-Exact .omp Parity</span>", lib)
+lib = re.sub(r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href=\\"https://interplane\.io/strands/witness\\">Open Witness Network</a>)</span>', f'<strong>{nodes} Nodes</strong><span><a href=\\"https://interplane.io/strands/witness\\">Open Witness Network</a></span>', lib)
 
 def sanitize_ai_card(card):
     c = card.replace("&mdash;", ":").replace("&ndash;", " to ").replace("—", " - ").replace("–", " to ")

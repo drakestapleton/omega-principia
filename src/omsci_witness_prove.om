@@ -1,0 +1,239 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_witness_prove.om -- Pure Seeded-OM-2 Open-Internet .omp Witness Prover
+note Zero C, zero gcc, zero libc, zero Python, zero OpenSSL. Portable a64macos / a64linux / x86linux.
+note
+note Stdin modes:
+note   "NID1" + <1..1024 bytes>
+note     -> writes lowercase 64-hex SHA-256(bytes) + "\n"
+note   "PRV1" + <32 ASCII nonce> + <64 ASCII node_id> + <4-byte big-endian offset> + <all_capsules.bin>
+note     -> writes lowercase 64-hex SHA-256(nonce ":" node_id ":" all_capsules[offset..offset+64]) + "\n"
+
+const MAX_IN ulong 66560
+
+global g_in      uchar 66560
+global g_sh_init ulong 1
+global g_sh_k    uint 64
+global g_sh_h    uint 8
+global g_sh_v    uint 8
+global g_sh_w    uint 64
+global g_sh_buf  uchar 64
+global g_sh_len  ulong 1
+global g_sh_hex  uchar 65
+
+text t_sha_k_str "1116352408 1899447441 3049323471 3921009573 961987163 1508970993 2453635748 2870763221 3624381080 310598401 607225278 1426881987 1925078388 2162078206 2614888103 3248222580 3835390401 4022224774 264347078 604807628 770255983 1249150122 1555081692 1996064986 2554220882 2821834349 2952996808 3210313671 3336571891 3584528711 113926993 338241895 666307205 773529912 1294757372 1396182291 1695183700 1986661051 2177026350 2456956037 2730485921 2820302411 3259730800 3345764771 3516065817 3600352804 4094571909 275423344 430227734 506948616 659060556 883997877 958139571 1322822218 1537002063 1747873779 1955562222 2024104815 2227730452 2361852424 2428436474 2756734187 3204031479 3329325298"
+
+fn hex_ch v ulong to uchar
+  n = and v 15
+  if lt n 10
+    ret uchar add n 48
+  end
+  ret uchar add sub n 10 97
+end
+
+fn sha_init_k to void
+  if ne get g_sh_init 0 0
+    ret
+  end
+  put g_sh_init 0 1
+  p = ulong 0
+  for i ulong 64
+    v = ulong 0
+    while lt p len t_sha_k_str bound 8
+      if ge get t_sha_k_str p 48
+        break
+      end
+      p = add p 1
+    end
+    while lt p len t_sha_k_str bound 16
+      c = get t_sha_k_str p
+      if lt c 48
+        break
+      end
+      v = add mul v 10 ulong sub c 48
+      p = add p 1
+    end
+    put g_sh_k i uint v
+  end
+end
+
+fn sha_start to void
+  sha_init_k
+  put g_sh_h 0 0x6a09e667
+  put g_sh_h 1 0xbb67ae85
+  put g_sh_h 2 0x3c6ef372
+  put g_sh_h 3 0xa54ff53a
+  put g_sh_h 4 0x510e527f
+  put g_sh_h 5 0x9b05688c
+  put g_sh_h 6 0x1f83d9ab
+  put g_sh_h 7 0x5be0cd19
+  put g_sh_len 0 0
+end
+
+fn sha_s0 a uint to uint
+  ret xor xor rotr a 2 rotr a 13 rotr a 22
+end
+
+fn sha_s1 e uint to uint
+  ret xor xor rotr e 6 rotr e 11 rotr e 25
+end
+
+fn sha_g0 x uint to uint
+  ret xor xor rotr x 7 rotr x 18 shr x 3
+end
+
+fn sha_g1 x uint to uint
+  ret xor xor rotr x 17 rotr x 19 shr x 10
+end
+
+fn sha_rnd i ulong to void
+  e = get g_sh_v 4
+  t1 = add get g_sh_v 7 sha_s1 e
+  t1 = add t1 xor and e get g_sh_v 5 and not e get g_sh_v 6
+  t1 = add t1 add get g_sh_k i get g_sh_w i
+  a = get g_sh_v 0
+  b = get g_sh_v 1
+  c = get g_sh_v 2
+  t2 = add sha_s0 a xor xor and a b and a c and b c
+  put g_sh_v 7 get g_sh_v 6
+  put g_sh_v 6 get g_sh_v 5
+  put g_sh_v 5 e
+  put g_sh_v 4 add get g_sh_v 3 t1
+  put g_sh_v 3 c
+  put g_sh_v 2 b
+  put g_sh_v 1 a
+  put g_sh_v 0 add t1 t2
+end
+
+fn sha_compress_buf to void
+  for t ulong 16
+    q = mul t 4
+    w = shl uint get g_sh_buf q 24
+    w = or w shl uint get g_sh_buf add q 1 16
+    w = or w shl uint get g_sh_buf add q 2 8
+    w = or w uint get g_sh_buf add q 3
+    put g_sh_w t w
+  end
+  for t ulong 48
+    u = add t 16
+    x = add sha_g1 get g_sh_w sub u 2 get g_sh_w sub u 7
+    put g_sh_w u add x add sha_g0 get g_sh_w sub u 15 get g_sh_w sub u 16
+  end
+  for j ulong 8
+    put g_sh_v j get g_sh_h j
+  end
+  for i ulong 64
+    sha_rnd i
+  end
+  for j ulong 8
+    put g_sh_h j add get g_sh_h j get g_sh_v j
+  end
+end
+
+fn sha_feed_byte c uchar to void
+  n = get g_sh_len 0
+  bi = and n 63
+  put g_sh_buf bi c
+  put g_sh_len 0 add n 1
+  if eq bi 63
+    sha_compress_buf
+  end
+end
+
+fn sha_finish to void
+  tot = get g_sh_len 0
+  bits = shl tot 3
+  sha_feed_byte 128
+  while ne and get g_sh_len 0 63 56 bound 64
+    sha_feed_byte 0
+  end
+  for i ulong 8
+    sh = mul sub 7 i 8
+    sha_feed_byte uchar and shr bits sh 255
+  end
+  for j ulong 8
+    v = ulong get g_sh_h j
+    for q ulong 4
+      sh = mul sub 3 q 8
+      b = uchar and shr v sh 255
+      hi = mul add mul j 4 q 2
+      put g_sh_hex hi hex_ch shr ulong b 4
+      put g_sh_hex add hi 1 hex_ch ulong b
+    end
+  end
+  put g_sh_hex 64 10
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  for it ulong 2048 bound 2048
+    if ge tot MAX_IN
+      break
+    end
+    r = read 0 g_in tot sub MAX_IN tot
+    if le r 0
+      break
+    end
+    tot = add tot ulong r
+  end
+  ret tot
+end
+
+fn main to int
+  tot = read_all_stdin
+  if lt tot 5
+    ret 61
+  end
+  c0 = get g_in 0
+  c1 = get g_in 1
+  c2 = get g_in 2
+  c3 = get g_in 3
+
+  note Mode NID1: hash arbitrary node seed bytes into 64-hex node_id
+  if and eq c0 78 and eq c1 73 and eq c2 68 eq c3 49
+    plen = sub tot 4
+    if gt plen 1024
+      plen = ulong 1024
+    end
+    sha_start
+    for i ulong plen bound 1024
+      sha_feed_byte get g_in add 4 i
+    end
+    sha_finish
+    w = write 1 g_sh_hex 0 65
+    ret 0
+  end
+
+  note Mode PRV1: 4B magic + 32B nonce + 64B node_id + 4B BE offset + canon_bytes
+  if and eq c0 80 and eq c1 82 and eq c2 86 eq c3 49
+    if lt tot 168
+      ret 62
+    end
+    off = shl ulong get g_in 100 24
+    off = or off shl ulong get g_in 101 16
+    off = or off shl ulong get g_in 102 8
+    off = or off ulong get g_in 103
+    clen = sub tot 104
+    if gt add off 64 clen
+      ret 63
+    end
+    sha_start
+    for i ulong 32
+      sha_feed_byte get g_in add 4 i
+    end
+    sha_feed_byte 58
+    for i ulong 64
+      sha_feed_byte get g_in add 36 i
+    end
+    sha_feed_byte 58
+    base = add 104 off
+    for i ulong 64
+      sha_feed_byte get g_in add base i
+    end
+    sha_finish
+    w = write 1 g_sh_hex 0 65
+    ret 0
+  end
+
+  ret 64
+end

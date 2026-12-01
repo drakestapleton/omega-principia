@@ -3,7 +3,7 @@
 -- Formal Lean 4.36.0 verification of Pell norm multiplicativity, negative-Pell
 -- modular obstructions, SL_2(Z) indefinite binary quadratic form discriminant
 -- invariance, continued-fraction convergent determinants, iconic Pell fundamental
--- units (D=2, 5, 61, 109), and 5 structural broken-model negative controls.
+-- units (D=2, 5, 13, 29, 61, 109), and 5 structural broken-model negative controls.
 -- Zero sorry, zero native_decide, standard core axioms only.
 
 namespace PellCfClassNumberLaw
@@ -182,7 +182,7 @@ theorem cf_convergent_det_std (a0 : Int) (as : List Int) :
     grind
   rw [h0, Int.pow_succ]
 
-/-! ### 5. Concrete Verified Iconic Pell Fundamental Units (D = 2, 5, 61, 109) -/
+/-! ### 5. Concrete Verified Iconic Pell Fundamental Units (D = 2, 5, 13, 29, 61, 109) -/
 
 /-- Theorem 18: Verified D = 2 negative and positive Pell fundamental units. -/
 theorem pell_d2_neg_and_pos :
@@ -194,7 +194,17 @@ theorem pell_d5_neg_and_pos :
     (2 : Int) ^ 2 - 5 * 1 ^ 2 = -1 ∧ (9 : Int) ^ 2 - 5 * 4 ^ 2 = 1 := by
   decide
 
-/-- Theorem 20: Verified iconic D = 61 (L=11) negative and positive Pell fundamental units. -/
+/-- Theorem 20: Verified D = 13 (L=5) negative and positive Pell fundamental units. -/
+theorem pell_d13_neg_and_pos :
+    (18 : Int) ^ 2 - 13 * 5 ^ 2 = -1 ∧ (649 : Int) ^ 2 - 13 * 180 ^ 2 = 1 := by
+  decide
+
+/-- Theorem 21: Verified D = 29 (L=5) negative and positive Pell fundamental units. -/
+theorem pell_d29_neg_and_pos :
+    (70 : Int) ^ 2 - 29 * 13 ^ 2 = -1 ∧ (9801 : Int) ^ 2 - 29 * 1820 ^ 2 = 1 := by
+  decide
+
+/-- Theorem 22: Verified iconic D = 61 (L=11) negative and positive Pell fundamental units. -/
 theorem pell_d61_iconic_neg_and_pos :
     (29718 : Int) ^ 2 - 61 * 3805 ^ 2 = -1 ∧
     (1766319049 : Int) ^ 2 - 61 * 226153980 ^ 2 = 1 := by
@@ -246,7 +256,7 @@ theorem neg_ctrl_det2_breaks_disc (a b c : Int) (hΔ : qfDisc a b c ≠ 0) :
 
 end PellCfClassNumberLaw
 
--- Axiom audit across ALL 26 theorems (must show only standard core axioms, 0 sorryAx)
+-- Axiom audit across ALL 28 theorems (must show only standard core axioms, 0 sorryAx)
 #print axioms PellCfClassNumberLaw.pell_norm_mul
 #print axioms PellCfClassNumberLaw.pell_norm_conj
 #print axioms PellCfClassNumberLaw.neg_pell_square_is_pos_pell
@@ -266,6 +276,8 @@ end PellCfClassNumberLaw
 #print axioms PellCfClassNumberLaw.cf_convergent_det_std
 #print axioms PellCfClassNumberLaw.pell_d2_neg_and_pos
 #print axioms PellCfClassNumberLaw.pell_d5_neg_and_pos
+#print axioms PellCfClassNumberLaw.pell_d13_neg_and_pos
+#print axioms PellCfClassNumberLaw.pell_d29_neg_and_pos
 #print axioms PellCfClassNumberLaw.pell_d61_iconic_neg_and_pos
 #print axioms PellCfClassNumberLaw.pell_d109_iconic_neg_and_pos
 #print axioms PellCfClassNumberLaw.neg_ctrl_d3_no_neg_pell

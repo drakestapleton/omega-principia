@@ -41,6 +41,7 @@ $ROOT/paper/ultrametric_bipartite_collider.omp
 $ROOT/paper/open_kissing_collider.omp
 $ROOT/paper/bsd_cassels_tate_4selmer.omp
 $ROOT/paper/mcsp_witt_ghost_collider.omp
+$ROOT/paper/matmul4x4_hensel_collider.omp
 "
 
 for c in $CAPSULES; do

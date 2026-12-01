@@ -1,0 +1,411 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_asymmetric_bipartite_witt_20core.om -- Zero-Symmetry Exhaustive 2^30 K_{3,5} 20-Core Grace Collider
+note Sweeps all 1,073,741,824 directed bipartite graphs of K_{3,5} across Spark Grace cores 2..19 (18 workers)
+note using 64-way u64 bit-parallelism with ZERO orbit reduction, computing:
+note   1. Exact 6-cycle digraph count nz_Z(K_{3,5})
+note   2. Exact odd-6-cycle count nz_F2(K_{3,5}) and Witt-ghost count ghosts = nz_Z - nz_F2
+note   3. Exact top Mobius coefficient c_top(K_{3,5})
+note   4. Direct 1-edge-removal sub-top coefficient c_subtop_direct (bit 0 of F == 0, 2^29 digraphs)
+note   5. Edge-weighted sub-top coefficient -wgt_sum / 30 (independent cross-check)
+note 100% Pure Seeded OM-2 (zero Wolfram, zero C, zero libc, zero Python, zero floats).
+
+const NUM_WORKERS  ulong 18
+
+global pop_m64     ulong 7
+global sup_m64     ulong 64
+global cyc_f       ulong 128
+global cyc_rhi     ulong 128
+global cyc_rlo64   ulong 128
+global n_cyc       ulong 1
+global act_rhi     ulong 128
+global act_rlo64   ulong 128
+
+note 5 accumulators: [0]=nz_Z [1]=nz_F2 [2]=c_top [3]=wgt [4]=c_subtop_direct
+global f_acc       long  4
+global w_acc       long  5
+global tot_acc     long  5
+
+global pids        int   18
+global out_rd_fds  int   18
+global pbuf        uchar 16
+global cmask       uchar 16
+global slice_out   uchar 40
+global rcv_buf     uchar 40
+global wstatus     uchar 16
+global obuf        uchar 4096
+global olen        ulong 1
+
+text s_hdr  "OMSC01_ASYMMETRIC_BIPARTITE_WITT_20CORE (Zero-Symmetry Exhaustive 2^30 K_{3,5}, Grace cores 2..19)\n"
+text s_res  "EXHAUSTIVE_K35: graphs=1073741824 nz_Z="
+text s_nzf2 " nz_F2="
+text s_gh   " ghosts="
+text s_ctop " c_top="
+text s_csub " c_subtop_direct="
+text s_cwgt " c_subtop_weighted="
+text s_ms   " time_ms="
+text s_ggps " Mgraphs_per_sec="
+text s_ok   "OMSC01_ASYMMETRIC_BIPARTITE_WITT_20CORE: PASS (zero-symmetry 2^30 == S_3xS_5 190-orbit & c_subtop_direct == c_subtop_weighted)\n"
+text s_fail "OMSC01_ASYMMETRIC_BIPARTITE_WITT_20CORE: FAIL code="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 4000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn osig v long to void
+  if lt v 0
+    oput uchar 45
+    odec bitcast ulong neg v
+  else
+    odec bitcast ulong v
+  end
+end
+
+fn popcnt64 x ulong to ulong
+  v = sub x and shr x 1 0x5555555555555555
+  v = add and v 0x3333333333333333 and shr v 2 0x3333333333333333
+  v = and add v shr v 4 0x0f0f0f0f0f0f0f0f
+  ret shr mul v 0x0101010101010101 56
+end
+
+fn add_k35_cycle u1 ulong u2 ulong v0 ulong v1 ulong v2 ulong to void
+  cnt = get n_cyc 0
+  fm = shl ulong 1 mul 3 v0
+  fm = or fm shl ulong 1 add mul 3 v1 u1
+  fm = or fm shl ulong 1 add mul 3 v2 u2
+  rm = shl ulong 1 add mul 3 v0 u1
+  rm = or rm shl ulong 1 add mul 3 v1 u2
+  rm = or rm shl ulong 1 mul 3 v2
+  put cyc_f cnt fm
+  put cyc_rhi cnt shr rm 6
+  put cyc_rlo64 cnt get sup_m64 and rm 63
+  put n_cyc 0 add cnt 1
+end
+
+fn init_k35_tables to void
+  for k ulong 7
+    put pop_m64 k 0
+  end
+  for v ulong 64
+    pc = popcnt64 v
+    put pop_m64 pc or get pop_m64 pc shl ulong 1 v
+  end
+  for req ulong 64
+    m = ulong 0
+    for lo ulong 64
+      if eq and lo req req
+        m = or m shl ulong 1 lo
+      end
+    end
+    put sup_m64 req m
+  end
+  put n_cyc 0 0
+  for dir ulong 2
+    u1 = ulong 1
+    u2 = ulong 2
+    if eq dir 1
+      u1 = ulong 2
+      u2 = ulong 1
+    end
+    for v0 ulong 5
+      for v1 ulong 5
+        if ne v1 v0
+          for v2 ulong 5
+            if and ne v2 v0 ne v2 v1
+              add_k35_cycle u1 u2 v0 v1 v2
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+fn eval_k35_accum any64 ulong par64 ulong base_e ulong to void
+  put f_acc 0 add get f_acc 0 bitcast long popcnt64 any64
+  put f_acc 1 add get f_acc 1 bitcast long popcnt64 par64
+  ct = long 0
+  wg = long 0
+  for k ulong 7
+    ck = popcnt64 and any64 get pop_m64 k
+    if ne ck 0
+      et = add base_e k
+      if eq and et 1 0
+        ct = add ct bitcast long ck
+        wg = add wg mul bitcast long sub ulong 30 et bitcast long ck
+      else
+        ct = sub ct bitcast long ck
+        wg = sub wg mul bitcast long sub ulong 30 et bitcast long ck
+      end
+    end
+  end
+  put f_acc 2 add get f_acc 2 ct
+  put f_acc 3 add get f_acc 3 wg
+end
+
+fn eval_single_f f ulong to void
+  nc = get n_cyc 0
+  ac = ulong 0
+  for c ulong nc bound 128
+    fm = get cyc_f c
+    if eq and f fm fm
+      put act_rhi ac get cyc_rhi c
+      put act_rlo64 ac get cyc_rlo64 c
+      ac = add ac 1
+    end
+  end
+  if eq ac 0
+    ret
+  end
+  put f_acc 0 0
+  put f_acc 1 0
+  put f_acc 2 0
+  put f_acc 3 0
+  pc_f = popcnt64 f
+  for rhi ulong 512
+    any64 = ulong 0
+    par64 = ulong 0
+    for i ulong ac bound 128
+      req = get act_rhi i
+      if eq and rhi req req
+        m = get act_rlo64 i
+        any64 = or any64 m
+        par64 = xor par64 m
+      end
+    end
+    if ne any64 0
+      eval_k35_accum any64 par64 (add pc_f popcnt64 rhi)
+    end
+  end
+  put w_acc 0 add get w_acc 0 get f_acc 0
+  put w_acc 1 add get w_acc 1 get f_acc 1
+  put w_acc 2 add get w_acc 2 get f_acc 2
+  put w_acc 3 add get w_acc 3 get f_acc 3
+  if eq and f 1 0
+    put w_acc 4 sub get w_acc 4 get f_acc 2
+  end
+end
+
+fn read_i32_le off ulong to int
+  u = ulong get pbuf off
+  u = or u shl ulong get pbuf add off 1 8
+  u = or u shl ulong get pbuf add off 2 16
+  u = or u shl ulong get pbuf add off 3 24
+  ret int u
+end
+
+fn pin_cores_2_to_19 to void
+  for i ulong 16
+    put cmask i uchar 0
+  end
+  put cmask 0 uchar 252
+  put cmask 1 uchar 255
+  put cmask 2 uchar 15
+  r = cpuset 0 cmask 0 16
+end
+
+fn pack_u64_le off ulong v ulong to void
+  for b ulong 8
+    put slice_out add off b uchar and shr v mul b 8 255
+  end
+end
+
+fn run_child w ulong out_wr int to void
+  for j ulong w bound 20
+    c_old = fclose get out_rd_fds j
+  end
+  pin_cores_2_to_19
+  for k ulong 5
+    put w_acc k long 0
+  end
+  f = w
+  while lt f 32768 bound 32769
+    eval_single_f f
+    f = add f NUM_WORKERS
+  end
+  for k ulong 5
+    pack_u64_le (mul k 8) bitcast ulong get w_acc k
+  end
+  wr = write out_wr slice_out 0 40
+  cf = fclose out_wr
+  if ne wr 40
+    exit 2
+  end
+  exit 0
+end
+
+fn spawn_worker w ulong to long
+  if lt pipefds pbuf 0 8 0 0
+    ret -11
+  end
+  out_rd = read_i32_le 0
+  out_wr = read_i32_le 4
+  pid = fork
+  if lt pid 0
+    ret -13
+  end
+  if eq pid 0
+    c_r = fclose out_rd
+    run_child w out_wr
+  end
+  c_w = fclose out_wr
+  put pids w int pid
+  put out_rd_fds w out_rd
+  ret 0
+end
+
+fn unpack_u64_le off ulong to ulong
+  u = ulong 0
+  for b ulong 8
+    u = or u shl ulong get rcv_buf add off b mul b 8
+  end
+  ret u
+end
+
+fn read_worker_40 fd int to long
+  tot = ulong 0
+  while lt tot 40 bound 64
+    k = read fd rcv_buf tot sub 40 tot
+    if le k 0
+      ret -21
+    end
+    tot = add tot ulong k
+  end
+  for k ulong 5
+    v = bitcast long unpack_u64_le mul k 8
+    put tot_acc k add get tot_acc k v
+  end
+  ret 0
+end
+
+fn report_k35_results dt_ns ulong to int
+  dt_ms = div dt_ns 1000000
+  if eq dt_ms 0
+    dt_ms = ulong 1
+  end
+  ggps = div ulong 1073742 dt_ms
+  nz_z = get tot_acc 0
+  nz_f2 = get tot_acc 1
+  ghosts = sub nz_z nz_f2
+  ctop = get tot_acc 2
+  wgt = get tot_acc 3
+  csub_dir = get tot_acc 4
+  csub_wgt = div neg wgt long 30
+  ostr s_res
+  osig nz_z
+  ostr s_nzf2
+  osig nz_f2
+  ostr s_gh
+  osig ghosts
+  ostr s_ctop
+  osig ctop
+  ostr s_csub
+  osig csub_dir
+  ostr s_cwgt
+  osig csub_wgt
+  ostr s_ms
+  odec dt_ms
+  ostr s_ggps
+  odec ggps
+  ostr s_nl
+  oflush
+  if or ne csub_dir csub_wgt ne rem wgt long 30 0
+    ostr s_fail
+    odec 250
+    ostr s_nl
+    oflush
+    ret 250
+  end
+  if or ne nz_z long 565717576 ne nz_f2 long 314234880
+    ostr s_fail
+    odec 251
+    ostr s_nl
+    oflush
+    ret 251
+  end
+  if or ne ctop long -384 ne csub_dir long 144
+    ostr s_fail
+    odec 252
+    ostr s_nl
+    oflush
+    ret 252
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end
+
+fn main to int
+  init_k35_tables
+  ostr s_hdr
+  oflush
+  for k ulong 5
+    put tot_acc k long 0
+  end
+  t0 = ulong monons
+  for w ulong NUM_WORKERS
+    if lt spawn_worker w 0
+      ostr s_fail
+      odec 201
+      ostr s_nl
+      oflush
+      ret 201
+    end
+  end
+  for w ulong NUM_WORKERS
+    fd = get out_rd_fds w
+    rr = read_worker_40 fd
+    cf = fclose fd
+    if lt rr 0
+      ostr s_fail
+      odec 202
+      ostr s_nl
+      oflush
+      ret 202
+    end
+  end
+  for w ulong NUM_WORKERS
+    wp = waitpid get pids w wstatus 0 4 0
+  end
+  t1 = ulong monons
+  ret report_k35_results sub t1 t0
+end

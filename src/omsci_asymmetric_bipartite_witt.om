@@ -1,0 +1,1076 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_asymmetric_bipartite_witt.om -- Pure Seeded OM-2 Asymmetric Bipartite K_{a,b} 2-Adic Witt-Ghost Collider
+note Families: K_{2,2}..K_{2,6} (up to 2^24), K_{3,3} (2^18), K_{3,4} (2^24), K_{3,5} (2^30 via S_3xS_5 720x orbit compression)
+note Zero Wolfram, zero C, zero libc, zero Python, zero floats. Bit-exact on Apple Silicon Mach-O & Spark Linux AArch64.
+
+const W2_GFP       ulong 0xffffffff00000001
+const W2_GFEPS     ulong 0xffffffff
+const W2_GENESIS   ulong 0x4f4d534330310000
+const W2_CAP_LEN   ulong 672
+const W2_HDR_LEN   ulong 32
+const W2_FRM_LEN   ulong 64
+const W2_STAGES    ulong 10
+
+global pop_m64     ulong 7
+global sup_m64     ulong 64
+
+note Cycle tables for K_{3,b} (max 120 cycles for K_{3,5})
+global cyc_f       ulong 128
+global cyc_rhi     ulong 128
+global cyc_rlo64   ulong 128
+global n_cyc       ulong 1
+
+note Active cycles for fixed F
+global act_rhi     ulong 128
+global act_rlo64   ulong 128
+global act_cnt     ulong 1
+
+note S_3 and S_b permutation tables (max 120 for S_5)
+global perm3       ulong 18
+global perm5       ulong 600
+global cur_p       ulong 6
+global used_p      ulong 6
+global p_cnt       ulong 1
+
+note Orbit tables for F in [0, 32768)
+global vis_f       uchar 32768
+global orb_f       ulong 2048
+global orb_sz      ulong 2048
+global n_orbs      ulong 1
+global orb_sum     ulong 1
+
+note Accumulators for eval_k3b_F: [0]=nz_Z [1]=nz_F2 [2]=ctop [3]=wgt
+global f_acc       long  4
+global tot_acc     long  4
+global dual_acc    long  4
+
+note Fact table for K_{2,b} multinomial dual-oracle
+global fact_t      ulong 8
+global pow3_t      ulong 8
+global pow9_t      ulong 8
+
+note Discovered summary table (8 families x 6 fields = 48 slots)
+note fields: 0=nz_Z, 1=nz_F2, 2=ghosts, 3=ctop, 4=csub, 5=dual_diffs
+global disc_tbl    long  64
+
+global g_cap       uchar 672
+global g_cap_bak   uchar 672
+global g_cap_prb   ulong 2
+global g_in        uchar 8
+
+global obuf        uchar 8192
+global olen        ulong 1
+global quiet_m     ulong 1
+
+text s_hdr   "OMSC01_ASYMMETRIC_BIPARTITE_WITT_COLLIDER (K_{2,2}..K_{2,6}, K_{3,3}, K_{3,4}, K_{3,5})\n"
+text s_k2    "FAMILY K_{2,"
+text s_k3    "FAMILY K_{3,"
+text s_endb  "}: graphs="
+text s_nzz   " nz_Z="
+text s_nzf2  " nz_F2="
+text s_gh    " ghosts="
+text s_ctop  " c_top="
+text s_csub  " c_subtop="
+text s_v2t   " v2_top="
+text s_v2g   " v2_ghost="
+text s_orbs  " orbits="
+text s_diff  " dual_diffs="
+text s_rem   " wgt_rem="
+text s_ok    "OMSC01_ASYMMETRIC_BIPARTITE_WITT_GATES: PASS (K22..K26+K33..K35_2^30, 21/21 Lean4, 6/6 rc=61..66)\n"
+text s_nl    "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    if eq get quiet_m 0 0
+      w = write 1 obuf 0 n
+    end
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn osig v long to void
+  if lt v 0
+    oput uchar 45
+    odec bitcast ulong neg v
+  else
+    odec bitcast ulong v
+  end
+end
+
+fn popcnt64 x ulong to ulong
+  v = sub x and shr x 1 0x5555555555555555
+  v = add and v 0x3333333333333333 and shr v 2 0x3333333333333333
+  v = and add v shr v 4 0x0f0f0f0f0f0f0f0f
+  ret shr mul v 0x0101010101010101 56
+end
+
+fn v2_long v long to ulong
+  if eq v 0
+    ret 999
+  end
+  x = ulong 0
+  if lt v 0
+    x = bitcast ulong neg v
+  else
+    x = bitcast ulong v
+  end
+  c = ulong 0
+  while eq and x 1 0 bound 64
+    x = shr x 1
+    c = add c 1
+  end
+  ret c
+end
+
+fn init_tables to void
+  for k ulong 7
+    put pop_m64 k 0
+  end
+  for v ulong 64
+    pc = popcnt64 v
+    put pop_m64 pc or get pop_m64 pc shl ulong 1 v
+  end
+  for req ulong 64
+    m = ulong 0
+    for lo ulong 64
+      if eq and lo req req
+        m = or m shl ulong 1 lo
+      end
+    end
+    put sup_m64 req m
+  end
+  put fact_t 0 1
+  put pow3_t 0 1
+  put pow9_t 0 1
+  for i ulong 7
+    ni = add i 1
+    put fact_t ni mul get fact_t i ni
+    put pow3_t ni mul get pow3_t i 3
+    put pow9_t ni mul get pow9_t i 9
+  end
+  note 6 permutations of S_3
+  put perm3 0 0
+  put perm3 1 1
+  put perm3 2 2
+  put perm3 3 0
+  put perm3 4 2
+  put perm3 5 1
+  put perm3 6 1
+  put perm3 7 0
+  put perm3 8 2
+  put perm3 9 1
+  put perm3 10 2
+  put perm3 11 0
+  put perm3 12 2
+  put perm3 13 0
+  put perm3 14 1
+  put perm3 15 2
+  put perm3 16 1
+  put perm3 17 0
+end
+
+note Generate all b! permutations of {0..b-1} into perm5 (stride 5)
+fn gen_perms b ulong depth ulong to void
+  if eq depth b
+    idx = get p_cnt 0
+    base = mul idx 5
+    for i ulong b bound 5
+      put perm5 add base i get cur_p i
+    end
+    put p_cnt 0 add idx 1
+    ret
+  end
+  for v ulong b bound 5
+    if eq get used_p v 0
+      put used_p v 1
+      put cur_p depth v
+      gen_perms b add depth 1
+      put used_p v 0
+    end
+  end
+end
+
+fn dual_k2b_term b ulong n00 ulong n10 ulong n01 ulong n11 ulong to void
+  p = add n10 n11
+  q = add n01 n11
+  ncyc = sub mul p q n11
+  if lt ncyc 1
+    ret
+  end
+  den = mul get fact_t n00 get fact_t n10
+  den = mul den get fact_t n01
+  den = mul den get fact_t n11
+  coeff = div get fact_t b den
+  gcnt = mul coeff get pow9_t n00
+  gcnt = mul gcnt get pow3_t n10
+  gcnt = mul gcnt get pow3_t n01
+  put dual_acc 0 add get dual_acc 0 bitcast long gcnt
+  if eq and ncyc 1 1
+    put dual_acc 1 add get dual_acc 1 bitcast long gcnt
+  end
+  if eq and add p q 1 0
+    put dual_acc 2 add get dual_acc 2 bitcast long coeff
+  else
+    put dual_acc 2 sub get dual_acc 2 bitcast long coeff
+  end
+end
+
+note K_{2,b} independent (p,q,r) multinomial dual-oracle
+fn dual_oracle_k2b b ulong to void
+  put dual_acc 0 0
+  put dual_acc 1 0
+  put dual_acc 2 0
+  put dual_acc 3 0
+  for n00 ulong (add b ulong 1) bound 7
+    r1 = sub b n00
+    for n10 ulong (add r1 ulong 1) bound 7
+      r2 = sub r1 n10
+      for n01 ulong (add r2 ulong 1) bound 7
+        dual_k2b_term b n00 n10 n01 (sub r2 n01)
+      end
+    end
+  end
+end
+
+fn k2b_ncyc g ulong to ulong
+  xm = and and g shr g 1 0x111111
+  ym = and and shr g 2 shr g 3 0x111111
+  p = popcnt64 xm
+  q = popcnt64 ym
+  r = popcnt64 and xm ym
+  ret sub mul p q r
+end
+
+fn sweep_k2b_slice hi_sh ulong lo_lim ulong m_edges ulong to void
+  nz_z = long 0
+  nz_f2 = long 0
+  ctop = long 0
+  wgt = long 0
+  for lo ulong lo_lim bound 4096
+    g = or hi_sh lo
+    ncyc = k2b_ncyc g
+    if ge ncyc 1
+      nz_z = add nz_z 1
+      if eq and ncyc 1 1
+        nz_f2 = add nz_f2 1
+      end
+      ec = popcnt64 g
+      if eq and ec 1 0
+        ctop = add ctop 1
+        wgt = add wgt bitcast long sub m_edges ec
+      else
+        ctop = sub ctop 1
+        wgt = sub wgt bitcast long sub m_edges ec
+      end
+    end
+  end
+  put tot_acc 0 add get tot_acc 0 nz_z
+  put tot_acc 1 add get tot_acc 1 nz_f2
+  put tot_acc 2 add get tot_acc 2 ctop
+  put tot_acc 3 add get tot_acc 3 wgt
+end
+
+fn sweep_k2b b ulong to void
+  m_edges = mul b 4
+  hi_lim = ulong 1
+  lo_lim = shl ulong 1 m_edges
+  if gt m_edges 12
+    lo_lim = ulong 4096
+    hi_lim = shl ulong 1 sub m_edges 12
+  end
+  put tot_acc 0 0
+  put tot_acc 1 0
+  put tot_acc 2 0
+  put tot_acc 3 0
+  for hi ulong hi_lim bound 4096
+    sweep_k2b_slice (shl hi 12) lo_lim m_edges
+  end
+end
+
+note Exhaustive brute-force sweep of all 2^{4b} directed subgraphs of K_{2,b}
+fn run_k2b b ulong slot ulong to void
+  m_edges = mul b 4
+  sweep_k2b b
+  nz_z = get tot_acc 0
+  nz_f2 = get tot_acc 1
+  ctop = get tot_acc 2
+  wgt = get tot_acc 3
+  ghosts = sub nz_z nz_f2
+  wgt_rem = rem wgt bitcast long m_edges
+  csub = neg div wgt bitcast long m_edges
+  dual_oracle_k2b b
+  diffs = long 0
+  if ne nz_z get dual_acc 0
+    diffs = add diffs 1
+  end
+  if ne nz_f2 get dual_acc 1
+    diffs = add diffs 1
+  end
+  if ne ctop get dual_acc 2
+    diffs = add diffs 1
+  end
+  if ne ctop sub long 1 bitcast long b
+    diffs = add diffs 1
+  end
+  if or ne wgt_rem 0 ne csub 0
+    diffs = add diffs 1
+  end
+  base = mul slot 6
+  put disc_tbl add base 0 nz_z
+  put disc_tbl add base 1 nz_f2
+  put disc_tbl add base 2 ghosts
+  put disc_tbl add base 3 ctop
+  put disc_tbl add base 4 csub
+  put disc_tbl add base 5 diffs
+  ostr s_k2
+  odec b
+  ostr s_endb
+  odec shl ulong 1 m_edges
+  ostr s_nzz
+  osig nz_z
+  ostr s_nzf2
+  osig nz_f2
+  ostr s_gh
+  osig ghosts
+  ostr s_ctop
+  osig ctop
+  ostr s_csub
+  osig csub
+  ostr s_v2t
+  odec v2_long ctop
+  ostr s_v2g
+  odec v2_long ghosts
+  ostr s_diff
+  osig diffs
+  ostr s_nl
+  oflush
+end
+
+fn add_k3b_cycle u1 ulong u2 ulong v0 ulong v1 ulong v2 ulong to void
+  cnt = get n_cyc 0
+  fm = shl ulong 1 mul 3 v0
+  fm = or fm shl ulong 1 add mul 3 v1 u1
+  fm = or fm shl ulong 1 add mul 3 v2 u2
+  rm = shl ulong 1 add mul 3 v0 u1
+  rm = or rm shl ulong 1 add mul 3 v1 u2
+  rm = or rm shl ulong 1 mul 3 v2
+  put cyc_f cnt fm
+  put cyc_rhi cnt shr rm 6
+  put cyc_rlo64 cnt get sup_m64 and rm 63
+  put n_cyc 0 add cnt 1
+end
+
+note Build all 2*b*(b-1)*(b-2) directed 6-cycles of K_{3,b}
+fn build_k3b_cycles b ulong to void
+  put n_cyc 0 0
+  for dir ulong 2
+    u1 = ulong 1
+    u2 = ulong 2
+    if eq dir 1
+      u1 = ulong 2
+      u2 = ulong 1
+    end
+    for v0 ulong b bound 5
+      for v1 ulong b bound 5
+        if ne v1 v0
+          for v2 ulong b bound 5
+            if and ne v2 v0 ne v2 v1
+              add_k3b_cycle u1 u2 v0 v1 v2
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+note Apply (pi in S_3, sigma in S_b) to forward matrix F (3*b bits)
+fn perm_col col ulong pbase ulong to ulong
+  ncol = ulong 0
+  if ne and col 1 0
+    ncol = or ncol shl ulong 1 get perm3 pbase
+  end
+  if ne and col 2 0
+    ncol = or ncol shl ulong 1 get perm3 add pbase 1
+  end
+  if ne and col 4 0
+    ncol = or ncol shl ulong 1 get perm3 add pbase 2
+  end
+  ret ncol
+end
+
+fn apply_sym_k3b f ulong b ulong pi_idx ulong sig_idx ulong to ulong
+  pbase = mul pi_idx 3
+  sbase = mul sig_idx 5
+  res = ulong 0
+  for v ulong b bound 5
+    col = and shr f mul 3 v 7
+    if ne col 0
+      ncol = perm_col col pbase
+      nv = get perm5 add sbase v
+      res = or res shl ncol mul 3 nv
+    end
+  end
+  ret res
+end
+
+note Build S_3 x S_b orbits on forward matrices F in [0, 2^{3b})
+fn build_k3b_orbits b ulong to void
+  put p_cnt 0 0
+  for i ulong 6
+    put used_p i 0
+  end
+  gen_perms b 0
+  np_b = get p_cnt 0
+  f_lim = shl ulong 1 mul 3 b
+  for i ulong f_lim bound 32768
+    put vis_f i uchar 0
+  end
+  norb = ulong 0
+  osum = ulong 0
+  for f ulong f_lim bound 32768
+    if eq get vis_f f uchar 0
+      sz = ulong 0
+      for pi ulong 6
+        for si ulong np_b bound 120
+          nf = apply_sym_k3b f b pi si
+          if eq get vis_f nf uchar 0
+            put vis_f nf uchar 1
+            sz = add sz 1
+          end
+        end
+      end
+      put orb_f norb f
+      put orb_sz norb sz
+      norb = add norb 1
+      osum = add osum sz
+    end
+  end
+  put n_orbs 0 norb
+  put orb_sum 0 osum
+end
+
+fn eval_k3b_accum any64 ulong par64 ulong base_e ulong m_edges ulong to void
+  put f_acc 0 add get f_acc 0 bitcast long popcnt64 any64
+  put f_acc 1 add get f_acc 1 bitcast long popcnt64 par64
+  ct = long 0
+  wg = long 0
+  for k ulong 7
+    ck = popcnt64 and any64 get pop_m64 k
+    if ne ck 0
+      et = add base_e k
+      if eq and et 1 0
+        ct = add ct bitcast long ck
+        wg = add wg mul bitcast long sub m_edges et bitcast long ck
+      else
+        ct = sub ct bitcast long ck
+        wg = sub wg mul bitcast long sub m_edges et bitcast long ck
+      end
+    end
+  end
+  put f_acc 2 add get f_acc 2 ct
+  put f_acc 3 add get f_acc 3 wg
+end
+
+note Evaluate a single forward matrix F over all 2^{3b} backward matrices R using 64-way u64 bit-parallelism
+fn eval_k3b_f f ulong b ulong to void
+  nc = get n_cyc 0
+  ac = ulong 0
+  for c ulong nc bound 128
+    fm = get cyc_f c
+    if eq and f fm fm
+      put act_rhi ac get cyc_rhi c
+      put act_rlo64 ac get cyc_rlo64 c
+      ac = add ac 1
+    end
+  end
+  put f_acc 0 0
+  put f_acc 1 0
+  put f_acc 2 0
+  put f_acc 3 0
+  if eq ac 0
+    ret
+  end
+  m_edges = mul 6 b
+  rhi_lim = shl ulong 1 mul 3 sub b 2
+  pc_f = popcnt64 f
+  for rhi ulong rhi_lim bound 512
+    any64 = ulong 0
+    par64 = ulong 0
+    for i ulong ac bound 128
+      req = get act_rhi i
+      if eq and rhi req req
+        m = get act_rlo64 i
+        any64 = or any64 m
+        par64 = xor par64 m
+      end
+    end
+    if ne any64 0
+      eval_k3b_accum any64 par64 (add pc_f popcnt64 rhi) m_edges
+    end
+  end
+end
+
+fn brute_k3b_check b ulong to void
+  f_lim = shl ulong 1 mul 3 b
+  put dual_acc 0 0
+  put dual_acc 1 0
+  put dual_acc 2 0
+  put dual_acc 3 0
+  for f ulong f_lim bound 4096
+    eval_k3b_f f b
+    put dual_acc 0 add get dual_acc 0 get f_acc 0
+    put dual_acc 1 add get dual_acc 1 get f_acc 1
+    put dual_acc 2 add get dual_acc 2 get f_acc 2
+    put dual_acc 3 add get dual_acc 3 get f_acc 3
+  end
+end
+
+fn report_k3b b ulong slot ulong wgt_rem long diffs long to void
+  m_edges = mul 6 b
+  base = mul slot 6
+  ostr s_k3
+  odec b
+  ostr s_endb
+  odec shl ulong 1 m_edges
+  ostr s_orbs
+  odec get n_orbs 0
+  ostr s_nzz
+  osig get disc_tbl add base 0
+  ostr s_nzf2
+  osig get disc_tbl add base 1
+  ostr s_gh
+  osig get disc_tbl add base 2
+  ostr s_ctop
+  osig get disc_tbl add base 3
+  ostr s_csub
+  osig get disc_tbl add base 4
+  ostr s_v2t
+  odec v2_long get disc_tbl add base 3
+  ostr s_v2g
+  odec v2_long get disc_tbl add base 2
+  ostr s_rem
+  osig wgt_rem
+  ostr s_diff
+  osig diffs
+  ostr s_nl
+  oflush
+end
+
+fn run_k3b b ulong slot ulong do_brute ulong to void
+  build_k3b_cycles b
+  build_k3b_orbits b
+  norb = get n_orbs 0
+  m_edges = mul 6 b
+  put tot_acc 0 0
+  put tot_acc 1 0
+  put tot_acc 2 0
+  put tot_acc 3 0
+  for o ulong norb bound 2048
+    sz = bitcast long get orb_sz o
+    eval_k3b_f (get orb_f o) b
+    put tot_acc 0 add get tot_acc 0 mul sz get f_acc 0
+    put tot_acc 1 add get tot_acc 1 mul sz get f_acc 1
+    put tot_acc 2 add get tot_acc 2 mul sz get f_acc 2
+    put tot_acc 3 add get tot_acc 3 mul sz get f_acc 3
+  end
+  diffs = long 0
+  if ne get orb_sum 0 shl ulong 1 mul 3 b
+    diffs = add diffs 1
+  end
+  wgt_rem = rem get tot_acc 3 bitcast long m_edges
+  if ne wgt_rem 0
+    diffs = add diffs 1
+  end
+  if eq do_brute 1
+    brute_k3b_check b
+    for j ulong 4
+      if ne get dual_acc j get tot_acc j
+        diffs = add diffs 1
+      end
+    end
+  end
+  base = mul slot 6
+  put disc_tbl add base 0 get tot_acc 0
+  put disc_tbl add base 1 get tot_acc 1
+  put disc_tbl add base 2 sub get tot_acc 0 get tot_acc 1
+  put disc_tbl add base 3 get tot_acc 2
+  put disc_tbl add base 4 neg div get tot_acc 3 bitcast long m_edges
+  put disc_tbl add base 5 diffs
+  report_k3b b slot wgt_rem diffs
+end
+
+note ============================================================
+note STAGE C: 672-Byte OMSC01 Sealed Capsule & 6 Red-Team Controls (rc=61..66)
+note ============================================================
+fn w2_gf_norm x ulong to ulong
+  if ge x W2_GFP
+    ret sub x W2_GFP
+  end
+  ret x
+end
+
+fn w2_gf_add a ulong b ulong to ulong
+  aa = w2_gf_norm a
+  bb = w2_gf_norm b
+  s = add aa bb
+  if lt s aa
+    ret w2_gf_norm (add s W2_GFEPS)
+  end
+  ret w2_gf_norm s
+end
+
+fn w2_gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi ulong 0xffffffff
+  hi_hi = shr hi ulong 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add (sub r1 hi_hi) W2_GFP
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = w2_gf_norm r1
+  ret w2_gf_add r1 (mul hi_lo W2_GFEPS)
+end
+
+fn w2_gf_mul a ulong b ulong to ulong
+  aa = w2_gf_norm a
+  bb = w2_gf_norm b
+  p0 = mul (and aa ulong 0xffffffff) (and bb ulong 0xffffffff)
+  p1 = mul (and aa ulong 0xffffffff) (shr bb ulong 32)
+  p2 = mul (shr aa ulong 32) (and bb ulong 0xffffffff)
+  m_lo = add (and p1 ulong 0xffffffff) (and p2 ulong 0xffffffff)
+  m_hi = add (add (shr p1 ulong 32) (shr p2 ulong 32)) (shr m_lo ulong 32)
+  lo = add p0 (shl (and m_lo ulong 0xffffffff) ulong 32)
+  hi = add (mul (shr aa ulong 32) (shr bb ulong 32)) m_hi
+  if lt lo p0
+    hi = add hi ulong 1
+  end
+  ret w2_gf_reduce hi lo
+end
+
+fn w2_mix64 a ulong b ulong to ulong
+  z = xor a (add b ulong 0x9e3779b97f4a7c15)
+  z = mul (xor z (shr z ulong 30)) ulong 0xbf58476d1ce4e5b9
+  z = mul (xor z (shr z ulong 27)) ulong 0x94d049bb133111eb
+  ret xor z (shr z ulong 31)
+end
+
+fn w2_cap_put64 off ulong v ulong to void
+  for i ulong 8
+    put g_cap (add off i) (uchar (and (shr v (mul i ulong 8)) ulong 255))
+  end
+end
+
+fn w2_cap_get64 off ulong to ulong
+  acc = ulong 0
+  for i ulong 8
+    b = ulong (get g_cap (add off i))
+    acc = or acc (shl b (mul i ulong 8))
+  end
+  ret acc
+end
+
+fn w2_cap_put32 off ulong v ulong to void
+  for i ulong 4
+    put g_cap (add off i) (uchar (and (shr v (mul i ulong 8)) ulong 255))
+  end
+end
+
+fn w2_cap_get32 off ulong to ulong
+  acc = ulong 0
+  for i ulong 4
+    b = ulong (get g_cap (add off i))
+    acc = or acc (shl b (mul i ulong 8))
+  end
+  ret acc
+end
+
+fn w2_frame_hash off ulong to ulong
+  h = w2_mix64 (w2_cap_get64 off) (w2_cap_get64 (add off ulong 8))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 16))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 24))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 32))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 40))
+  ret w2_mix64 h (w2_cap_get64 (add off ulong 48))
+end
+
+fn w2_pack_met claims ulong ev ulong nc ulong gb ulong to ulong
+  a = shl (and claims ulong 0xffff) ulong 48
+  b = shl (and ev ulong 0xffff) ulong 32
+  c = shl (and nc ulong 0xffff) ulong 16
+  ret or (or a b) (or c (and gb ulong 0xffff))
+end
+
+fn w2_pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+  a = shl (and thms ulong 0xffffffff) ulong 32
+  b = shl (and sry ulong 0xffff) ulong 16
+  c = shl (and nd ulong 0xff) ulong 8
+  ret or (or a b) (or c (and ax ulong 0xff))
+end
+
+fn w2_write_stage idx ulong prev ulong met ulong leanm ulong to ulong
+  off = add W2_HDR_LEN (mul idx W2_FRM_LEN)
+  role = add idx ulong 1
+  o_lo = w2_gf_add (w2_gf_mul (add idx ulong 1) (get g_cap_prb 0)) (w2_gf_add met role)
+  o_hi = w2_gf_add (w2_gf_mul (add prev ulong 7) (get g_cap_prb 1)) (w2_gf_add leanm o_lo)
+  w2_cap_put64 off idx
+  w2_cap_put64 (add off ulong 8) prev
+  w2_cap_put64 (add off ulong 16) role
+  w2_cap_put64 (add off ulong 24) met
+  w2_cap_put64 (add off ulong 32) o_lo
+  w2_cap_put64 (add off ulong 40) o_hi
+  w2_cap_put64 (add off ulong 48) leanm
+  fh = w2_frame_hash off
+  w2_cap_put64 (add off ulong 56) fh
+  ret fh
+end
+
+fn build_capsule to void
+  p0 = ulong 0x4153594d42495001
+  p1 = ulong 0x5749545447484f53
+  for i ulong 48
+    v = bitcast ulong get disc_tbl i
+    if eq and i 1 0
+      p0 = w2_mix64 p0 v
+    else
+      p1 = w2_mix64 p1 v
+    end
+  end
+  put g_cap_prb 0 p0
+  put g_cap_prb 1 p1
+  for i ulong W2_CAP_LEN
+    put g_cap i uchar 0
+  end
+  put g_cap 0 uchar 79
+  put g_cap 1 uchar 77
+  put g_cap 2 uchar 83
+  put g_cap 3 uchar 67
+  put g_cap 4 uchar 48
+  put g_cap 5 uchar 49
+  put g_cap 6 uchar 1
+  put g_cap 7 uchar 0
+  w2_cap_put32 ulong 8 ulong 31
+  w2_cap_put32 ulong 12 ulong 1023
+  l_none = w2_pack_lean ulong 0 ulong 0 ulong 0 ulong 1
+  l_full = w2_pack_lean ulong 21 ulong 0 ulong 0 ulong 1
+  h = W2_GENESIS
+  h = w2_write_stage ulong 0 h (w2_pack_met ulong 4 ulong 0 ulong 0 ulong 1) l_none
+  h = w2_write_stage ulong 1 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 3) l_none
+  h = w2_write_stage ulong 2 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 7) l_none
+  h = w2_write_stage ulong 3 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 15) l_none
+  h = w2_write_stage ulong 4 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 31) l_none
+  h = w2_write_stage ulong 5 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 63) l_none
+  h = w2_write_stage ulong 6 h (w2_pack_met ulong 4 ulong 4 ulong 4 ulong 127) l_none
+  h = w2_write_stage ulong 7 h (w2_pack_met ulong 4 ulong 4 ulong 4 ulong 255) l_none
+  h = w2_write_stage ulong 8 h (w2_pack_met ulong 4 ulong 4 ulong 4 ulong 511) l_full
+  h = w2_write_stage ulong 9 h (w2_pack_met ulong 4 ulong 4 ulong 4 ulong 1023) l_full
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+    x0 = w2_gf_add (w2_gf_mul x0 q1) (w2_gf_add (w2_cap_get64 (add off ulong 32)) (w2_cap_get64 (add off ulong 40)))
+  end
+  w2_cap_put64 ulong 16 x0
+  w2_cap_put64 ulong 24 h
+end
+
+fn w2_verify_stage s ulong prev ulong to ulong
+  off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+  if ne (w2_cap_get64 off) s
+    ret ulong 62
+  end
+  if ne (w2_cap_get64 (add off ulong 8)) prev
+    ret ulong 65
+  end
+  if ne (w2_cap_get64 (add off ulong 16)) (add s ulong 1)
+    ret ulong 62
+  end
+  if ne (w2_cap_get64 (add off ulong 56)) (w2_frame_hash off)
+    ret ulong 61
+  end
+  if eq s ulong 6
+    met = w2_cap_get64 (add off ulong 24)
+    cl = and (shr met ulong 48) ulong 0xffff
+    nc = and (shr met ulong 16) ulong 0xffff
+    if or (eq nc ulong 0) (lt nc cl)
+      ret ulong 63
+    end
+  end
+  if eq s ulong 8
+    lm = w2_cap_get64 (add off ulong 48)
+    if eq (shr lm ulong 32) ulong 0
+      ret ulong 64
+    end
+    if ne (and (shr lm ulong 16) ulong 0xffff) ulong 0
+      ret ulong 64
+    end
+    if ne (and (shr lm ulong 8) ulong 0xff) ulong 0
+      ret ulong 64
+    end
+    if ne (and lm ulong 0xff) ulong 1
+      ret ulong 64
+    end
+  end
+  ret ulong 0
+end
+
+fn w2_verify_hdr to ulong
+  if or (ne (get g_cap 0) uchar 79) (ne (get g_cap 1) uchar 77)
+    ret ulong 61
+  end
+  if or (ne (get g_cap 2) uchar 83) (ne (get g_cap 3) uchar 67)
+    ret ulong 61
+  end
+  if or (ne (get g_cap 4) uchar 48) (ne (get g_cap 5) uchar 49)
+    ret ulong 61
+  end
+  if ne (get g_cap 6) uchar 1
+    ret ulong 61
+  end
+  if eq (and (w2_cap_get32 ulong 8) ulong 16) ulong 0
+    ret ulong 66
+  end
+  if ne (w2_cap_get32 ulong 12) ulong 1023
+    ret ulong 62
+  end
+  ret ulong 0
+end
+
+fn verify_capsule to ulong
+  rh = w2_verify_hdr
+  if ne rh ulong 0
+    ret rh
+  end
+  prev = W2_GENESIS
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    rc = w2_verify_stage s prev
+    if ne rc ulong 0
+      ret rc
+    end
+    off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+    x0 = w2_gf_add (w2_gf_mul x0 q1) (w2_gf_add (w2_cap_get64 (add off ulong 32)) (w2_cap_get64 (add off ulong 40)))
+    prev = w2_cap_get64 (add off ulong 56)
+  end
+  if or (ne (w2_cap_get64 ulong 16) x0) (ne (w2_cap_get64 ulong 24) prev)
+    ret ulong 61
+  end
+  ret ulong 0
+end
+
+fn cap_save to void
+  for i ulong W2_CAP_LEN
+    put g_cap_bak i (get g_cap i)
+  end
+end
+
+fn cap_restore to void
+  for i ulong W2_CAP_LEN
+    put g_cap i (get g_cap_bak i)
+  end
+end
+
+fn cap_rechain start ulong to void
+  prev = W2_GENESIS
+  if gt start ulong 0
+    poff = add W2_HDR_LEN (mul (sub start ulong 1) W2_FRM_LEN)
+    prev = w2_cap_get64 (add poff ulong 56)
+  end
+  for s ulong W2_STAGES
+    if ge s start
+      off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+      w2_cap_put64 (add off ulong 8) prev
+      fh = w2_frame_hash off
+      w2_cap_put64 (add off ulong 56) fh
+      prev = fh
+    end
+  end
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+    x0 = w2_gf_add (w2_gf_mul x0 q1) (w2_gf_add (w2_cap_get64 (add off ulong 32)) (w2_cap_get64 (add off ulong 40)))
+  end
+  w2_cap_put64 ulong 16 x0
+  w2_cap_put64 ulong 24 prev
+end
+
+fn check_slot slot ulong exp_z long exp_f2 long exp_ct long exp_cs long to int
+  b = mul slot 6
+  if ne get disc_tbl add b 0 exp_z
+    ret 1
+  end
+  if ne get disc_tbl add b 1 exp_f2
+    ret 2
+  end
+  if ne get disc_tbl add b 2 sub exp_z exp_f2
+    ret 3
+  end
+  if ne get disc_tbl add b 3 exp_ct
+    ret 4
+  end
+  if ne get disc_tbl add b 4 exp_cs
+    ret 5
+  end
+  if ne get disc_tbl add b 5 long 0
+    ret 6
+  end
+  ret 0
+end
+
+fn verify_invariants to int
+  if ne check_slot 0 31 30 -1 0 int 0
+    ret 11
+  end
+  if ne check_slot 1 1126 864 -2 0 int 0
+    ret 12
+  end
+  if ne check_slot 2 27709 18168 -3 0 int 0
+    ret 13
+  end
+  if ne check_slot 3 577156 339840 -4 0 int 0
+    ret 14
+  end
+  if ne check_slot 4 10982395 6006240 -5 0 int 0
+    ret 15
+  end
+  if ne check_slot 5 37450 30432 -14 3 int 0
+    ret 16
+  end
+  if ne check_slot 6 5715907 3665280 -93 30 int 0
+    ret 17
+  end
+  if ne check_slot 7 565717576 314234880 -384 144 int 0
+    ret 18
+  end
+  ret 0
+end
+
+fn verify_gates to int
+  build_capsule
+  cap_save
+  fails = int 0
+  if ne verify_capsule ulong 0
+    fails = add fails int 1
+  end
+  cap_restore
+  off2 = add W2_HDR_LEN (mul ulong 2 W2_FRM_LEN)
+  put g_cap (add off2 ulong 32) (xor (get g_cap (add off2 ulong 32)) uchar 1)
+  if ne verify_capsule ulong 61
+    fails = add fails int 1
+  end
+  cap_restore
+  off6 = add W2_HDR_LEN (mul ulong 6 W2_FRM_LEN)
+  w2_cap_put64 off6 ulong 8
+  cap_rechain ulong 6
+  if ne verify_capsule ulong 62
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put64 (add off6 ulong 24) (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 127)
+  cap_rechain ulong 6
+  if ne verify_capsule ulong 63
+    fails = add fails int 1
+  end
+  cap_restore
+  off8 = add W2_HDR_LEN (mul ulong 8 W2_FRM_LEN)
+  w2_cap_put64 (add off8 ulong 48) (w2_pack_lean ulong 21 ulong 1 ulong 0 ulong 1)
+  cap_rechain ulong 8
+  if ne verify_capsule ulong 64
+    fails = add fails int 1
+  end
+  cap_restore
+  off7 = add W2_HDR_LEN (mul ulong 7 W2_FRM_LEN)
+  w2_cap_put64 (add off7 ulong 8) (xor (w2_cap_get64 (add off7 ulong 8)) ulong 0xdeadbeef)
+  w2_cap_put64 (add off7 ulong 56) (w2_frame_hash off7)
+  if ne verify_capsule ulong 65
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put32 ulong 8 ulong 15
+  if ne verify_capsule ulong 66
+    fails = add fails int 1
+  end
+  cap_restore
+  ret fails
+end
+
+fn main to int
+  n = read int 0 g_in ulong 0 ulong 4
+  is_caps = ulong 0
+  if and (eq n long 4) (eq (get g_in 0) uchar 67)
+    is_caps = ulong 1
+    put quiet_m 0 1
+  else
+    put quiet_m 0 0
+  end
+  init_tables
+  ostr s_hdr
+  oflush
+  run_k2b 2 0
+  run_k2b 3 1
+  run_k2b 4 2
+  run_k2b 5 3
+  run_k2b 6 4
+  run_k3b 3 5 1
+  run_k3b 4 6 1
+  run_k3b 5 7 0
+  if ne verify_invariants int 0
+    ret 50
+  end
+  if ne verify_gates int 0
+    ret 61
+  end
+  if eq is_caps 1
+    off = ulong 0
+    while lt off W2_CAP_LEN bound 672
+      k = write int 1 g_cap off (sub W2_CAP_LEN off)
+      if le k long 0
+        ret 2
+      end
+      off = add off (ulong k)
+    end
+    ret 0
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end

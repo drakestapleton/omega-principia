@@ -1,0 +1,840 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_pell_cf_class_number_20core.om -- 20-Core DGX Spark Grace ARMv9 Parallel Driver
+note Exhaustively computes across 20 forked Grace workers:
+note   Stage A: Exact zero-float Pell CF period L(D), palindrome symmetry, & negative-Pell
+note            obstruction census for ALL non-square D <= 100,000 (+ strict parity on D <= 10,000).
+note   Stage B: Exact zero-float reduced indefinite binary quadratic form SL_2(Z) rho-cycle
+note            class numbers h+(Delta), h(Delta), cross-stage dual-oracle parity, and
+note            Cohen-Lenstra h(p)=1 prime census for ALL squarefree D <= 20,000 (+ parity on D <= 2,000).
+note Strictly fail-closed: waitpid exit status=0 on all 20 workers, 0 overflows, 0 errors.
+note 100% Pure Seeded OM-2 (zero Wolfram, zero C, zero gcc, zero libc, zero Python, zero floats).
+
+const NUM_WORKERS  ulong 20
+const MAX_D_CF100K ulong 100000
+const MAX_D_CF10K  ulong 10000
+const MAX_D_CL20K  ulong 20000
+const MAX_D_CL2K   ulong 2000
+const MAX_CF_LEN   ulong 4096
+const MAX_FORMS    ulong 4096
+const HT_SIZE      ulong 8192
+const HT_MASK      ulong 8191
+const PAYLOAD_U64  ulong 32
+const PAYLOAD_BYT  ulong 256
+
+note Worker-local arrays
+global cf_a        ulong 4096
+global rf_a        long  4096
+global rf_b        long  4096
+global rf_c        long  4096
+global rf_vis      uchar 4096
+global ht_gen      ulong 8192
+global ht_a        long  8192
+global ht_b        long  8192
+global ht_idx      ulong 8192
+global cur_ht_gen  ulong 1
+global cur_nforms  ulong 1
+global cur_hwide   ulong 1
+global cur_cf_odd  ulong 1
+global cur_cf_len  ulong 1
+
+note Worker result vector (32 x u64):
+note   0:  nsq_10k          1:  odd_10k         2:  even_10k        3:  no_ob_ev10k
+note   4:  max_L_10k        5:  max_D_10k       6:  nsq_100k        7:  odd_100k
+note   8:  even_100k        9:  no_ob_ev100k    10: max_L_100k      11: max_D_100k
+note   12: sqf_2k           13: sqf_h1_2k       14: p1m4_2k         15: p1m4_h1_2k
+note   16: sqf_20k          17: sqf_h1_20k      18: p1m4_20k        19: p1m4_h1_20k
+note   20: p1m4_mxh_20k     21: p1m4_mxp_20k    22: cl_maxh_20k     23: cl_maxd_20k
+note   24: cl_step_20k      25: tot_rf_20k      26: dual_chk_20k    27: pal_err
+note   28: mod_err          29: div_err         30: disc_dual_err   31: ovf_err
+global w_res       ulong 32
+global tot_res     ulong 32
+global agg_res     ulong 640
+global w_out_buf   uchar 256
+global rcv_buf     uchar 256
+global pids        int   20
+global out_rd_fds  int   20
+global pbuf        uchar 16
+global wstatus     uchar 16
+global obuf        uchar 8192
+global olen        ulong 1
+
+text s_hdr   "OMSC01_PELL_CF_CLASS_NUMBER_20CORE (20-Core Grace ARMv9, D<=100,000 CF & D<=20,000 Class Number)\n"
+text s_p10k  "  parity_10k: nsq="
+text s_p2k   "  parity_2k:  sqf="
+text s_a100k "  stageA_100k: nsq="
+text s_mxl   " max_L="
+text s_mxd   " at D="
+text s_odd   " odd_neg_pell="
+text s_evn   " even="
+text s_noev  " no_obstr_even="
+text s_b20k  "  stageB_20k:  sqf="
+text s_h1    " sqf_h1="
+text s_p1    " p1mod4="
+text s_ph1   " p1mod4_h1="
+text s_pmx   " max_h(p)="
+text s_atp   " at p="
+text s_b2    "  stageB_inv:  max_h(D)="
+text s_rf    " reduced_forms="
+text s_stp   " rho_steps="
+text s_dchk  " dual_chk="
+text s_err   "  errors:      pal="
+text s_mod   " mod="
+text s_div   " div="
+text s_dd    " disc_dual="
+text s_ovf   " ovf="
+text s_tm    "PARALLEL_20CORE: workers=20 time_ms="
+text s_ok    "OMSC01_PELL_CF_CLASS_NUMBER_20CORE: PASS\n"
+text s_fail  "OMSC01_PELL_CF_CLASS_NUMBER_20CORE: FAIL code="
+text s_nl    "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write int 1 obuf ulong 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  d = ulong 1
+  while le d div v 10 bound 20
+    d = mul d 10
+  end
+  while gt d 0 bound 21
+    q = div v d
+    oput uchar add 48 q
+    v = sub v mul q d
+    d = div d 10
+  end
+end
+
+fn isqrt64 n ulong to ulong
+  res = ulong 0
+  bit = shl ulong 1 62
+  while gt bit n bound 32
+    bit = shr bit 2
+  end
+  while gt bit 0 bound 33
+    t = add res bit
+    if ge n t
+      n = sub n t
+      res = add shr res 1 bit
+    else
+      res = shr res 1
+    end
+    bit = shr bit 2
+  end
+  ret res
+end
+
+fn has_neg_pell_obstr d ulong to ulong
+  if eq and d 3 0
+    ret 1
+  end
+  t = d
+  if eq and t 1 0
+    t = shr t 1
+  end
+  p = ulong 3
+  while le mul p p t bound 1024
+    if eq rem t p 0
+      if eq and p 3 3
+        ret 1
+      end
+      while eq rem t p 0 bound 64
+        t = div t p
+      end
+    end
+    p = add p 2
+  end
+  if and gt t 1 eq and t 3 3
+    ret 1
+  end
+  ret 0
+end
+
+fn is_squarefree d ulong to ulong
+  if eq rem d 4 0
+    ret 0
+  end
+  t = d
+  if eq and t 1 0
+    t = shr t 1
+  end
+  p = ulong 3
+  while le mul p p t bound 512
+    if eq rem t p 0
+      t = div t p
+      if eq rem t p 0
+        ret 0
+      end
+    end
+    p = add p 2
+  end
+  ret 1
+end
+
+fn is_prime n ulong to ulong
+  if lt n 2
+    ret 0
+  end
+  if eq n 2
+    ret 1
+  end
+  if eq and n 1 0
+    ret 0
+  end
+  p = ulong 3
+  while le mul p p n bound 512
+    if eq rem n p 0
+      ret 0
+    end
+    p = add p 2
+  end
+  ret 1
+end
+
+fn inc_w idx ulong to void
+  put w_res idx add get w_res idx 1
+end
+
+fn check_cf_pal cflen ulong to void
+  if le cflen 1
+    ret
+  end
+  plen = sub cflen 1
+  half = shr plen 1
+  for i ulong half bound 2048
+    j = sub sub plen 1 i
+    if ne get cf_a i get cf_a j
+      inc_w 27
+    end
+  end
+end
+
+fn run_cf_one d ulong a0 ulong to void
+  m = ulong 0
+  dv = ulong 1
+  a = a0
+  target_a = mul 2 a0
+  cflen = ulong 0
+  done = ulong 0
+  while eq done 0 bound 4096
+    m = sub mul dv a m
+    num = sub d mul m m
+    if ne rem num dv 0
+      inc_w 29
+      ret
+    end
+    dv = div num dv
+    a = div add a0 m dv
+    if ge cflen MAX_CF_LEN
+      inc_w 31
+      ret
+    end
+    put cf_a cflen a
+    cflen = add cflen 1
+    if eq a target_a
+      if or ne dv 1 ne m a0
+        inc_w 29
+      end
+      done = ulong 1
+    end
+  end
+
+  check_cf_pal cflen
+  is_odd = and cflen 1
+  put cur_cf_odd 0 is_odd
+  put cur_cf_len 0 cflen
+
+  ob = has_neg_pell_obstr d
+  if and eq is_odd 1 eq ob 1
+    inc_w 28
+  end
+
+  inc_w 6
+  if eq is_odd 1
+    inc_w 7
+  else
+    inc_w 8
+    if eq ob 0
+      inc_w 9
+    end
+  end
+  if gt cflen get w_res 10
+    put w_res 10 cflen
+    put w_res 11 d
+  end
+
+  if le d MAX_D_CF10K
+    inc_w 0
+    if eq is_odd 1
+      inc_w 1
+    else
+      inc_w 2
+      if eq ob 0
+        inc_w 3
+      end
+    end
+    if gt cflen get w_res 4
+      put w_res 4 cflen
+      put w_res 5 d
+    end
+  end
+end
+
+fn ht_hash a long b long to ulong
+  ua = ulong 0
+  if lt a long 0
+    ua = add mul ulong sub long 0 a 2 1
+  else
+    ua = mul ulong a 2
+  end
+  h = xor mul ua 0x9e3779b97f4a7c15 mul ulong b 0xbf58476d1ce4e5b9
+  h = xor h shr h 30
+  ret and h HT_MASK
+end
+
+fn ht_insert a long b long idx ulong to void
+  gen = get cur_ht_gen 0
+  slot = ht_hash a b
+  for probe ulong HT_SIZE bound 8192
+    if ne get ht_gen slot gen
+      put ht_gen slot gen
+      put ht_a slot a
+      put ht_b slot b
+      put ht_idx slot idx
+      ret
+    end
+    slot = and add slot 1 HT_MASK
+  end
+  inc_w 31
+end
+
+fn ht_find a long b long to ulong
+  gen = get cur_ht_gen 0
+  slot = ht_hash a b
+  for probe ulong HT_SIZE bound 8192
+    if ne get ht_gen slot gen
+      ret MAX_FORMS
+    end
+    if and eq get ht_a slot a eq get ht_b slot b
+      ret get ht_idx slot
+    end
+    slot = and add slot 1 HT_MASK
+  end
+  ret MAX_FORMS
+end
+
+fn push_rf_pair aa ulong b ulong cc_abs ulong to void
+  nf = get cur_nforms 0
+  if ge add nf 2 MAX_FORMS
+    inc_w 31
+    ret
+  end
+  la = long aa
+  lb = long b
+  lc = sub long 0 long cc_abs
+  put rf_a nf la
+  put rf_b nf lb
+  put rf_c nf lc
+  put rf_vis nf uchar 0
+  ht_insert la lb nf
+  nf = add nf 1
+  la = sub long 0 long aa
+  lc = long cc_abs
+  put rf_a nf la
+  put rf_b nf lb
+  put rf_c nf lc
+  put rf_vis nf uchar 0
+  ht_insert la lb nf
+  put cur_nforms 0 add nf 1
+end
+
+fn enum_reduced_forms delta ulong s ulong to void
+  put cur_ht_gen 0 add get cur_ht_gen 0 1
+  put cur_nforms 0 0
+  b = ulong 1
+  if eq and delta 1 0
+    b = ulong 2
+  end
+  while le b s bound 512
+    num4 = sub delta mul b b
+    if ne and num4 3 0
+      inc_w 30
+    end
+    ac_abs = shr num4 2
+    aa = add shr sub s b 1 1
+    hi = shr add s b 1
+    while le aa hi bound 512
+      if eq rem ac_abs aa 0
+        push_rf_pair aa b div ac_abs aa
+      end
+      aa = add aa 1
+    end
+    b = add b 2
+  end
+  put w_res 25 add get w_res 25 get cur_nforms 0
+end
+
+fn rho_step_idx cur ulong delta ulong s ulong to ulong
+  cc = get rf_c cur
+  abs_c = ulong 0
+  if lt cc long 0
+    abs_c = ulong sub long 0 cc
+  else
+    abs_c = ulong cc
+  end
+  cur = ulong get rf_b cur
+  bn_u = sub mul mul 2 abs_c div add s cur mul 2 abs_c cur
+  s = sub delta mul bn_u bn_u
+  cur = mul 4 abs_c
+  if ne rem s cur 0
+    inc_w 30
+    ret MAX_FORMS
+  end
+  nc = long div s cur
+  if gt cc long 0
+    nc = sub long 0 nc
+  end
+  t1 = mul long bn_u long bn_u
+  t2 = mul long 4 mul cc nc
+  if ne ulong sub t1 t2 delta
+    inc_w 30
+  end
+  ret ht_find cc long bn_u
+end
+
+fn walk_rho_cycle start_i ulong delta ulong s ulong prin_idx ulong neg_idx ulong to ulong
+  nf = get cur_nforms 0
+  cur = start_i
+  clen = ulong 0
+  flg = ulong 0
+  while eq get rf_vis cur uchar 0 bound 4096
+    put rf_vis cur uchar 1
+    if eq cur prin_idx
+      flg = or flg 1
+    end
+    if eq cur neg_idx
+      flg = or flg 2
+    end
+    clen = add clen 1
+    inc_w 24
+    cur = rho_step_idx cur delta s
+    if ge cur nf
+      inc_w 30
+      ret 0
+    end
+  end
+  if ne cur start_i
+    inc_w 30
+  end
+  if ne and flg 1 0
+    ret or shl clen 2 flg
+  end
+  ret 0
+end
+
+fn compute_class_number d ulong to void
+  delta = d
+  if ne and d 3 1
+    delta = mul 4 d
+  end
+  s = isqrt64 delta
+  enum_reduced_forms delta s
+  nf = get cur_nforms 0
+
+  b0 = s
+  if ne and b0 1 and delta 1
+    b0 = sub b0 1
+  end
+  prin_idx = ht_find long 1 long b0
+  neg_idx = ht_find sub long 0 long 1 long b0
+  if or ge prin_idx nf ge neg_idx nf
+    inc_w 30
+    ret
+  end
+
+  hplus = ulong 0
+  pinfo = ulong 0
+  for i ulong nf bound 4096
+    if eq get rf_vis i uchar 0
+      hplus = add hplus 1
+      r = walk_rho_cycle i delta s prin_idx neg_idx
+      if ne r 0
+        pinfo = r
+      end
+    end
+  end
+
+  prin_len = shr pinfo 2
+  prin_neg = shr and pinfo 2 1
+  if ne and prin_len 1 0
+    inc_w 30
+  end
+  if eq prin_neg 1
+    if ne and shr prin_len 1 1 1
+      inc_w 30
+    end
+  end
+  inc_w 26
+  if ne prin_neg get cur_cf_odd 0
+    inc_w 30
+  end
+
+  if eq prin_neg 0
+    if ne and hplus 1 0
+      inc_w 30
+    end
+    put cur_hwide 0 shr hplus 1
+  else
+    put cur_hwide 0 hplus
+  end
+end
+
+fn run_worker_body wid ulong to void
+  d = add 2 wid
+  while le d MAX_D_CF100K bound 6000
+    a0 = isqrt64 d
+    if ne mul a0 a0 d
+      run_cf_one d a0
+      if le d MAX_D_CL20K
+        if eq is_squarefree d 1
+          compute_class_number d
+          hw = get cur_hwide 0
+          inc_w 16
+          if eq hw 1
+            inc_w 17
+          end
+          if gt hw get w_res 22
+            put w_res 22 hw
+            put w_res 23 d
+          end
+          if le d MAX_D_CL2K
+            inc_w 12
+            if eq hw 1
+              inc_w 13
+            end
+          end
+          if and eq and d 3 1 eq is_prime d 1
+            inc_w 18
+            if eq hw 1
+              inc_w 19
+            end
+            if gt hw get w_res 20
+              put w_res 20 hw
+              put w_res 21 d
+            end
+            if le d MAX_D_CL2K
+              inc_w 14
+              if eq hw 1
+                inc_w 15
+              end
+            end
+          end
+        end
+      end
+    end
+    d = add d NUM_WORKERS
+  end
+end
+
+fn pack_u64_le off ulong v ulong to void
+  for i ulong 8
+    put w_out_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn unpack_u64_le off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    v = or v shl ulong get rcv_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn run_child wid ulong wr_fd int to void
+  for k ulong PAYLOAD_U64
+    put w_res k 0
+  end
+  run_worker_body wid
+  for k2 ulong PAYLOAD_U64
+    pack_u64_le mul k2 8 get w_res k2
+  end
+  sent = ulong 0
+  while lt sent PAYLOAD_BYT bound 512
+    kw = write wr_fd w_out_buf sent sub PAYLOAD_BYT sent
+    if le kw 0
+      exit 91
+    end
+    sent = add sent ulong kw
+  end
+  cw = fclose wr_fd
+  exit 0
+end
+
+fn read_pbuf_i32 off ulong to int
+  v = ulong 0
+  for i ulong 4
+    v = or v shl ulong get pbuf add off i mul i 8
+  end
+  ret int v
+end
+
+fn read_wstatus_u32 to ulong
+  v = ulong 0
+  for i ulong 4
+    v = or v shl ulong get wstatus i mul i 8
+  end
+  ret v
+end
+
+fn spawn_worker w ulong to long
+  if lt pipefds pbuf 0 8 0 0
+    ret -11
+  end
+  out_rd = read_pbuf_i32 0
+  out_wr = read_pbuf_i32 4
+  pid = fork
+  if lt pid 0
+    ret -12
+  end
+  if eq pid 0
+    c_r = fclose out_rd
+    run_child w out_wr
+  end
+  c_w = fclose out_wr
+  put pids w int pid
+  put out_rd_fds w out_rd
+  ret 0
+end
+
+fn read_worker w ulong fd int to long
+  tot = ulong 0
+  while lt tot PAYLOAD_BYT bound 512
+    k = read fd rcv_buf tot sub PAYLOAD_BYT tot
+    if le k 0
+      ret -21
+    end
+    tot = add tot ulong k
+  end
+  base = mul w PAYLOAD_U64
+  for j ulong PAYLOAD_U64
+    put agg_res add base j unpack_u64_le mul j 8
+  end
+  ret 0
+end
+
+fn upd_max idx_v ulong idx_d ulong v ulong d ulong to void
+  cv = get tot_res idx_v
+  cd = get tot_res idx_d
+  if or gt v cv and eq v cv and gt v 0 lt d cd
+    put tot_res idx_v v
+    put tot_res idx_d d
+  end
+end
+
+fn aggregate_and_check dt_ms ulong to int
+  for j ulong PAYLOAD_U64
+    put tot_res j 0
+  end
+  for w ulong NUM_WORKERS
+    base = mul w PAYLOAD_U64
+    for s ulong 4
+      put tot_res s add get tot_res s get agg_res add base s
+    end
+    upd_max 4 5 get agg_res add base 4 get agg_res add base 5
+    for s2 ulong 4
+      k2 = add 6 s2
+      put tot_res k2 add get tot_res k2 get agg_res add base k2
+    end
+    upd_max 10 11 get agg_res add base 10 get agg_res add base 11
+    for s3 ulong 8
+      k3 = add 12 s3
+      put tot_res k3 add get tot_res k3 get agg_res add base k3
+    end
+    upd_max 20 21 get agg_res add base 20 get agg_res add base 21
+    upd_max 22 23 get agg_res add base 22 get agg_res add base 23
+    for s4 ulong 8
+      k4 = add 24 s4
+      put tot_res k4 add get tot_res k4 get agg_res add base k4
+    end
+  end
+
+  ostr s_p10k
+  odec get tot_res 0
+  ostr s_mxl
+  odec get tot_res 4
+  ostr s_mxd
+  odec get tot_res 5
+  ostr s_odd
+  odec get tot_res 1
+  ostr s_evn
+  odec get tot_res 2
+  ostr s_noev
+  odec get tot_res 3
+  ostr s_nl
+
+  ostr s_p2k
+  odec get tot_res 12
+  ostr s_h1
+  odec get tot_res 13
+  ostr s_p1
+  odec get tot_res 14
+  ostr s_ph1
+  odec get tot_res 15
+  ostr s_nl
+
+  ostr s_a100k
+  odec get tot_res 6
+  ostr s_mxl
+  odec get tot_res 10
+  ostr s_mxd
+  odec get tot_res 11
+  ostr s_odd
+  odec get tot_res 7
+  ostr s_evn
+  odec get tot_res 8
+  ostr s_noev
+  odec get tot_res 9
+  ostr s_nl
+
+  ostr s_b20k
+  odec get tot_res 16
+  ostr s_h1
+  odec get tot_res 17
+  ostr s_p1
+  odec get tot_res 18
+  ostr s_ph1
+  odec get tot_res 19
+  ostr s_pmx
+  odec get tot_res 20
+  ostr s_atp
+  odec get tot_res 21
+  ostr s_nl
+
+  ostr s_b2
+  odec get tot_res 22
+  ostr s_mxd
+  odec get tot_res 23
+  ostr s_rf
+  odec get tot_res 25
+  ostr s_stp
+  odec get tot_res 24
+  ostr s_dchk
+  odec get tot_res 26
+  ostr s_nl
+
+  ostr s_err
+  odec get tot_res 27
+  ostr s_mod
+  odec get tot_res 28
+  ostr s_div
+  odec get tot_res 29
+  ostr s_dd
+  odec get tot_res 30
+  ostr s_ovf
+  odec get tot_res 31
+  ostr s_nl
+
+  ostr s_tm
+  odec dt_ms
+  ostr s_nl
+  oflush
+
+  note Fail-closed invariant checks
+  if or ne get tot_res 27 0 or ne get tot_res 28 0 ne get tot_res 29 0
+    ret 30
+  end
+  if or ne get tot_res 30 0 ne get tot_res 31 0
+    ret 31
+  end
+  if ne get tot_res 26 get tot_res 16
+    ret 32
+  end
+  note Exact parity with portable single-core collider on D <= 10,000 and D <= 2,000
+  if or ne get tot_res 0 9900 or ne get tot_res 1 1322 ne get tot_res 2 8578
+    ret 33
+  end
+  if or ne get tot_res 3 294 or ne get tot_res 4 217 ne get tot_res 5 9949
+    ret 34
+  end
+  if or ne get tot_res 12 1214 or ne get tot_res 13 456 or ne get tot_res 14 147 ne get tot_res 15 131
+    ret 35
+  end
+  ret 0
+end
+
+fn main to int
+  ostr s_hdr
+  oflush
+  t0 = ulong monons
+  for w ulong NUM_WORKERS
+    if lt spawn_worker w 0
+      ostr s_fail
+      odec 201
+      ostr s_nl
+      oflush
+      ret 201
+    end
+  end
+  for w2 ulong NUM_WORKERS
+    fd = get out_rd_fds w2
+    rr = read_worker w2 fd
+    cf = fclose fd
+    if lt rr 0
+      ostr s_fail
+      odec 202
+      ostr s_nl
+      oflush
+      ret 202
+    end
+  end
+  for w3 ulong NUM_WORKERS
+    wp = waitpid get pids w3 wstatus 0 4 0
+    if or le wp 0 ne read_wstatus_u32 0
+      ostr s_fail
+      odec 203
+      ostr s_nl
+      oflush
+      ret 203
+    end
+  end
+  t1 = ulong monons
+  dt_ms = div sub t1 t0 1000000
+  if eq dt_ms 0
+    dt_ms = ulong 1
+  end
+  rc = aggregate_and_check dt_ms
+  if ne rc int 0
+    ostr s_fail
+    odec ulong rc
+    ostr s_nl
+    oflush
+    ret rc
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end

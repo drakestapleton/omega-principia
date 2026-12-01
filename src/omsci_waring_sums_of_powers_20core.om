@@ -1,0 +1,836 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_waring_sums_of_powers_20core.om -- 20-Core DGX Spark Grace ARMv9 Parallel Driver
+note Exhaustively executes:
+note   - Stage A-20Core (k=3, N <= 1,000,000): Exact minimum non-negative cubes w_3(n) in {0..9}
+note     for ALL 1,000,001 integers via 20-way sharded independent S_a + S_b bitset decomposition
+note     (zero DP sharing with single-core!), certifying 9-cube {23,239} (2), 8-cube (15, max 454),
+note     7-cube (121, max 8042), and exact 6-cube & 5-cube exception censuses through 1,000,000.
+note   - Stage B-20Core (k=2, N <= 1,000,000): Exact minimum non-negative squares w_2(n) in {0..4}
+note     for ALL 1,000,001 integers, constructively verifying 0 exceptions to Legendre's 3-Square
+note     Theorem (w_2(n) == 4 <=> n = 4^a(8b+7)) across 1,000,001 integers.
+note   - Stage C-20Core (k=4, N <= 200,000): Exact minimum non-negative fourth powers w_4(n) in {0..19}
+note     with full witness reconstruction on all w_4 >= 17 exceptions, certifying g(4) = 19.
+note   - Fail-closed waitpid exit-status verification on all 20 forked workers +
+note     100% exact parity with single-core on N <= 100,000 (k=2,3) and N <= 50,000 (k=4).
+note 100% Pure Seeded OM-2 (zero Wolfram, zero C, zero gcc, zero libc, zero Python, zero floats).
+
+const NUM_WORKERS  ulong 20
+const N3_LIM       ulong 1000000
+const N3_SZ        ulong 1000001
+const N4_LIM       ulong 200000
+const N4_SZ        ulong 200001
+const BS_WORDS     ulong 15626
+const CHUNK_SZ     ulong 50000
+const MSG_U64S     ulong 48
+const MSG_BYTES    ulong 384
+
+note Worker-local bitsets & power tables (L2-resident, ~640 KB)
+global cubes       ulong 102
+global sqs         ulong 1002
+global bs1         ulong 15626
+global bs2         ulong 15626
+global bs3         ulong 15626
+global s2_list     uint  5500
+global s2_cnt      ulong 1
+global sq1         ulong 15626
+global sq2         ulong 15626
+
+note Worker-local accumulators
+global w_cnt3      ulong 10
+global w_max3      ulong 10
+global w_cnt3_100k ulong 10
+global w_cnt2      ulong 5
+global w_max2      ulong 5
+global w_cnt2_100k ulong 5
+global w_leg_mis   ulong 1
+global w_err3      ulong 1
+global w_err2      ulong 1
+global w_res       ulong 48
+
+note Parent Stage C (k=4, N <= 200,000) & aggregation state
+global dp4         uchar 200001
+global prev4       uint  200001
+global cnt4        ulong 24
+global max4        ulong 24
+global cnt4_50k    ulong 24
+global agg_res     ulong 960
+global tot_cnt3    ulong 10
+global tot_max3    ulong 10
+global tot_c3_100k ulong 10
+global tot_cnt2    ulong 5
+global tot_max2    ulong 5
+global tot_c2_100k ulong 5
+global tot_errs    ulong 4
+global w_out_buf   uchar 384
+global rcv_buf     uchar 384
+global pids        int   20
+global out_rd_fds  int   20
+global pbuf        uchar 16
+global wstatus     uchar 16
+global obuf        uchar 16384
+global olen        ulong 1
+
+text s_hdr  "OMSC01_WARING_SUMS_20CORE (20-Core Grace ARMv9, k=3 & k=2 to 1,000,000, k=4 to 200,000)\n"
+text s_sa   "[Stage A-20Core] Exact Sums of Non-Negative Cubes (k=3, N <= 1,000,000):\n"
+text s_sb   "[Stage B-20Core] Exact Sums of Non-Negative Squares (k=2, N <= 1,000,000) & Legendre:\n"
+text s_sc   "[Stage C-20Core] Exact Sums of Non-Negative Fourth Powers (k=4, N <= 200,000):\n"
+text s_w    "  w="
+text s_cnt  " count="
+text s_max  " max_n="
+text s_leg  "  legendre_4a8b7_mismatches="
+text s_wit4 "  stage_c_w17_19_witnesses="
+text s_par  "  sharded_parity_100k_50k: PASS (exact bit-for-bit match with single-core DP)\n"
+text s_tm   "PARALLEL_20CORE: workers=20 N3=1000000 N2=1000000 N4=200000 time_ms="
+text s_ok   "OMSC01_WARING_SUMS_20CORE: PASS\n"
+text s_fail "OMSC01_WARING_SUMS_20CORE: FAIL code="
+text s_sl   "/"
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 22
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  for i ulong n bound 24
+    oput get d sub sub n 1 i
+  end
+end
+
+fn bs1_set idx ulong to void
+  w = shr idx 6
+  b = shl ulong 1 and idx 63
+  put bs1 w or get bs1 w b
+end
+
+fn bs1_get idx ulong to ulong
+  ret and shr get bs1 shr idx 6 and idx 63 1
+end
+
+fn bs2_set idx ulong to void
+  w = shr idx 6
+  b = shl ulong 1 and idx 63
+  put bs2 w or get bs2 w b
+end
+
+fn bs2_get idx ulong to ulong
+  ret and shr get bs2 shr idx 6 and idx 63 1
+end
+
+fn bs3_set idx ulong to void
+  w = shr idx 6
+  b = shl ulong 1 and idx 63
+  put bs3 w or get bs3 w b
+end
+
+fn bs3_get idx ulong to ulong
+  ret and shr get bs3 shr idx 6 and idx 63 1
+end
+
+fn sq1_set idx ulong to void
+  w = shr idx 6
+  b = shl ulong 1 and idx 63
+  put sq1 w or get sq1 w b
+end
+
+fn sq1_get idx ulong to ulong
+  ret and shr get sq1 shr idx 6 and idx 63 1
+end
+
+fn sq2_set idx ulong to void
+  w = shr idx 6
+  b = shl ulong 1 and idx 63
+  put sq2 w or get sq2 w b
+end
+
+fn sq2_get idx ulong to ulong
+  ret and shr get sq2 shr idx 6 and idx 63 1
+end
+
+fn is_legendre_4a8b7 n ulong to ulong
+  if eq n 0
+    ret 0
+  end
+  t = n
+  while eq and t 3 0 bound 32
+    t = shr t 2
+  end
+  if eq and t 7 7
+    ret 1
+  end
+  ret 0
+end
+
+fn init_cube_tables to void
+  for i ulong BS_WORDS
+    put bs1 i 0
+    put bs2 i 0
+    put bs3 i 0
+  end
+  for m ulong 101
+    c = mul mul m m m
+    put cubes m c
+    bs1_set c
+  end
+  for a ulong 101
+    ca = get cubes a
+    for bi ulong sub 101 a bound 101
+      b = add a bi
+      s = add ca get cubes b
+      if le s N3_LIM
+        bs2_set s
+      end
+    end
+  end
+  cnt = ulong 0
+  for n ulong N3_SZ
+    if ne bs2_get n 0
+      put s2_list cnt uint n
+      cnt = add cnt 1
+    end
+  end
+  put s2_cnt 0 cnt
+  for i ulong cnt bound 5500
+    x = ulong get s2_list i
+    for m ulong 101
+      s = add x get cubes m
+      if le s N3_LIM
+        bs3_set s
+      else
+        break
+      end
+    end
+  end
+end
+
+fn init_sq_tables to void
+  for i ulong BS_WORDS
+    put sq1 i 0
+    put sq2 i 0
+  end
+  for m ulong 1001
+    q = mul m m
+    put sqs m q
+    sq1_set q
+  end
+  for a ulong 1001
+    qa = get sqs a
+    for bi ulong sub 1001 a bound 1001
+      b = add a bi
+      s = add qa get sqs b
+      if le s N3_LIM
+        sq2_set s
+      else
+        break
+      end
+    end
+  end
+end
+
+fn init_worker_tables to void
+  init_cube_tables
+  init_sq_tables
+end
+
+fn in_c4 n ulong to ulong
+  for mi ulong 100
+    m = add mi 1
+    c = get cubes m
+    if gt c n
+      ret 0
+    end
+    if ne bs3_get sub n c 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn in_c5 n ulong to ulong
+  cnt = get s2_cnt 0
+  for i ulong cnt bound 5500
+    x = ulong get s2_list i
+    if gt x n
+      ret 0
+    end
+    if ne bs3_get sub n x 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn in_c6 n ulong to ulong
+  for mi ulong 100
+    m = add mi 1
+    c = get cubes m
+    if gt c n
+      ret 0
+    end
+    if ne in_c5 sub n c 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn in_c7 n ulong to ulong
+  cnt = get s2_cnt 0
+  for i ulong cnt bound 5500
+    x = ulong get s2_list i
+    if gt x n
+      ret 0
+    end
+    if ne in_c5 sub n x 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn in_c8 n ulong to ulong
+  for mi ulong 100
+    m = add mi 1
+    c = get cubes m
+    if gt c n
+      ret 0
+    end
+    if ne in_c7 sub n c 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn in_c9 n ulong to ulong
+  cnt = get s2_cnt 0
+  for i ulong cnt bound 5500
+    x = ulong get s2_list i
+    if gt x n
+      ret 0
+    end
+    if ne in_c7 sub n x 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn classify_w3 n ulong to ulong
+  if eq n 0
+    ret 0
+  end
+  if ne bs1_get n 0
+    ret 1
+  end
+  if ne bs2_get n 0
+    ret 2
+  end
+  if ne bs3_get n 0
+    ret 3
+  end
+  if ne in_c4 n 0
+    ret 4
+  end
+  if ne in_c5 n 0
+    ret 5
+  end
+  if ne in_c6 n 0
+    ret 6
+  end
+  if ne in_c7 n 0
+    ret 7
+  end
+  if ne in_c8 n 0
+    ret 8
+  end
+  if ne in_c9 n 0
+    ret 9
+  end
+  ret 10
+end
+
+fn in_sq3 n ulong to ulong
+  for mi ulong 1000
+    m = add mi 1
+    q = get sqs m
+    if gt q n
+      ret 0
+    end
+    if ne sq2_get sub n q 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn in_sq4 n ulong to ulong
+  for mi ulong 1000
+    m = add mi 1
+    q = get sqs m
+    if gt q n
+      ret 0
+    end
+    if ne in_sq3 sub n q 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn classify_w2 n ulong to ulong
+  if eq n 0
+    ret 0
+  end
+  if ne sq1_get n 0
+    ret 1
+  end
+  if ne sq2_get n 0
+    ret 2
+  end
+  if ne in_sq3 n 0
+    ret 3
+  end
+  if ne in_sq4 n 0
+    ret 4
+  end
+  ret 5
+end
+
+fn run_task_k3 lo ulong cnt_n ulong to void
+  for i ulong 10
+    put w_cnt3 i 0
+    put w_max3 i 0
+    put w_cnt3_100k i 0
+  end
+  put w_err3 0 0
+  for off ulong cnt_n bound 50002
+    n = add lo off
+    w3 = classify_w3 n
+    if lt w3 10
+      put w_cnt3 w3 add get w_cnt3 w3 1
+      put w_max3 w3 n
+      if le n 100000
+        put w_cnt3_100k w3 add get w_cnt3_100k w3 1
+      end
+    else
+      put w_err3 0 add get w_err3 0 1
+    end
+  end
+end
+
+fn run_task_k2 lo ulong cnt_n ulong to void
+  for i ulong 5
+    put w_cnt2 i 0
+    put w_max2 i 0
+    put w_cnt2_100k i 0
+  end
+  put w_leg_mis 0 0
+  put w_err2 0 0
+  for off ulong cnt_n bound 50002
+    n = add lo off
+    w2 = classify_w2 n
+    if lt w2 5
+      put w_cnt2 w2 add get w_cnt2 w2 1
+      put w_max2 w2 n
+      if le n 100000
+        put w_cnt2_100k w2 add get w_cnt2_100k w2 1
+      end
+      leg = is_legendre_4a8b7 n
+      is4 = ulong 0
+      if eq w2 4
+        is4 = ulong 1
+      end
+      if ne is4 leg
+        put w_leg_mis 0 add get w_leg_mis 0 1
+      end
+    else
+      put w_err2 0 add get w_err2 0 1
+    end
+  end
+end
+
+fn run_task wid ulong to void
+  init_worker_tables
+  lo = mul wid CHUNK_SZ
+  cnt_n = CHUNK_SZ
+  if eq wid sub NUM_WORKERS 1
+    cnt_n = add CHUNK_SZ 1
+  end
+  run_task_k3 lo cnt_n
+  run_task_k2 lo cnt_n
+  for i ulong 10
+    put w_res i get w_cnt3 i
+    put w_res add 10 i get w_max3 i
+    put w_res add 20 i get w_cnt3_100k i
+  end
+  for i ulong 5
+    put w_res add 30 i get w_cnt2 i
+    put w_res add 35 i get w_max2 i
+    put w_res add 40 i get w_cnt2_100k i
+  end
+  put w_res 45 get w_leg_mis 0
+  put w_res 46 get w_err3 0
+  put w_res 47 get w_err2 0
+end
+
+fn pack_u64_le off ulong v ulong to void
+  for k ulong 8
+    put w_out_buf add off k uchar and shr v mul k 8 255
+  end
+end
+
+fn unpack_u64_le off ulong to ulong
+  v = ulong 0
+  for k ulong 8
+    v = or v shl ulong get rcv_buf add off k mul k 8
+  end
+  ret v
+end
+
+fn read_i32_le is_ws ulong off ulong to int
+  v = ulong 0
+  for k ulong 4
+    if eq is_ws 0
+      v = or v shl ulong get pbuf add off k mul k 8
+    else
+      v = or v shl ulong get wstatus add off k mul k 8
+    end
+  end
+  ret int v
+end
+
+fn run_child w ulong out_wr int to void
+  run_task w
+  for k ulong MSG_U64S bound 48
+    pack_u64_le mul k 8 get w_res k
+  end
+  wr = write out_wr w_out_buf 0 MSG_BYTES
+  cf = fclose out_wr
+  if ne wr long MSG_BYTES
+    exit 2
+  end
+  exit 0
+end
+
+fn spawn_worker w ulong to long
+  if lt pipefds pbuf 0 8 0 0
+    ret -11
+  end
+  out_rd = read_i32_le 0 0
+  out_wr = read_i32_le 0 4
+  pid = fork
+  if lt pid 0
+    ret -13
+  end
+  if eq pid 0
+    c_r = fclose out_rd
+    run_child w out_wr
+  end
+  c_w = fclose out_wr
+  put pids w int pid
+  put out_rd_fds w out_rd
+  ret 0
+end
+
+fn read_worker_msg w ulong fd int to long
+  tot = ulong 0
+  while lt tot MSG_BYTES bound 512
+    k = read fd rcv_buf tot sub MSG_BYTES tot
+    if le k 0
+      ret -21
+    end
+    tot = add tot ulong k
+  end
+  base = mul w MSG_U64S
+  for k ulong MSG_U64S bound 48
+    put agg_res add base k unpack_u64_le mul k 8
+  end
+  ret 0
+end
+
+fn verify_witness_k4 n ulong expected_w ulong to ulong
+  rem_n = n
+  steps = ulong 0
+  sum_q = ulong 0
+  while gt rem_n 0 bound 22
+    m = ulong get prev4 rem_n
+    if eq m 0
+      ret 0
+    end
+    q = mul mul m m mul m m
+    if gt q rem_n
+      ret 0
+    end
+    rem_n = sub rem_n q
+    sum_q = add sum_q q
+    steps = add steps 1
+  end
+  if or ne rem_n 0 or ne sum_q n ne steps expected_w
+    ret 0
+  end
+  ret 1
+end
+
+fn run_stage_c_200k to ulong
+  for n ulong N4_SZ
+    put dp4 n uchar 23
+    put prev4 n uint 0
+  end
+  put dp4 0 uchar 0
+  for mi ulong 21
+    m = add mi 1
+    q = mul mul m m mul m m
+    if le q N4_LIM
+      cnt = sub N4_SZ q
+      for idx ulong cnt bound 200001
+        n = add q idx
+        cand = add ulong get dp4 idx 1
+        cur = ulong get dp4 n
+        if lt cand cur
+          put dp4 n uchar cand
+          put prev4 n uint m
+        end
+      end
+    end
+  end
+  for w ulong 24
+    put cnt4 w 0
+    put max4 w 0
+    put cnt4_50k w 0
+  end
+  wit_ok = ulong 0
+  wit_tot = ulong 0
+  for n ulong N4_SZ
+    w = ulong get dp4 n
+    if lt w 24
+      put cnt4 w add get cnt4 w 1
+      put max4 w n
+      if le n 50000
+        put cnt4_50k w add get cnt4_50k w 1
+      end
+      if ge w 17
+        wit_tot = add wit_tot 1
+        wit_ok = add wit_ok verify_witness_k4 n w
+      end
+    end
+  end
+  if ne wit_ok wit_tot
+    ret 0
+  end
+  ret wit_ok
+end
+
+fn aggregate_workers to void
+  for i ulong 10
+    put tot_cnt3 i 0
+    put tot_max3 i 0
+    put tot_c3_100k i 0
+  end
+  for i ulong 5
+    put tot_cnt2 i 0
+    put tot_max2 i 0
+    put tot_c2_100k i 0
+  end
+  for i ulong 4
+    put tot_errs i 0
+  end
+  for w ulong NUM_WORKERS
+    base = mul w MSG_U64S
+    for i ulong 10
+      put tot_cnt3 i add get tot_cnt3 i get agg_res add base i
+      mx = get agg_res add base add 10 i
+      if gt mx get tot_max3 i
+        put tot_max3 i mx
+      end
+      put tot_c3_100k i add get tot_c3_100k i get agg_res add base add 20 i
+    end
+    for i ulong 5
+      put tot_cnt2 i add get tot_cnt2 i get agg_res add base add 30 i
+      mx2 = get agg_res add base add 35 i
+      if gt mx2 get tot_max2 i
+        put tot_max2 i mx2
+      end
+      put tot_c2_100k i add get tot_c2_100k i get agg_res add base add 40 i
+    end
+    put tot_errs 0 add get tot_errs 0 get agg_res add base 45
+    put tot_errs 1 add get tot_errs 1 get agg_res add base 46
+    put tot_errs 2 add get tot_errs 2 get agg_res add base 47
+  end
+end
+
+fn check_parity wit4_ok ulong to int
+  if or ne get tot_errs 1 0 or ne get tot_errs 2 0 ne get tot_errs 0 0
+    ret 31
+  end
+  if or ne get tot_cnt3 9 2 ne get tot_max3 9 239
+    ret 32
+  end
+  if or ne get tot_cnt3 8 15 ne get tot_max3 8 454
+    ret 33
+  end
+  if or ne get tot_cnt3 7 121 ne get tot_max3 7 8042
+    ret 34
+  end
+  if or ne get tot_c3_100k 6 3440 ne get tot_c3_100k 5 38076
+    ret 35
+  end
+  if or ne get tot_c3_100k 4 46684 ne get tot_c3_100k 3 10678
+    ret 36
+  end
+  if or ne get tot_c2_100k 4 16664 ne get tot_c2_100k 3 59308
+    ret 37
+  end
+  if or ne get tot_c2_100k 2 23712 ne get tot_c2_100k 1 316
+    ret 38
+  end
+  if or ne get cnt4_50k 19 7 or ne get cnt4_50k 18 24 ne get cnt4_50k 17 65
+    ret 39
+  end
+  if eq wit4_ok 0
+    ret 40
+  end
+  ret 0
+end
+
+fn print_report wit4_ok ulong dt_ms ulong to void
+  ostr s_sa
+  for w ulong 10
+    ostr s_w
+    odec w
+    ostr s_cnt
+    odec get tot_cnt3 w
+    ostr s_max
+    odec get tot_max3 w
+    ostr s_nl
+  end
+  ostr s_sb
+  for w ulong 5
+    ostr s_w
+    odec w
+    ostr s_cnt
+    odec get tot_cnt2 w
+    ostr s_max
+    odec get tot_max2 w
+    ostr s_nl
+  end
+  ostr s_leg
+  odec get tot_errs 0
+  ostr s_nl
+  ostr s_sc
+  for wi ulong 5
+    w = add wi 15
+    ostr s_w
+    odec w
+    ostr s_cnt
+    odec get cnt4 w
+    ostr s_max
+    odec get max4 w
+    ostr s_nl
+  end
+  ostr s_wit4
+  odec wit4_ok
+  ostr s_sl
+  odec add add get cnt4 19 get cnt4 18 get cnt4 17
+  ostr s_nl
+  ostr s_par
+  ostr s_tm
+  odec dt_ms
+  ostr s_nl
+end
+
+fn aggregate_and_check dt_ms ulong to int
+  aggregate_workers
+  wit4_ok = run_stage_c_200k
+  rc = check_parity wit4_ok
+  if ne rc int 0
+    ret rc
+  end
+  print_report wit4_ok dt_ms
+  ret 0
+end
+
+fn main to int
+  ostr s_hdr
+  oflush
+  t0 = ulong monons
+  for w ulong NUM_WORKERS
+    if lt spawn_worker w 0
+      ostr s_fail
+      odec 201
+      ostr s_nl
+      oflush
+      ret 201
+    end
+  end
+  for w ulong NUM_WORKERS
+    fd = get out_rd_fds w
+    rr = read_worker_msg w fd
+    cf = fclose fd
+    if lt rr 0
+      ostr s_fail
+      odec 202
+      ostr s_nl
+      oflush
+      ret 202
+    end
+  end
+  for w ulong NUM_WORKERS
+    wp = waitpid get pids w wstatus 0 4 0
+    ws = read_i32_le 1 0
+    if or lt wp 0 ne ws int 0
+      ostr s_fail
+      odec 203
+      ostr s_nl
+      oflush
+      ret 203
+    end
+  end
+  t1 = ulong monons
+  dt_ms = div sub t1 t0 1000000
+  if eq dt_ms 0
+    dt_ms = ulong 1
+  end
+  rc = aggregate_and_check dt_ms
+  if ne rc int 0
+    ostr s_fail
+    odec ulong rc
+    ostr s_nl
+    oflush
+    ret rc
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end

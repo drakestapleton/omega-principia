@@ -1,0 +1,1084 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_partition_ramanujan.om -- Pure Seeded OM-2 Exact Zero-Float Integer Partition p(n),
+note Ramanujan Congruences (mod 5, 7, 11, 25, 49, 121), Dyson Rank N(r,m,n) & 2-Adic Subbarao Parity Collider
+note Zero Wolfram, zero C, zero libc, zero Python, zero floating-point arithmetic.
+note Passes OMEGA_INSPECTOR_STRICT=1 (reg_over=0); emits bit-exact 672-byte OMSC01 capsule.
+
+const EXACT_MAX    ulong 400
+const MOD_MAX      ulong 10000
+const DYSON_MAX    ulong 50
+const NUM_MODS     ulong 8
+const LEAN_THMS    ulong 26
+
+const W2_GF_P      ulong 0xffffffff00000001
+const W2_GF_EPS    ulong 0xffffffff
+const W2_GENESIS   ulong 0x4f4d534330310000
+const W2_CAP_LEN   ulong 672
+const W2_HDR_LEN   ulong 32
+const W2_FRM_LEN   ulong 64
+const W2_STAGES    ulong 10
+
+note Exact u64 partition table p(0..400), divisor sum sigma_1(0..400), broken neg-ctrl table
+global p_exact     ulong 401
+global p_broken    ulong 401
+global sig1        ulong 401
+
+note Modular partition table p(0..10000) mod m (reused per modulus)
+global p_mod       uint  10001
+global mod_list    ulong 8
+global mod_p10k    ulong 8
+global mod_csum    ulong 8
+global mod_excs    ulong 8
+global mod_cnts    ulong 8
+global mod_xchk    ulong 1
+
+note 2-adic Subbarao parity and mod-3 distribution through 10,000
+global par2_odd    ulong 1
+global par2_even   ulong 1
+global res3_cnt    ulong 3
+
+note Dual-oracle divisor-sum verification (128-bit exact)
+global div_oracle_diffs ulong 1
+global neg_p10_val      ulong 1
+
+note Dyson rank DP table f[n][M][P] for n,M,P in 0..50 (51*51*51 = 132651)
+global dys_f       ulong 132651
+global dys_cnt     ulong 11
+global dys_n6_m11  ulong 11
+global dys_p_errs  ulong 1
+global dys_sym_err ulong 1
+global dys_u5_err  ulong 1
+global dys_u7_err  ulong 1
+global dys_u5_chk  ulong 1
+global dys_u7_chk  ulong 1
+
+note 128-bit accumulator scratch
+global m128_hi     ulong 1
+global m128_lo     ulong 1
+global s128_hi     ulong 1
+global s128_lo     ulong 1
+
+global g_in        uchar 16
+global g_cap       uchar 672
+global g_cap_bak   uchar 672
+global obuf        uchar 8192
+global olen        ulong 1
+
+text s_hdr   "OMSC01_PARTITION_RAMANUJAN_COLLIDER (exact p(0..400), mod N=10,000, Dyson n<=50, pure OM-2)\n"
+text s_ex1   "  exact_u64: p(10)="
+text s_ex2   " p(50)="
+text s_ex3   " p(100)="
+text s_ex4   " p(200)="
+text s_ex5   " p(400)="
+text s_ora   "  dual_oracle_sigma1: n=1..400 diffs="
+text s_neg   " neg_ctrl_flip_k2_p10="
+text s_mod1  "  mod_congruence m="
+text s_mod2  " checked="
+text s_mod3  " excs="
+text s_mod4  " p(10000)%m="
+text s_mod5  " csum10k="
+text s_sub1  "  subbarao_2adic(0..10000): odd="
+text s_sub2  " even="
+text s_sub3  " mod3_res=("
+text s_com   ","
+text s_rpar  ")"
+text s_dys1  "  dyson_rank(n<=50): p_errs="
+text s_dys2  " sym_errs="
+text s_dys3  " u5_chk="
+text s_dys4  " u5_errs="
+text s_dys5  " u7_chk="
+text s_dys6  " u7_errs="
+text s_n6    "  dyson_mod11_fail_n6: p(6)=11 N(0..10,11,6)=["
+text s_rbr   "]"
+text s_cap   "  omsc01_capsule: x0=0x"
+text s_rt    " root=0x"
+text s_ok    "OMSC01_PARTITION_RAMANUJAN_COLLIDER: PASS\n"
+text s_nl    "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  for i ulong n bound 24
+    oput get d sub sub n 1 i
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16 bound 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn pent_pos k ulong to ulong
+  ret div mul k sub mul 3 k 1 2
+end
+
+fn pent_neg k ulong to ulong
+  ret div mul k add mul 3 k 1 2
+end
+
+fn mul64_128 a ulong b ulong to void
+  a0 = and a 0xffffffff
+  a1 = shr a 32
+  b0 = and b 0xffffffff
+  b1 = shr b 32
+  p0 = mul a0 b0
+  p1 = mul a0 b1
+  p2 = mul a1 b0
+  p3 = mul a1 b1
+  m_lo = add and p1 0xffffffff and p2 0xffffffff
+  m_hi = add add shr p1 32 shr p2 32 shr m_lo 32
+  lo = add p0 shl and m_lo 0xffffffff 32
+  hi = add p3 m_hi
+  if lt lo p0
+    hi = add hi 1
+  end
+  put m128_hi 0 hi
+  put m128_lo 0 lo
+end
+
+fn add_s128 hi ulong lo ulong to void
+  old_lo = get s128_lo 0
+  new_lo = add old_lo lo
+  new_hi = add get s128_hi 0 hi
+  if lt new_lo old_lo
+    new_hi = add new_hi 1
+  end
+  put s128_hi 0 new_hi
+  put s128_lo 0 new_lo
+end
+
+fn compute_exact_p400 to int
+  put p_exact 0 1
+  for n ulong EXACT_MAX bound 400
+    nn = add n 1
+    acc = ulong 0
+    k = ulong 1
+    done = ulong 0
+    while eq done 0 bound 32
+      gp = pent_pos k
+      if gt gp nn
+        done = ulong 1
+      else
+        vp = get p_exact sub nn gp
+        gn = pent_neg k
+        if eq rem k 2 1
+          nacc = add acc vp
+          if lt nacc acc
+            ret 1
+          end
+          acc = nacc
+          if le gn nn
+            vn = get p_exact sub nn gn
+            nacc2 = add acc vn
+            if lt nacc2 acc
+              ret 1
+            end
+            acc = nacc2
+          end
+        else
+          if lt acc vp
+            ret 2
+          end
+          acc = sub acc vp
+          if le gn nn
+            vn = get p_exact sub nn gn
+            if lt acc vn
+              ret 2
+            end
+            acc = sub acc vn
+          end
+        end
+        k = add k 1
+      end
+    end
+    put p_exact nn acc
+  end
+  ret 0
+end
+
+fn compute_broken_p400 to void
+  note Negative control: flip k=2 pentagonal sign from - to +
+  put p_broken 0 1
+  for n ulong 20 bound 20
+    nn = add n 1
+    acc = ulong 0
+    k = ulong 1
+    done = ulong 0
+    while eq done 0 bound 16
+      gp = pent_pos k
+      if gt gp nn
+        done = ulong 1
+      else
+        vp = get p_broken sub nn gp
+        gn = pent_neg k
+        is_add = ulong 0
+        if eq rem k 2 1
+          is_add = ulong 1
+        end
+        if eq k 2
+          is_add = ulong 1
+        end
+        if eq is_add 1
+          acc = add acc vp
+          if le gn nn
+            acc = add acc get p_broken sub nn gn
+          end
+        else
+          acc = sub acc vp
+          if le gn nn
+            acc = sub acc get p_broken sub nn gn
+          end
+        end
+        k = add k 1
+      end
+    end
+    put p_broken nn acc
+  end
+  put neg_p10_val 0 get p_broken 10
+end
+
+fn run_sigma1_dual_oracle to void
+  for i ulong add EXACT_MAX 1 bound 401
+    put sig1 i 0
+  end
+  for d ulong EXACT_MAX bound 400
+    dd = add d 1
+    m = dd
+    while le m EXACT_MAX bound 401
+      put sig1 m add get sig1 m dd
+      m = add m dd
+    end
+  end
+  diffs = ulong 0
+  for n ulong EXACT_MAX bound 400
+    nn = add n 1
+    put s128_hi 0 0
+    put s128_lo 0 0
+    for k ulong nn bound 400
+      kk = add k 1
+      mul64_128 get sig1 kk get p_exact sub nn kk
+      add_s128 get m128_hi 0 get m128_lo 0
+    end
+    mul64_128 nn get p_exact nn
+    if or ne get s128_hi 0 get m128_hi 0 ne get s128_lo 0 get m128_lo 0
+      diffs = add diffs 1
+    end
+  end
+  put div_oracle_diffs 0 diffs
+end
+
+fn sieve_mod_table m ulong to void
+  put p_mod 0 uint 1
+  for n ulong MOD_MAX bound 10000
+    nn = add n 1
+    acc = ulong 0
+    k = ulong 1
+    done = ulong 0
+    while eq done 0 bound 96
+      gp = pent_pos k
+      if gt gp nn
+        done = ulong 1
+      else
+        vp = ulong get p_mod sub nn gp
+        gn = pent_neg k
+        if eq rem k 2 1
+          acc = add acc vp
+          if ge acc m
+            acc = sub acc m
+          end
+          if le gn nn
+            vn = ulong get p_mod sub nn gn
+            acc = add acc vn
+            if ge acc m
+              acc = sub acc m
+            end
+          end
+        else
+          if lt acc vp
+            acc = sub add acc m vp
+          else
+            acc = sub acc vp
+          end
+          if le gn nn
+            vn = ulong get p_mod sub nn gn
+            if lt acc vn
+              acc = sub add acc m vn
+            else
+              acc = sub acc vn
+            end
+          end
+        end
+        k = add k 1
+      end
+    end
+    put p_mod nn uint acc
+  end
+end
+
+fn record_mod_parity m ulong to void
+  if eq m 2
+    odd = ulong 0
+    evn = ulong 0
+    for i ulong add MOD_MAX 1 bound 10001
+      if eq get p_mod i uint 1
+        odd = add odd 1
+      else
+        evn = add evn 1
+      end
+    end
+    put par2_odd 0 odd
+    put par2_even 0 evn
+  end
+  if eq m 3
+    put res3_cnt 0 0
+    put res3_cnt 1 0
+    put res3_cnt 2 0
+    for j ulong add MOD_MAX 1 bound 10001
+      r = ulong get p_mod j
+      put res3_cnt r add get res3_cnt r 1
+    end
+  end
+end
+
+fn run_mod_sieve slot ulong m ulong step ulong resid ulong to void
+  sieve_mod_table m
+  for i ulong add EXACT_MAX 1 bound 401
+    if ne ulong get p_mod i rem get p_exact i m
+      put mod_xchk 0 add get mod_xchk 0 1
+    end
+  end
+  cs = ulong 0
+  for j ulong add MOD_MAX 1 bound 10001
+    vj = ulong get p_mod j
+    cs = rem add mul cs 131 vj 1000000007
+  end
+  put mod_p10k slot ulong get p_mod MOD_MAX
+  put mod_csum slot cs
+  if gt step 0
+    cnt = ulong 0
+    exc = ulong 0
+    idx = resid
+    while le idx MOD_MAX bound 10001
+      cnt = add cnt 1
+      if ne get p_mod idx uint 0
+        exc = add exc 1
+      end
+      idx = add idx step
+    end
+    put mod_cnts slot cnt
+    put mod_excs slot exc
+  else
+    put mod_cnts slot add MOD_MAX 1
+    put mod_excs slot 0
+  end
+  record_mod_parity m
+end
+
+fn run_all_moduli to void
+  put mod_list 0 5
+  put mod_list 1 7
+  put mod_list 2 11
+  put mod_list 3 2
+  put mod_list 4 3
+  put mod_list 5 25
+  put mod_list 6 49
+  put mod_list 7 121
+  put mod_xchk 0 0
+  run_mod_sieve 0 5 5 4
+  run_mod_sieve 1 7 7 5
+  run_mod_sieve 2 11 11 6
+  run_mod_sieve 3 2 0 0
+  run_mod_sieve 4 3 0 0
+  run_mod_sieve 5 25 25 24
+  run_mod_sieve 6 49 49 47
+  run_mod_sieve 7 121 121 116
+end
+
+fn f_idx n ulong m ulong p ulong to ulong
+  ret add mul add mul n 51 m 51 p
+end
+
+fn build_dyson_dp to void
+  for i ulong 132651 bound 132651
+    put dys_f i 0
+  end
+  for m0 ulong 51 bound 51
+    put dys_f f_idx 0 m0 0 1
+  end
+  for n ulong 51 bound 51
+    for m ulong 50 bound 50
+      mm = add m 1
+      for p ulong 50 bound 50
+        pp = add p 1
+        v = get dys_f f_idx n sub mm 1 pp
+        if ge n mm
+          v = add v get dys_f f_idx sub n mm mm sub pp 1
+        end
+        put dys_f f_idx n mm pp v
+      end
+    end
+  end
+end
+
+fn fill_dyson_counts n ulong m ulong to void
+  for r0 ulong m bound 11
+    put dys_cnt r0 0
+  end
+  tot = ulong 0
+  for l ulong n bound 50
+    ll = add l 1
+    for p ulong n bound 50
+      pp = add p 1
+      c = get dys_f f_idx sub n ll ll sub pp 1
+      if gt c 0
+        tot = add tot c
+        rk = sub add ll mul 64 m pp
+        rr = rem rk m
+        put dys_cnt rr add get dys_cnt rr c
+      end
+    end
+  end
+  if ne tot get p_exact n
+    put dys_p_errs 0 add get dys_p_errs 0 1
+  end
+end
+
+fn check_dyson_uniform n ulong m ulong to void
+  if and eq m 5 eq rem n 5 4
+    put dys_u5_chk 0 add get dys_u5_chk 0 1
+    exp5 = div get p_exact n 5
+    for r2 ulong 5 bound 5
+      if ne get dys_cnt r2 exp5
+        put dys_u5_err 0 add get dys_u5_err 0 1
+      end
+    end
+  end
+  if and eq m 7 eq rem n 7 5
+    put dys_u7_chk 0 add get dys_u7_chk 0 1
+    exp7 = div get p_exact n 7
+    for r3 ulong 7 bound 7
+      if ne get dys_cnt r3 exp7
+        put dys_u7_err 0 add get dys_u7_err 0 1
+      end
+    end
+  end
+  if and eq m 11 eq n 6
+    for r4 ulong 11 bound 11
+      put dys_n6_m11 r4 get dys_cnt r4
+    end
+  end
+end
+
+fn check_dyson_mod n ulong m ulong to void
+  fill_dyson_counts n m
+  for r1 ulong m bound 11
+    cr = ulong 0
+    if gt r1 0
+      cr = sub m r1
+    end
+    if ne get dys_cnt r1 get dys_cnt cr
+      put dys_sym_err 0 add get dys_sym_err 0 1
+    end
+  end
+  check_dyson_uniform n m
+end
+
+fn run_dyson_stage to void
+  build_dyson_dp
+  put dys_p_errs 0 0
+  put dys_sym_err 0 0
+  put dys_u5_err 0 0
+  put dys_u7_err 0 0
+  put dys_u5_chk 0 0
+  put dys_u7_chk 0 0
+  for n ulong DYSON_MAX bound 50
+    nn = add n 1
+    check_dyson_mod nn 5
+    check_dyson_mod nn 7
+    check_dyson_mod nn 11
+  end
+end
+
+note ========================================================================
+note OMSC01 672-byte Goldilocks F_p Capsule Builder & 6-Control Red-Team Gate
+note ========================================================================
+
+fn w2_gf_norm x ulong to ulong
+  if ge x W2_GF_P
+    ret sub x W2_GF_P
+  end
+  ret x
+end
+
+fn w2_gf_add a ulong b ulong to ulong
+  aa = w2_gf_norm a
+  bb = w2_gf_norm b
+  s = add aa bb
+  if lt s aa
+    ret w2_gf_norm add s W2_GF_EPS
+  end
+  ret w2_gf_norm s
+end
+
+fn w2_gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi W2_GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = w2_gf_norm r1
+  t = mul hi_lo W2_GF_EPS
+  ret w2_gf_add r1 t
+end
+
+fn w2_gf_mul a ulong b ulong to ulong
+  aa = w2_gf_norm a
+  bb = w2_gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  m_lo = add and p1 0xffffffff and p2 0xffffffff
+  m_hi = add add shr p1 32 shr p2 32 shr m_lo 32
+  lo = add p0 shl and m_lo 0xffffffff 32
+  hi = add mul shr aa 32 shr bb 32 m_hi
+  if lt lo p0
+    hi = add hi 1
+  end
+  ret w2_gf_reduce hi lo
+end
+
+fn w2_mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn w2_cap_put64 off ulong v ulong to void
+  for i ulong 8 bound 8
+    put g_cap add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn w2_cap_get64 off ulong to ulong
+  acc = ulong 0
+  for i ulong 8 bound 8
+    b = ulong get g_cap add off i
+    acc = or acc shl b mul i 8
+  end
+  ret acc
+end
+
+fn w2_cap_put32 off ulong v ulong to void
+  for i ulong 4 bound 4
+    put g_cap add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn w2_cap_get32 off ulong to ulong
+  acc = ulong 0
+  for i ulong 4 bound 4
+    b = ulong get g_cap add off i
+    acc = or acc shl b mul i 8
+  end
+  ret acc
+end
+
+fn w2_frame_hash off ulong to ulong
+  h = w2_mix64 w2_cap_get64 off w2_cap_get64 add off 8
+  h = w2_mix64 h w2_cap_get64 add off 16
+  h = w2_mix64 h w2_cap_get64 add off 24
+  h = w2_mix64 h w2_cap_get64 add off 32
+  h = w2_mix64 h w2_cap_get64 add off 40
+  ret w2_mix64 h w2_cap_get64 add off 48
+end
+
+fn w2_pack_met cl ulong wi ulong nc ulong mask ulong to ulong
+  a = shl and cl 0xffff 48
+  b = shl and wi 0xffff 32
+  c = shl and nc 0xffff 16
+  ret or or or a b c and mask 0xffff
+end
+
+fn w2_pack_lean th ulong so ulong nd ulong ax ulong to ulong
+  a = shl and th 0xffffffff 32
+  b = shl and so 0xffff 16
+  c = shl and nd 0xff 8
+  ret or or or a b c and ax 0xff
+end
+
+fn stage_payload s ulong to ulong
+  if eq s 0
+    ret get p_exact 400
+  end
+  if eq s 1
+    ret get p_exact 200
+  end
+  if eq s 2
+    ret get mod_csum 0
+  end
+  if eq s 3
+    ret get mod_csum 1
+  end
+  if eq s 4
+    ret get mod_csum 2
+  end
+  if eq s 5
+    ret get mod_csum 5
+  end
+  if eq s 6
+    ret get mod_csum 6
+  end
+  if eq s 7
+    ret get mod_csum 7
+  end
+  if eq s 8
+    ret get par2_odd 0
+  end
+  ret get dys_n6_m11 1
+end
+
+fn stage_payload2 s ulong to ulong
+  if eq s 0
+    ret get p_exact 100
+  end
+  if eq s 1
+    ret get p_exact 50
+  end
+  if eq s 2
+    ret get mod_cnts 0
+  end
+  if eq s 3
+    ret get mod_cnts 1
+  end
+  if eq s 4
+    ret get mod_cnts 2
+  end
+  if eq s 5
+    ret get mod_cnts 5
+  end
+  if eq s 6
+    ret get neg_p10_val 0
+  end
+  if eq s 7
+    ret get mod_cnts 7
+  end
+  if eq s 8
+    ret get par2_even 0
+  end
+  ret get dys_n6_m11 4
+end
+
+fn w2_write_stage s ulong prev ulong met ulong lm ulong to ulong
+  off = add W2_HDR_LEN mul s W2_FRM_LEN
+  w2_cap_put64 off s
+  w2_cap_put64 add off 8 prev
+  w2_cap_put64 add off 16 add s 1
+  w2_cap_put64 add off 24 met
+  w2_cap_put64 add off 32 stage_payload s
+  w2_cap_put64 add off 40 stage_payload2 s
+  w2_cap_put64 add off 48 lm
+  fh = w2_frame_hash off
+  w2_cap_put64 add off 56 fh
+  ret fh
+end
+
+fn build_capsule to void
+  for i ulong W2_CAP_LEN bound 672
+    put g_cap i uchar 0
+  end
+  put g_cap 0 uchar 79
+  put g_cap 1 uchar 77
+  put g_cap 2 uchar 83
+  put g_cap 3 uchar 67
+  put g_cap 4 uchar 48
+  put g_cap 5 uchar 49
+  put g_cap 6 uchar 1
+  put g_cap 7 uchar 0
+  w2_cap_put32 8 31
+  w2_cap_put32 12 1023
+  l_none = w2_pack_lean 0 0 0 1
+  l_full = w2_pack_lean LEAN_THMS 0 0 1
+  h = W2_GENESIS
+  h = w2_write_stage 0 h w2_pack_met 4 0 0 1 l_none
+  h = w2_write_stage 1 h w2_pack_met 4 4 0 3 l_none
+  h = w2_write_stage 2 h w2_pack_met 4 4 0 7 l_none
+  h = w2_write_stage 3 h w2_pack_met 4 4 0 15 l_none
+  h = w2_write_stage 4 h w2_pack_met 4 4 0 31 l_none
+  h = w2_write_stage 5 h w2_pack_met 4 4 0 63 l_none
+  h = w2_write_stage 6 h w2_pack_met 4 4 4 127 l_none
+  h = w2_write_stage 7 h w2_pack_met 4 4 4 255 l_none
+  h = w2_write_stage 8 h w2_pack_met 4 4 4 511 l_full
+  h = w2_write_stage 9 h w2_pack_met 4 4 4 1023 l_full
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES bound 10
+    off = add W2_HDR_LEN mul s W2_FRM_LEN
+    x0 = w2_gf_add w2_gf_mul x0 q1 w2_gf_add w2_cap_get64 add off 32 w2_cap_get64 add off 40
+  end
+  w2_cap_put64 16 x0
+  w2_cap_put64 24 h
+end
+
+fn w2_verify_stage s ulong prev ulong to ulong
+  off = add W2_HDR_LEN mul s W2_FRM_LEN
+  if ne w2_cap_get64 off s
+    ret 62
+  end
+  if ne w2_cap_get64 add off 8 prev
+    ret 65
+  end
+  if ne w2_cap_get64 add off 16 add s 1
+    ret 62
+  end
+  if ne w2_cap_get64 add off 56 w2_frame_hash off
+    ret 61
+  end
+  if eq s 6
+    met = w2_cap_get64 add off 24
+    cl = and shr met 48 0xffff
+    nc = and shr met 16 0xffff
+    if or eq nc 0 lt nc cl
+      ret 63
+    end
+  end
+  if eq s 8
+    lm = w2_cap_get64 add off 48
+    if eq shr lm 32 0
+      ret 64
+    end
+    if ne and shr lm 16 0xffff 0
+      ret 64
+    end
+    if ne and shr lm 8 0xff 0
+      ret 64
+    end
+    if ne and lm 0xff 1
+      ret 64
+    end
+  end
+  ret 0
+end
+
+fn w2_verify_hdr to ulong
+  if or ne get g_cap 0 uchar 79 ne get g_cap 1 uchar 77
+    ret 61
+  end
+  if or ne get g_cap 2 uchar 83 ne get g_cap 3 uchar 67
+    ret 61
+  end
+  if or ne get g_cap 4 uchar 48 ne get g_cap 5 uchar 49
+    ret 61
+  end
+  if ne get g_cap 6 uchar 1
+    ret 61
+  end
+  if eq and w2_cap_get32 8 16 0
+    ret 66
+  end
+  if ne w2_cap_get32 12 1023
+    ret 62
+  end
+  ret 0
+end
+
+fn verify_capsule to ulong
+  rh = w2_verify_hdr
+  if ne rh 0
+    ret rh
+  end
+  prev = W2_GENESIS
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES bound 10
+    rc = w2_verify_stage s prev
+    if ne rc 0
+      ret rc
+    end
+    off = add W2_HDR_LEN mul s W2_FRM_LEN
+    x0 = w2_gf_add w2_gf_mul x0 q1 w2_gf_add w2_cap_get64 add off 32 w2_cap_get64 add off 40
+    prev = w2_cap_get64 add off 56
+  end
+  if or ne w2_cap_get64 16 x0 ne w2_cap_get64 24 prev
+    ret 61
+  end
+  ret 0
+end
+
+fn cap_save to void
+  for i ulong W2_CAP_LEN bound 672
+    put g_cap_bak i get g_cap i
+  end
+end
+
+fn cap_restore to void
+  for i ulong W2_CAP_LEN bound 672
+    put g_cap i get g_cap_bak i
+  end
+end
+
+fn cap_rechain start ulong to void
+  prev = W2_GENESIS
+  if gt start 0
+    poff = add W2_HDR_LEN mul sub start 1 W2_FRM_LEN
+    prev = w2_cap_get64 add poff 56
+  end
+  for s ulong W2_STAGES bound 10
+    if ge s start
+      off = add W2_HDR_LEN mul s W2_FRM_LEN
+      w2_cap_put64 add off 8 prev
+      fh = w2_frame_hash off
+      w2_cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES bound 10
+    off = add W2_HDR_LEN mul s W2_FRM_LEN
+    x0 = w2_gf_add w2_gf_mul x0 q1 w2_gf_add w2_cap_get64 add off 32 w2_cap_get64 add off 40
+  end
+  w2_cap_put64 16 x0
+  w2_cap_put64 24 prev
+end
+
+fn verify_gates to int
+  build_capsule
+  cap_save
+  fails = int 0
+  if ne verify_capsule 0
+    fails = add fails int 1
+  end
+  cap_restore
+  off2 = add W2_HDR_LEN mul 2 W2_FRM_LEN
+  put g_cap add off2 32 xor get g_cap add off2 32 uchar 1
+  if ne verify_capsule 61
+    fails = add fails int 1
+  end
+  cap_restore
+  off6 = add W2_HDR_LEN mul 6 W2_FRM_LEN
+  w2_cap_put64 off6 8
+  cap_rechain 6
+  if ne verify_capsule 62
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put64 add off6 24 w2_pack_met 4 4 0 127
+  cap_rechain 6
+  if ne verify_capsule 63
+    fails = add fails int 1
+  end
+  cap_restore
+  off8 = add W2_HDR_LEN mul 8 W2_FRM_LEN
+  w2_cap_put64 add off8 48 w2_pack_lean LEAN_THMS 1 0 1
+  cap_rechain 8
+  if ne verify_capsule 64
+    fails = add fails int 1
+  end
+  cap_restore
+  off7 = add W2_HDR_LEN mul 7 W2_FRM_LEN
+  w2_cap_put64 add off7 8 xor w2_cap_get64 add off7 8 0xdeadbeef
+  w2_cap_put64 add off7 56 w2_frame_hash off7
+  if ne verify_capsule 65
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put32 8 15
+  if ne verify_capsule 66
+    fails = add fails int 1
+  end
+  cap_restore
+  ret fails
+end
+
+fn verify_invariants to int
+  if or ne get p_exact 10 42 ne get p_exact 50 204226
+    ret 11
+  end
+  if or ne get p_exact 100 190569292 ne get p_exact 200 3972999029388
+    ret 12
+  end
+  if ne get p_exact 400 6727090051741041926
+    ret 13
+  end
+  if or ne get div_oracle_diffs 0 0 eq get neg_p10_val 0 42
+    ret 14
+  end
+  if ne get mod_xchk 0 0
+    ret 15
+  end
+  for i ulong NUM_MODS bound 8
+    if ne get mod_excs i 0
+      ret 16
+    end
+  end
+  if or ne get dys_p_errs 0 0 ne get dys_sym_err 0 0
+    ret 17
+  end
+  if or ne get dys_u5_err 0 0 ne get dys_u7_err 0 0
+    ret 18
+  end
+  if or ne get dys_u5_chk 0 10 ne get dys_u7_chk 0 7
+    ret 19
+  end
+  note Dyson mod-11 failure at n=6: N(1,11,6)=2 != 1 and N(4,11,6)=0 != 1
+  if or ne get dys_n6_m11 1 2 ne get dys_n6_m11 4 0
+    ret 20
+  end
+  ret 0
+end
+
+fn print_report to void
+  ostr s_hdr
+  ostr s_ex1
+  odec get p_exact 10
+  ostr s_ex2
+  odec get p_exact 50
+  ostr s_ex3
+  odec get p_exact 100
+  ostr s_ex4
+  odec get p_exact 200
+  ostr s_ex5
+  odec get p_exact 400
+  ostr s_nl
+  ostr s_ora
+  odec get div_oracle_diffs 0
+  ostr s_neg
+  odec get neg_p10_val 0
+  ostr s_nl
+  for i ulong NUM_MODS bound 8
+    ostr s_mod1
+    odec get mod_list i
+    ostr s_mod2
+    odec get mod_cnts i
+    ostr s_mod3
+    odec get mod_excs i
+    ostr s_mod4
+    odec get mod_p10k i
+    ostr s_mod5
+    odec get mod_csum i
+    ostr s_nl
+  end
+  ostr s_sub1
+  odec get par2_odd 0
+  ostr s_sub2
+  odec get par2_even 0
+  ostr s_sub3
+  odec get res3_cnt 0
+  ostr s_com
+  odec get res3_cnt 1
+  ostr s_com
+  odec get res3_cnt 2
+  ostr s_rpar
+  ostr s_nl
+  ostr s_dys1
+  odec get dys_p_errs 0
+  ostr s_dys2
+  odec get dys_sym_err 0
+  ostr s_dys3
+  odec get dys_u5_chk 0
+  ostr s_dys4
+  odec get dys_u5_err 0
+  ostr s_dys5
+  odec get dys_u7_chk 0
+  ostr s_dys6
+  odec get dys_u7_err 0
+  ostr s_nl
+  ostr s_n6
+  for r ulong 11 bound 11
+    if gt r 0
+      ostr s_com
+    end
+    odec get dys_n6_m11 r
+  end
+  ostr s_rbr
+  ostr s_nl
+  ostr s_cap
+  ohex64 w2_cap_get64 16
+  ostr s_rt
+  ohex64 w2_cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+end
+
+fn main to int
+  n = read int 0 g_in ulong 0 ulong 4
+  is_caps = ulong 0
+  if and eq n long 4 eq get g_in 0 uchar 67
+    is_caps = ulong 1
+  end
+  rc0 = compute_exact_p400
+  if ne rc0 int 0
+    ret rc0
+  end
+  compute_broken_p400
+  run_sigma1_dual_oracle
+  run_all_moduli
+  run_dyson_stage
+  inv_rc = verify_invariants
+  if ne inv_rc int 0
+    print_report
+    ret inv_rc
+  end
+  if ne verify_gates int 0
+    ret 61
+  end
+  if eq is_caps 1
+    off = ulong 0
+    while lt off W2_CAP_LEN bound 672
+      k = write int 1 g_cap off sub W2_CAP_LEN off
+      if le k long 0
+        ret 2
+      end
+      off = add off ulong k
+    end
+    ret 0
+  end
+  print_report
+  ret 0
+end

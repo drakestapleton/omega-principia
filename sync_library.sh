@@ -56,6 +56,7 @@ $ROOT/paper/abc_frey_szpiro_bsd_collider.omp
 $ROOT/paper/pell_cf_class_number_collider.omp
 $ROOT/paper/mertens_chebyshev_prime_collider.omp
 $ROOT/paper/waring_sums_of_powers_collider.omp
+$ROOT/paper/partition_ramanujan_congruence_collider.omp
 "
 
 for c in $CAPSULES; do

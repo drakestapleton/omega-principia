@@ -114,6 +114,7 @@ if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_pell_cf_sm121_gemm.om" "$ROOT/build/omsci_pell_cf_sm121_gemm"
   compile_om "$ROOT/src/omsci_mertens_chebyshev_sm121_gemm.om" "$ROOT/build/omsci_mertens_chebyshev_sm121_gemm"
   compile_om "$ROOT/src/omsci_waring_sums_sm121_gemm.om" "$ROOT/build/omsci_waring_sums_sm121_gemm"
+  compile_om "$ROOT/src/omsci_partition_ramanujan_sm121_gemm.om" "$ROOT/build/omsci_partition_ramanujan_sm121_gemm"
 fi
 compile_om "$ROOT/src/omsci_ultrametric_bipartite_publish.om" "$ROOT/build/omsci_ultrametric_bipartite_publish"
 compile_om "$ROOT/src/omsci_open_kissing_collider.om" "$ROOT/build/omsci_open_kissing_collider"
@@ -152,6 +153,8 @@ compile_om "$ROOT/src/omsci_mertens_chebyshev_prime.om" "$ROOT/build/omsci_merte
 compile_om "$ROOT/src/omsci_mertens_chebyshev_publish.om" "$ROOT/build/omsci_mertens_chebyshev_publish"
 compile_om "$ROOT/src/omsci_waring_sums_of_powers.om" "$ROOT/build/omsci_waring_sums_of_powers"
 compile_om "$ROOT/src/omsci_waring_sums_publish.om" "$ROOT/build/omsci_waring_sums_publish"
+compile_om "$ROOT/src/omsci_partition_ramanujan.om" "$ROOT/build/omsci_partition_ramanujan"
+compile_om "$ROOT/src/omsci_partition_ramanujan_publish.om" "$ROOT/build/omsci_partition_ramanujan_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -177,6 +180,7 @@ if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_pell_cf_class_number_20core.om" "$ROOT/build/omsci_pell_cf_class_number_20core"
   compile_om "$ROOT/src/omsci_mertens_chebyshev_20core.om" "$ROOT/build/omsci_mertens_chebyshev_20core"
   compile_om "$ROOT/src/omsci_waring_sums_of_powers_20core.om" "$ROOT/build/omsci_waring_sums_of_powers_20core"
+  compile_om "$ROOT/src/omsci_partition_ramanujan_20core.om" "$ROOT/build/omsci_partition_ramanujan_20core"
 fi
 
 echo "[2/6] Running OMSC01 core epistemic engine + 6 adversarial negative controls..."
@@ -427,6 +431,12 @@ printf 'CAPS' | "$ROOT/build/omsci_waring_sums_of_powers" > "$ROOT/paper/waring_
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   "$ROOT/build/omsci_waring_sums_sm121_gemm" --sim
 fi
+"$ROOT/build/omsci_partition_ramanujan" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_partition_ramanujan" > "$ROOT/paper/partition_ramanujan_congruence_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/partition_ramanujan_congruence_collider.omp"; } | "$ROOT/build/omsci_core"
+if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
+  "$ROOT/build/omsci_partition_ramanujan_sm121_gemm" --sim
+fi
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -578,6 +588,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/waring_sums_of_powers_collider.omp"; } | "$ROOT/build/omsci_waring_sums_publish" > "$ROOT/paper/waring_sums_of_powers_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/waring_sums_of_powers_collider.omp"; } | "$ROOT/build/omsci_waring_sums_publish" > "$ROOT/paper/waring_sums_of_powers_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/waring_sums_of_powers_collider.omp"; } | "$ROOT/build/omsci_waring_sums_publish" > "$ROOT/paper/waring_sums_of_powers_collider.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/partition_ramanujan_congruence_collider.omp"; } | "$ROOT/build/omsci_partition_ramanujan_publish" > "$ROOT/paper/partition_ramanujan_congruence_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/partition_ramanujan_congruence_collider.omp"; } | "$ROOT/build/omsci_partition_ramanujan_publish" > "$ROOT/paper/partition_ramanujan_congruence_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/partition_ramanujan_congruence_collider.omp"; } | "$ROOT/build/omsci_partition_ramanujan_publish" > "$ROOT/paper/partition_ramanujan_congruence_collider.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -675,24 +688,50 @@ cat \
   "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp" \
   "$ROOT/paper/pell_cf_class_number_collider.omp" \
   "$ROOT/paper/mertens_chebyshev_prime_collider.omp" \
-  "$ROOT/paper/waring_sums_of_powers_collider.omp" > "$ROOT/build/all49_tampered.bin"
-if [ "$(wc -c < "$ROOT/build/all49_tampered.bin" | tr -d ' ')" -ne 32928 ]; then
-  echo "FAIL: all49_tampered.bin length mismatch (expected 32928 bytes)" >&2
+  "$ROOT/paper/waring_sums_of_powers_collider.omp" \
+  "$ROOT/paper/partition_ramanujan_congruence_collider.omp" > "$ROOT/build/all50_tampered.bin"
+if [ "$(wc -c < "$ROOT/build/all50_tampered.bin" | tr -d ' ')" -ne 33600 ]; then
+  echo "FAIL: all50_tampered.bin length mismatch (expected 33600 bytes)" >&2
   exit 1
 fi
-# Flip 1 byte inside capsule #49 (waring_sums_of_powers_collider.omp, offset 48*672 + 192 = 32448) so length check passes and cryptographic verifier rejects
-printf '\377' | dd of="$ROOT/build/all49_tampered.bin" bs=1 seek=32448 count=1 conv=notrunc 2>/dev/null
+# Flip 1 byte inside capsule #50 (partition_ramanujan_congruence_collider.omp, offset 49*672 + 192 = 33120) so length check passes and cryptographic verifier rejects
+printf '\377' | dd of="$ROOT/build/all50_tampered.bin" bs=1 seek=33120 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all49_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all50_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all49_tampered.bin"
+rm -f "$ROOT/build/all50_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 49-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 50-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_49th_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_50th_capsule PASS rc=61 bytes_emitted=0"
+
+cp "$ROOT/paper/partition_ramanujan_congruence_collider.omp" "$ROOT/build/partition_ram_tampered.omp"
+printf '\377' | dd of="$ROOT/build/partition_ram_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'TEX1'; cat "$ROOT/build/partition_ram_tampered.omp"; } | "$ROOT/build/omsci_partition_ramanujan_publish" > "$ROOT/build/tampered_partition_ram.tex"
+P55TRC="$?"
+set -e
+rm -f "$ROOT/build/partition_ram_tampered.omp"
+if [ "$P55TRC" -ne 61 ] || [ -s "$ROOT/build/tampered_partition_ram.tex" ]; then
+  echo "FAIL: 1-byte tampered capsule was not refused cleanly by partition_ramanujan publisher (rc=$P55TRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_partition_ram.tex"
+echo "  partition_ramanujan_neg_ctrl_1byte_tamper PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/waring_sums_of_powers_collider.omp"; } | "$ROOT/build/omsci_partition_ramanujan_publish" > "$ROOT/build/swapped_partition_ram.tex"
+P55SRC="$?"
+set -e
+if [ "$P55SRC" -ne 61 ] || [ -s "$ROOT/build/swapped_partition_ram.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by partition_ramanujan publisher (rc=$P55SRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_partition_ram.tex"
+echo "  partition_ramanujan_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
 cp "$ROOT/paper/waring_sums_of_powers_collider.omp" "$ROOT/build/waring_sums_tampered.omp"
 printf '\377' | dd of="$ROOT/build/waring_sums_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
@@ -1163,8 +1202,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null)
-  echo "  tectonic_pdf PASS (44/44 gate PDFs built: waring_sums_of_powers_collider=$(ls -lh "$ROOT/paper/waring_sums_of_powers_collider.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null)
+  echo "  tectonic_pdf PASS (45/45 gate PDFs built: partition_ramanujan_congruence_collider=$(ls -lh "$ROOT/paper/partition_ramanujan_congruence_collider.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -1219,6 +1258,7 @@ fi
     src/omsci_pell_cf_class_number.om src/omsci_pell_cf_class_number_20core.om src/omsci_pell_cf_sm121_gemm.om src/omsci_pell_cf_publish.om \
     src/omsci_mertens_chebyshev_prime.om src/omsci_mertens_chebyshev_20core.om src/omsci_mertens_chebyshev_sm121_gemm.om src/omsci_mertens_chebyshev_publish.om \
     src/omsci_waring_sums_of_powers.om src/omsci_waring_sums_of_powers_20core.om src/omsci_waring_sums_sm121_gemm.om src/omsci_waring_sums_publish.om \
+    src/omsci_partition_ramanujan.om src/omsci_partition_ramanujan_20core.om src/omsci_partition_ramanujan_sm121_gemm.om src/omsci_partition_ramanujan_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
     proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean proofs/QuantumCircuitDecoherenceLookahead.lean proofs/OpenKissingDuality.lean \
@@ -1292,6 +1332,8 @@ fi
     paper/mertens_chebyshev_prime_collider.omp paper/mertens_chebyshev_prime_collider.tex paper/mertens_chebyshev_prime_collider.zenodo.json paper/mertens_chebyshev_prime_collider.cff \
     proofs/WaringSumsOfPowersLaw.lean \
     paper/waring_sums_of_powers_collider.omp paper/waring_sums_of_powers_collider.tex paper/waring_sums_of_powers_collider.zenodo.json paper/waring_sums_of_powers_collider.cff \
+    proofs/PartitionRamanujanLaw.lean \
+    paper/partition_ramanujan_congruence_collider.omp paper/partition_ramanujan_congruence_collider.tex paper/partition_ramanujan_congruence_collider.zenodo.json paper/partition_ramanujan_congruence_collider.cff \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

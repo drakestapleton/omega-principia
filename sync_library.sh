@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# sync_library.sh -- Generate Drake's Owl Library of Liberty from 61 verified .omp capsules
+# sync_library.sh -- Generate Drake's Owl Library of Liberty from 62 verified .omp capsules
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -68,6 +68,7 @@ $ROOT/paper/discrete_quantum_tur_collider.omp
 $ROOT/paper/integer_welch_superposition_collider.omp
 $ROOT/paper/timeless_block_ai_real_decoder.omp
 $ROOT/paper/complete_n5_open_n6_holographic_cone_collider.omp
+$ROOT/paper/omega_million_uring_collider.omp
 "
 
 for c in $CAPSULES; do

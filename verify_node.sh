@@ -112,6 +112,7 @@ compile_native "$ROOT/src/omsci_bsd_cubic_twist_3selmer.om" "$WORK/omsci_bsd_cub
 compile_native "$ROOT/src/omsci_abc_frey_szpiro_bsd_collider.om" "$WORK/omsci_abc_frey_szpiro_bsd_collider"
 compile_native "$ROOT/src/omsci_bsd_rank4_higher_derivatives.om" "$WORK/omsci_bsd_rank4_higher_derivatives"
 compile_native "$ROOT/src/omsci_discrete_quantum_tur_collider.om" "$WORK/omsci_discrete_quantum_tur_collider"
+compile_native "$ROOT/src/omsci_omega_million_uring.om" "$WORK/omsci_omega_million_uring"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -226,6 +227,8 @@ cmp -s "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp" "$WORK/regen_abc_frey.omp"
 cmp -s "$ROOT/paper/bsd_rank4_higher_derivatives.omp" "$WORK/regen_bsd_rank4.omp"
 printf 'CAPS' | "$WORK/omsci_discrete_quantum_tur_collider" > "$WORK/regen_dqt.omp"
 cmp -s "$ROOT/paper/discrete_quantum_tur_collider.omp" "$WORK/regen_dqt.omp"
+printf 'CAPS' | "$WORK/omsci_omega_million_uring" > "$WORK/regen_om_uring.omp"
+cmp -s "$ROOT/paper/omega_million_uring_collider.omp" "$WORK/regen_om_uring.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 

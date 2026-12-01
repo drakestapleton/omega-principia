@@ -5,7 +5,7 @@ The Collatz 2-Adic Parity-Vector & Rational Cycle-Denominator Collider
 (Milestone Paper #50, Omega Principia).
 
 Zero sorry, zero native_decide, standard core axioms only
-[propext, Classical.choice, Quot.sound], #print axioms on ALL 26 theorems,
+[propext, Classical.choice, Quot.sound], #print axioms on ALL 28 theorems,
 6 structural broken-model negative controls (neg_ctrl_*).
 -/
 
@@ -284,6 +284,145 @@ theorem collatz_parity_mod_two_pow (k : Nat) (m n : Int)
   rw [Int.mul_sub]
   omega
 
+/-- Helper: exact difference of T^k under shift by 2^k * q. -/
+private theorem collatzIter_add_two_pow_mul (k : Nat) (n q : Int) :
+    collatzIter k (n + (2 : Int) ^ k * q) =
+      collatzIter k n + (3 : Int) ^ (collatzOnes k n) * q := by
+  have hsh := collatzIter_shift_two_pow k (n + (2 : Int) ^ k * q) n ⟨q, rfl⟩
+  have haff_m := collatz_iter_affine_formula k (n + (2 : Int) ^ k * q)
+  have haff_n := collatz_iter_affine_formula k n
+  rw [hsh.2.1, hsh.2.2] at haff_m
+  have hdiff : (2 : Int) ^ k * collatzIter k (n + (2 : Int) ^ k * q) =
+      (2 : Int) ^ k * (collatzIter k n + (3 : Int) ^ collatzOnes k n * q) := by
+    rw [haff_m, Int.mul_add, Int.mul_add, haff_n]
+    have hcomm : (3 : Int) ^ collatzOnes k n * ((2 : Int) ^ k * q) =
+        (2 : Int) ^ k * ((3 : Int) ^ collatzOnes k n * q) := by
+      rw [← Int.mul_assoc, Int.mul_comm ((3 : Int) ^ collatzOnes k n) ((2 : Int) ^ k), Int.mul_assoc]
+    omega
+  have hp2pos : (2 : Int) ^ k ≠ 0 := by have := int_pow_pos_two k; omega
+  exact Int.eq_of_mul_eq_mul_left hp2pos hdiff
+
+/-- Helper: split any non-empty list of length r + 1 into prefix of length r and last element. -/
+private theorem list_split_last : ∀ (v : List Nat) (r : Nat),
+    v.length = r + 1 → ∃ (u : List Nat) (b : Nat), v = u ++ [b] ∧ u.length = r := by
+  intro v
+  induction v with
+  | nil =>
+    intro r h
+    simp at h
+  | cons a t ih =>
+    intro r h
+    cases t with
+    | nil =>
+      simp at h
+      exact ⟨[], a, rfl, by simp [h]⟩
+    | cons a2 t2 =>
+      cases r with
+      | zero => simp at h
+      | succ r' =>
+        have ht : (a2 :: t2).length = r' + 1 := by simp at h ⊢; omega
+        obtain ⟨u, b, hu, hulen⟩ := ih r' ht
+        refine ⟨a :: u, b, ?_, ?_⟩
+        · simp [hu]
+        · simp [hulen]
+
+/-- Theorem 10b: Universal Terras 2-Adic Bijection (Injectivity mod 2^k). -/
+theorem collatz_parity_vec_injective_mod_two_pow (k : Nat) (m n : Int)
+    (hvec : collatzParityVec k m = collatzParityVec k n) :
+    m % (2 : Int) ^ k = n % (2 : Int) ^ k := by
+  induction k with
+  | zero =>
+    simp
+  | succ r ih =>
+    simp only [collatzParityVec] at hvec
+    have hsplit : collatzParityVec r m = collatzParityVec r n ∧
+        collatzBit (collatzIter r m) = collatzBit (collatzIter r n) := by
+      have h1 := List.append_inj_left' hvec rfl
+      have h2 := List.append_inj_right' hvec rfl
+      exact ⟨h1, (List.cons.inj h2).1⟩
+    have hmod_r : m % (2 : Int) ^ r = n % (2 : Int) ^ r := ih hsplit.1
+    let q : Int := m / (2 : Int) ^ r - n / (2 : Int) ^ r
+    have hmn : m = n + (2 : Int) ^ r * q := by
+      have hm := Int.emod_add_mul_ediv m ((2 : Int) ^ r)
+      have hn := Int.emod_add_mul_ediv n ((2 : Int) ^ r)
+      have hsub : (2 : Int) ^ r * q =
+          (2 : Int) ^ r * (m / (2 : Int) ^ r) - (2 : Int) ^ r * (n / (2 : Int) ^ r) :=
+        Int.mul_sub _ _ _
+      omega
+    have hit : collatzIter r m = collatzIter r n + (3 : Int) ^ collatzOnes r n * q := by
+      rw [hmn]
+      exact collatzIter_add_two_pow_mul r n q
+    have hbit_eq : collatzIter r m % 2 = collatzIter r n % 2 := by
+      have hb := hsplit.2
+      unfold collatzBit at hb
+      by_cases hm2 : collatzIter r m % 2 = 0 <;> by_cases hn2 : collatzIter r n % 2 = 0
+      · omega
+      · simp [hm2, hn2] at hb
+      · simp [hm2, hn2] at hb
+      · omega
+    have hmul_even : ((3 : Int) ^ collatzOnes r n * q) % 2 = 0 := by omega
+    have h3odd : ((3 : Int) ^ collatzOnes r n) % 2 = 1 := three_pow_mod_two _
+    have hq_even : q % 2 = 0 := by
+      have h1 : ((3 : Int) ^ collatzOnes r n * q) % 2 =
+          (((3 : Int) ^ collatzOnes r n % 2) * (q % 2)) % 2 := Int.mul_emod _ _ _
+      rw [h3odd, Int.one_mul] at h1
+      omega
+    have hmn2 : m = n + (2 : Int) ^ (r + 1) * (q / 2) := by
+      have hq2 : 2 * (q / 2) = q := by omega
+      rw [hmn, Int.pow_succ, Int.mul_assoc, hq2]
+    rw [hmn2]
+    exact Int.add_mul_emod_self_left n ((2 : Int) ^ (r + 1)) (q / 2)
+
+/-- Theorem 10c: Universal Terras 2-Adic Bijection (Surjectivity onto {0,1}^k). -/
+theorem collatz_parity_vec_surjective (k : Nat) (v : List Nat)
+    (hlen : v.length = k) (hbits : ∀ b ∈ v, b = 0 ∨ b = 1) :
+    ∃ n : Int, 0 ≤ n ∧ n < (2 : Int) ^ k ∧ collatzParityVec k n = v := by
+  induction k generalizing v with
+  | zero =>
+    cases v with
+    | nil => exact ⟨0, by omega, by decide, rfl⟩
+    | cons _ _ => simp at hlen
+  | succ r ih =>
+    obtain ⟨u, b, hlast, hulen⟩ := list_split_last v r hlen
+    have hubits : ∀ x ∈ u, x = 0 ∨ x = 1 := by
+      intro x hx
+      apply hbits
+      rw [hlast]
+      exact List.mem_append_left [b] hx
+    have hbbits : b = 0 ∨ b = 1 := by
+      apply hbits
+      rw [hlast]
+      exact List.mem_append_right u (List.mem_cons_self)
+    obtain ⟨n0, hn0_lo, hn0_hi, hn0_vec⟩ := ih u hulen hubits
+    have hpow_succ : (2 : Int) ^ (r + 1) = (2 : Int) ^ r + (2 : Int) ^ r := by
+      rw [Int.pow_succ]; omega
+    have hshift_vec : collatzParityVec r (n0 + (2 : Int) ^ r) = u := by
+      have hsh := collatzIter_shift_two_pow r (n0 + (2 : Int) ^ r) n0 ⟨1, by rw [Int.mul_one]⟩
+      rw [hsh.1, hn0_vec]
+    have hshift_it : collatzIter r (n0 + (2 : Int) ^ r) =
+        collatzIter r n0 + (3 : Int) ^ collatzOnes r n0 := by
+      have h := collatzIter_add_two_pow_mul r n0 1
+      rw [Int.mul_one, Int.mul_one] at h
+      exact h
+    have h3odd : ((3 : Int) ^ collatzOnes r n0) % 2 = 1 := three_pow_mod_two _
+    by_cases hmatch : collatzBit (collatzIter r n0) = b
+    · refine ⟨n0, hn0_lo, by omega, ?_⟩
+      simp only [collatzParityVec, hn0_vec, hmatch, hlast]
+    · refine ⟨n0 + (2 : Int) ^ r, by omega, by omega, ?_⟩
+      have hflip : collatzBit (collatzIter r (n0 + (2 : Int) ^ r)) = b := by
+        rw [hshift_it]
+        unfold collatzBit at hmatch ⊢
+        by_cases he : collatzIter r n0 % 2 = 0
+        · simp only [he, ↓reduceIte] at hmatch
+          have hodd : (collatzIter r n0 + (3 : Int) ^ collatzOnes r n0) % 2 ≠ 0 := by omega
+          simp only [hodd, ↓reduceIte]
+          omega
+        · simp only [he, ↓reduceIte] at hmatch
+          have heven : (collatzIter r n0 + (3 : Int) ^ collatzOnes r n0) % 2 = 0 := by omega
+          simp only [heven, ↓reduceIte]
+          omega
+      simp only [collatzParityVec, hshift_vec, hflip, hlast]
+
 /-- Theorem 11: Any positive integer cycle with C > 0 requires 3^{o} < 2^k. -/
 theorem collatz_cycle_pos_requires_two_gt_three (k : Nat) (n : Int)
     (hpos : 0 < n) (hcyc : collatzIter k n = n) (hc : 0 < collatzConst k n) :
@@ -400,7 +539,7 @@ theorem neg_ctrl_no_pos_cycle_when_three_gt_two (k : Nat) (n : Int)
 
 end Collatz2AdicParityCycleLaw
 
--- Audit: verify standard core axioms ONLY on ALL 26 theorems
+-- Audit: verify standard core axioms ONLY on ALL 28 theorems
 #print axioms Collatz2AdicParityCycleLaw.collatzT_two_mul_even
 #print axioms Collatz2AdicParityCycleLaw.collatzT_two_mul_odd
 #print axioms Collatz2AdicParityCycleLaw.collatz_iter_affine_formula
@@ -411,6 +550,8 @@ end Collatz2AdicParityCycleLaw
 #print axioms Collatz2AdicParityCycleLaw.collatz_cycle_denom_ne_zero
 #print axioms Collatz2AdicParityCycleLaw.collatzT_shift_two_pow
 #print axioms Collatz2AdicParityCycleLaw.collatz_parity_mod_two_pow
+#print axioms Collatz2AdicParityCycleLaw.collatz_parity_vec_injective_mod_two_pow
+#print axioms Collatz2AdicParityCycleLaw.collatz_parity_vec_surjective
 #print axioms Collatz2AdicParityCycleLaw.collatz_cycle_pos_requires_two_gt_three
 #print axioms Collatz2AdicParityCycleLaw.collatz_cycle_neg_requires_three_gt_two
 #print axioms Collatz2AdicParityCycleLaw.collatz_cycle_zero_fixed

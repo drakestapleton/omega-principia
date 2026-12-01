@@ -40,8 +40,8 @@ global wstatus     uchar 16
 global obuf        uchar 8192
 global olen        ulong 1
 
-text s_hdr  "OMSC01_GOLOMB_SIDON_20CORE (20-Core Grace ARMv9, Exhaustive G(11)=72 + Parity G(2..10))\n"
-text s_par  "  parity_k2_10: PASS (below=0 for all k=2..10; opt_cnt=[1,1,1,2,4,5,1,1,1])\n"
+text s_hdr  "OMSC01_GOLOMB_SIDON_20CORE (20-Core Grace ARMv9, Exhaustive G(11)=72 + Sharded/Single Parity G(2..10))\n"
+text s_par  "  parity_k2_10: PASS (single below=0, opt=[1,1,1,2,4,5,1,1,1]; 20-way sharded k=10 below=0 opt=1)\n"
 text s_k11b "  k=11 L=71: below_cnt="
 text s_k11o "  k=11 L=72: opt_cnt="
 text s_nod  " nodes="
@@ -367,10 +367,15 @@ fn run_sub_dfs to void
   end
 end
 
-fn setup_k11_a1 a1 ulong L ulong to ulong
+fn setup_sharded_a1 k ulong a1 ulong L ulong to ulong
   put cur_marks 1 a1
   ulo1 = shl ulong 1 a1
-  uhi1 = shl ulong 1 sub L 64
+  uhi1 = ulong 0
+  if lt L 64
+    ulo1 = or ulo1 shl ulong 1 L
+  else
+    uhi1 = shl ulong 1 sub L 64
+  end
   d1r = sub L a1
   if lt d1r 64
     ulo1 = or ulo1 shl ulong 1 d1r
@@ -383,16 +388,35 @@ fn setup_k11_a1 a1 ulong L ulong to ulong
   rhi1 = shl ulong 1 63
   rhi1 = or rhi1 shl ulong 1 sub ulong 63 a1
   put st_rhi 2 rhi1
-  max2 = sub L get g_opt_len 9
-  rem2 = add a1 add get g_opt_len 8 1
+  max2 = sub L get g_opt_len sub k 2
+  rem2 = add a1 add get g_opt_len sub k 3 1
+  if le L rem2
+    ret 0
+  end
   if lt sub L rem2 max2
     max2 = sub L rem2
   end
   ret max2
 end
 
-fn golomb_k11_sharded w ulong L ulong to void
-  put g_cur_k 0 11
+fn calc_max1 k ulong L ulong to ulong
+  gk2 = get g_opt_len sub k 2
+  if le L add gk2 2
+    ret 0
+  end
+  max1 = div sub sub L 1 gk2 2
+  gk1 = get g_opt_len sub k 1
+  if le L gk1
+    ret 0
+  end
+  if lt sub L gk1 max1
+    max1 = sub L gk1
+  end
+  ret max1
+end
+
+fn golomb_sharded k ulong w ulong L ulong to void
+  put g_cur_k 0 k
   put g_cur_L 0 L
   put g_cur_cnt 0 0
   put g_cur_nodes 0 0
@@ -400,11 +424,11 @@ fn golomb_k11_sharded w ulong L ulong to void
   put g_cur_rok 0 0
   put g_cur_nok 0 0
   put cur_marks 0 0
-  max1 = div sub sub L 1 get g_opt_len 9 2
+  max1 = calc_max1 k L
   pair_id = ulong 0
   for a1_i ulong max1 bound 32
     a1 = add a1_i 1
-    max2 = setup_k11_a1 a1 L
+    max2 = setup_sharded_a1 k a1 L
     a2 = add a1 1
     while le a2 max2 bound 64
       if eq rem pair_id NUM_WORKERS w
@@ -491,10 +515,15 @@ fn run_task w ulong to void
   if eq w 0
     put w_res 7 check_parity_k2_10
   end
-  golomb_k11_sharded w 71
+  golomb_sharded 10 w 54
+  k10b = get g_cur_cnt 0
+  golomb_sharded 10 w 55
+  k10o = get g_cur_cnt 0
+  put w_res 31 or shl k10o 16 k10b
+  golomb_sharded 11 w 71
   put w_res 0 get g_cur_cnt 0
   put w_res 1 get g_cur_nodes 0
-  golomb_k11_sharded w 72
+  golomb_sharded 11 w 72
   put w_res 2 get g_cur_cnt 0
   put w_res 3 get g_cur_nodes 0
   put w_res 4 get g_cur_dok 0
@@ -593,6 +622,20 @@ fn print_ruler base ulong to void
   ostr s_rbr
 end
 
+fn check_k10_sharded_parity to ulong
+  k10_b = ulong 0
+  k10_o = ulong 0
+  for w ulong NUM_WORKERS
+    k10p = get agg_res add mul w 32 31
+    k10_b = add k10_b and k10p 0xffff
+    k10_o = add k10_o shr k10p 16
+  end
+  if and eq k10_b 0 eq k10_o 1
+    ret 1
+  end
+  ret 0
+end
+
 fn aggregate_and_check dt_ms ulong to int
   bel_cnt = ulong 0
   bel_nod = ulong 0
@@ -614,6 +657,18 @@ fn aggregate_and_check dt_ms ulong to int
     nok = add nok get agg_res add base 6
     par_ok = add par_ok get agg_res add base 7
     ovf = add ovf get agg_res add base 30
+  end
+  if or ne ovf 0 ne par_ok 1
+    ret 31
+  end
+  if ne check_k10_sharded_parity 1
+    ret 34
+  end
+  if or ne bel_cnt 0 ne opt_cnt 2
+    ret 32
+  end
+  if or ne dok 2 or ne rok 2 ne nok 2
+    ret 33
   end
   ostr s_par
   ostr s_k11b
@@ -647,15 +702,6 @@ fn aggregate_and_check dt_ms ulong to int
   ostr s_ms
   odec dt_ms
   ostr s_nl
-  if or ne ovf 0 ne par_ok 1
-    ret 31
-  end
-  if or ne bel_cnt 0 ne opt_cnt 2
-    ret 32
-  end
-  if or ne dok 2 or ne rok 2 ne nok 2
-    ret 33
-  end
   ret 0
 end
 

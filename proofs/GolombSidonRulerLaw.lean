@@ -3,21 +3,25 @@
   proofs/GolombSidonRulerLaw.lean -- Formal Lean 4.36.0 Verification of the
   Optimal Golomb Ruler G(k) & Modular Singer Perfect-Difference-Set Collider (OMSC01).
 
-  Proves 20 theorems (0 sorry, 0 native_decide, standard core axioms only):
+  Proves 25 theorems (0 sorry, 0 native_decide, standard core axioms only):
     - Universal Golomb reflection-invariance (strict monotonicity, endpoints,
       full IsGolombRuler preservation, involutivity, and non-palindromicity for k >= 3)
-    - Universal Golomb subruler inheritance and structural pigeonhole lower bound
-      2 * L >= k * (k - 1) (golomb_length_ge_choose2)
+    - Universal Golomb suffix & interior subruler inheritance (certifying BOTH
+      B&B pruning bounds a_d <= L - G(k-d) and a_d <= L - 1 - a_1 - G(k-1-d))
+      and structural pigeonhole lower bound 2 * L >= k * (k - 1)
     - Universal modular Perfect Difference Set (Singer B_2-set) shift-invariance,
-      exact counting identity k * (k - 1) = N - 1 (pds_size_identity), and
-      lossless {0, 1}-translate normalization
+      exact counting identity k * (k - 1) = N - 1, lossless {0, 1}-translate
+      normalization, and {0, 1}-normalized gap >= 2 / boundary soundness (certifying
+      m_2 >= 3, m_{d+1} >= m_d + 2, m_{k-1} <= N - 2 in Stage B)
     - Concrete kernel-verified optimal Golomb & Singer witnesses:
       G(4)=6 [0,1,4,6], G(5)=11 [0,1,4,9,11], G(6)=17 [0,1,4,10,12,17],
       Fano q=2 N=7 {0,1,3}, and q=3 N=13 {0,1,3,9}
-    - 4 structural broken-model negative controls (neg_ctrl_*):
-      refuting k=4, L=5 via golomb_length_ge_choose2, refuting duplicate-difference
-      [0,1,3,5], refuting palindromic [0,1,5,6] via golomb_no_palindromic_ruler,
-      and refuting shifted Fano {0,1,4} in Z/7Z.
+    - Exact q=6 (N=43) projective-plane parameter & Bruck-Ryser sum-of-two-squares
+      obstruction (6^2+6+1=43, 7*6=42, 6%4=2, forall x y, x^2+y^2 != 6)
+    - 6 structural broken-model negative controls (neg_ctrl_*):
+      refuting k=4 L=5 and k=5 L=9 via golomb_length_ge_choose2, refuting
+      duplicate-difference [0,1,3,5], refuting palindromic [0,1,5,6], refuting
+      shifted Fano {0,1,4} in Z/7Z, and refuting (N=43, k=6) via pds_size_identity.
 -/
 
 namespace GolombSidonRulerLaw
@@ -317,6 +321,56 @@ theorem golomb_suffix_subruler (k L d : Nat) (a : Fin k → Nat)
     dsimp at hv1 hv2
     exact ⟨Fin.ext (by omega), Fin.ext (by omega)⟩
 
+/-- Theorem 6b: Universal Golomb interior-subruler inheritance (certifying the
+    second B&B pruning bound a_d <= L - 1 - a_1 - G(k - 1 - d)): for any
+    Golomb ruler and d < k - 1, shifting [a_d, ..., a_{k-2}] down by a_d
+    yields a valid (k - 1 - d)-mark Golomb ruler of length a_{k-2} - a_d;
+    under canonical symmetry breaking a_1 < L - a_{k-2}, its length satisfies
+    a_{k-2} - a_d <= L - 1 - a_1 - a_d. -/
+theorem golomb_interior_subruler (k L d : Nat) (a : Fin k → Nat)
+    (hd : d < k - 1) (hg : IsGolombRuler k L a) :
+    IsGolombRuler (k - 1 - d) (a ⟨k - 2, by omega⟩ - a ⟨d, by omega⟩)
+      (fun i => a ⟨d + i.val, by omega⟩ - a ⟨d, by omega⟩) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro _; simp
+  · intro _
+    dsimp only
+    have hidx : (⟨d + (k - 1 - d - 1), by omega⟩ : Fin k) = ⟨k - 2, by omega⟩ := by
+      apply Fin.ext; dsimp; omega
+    rw [hidx]
+  · intro i j hij
+    dsimp only
+    have hlt := hg.2.2.1 ⟨d + i.val, by omega⟩ ⟨d + j.val, by omega⟩ (by dsimp; omega)
+    have hle : a ⟨d, by omega⟩ ≤ a ⟨d + i.val, by omega⟩ := by
+      by_cases hi0 : i.val = 0
+      · have : (⟨d + i.val, by omega⟩ : Fin k) = ⟨d, by omega⟩ := Fin.ext (by dsimp; omega)
+        rw [this]; exact Nat.le_refl _
+      · exact Nat.le_of_lt (hg.2.2.1 ⟨d, by omega⟩ ⟨d + i.val, by omega⟩ (by dsimp; omega))
+    omega
+  · intro i1 j1 i2 j2 h1 h2 heq
+    dsimp only at heq
+    have hle1 : a ⟨d, by omega⟩ ≤ a ⟨d + i1.val, by omega⟩ := by
+      by_cases hi : i1.val = 0
+      · have : (⟨d + i1.val, by omega⟩ : Fin k) = ⟨d, by omega⟩ := Fin.ext (by dsimp; omega)
+        rw [this]; exact Nat.le_refl _
+      · exact Nat.le_of_lt (hg.2.2.1 ⟨d, by omega⟩ ⟨d + i1.val, by omega⟩ (by dsimp; omega))
+    have hle2 : a ⟨d, by omega⟩ ≤ a ⟨d + i2.val, by omega⟩ := by
+      by_cases hi : i2.val = 0
+      · have : (⟨d + i2.val, by omega⟩ : Fin k) = ⟨d, by omega⟩ := Fin.ext (by dsimp; omega)
+        rw [this]; exact Nat.le_refl _
+      · exact Nat.le_of_lt (hg.2.2.1 ⟨d, by omega⟩ ⟨d + i2.val, by omega⟩ (by dsimp; omega))
+    have hlt1 := hg.2.2.1 ⟨d + i1.val, by omega⟩ ⟨d + j1.val, by omega⟩ (by dsimp; omega)
+    have hlt2 := hg.2.2.1 ⟨d + i2.val, by omega⟩ ⟨d + j2.val, by omega⟩ (by dsimp; omega)
+    have hdiff : a ⟨d + j1.val, by omega⟩ - a ⟨d + i1.val, by omega⟩ =
+                 a ⟨d + j2.val, by omega⟩ - a ⟨d + i2.val, by omega⟩ := by omega
+    have hp := hg.2.2.2 ⟨d + i1.val, by omega⟩ ⟨d + j1.val, by omega⟩
+                        ⟨d + i2.val, by omega⟩ ⟨d + j2.val, by omega⟩
+                        (by dsimp; omega) (by dsimp; omega) hdiff
+    have hv1 := congrArg Fin.val hp.1
+    have hv2 := congrArg Fin.val hp.2
+    dsimp at hv1 hv2
+    exact ⟨Fin.ext (by omega), Fin.ext (by omega)⟩
+
 /-- Theorem 7: Universal Golomb Length Lower-Bound Theorem (structural pigeonhole):
     every order-k, length-L Golomb ruler satisfies 2 * L >= k * (k - 1). -/
 theorem golomb_length_ge_choose2 (k L : Nat) (a : Fin k → Nat)
@@ -581,6 +635,79 @@ theorem pds_exists_zero_one_translate (N k : Nat) (hN : 2 ≤ N) (D : Fin k → 
     have hsum : (D j).val + (N - (D i).val) = (D j).val + N - (D i).val := by omega
     rw [hsum, hval]
 
+/-- Theorem 11b: Soundness of Stage B {0, 1}-normalized search bounds:
+    in any modular Perfect Difference Set containing 0 and 1 (N >= 3),
+    no element equals 2 or N - 1, and any two elements x, y with
+    0 < D x < D y satisfy D x + 2 <= D y (certifying m_2 >= 3,
+    m_{d+1} >= m_d + 2, and m_{k-1} <= N - 2 in Stage B). -/
+theorem pds_zero_one_gap_ge_two (N k : Nat) (hN : 3 ≤ N) (D : Fin k → Fin N)
+    (hp : IsPerfectDiffSet N k D) (i0 i1 : Fin k)
+    (h0 : (D i0).val = 0) (h1 : (D i1).val = 1) :
+    (∀ x : Fin k, (D x).val ≠ 2) ∧
+    (∀ x : Fin k, (D x).val ≠ N - 1) ∧
+    (∀ x y : Fin k, 0 < (D x).val → (D x).val < (D y).val → (D x).val + 2 ≤ (D y).val) := by
+  have hi10 : i1 ≠ i0 := by
+    intro heq; subst heq; omega
+  have hdiff10 : finDiff N (D i1) (D i0) = ⟨1, by omega⟩ := by
+    apply Fin.ext; simp only [finDiff, h0, h1]
+    have : 1 + N - 0 = 1 + N := by omega
+    rw [this, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+  have huniq1 := (hp.2 ⟨1, by omega⟩ (by simp)).2
+  refine ⟨?_, ?_, ?_⟩
+  · intro x hx
+    have hxi1 : x ≠ i1 := by intro heq; subst heq; omega
+    have hdx : finDiff N (D x) (D i1) = ⟨1, by omega⟩ := by
+      apply Fin.ext; simp only [finDiff, hx, h1]
+      have : 2 + N - 1 = 1 + N := by omega
+      rw [this, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+    have hpair := huniq1 x i1 i1 i0 hxi1 hi10 hdx hdiff10
+    exact hxi1 hpair.1
+  · intro x hx
+    have hi0x : i0 ≠ x := by intro heq; subst heq; omega
+    have hdx : finDiff N (D i0) (D x) = ⟨1, by omega⟩ := by
+      apply Fin.ext; simp only [finDiff, h0, hx]
+      have : 0 + N - (N - 1) = 1 := by omega
+      rw [this, Nat.mod_eq_of_lt (by omega)]
+    have hpair := huniq1 i0 x i1 i0 hi0x hi10 hdx hdiff10
+    exact hi10 hpair.1.symm
+  · intro x y hxpos hxy
+    by_cases hgap : (D y).val = (D x).val + 1
+    · have hyx : y ≠ x := by intro heq; subst heq; omega
+      have hdx : finDiff N (D y) (D x) = ⟨1, by omega⟩ := by
+        apply Fin.ext; simp only [finDiff]
+        have : (D y).val + N - (D x).val = 1 + N := by omega
+        rw [this, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+      have hpair := huniq1 y x i1 i0 hyx hi10 hdx hdiff10
+      have hxeq : (D x).val = (D i0).val := congrArg Fin.val (congrArg D hpair.2)
+      omega
+    · omega
+
+/-- Theorem 11c: Exact q=6 (N=43, k=7) projective-plane parameter & Bruck-Ryser
+    sum-of-two-squares arithmetic obstruction: q=6 satisfies N = q^2+q+1 = 43 and
+    k*(k-1) = 42 = N-1 (so simple counting does not rule it out), while q = 6 = 2 mod 4
+    and 6 is NOT a sum of two natural squares (forall x y, x^2 + y^2 != 6). -/
+theorem pds_q6_n43_order_params :
+    6 * 6 + 6 + 1 = 43 ∧
+    7 * (7 - 1) = 43 - 1 ∧
+    6 % 4 = 2 ∧
+    (∀ x y : Nat, x * x + y * y ≠ 6) := by
+  refine ⟨rfl, rfl, rfl, ?_⟩
+  intro x y h
+  have hx : x ≤ 2 := by
+    cases Nat.lt_or_ge x 3 with
+    | inl hlt => omega
+    | inr hge =>
+      have : 9 ≤ x * x := Nat.mul_le_mul hge hge
+      omega
+  have hy : y ≤ 2 := by
+    cases Nat.lt_or_ge y 3 with
+    | inl hlt => omega
+    | inr hge =>
+      have : 9 ≤ y * y := Nat.mul_le_mul hge hge
+      omega
+  match x, y with
+  | 0, 0 | 0, 1 | 0, 2 | 1, 0 | 1, 1 | 1, 2 | 2, 0 | 2, 1 | 2, 2 => omega
+
 /-! ### Part 3: Concrete Kernel-Verified Optimal Golomb & Singer Witnesses -/
 
 def rulerG4 : Fin 4 → Nat
@@ -671,17 +798,34 @@ theorem neg_ctrl_singer_shifted_fano_refuted : ¬ IsPerfectDiffSet 7 3 brokenSin
   dsimp at h1
   omega
 
+/-- Theorem 21 (Negative Control 5): Refutes ANY claimed (N=43, k=6) Perfect
+    Difference Set directly via pds_size_identity (6 * 5 = 30 != 42). -/
+theorem neg_ctrl_pds_q6_wrong_k_refuted : ¬ ∃ D : Fin 6 → Fin 43, IsPerfectDiffSet 43 6 D := by
+  rintro ⟨D, hD⟩
+  have h := pds_size_identity 43 6 (by decide) D hD
+  omega
+
+/-- Theorem 22 (Negative Control 6): Refutes ANY claimed k=5, L=9 Golomb ruler
+    directly via golomb_length_ge_choose2 (20 <= 18 false). -/
+theorem neg_ctrl_golomb_k5_L9_impossible : ¬ ∃ a : Fin 5 → Nat, IsGolombRuler 5 9 a := by
+  rintro ⟨a, ha⟩
+  have h := golomb_length_ge_choose2 5 9 a ha
+  omega
+
 #print axioms golomb_reflect_strict_mono
 #print axioms golomb_reflect_endpoints
 #print axioms golomb_reflect_preserves_golomb
 #print axioms golomb_reflect_involutive
 #print axioms golomb_no_palindromic_ruler
 #print axioms golomb_suffix_subruler
+#print axioms golomb_interior_subruler
 #print axioms golomb_length_ge_choose2
 #print axioms pds_shift_preserves_diff
 #print axioms pds_shift_preserves_pds
 #print axioms pds_size_identity
 #print axioms pds_exists_zero_one_translate
+#print axioms pds_zero_one_gap_ge_two
+#print axioms pds_q6_n43_order_params
 #print axioms witness_golomb_g4_is_6
 #print axioms witness_golomb_g5_is_11
 #print axioms witness_golomb_g6_is_17
@@ -691,5 +835,7 @@ theorem neg_ctrl_singer_shifted_fano_refuted : ¬ IsPerfectDiffSet 7 3 brokenSin
 #print axioms neg_ctrl_dup_diff_ruler_refuted
 #print axioms neg_ctrl_palindromic_k4_refuted
 #print axioms neg_ctrl_singer_shifted_fano_refuted
+#print axioms neg_ctrl_pds_q6_wrong_k_refuted
+#print axioms neg_ctrl_golomb_k5_L9_impossible
 
 end GolombSidonRulerLaw

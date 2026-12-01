@@ -6,6 +6,9 @@
 # publishes both interplane.io and www.aienos.com plus the Forge omega-principia mirror.
 set -euo pipefail
 
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+
 LOCK="${OMEGA_LIB_SYNC_LOCK:-/tmp/omega-library-autosync.lock}"
 exec 9>>"$LOCK"
 if ! flock -w 300 9; then
@@ -227,6 +230,25 @@ if len(ip_chambers) == len(src_ch_cards):
     rebuilt.append(lib[pos:])
     lib = "".join(rebuilt)
 
+# Sync canonical Zenodo record IDs inside every existing PAPER NN card
+src_doi_by_paper = {}
+for _c in re.findall(r'<article class="owl-card">.*?</article>', src_html, re.S):
+    _pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', _c)
+    _dm = re.search(r'10\.5281/zenodo\.(\d+)', _c)
+    if _pm and _dm:
+        src_doi_by_paper[_pm.group(1)] = _dm.group(1)
+
+def _sync_ip_card_doi(m):
+    card = m.group(0)
+    _pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', card)
+    if _pm and _pm.group(1) in src_doi_by_paper:
+        zid = src_doi_by_paper[_pm.group(1)]
+        card = re.sub(r'(10\.5281/zenodo\.)\d+', r'\g<1>' + zid, card)
+        card = re.sub(r'(https://zenodo\.org/records/)\d+', r'\g<1>' + zid, card)
+    return card
+
+lib = re.sub(r'<article class="owl-card">.*?</article>', _sync_ip_card_doi, lib, flags=re.S)
+
 # Insert search bar (zero <form>/<script> tags per interplane.io native/site.om badtag verifier; logic lives in public/copy.js)
 search_html = (
     '\n<section class="owl-search" role="search" aria-label="Search Library of Liberty">\n'
@@ -380,6 +402,25 @@ if len(chambers) >= 3:
             new_c3_cards.append((pm.group(1), sanitize_ai_card(card)))
 
 lib = append_chamber_cards(lib, "lbh4", "lbhc", new_c3_cards)
+
+# Sync canonical Zenodo record IDs inside every existing PAPER NN card
+src_doi_by_paper = {}
+for _c in re.findall(r'<article class="owl-card">.*?</article>', src_html, re.S):
+    _pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', _c)
+    _dm = re.search(r'10\.5281/zenodo\.(\d+)', _c)
+    if _pm and _dm:
+        src_doi_by_paper[_pm.group(1)] = _dm.group(1)
+
+def _sync_ai_card_doi(m):
+    card = m.group(0)
+    _pm = re.search(r'<span class=\\"owl-num\\">(PAPER \d+)</span>', card)
+    if _pm and _pm.group(1) in src_doi_by_paper:
+        zid = src_doi_by_paper[_pm.group(1)]
+        card = re.sub(r'(10\.5281/zenodo\.)\d+', r'\g<1>' + zid, card)
+        card = re.sub(r'(https://zenodo\.org/records/)\d+', r'\g<1>' + zid, card)
+    return card
+
+lib = re.sub(r'<article class=\\"owl-card\\">.*?</article>', _sync_ai_card_doi, lib, flags=re.S)
 
 # Insert search bar literal lbh0s right after lbh0 if not already present
 if 'id=\\"owl-search-form\\"' not in lib:

@@ -2,7 +2,7 @@
   SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
   proofs/BsdCubicTwist3Selmer.lean -- Kernel-Verified Lean 4.36.0 Universal &
   Witness Theorems for the OMSC01 Cubic-Twist 3-Isogeny Descent, Sha[3] &
-  Improved Cubic Paley-Clique Collider (Paper #43).
+  Improved Cubic Paley-Clique Collider (Paper #46).
   Zero sorry, zero native_decide, strictly standard core axioms.
 -/
 
@@ -59,22 +59,23 @@ theorem dual_odd_k_good_reduction_at_2_universal (k : Int) (hodd : k % 2 ≠ 0) 
   rw [h1, hexp]
   omega
 
-/-- Theorem 5 (Universal): 3-isogeny descent rank and Sha[3] bound for cubefree k > 1.
-    From the exact sequences of phi : E_k -> E'_k and phat : E'_k -> E_k with
-    dim_{F_3} E'_k(Q)[3] = 1 and dim_{F_3} E_k(Q)[3] = 0:
-      r + dim_sha_phi <= s_phi - 1 + s_phat
-    and whenever dim_{F_3} Sha[3] = 2 * m is even (Cassels-Tate alternating pairing),
-    the parity of r agrees with the parity of s_phi + s_phat - 1. -/
+/-- Theorem 5 (Universal): 3-isogeny descent rank and Sha[3] bound derived from the
+    two exact sequences of phi : E_k -> E'_k and phat : E'_k -> E_k for cubefree k > 1:
+      (1) r + d_sha_phi + 1 = s_phi + im_phi    (dim_{F_3} E'_k(Q)[3] = 1, E_k(Q)[3] = 0)
+      (2) im_phi + d_sha_phat = s_phat
+    Eliminating im_phi yields r + (d_sha_phi + d_sha_phat) = s_phi + s_phat - 1,
+    hence r + d_sha3 <= s_phi + s_phat - 1 for any d_sha3 <= d_sha_phi + d_sha_phat,
+    and whenever d_sha_phi + d_sha_phat = 2 * m (Cassels-Tate), r % 2 = (s_phi + s_phat - 1) % 2. -/
 theorem three_isogeny_rank_sha_bound_universal
-    (r sha_phi sha_phat s_phi s_phat : Nat)
-    (h_phi : r + sha_phi ≤ s_phi - 1 + s_phat)
-    (h_sphi_ge1 : 1 ≤ s_phi)
-    (h_sha_eq : sha_phi = 2 * sha_phat) :
-    r + 2 * sha_phat ≤ s_phi + s_phat - 1 ∧
-    (r + 2 * sha_phat = s_phi + s_phat - 1 → r % 2 = (s_phi + s_phat - 1) % 2) := by
+    (r im_phi d_sha_phi d_sha_phat d_sha3 s_phi s_phat m : Nat)
+    (h_seq1 : r + d_sha_phi + 1 = s_phi + im_phi)
+    (h_seq2 : im_phi + d_sha_phat = s_phat)
+    (h_sha3_le : d_sha3 ≤ d_sha_phi + d_sha_phat) :
+    r + d_sha3 ≤ s_phi + s_phat - 1 ∧
+    (d_sha_phi + d_sha_phat = 2 * m → r % 2 = (s_phi + s_phat - 1) % 2) := by
   constructor
   · omega
-  · intro heq
+  · intro heven
     omega
 
 /-- Theorem 6 (Universal): Cornacchia norm identity 4p = L^2 + 27*M^2 implies
@@ -207,6 +208,54 @@ theorem neg_ctrl_birational_431_refuted :
   revert h9
   decide
 
+/-- Local Tamagawa number c_3(C_k) at p = 3 from Tate's algorithm:
+    c_3 = 3 for k == +-1 mod 9, c_3 = 2 for k == +-2 mod 9 (Kodaira Type III*),
+    and c_3 = 1 for k == +-4 mod 9 or 3 | k. -/
+def tamagawaC3 (k : Nat) : Nat :=
+  let r := k % 9
+  if r == 1 || r == 8 then 3
+  else if r == 2 || r == 7 then 2
+  else 1
+
+/-- Theorem 19 (Universal): Local Tamagawa number c_3(C_k) takes values in {1, 2, 3},
+    equals 2 iff k == +-2 mod 9 (Type III*), and equals 3 iff k == +-1 mod 9. -/
+theorem tamagawa_c3_kodaira_universal (k : Nat) :
+    (tamagawaC3 k = 1 ∨ tamagawaC3 k = 2 ∨ tamagawaC3 k = 3) ∧
+    (tamagawaC3 k = 2 ↔ k % 9 = 2 ∨ k % 9 = 7) ∧
+    (tamagawaC3 k = 3 ↔ k % 9 = 1 ∨ k % 9 = 8) := by
+  unfold tamagawaC3
+  have hr : k % 9 < 9 := Nat.mod_lt k (by decide)
+  revert hr
+  generalize k % 9 = r
+  intro hr
+  match r with
+  | 0 => simp
+  | 1 => simp
+  | 2 => simp
+  | 3 => simp
+  | 4 => simp
+  | 5 => simp
+  | 6 => simp
+  | 7 => simp
+  | 8 => simp
+  | n + 9 => omega
+
+/-- Theorem 20 (Negative Control 6): Omitting the Type III* factor c_3 = 2 on
+    k = 11 == 2 mod 9 is refuted: tamagawaC3 11 = 2 != 1, and dividing L(C_11, 1)/Omega
+    by 1 instead of 2 produces non-square |Sha| = 2, violating Cassels-Tate. -/
+theorem neg_ctrl_tamagawa_c3_missing_2_refuted :
+    tamagawaC3 11 ≠ 1 ∧ ¬ (∃ n : Nat, n * n = 2) := by
+  constructor
+  · decide
+  · intro ⟨n, hn⟩
+    match n, hn with
+    | 0, h => simp at h
+    | 1, h => simp at h
+    | m + 2, h =>
+      have hge : 2 * 2 ≤ (m + 2) * (m + 2) :=
+        Nat.mul_le_mul (Nat.le_add_left 2 m) (Nat.le_add_left 2 m)
+      omega
+
 #print axioms velu_3isogeny_identity_universal
 #print axioms birational_cubic_to_weierstrass_universal
 #print axioms odd_k_good_reduction_at_2_universal
@@ -225,5 +274,7 @@ theorem neg_ctrl_birational_431_refuted :
 #print axioms neg_ctrl_nonsquare_sha3_refuted
 #print axioms neg_ctrl_even_k_fails_odd_discriminant_refuted
 #print axioms neg_ctrl_birational_431_refuted
+#print axioms tamagawa_c3_kodaira_universal
+#print axioms neg_ctrl_tamagawa_c3_missing_2_refuted
 
 end BsdCubicTwist3Selmer

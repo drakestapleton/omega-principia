@@ -1,0 +1,1467 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_vdw_schur_collider.om -- Pure Seeded OM-2 Exact Exhaustive Van der Waerden
+note W(k1,k2) & Schur S(r)/WS(r) Additive Ramsey Collider + 672-byte Goldilocks OMSC01 Capsule.
+note Classifies ALL valid colorings across 22 exact sweeps:
+note   Stage A (2-color Van der Waerden): W(3,3)=9, W(3,4)=18, W(3,5)=22, W(3,6)=32, W(4,4)=35
+note   Stage B (Strong & Weak Schur): S(1)=1, S(2)=4, S(3)=13, WS(1)=2, WS(2)=8, WS(3)=23
+note Includes independent O(N^2) brute-force dual-oracle verification on extremal witnesses,
+note reversal invariance check, and 1-element flip / extension negative controls.
+note 100% Pure Seeded OM-2 (zero Wolfram, zero C, zero gcc, zero libc, zero Python, zero floats).
+
+const NUM_VDW      ulong 10
+const NUM_SCHUR    ulong 12
+const MAX_APS      ulong 640
+const MAX_POS      ulong 48
+const MAX_ADJ      ulong 64
+const MAX_NODES    ulong 50000000
+
+const W2_GF_P      ulong 0xffffffff00000001
+const W2_GF_EPS    ulong 0xffffffff
+const W2_GENESIS   ulong 0x4f4d534330310000
+const W2_CAP_LEN   ulong 672
+const W2_HDR_LEN   ulong 32
+const W2_FRM_LEN   ulong 64
+const W2_STAGES    ulong 10
+
+global debruijn    ulong 64
+
+note Van der Waerden precomputed AP tables
+global ap0_mask    ulong 640
+global ap1_mask    ulong 640
+global ap0_cnt     ulong 1
+global ap1_cnt     ulong 1
+global p0_list     ulong 3072
+global p0_cnt      ulong 48
+global p1_list     ulong 3072
+global p1_cnt      ulong 48
+global br_ord      ulong 48
+
+note Van der Waerden DFS state
+global vm0         ulong 1
+global vm1         ulong 1
+global vf0         ulong 1
+global vf1         ulong 1
+global st_vm0      ulong 64
+global st_vm1      ulong 64
+global st_vf0      ulong 64
+global st_vf1      ulong 64
+global st_vvar     ulong 64
+global st_vstep    ulong 64
+
+note Schur DFS state (bits 1..N; rev bits 63-x)
+global sm          ulong 4
+global sr          ulong 4
+global sf          ulong 4
+global s_maxc      ulong 1
+global st_sm       ulong 256
+global st_sr       ulong 256
+global st_sf       ulong 256
+global st_smaxc    ulong 64
+global st_svar     ulong 64
+global st_scol     ulong 64
+
+note Sweep results: Van der Waerden (10 sweeps)
+global vw_n        ulong 10
+global vw_k0       ulong 10
+global vw_k1       ulong 10
+global vw_sym      ulong 10
+global vw_cnt      ulong 10
+global vw_all      ulong 10
+global vw_nodes    ulong 10
+global vw_wit      ulong 10
+global vw_dual_ok  ulong 10
+global vw_rev_ok   ulong 10
+global vw_neg_ok   ulong 10
+
+note Sweep results: Schur & Weak Schur (12 sweeps)
+global sc_n        ulong 12
+global sc_r        ulong 12
+global sc_weak     ulong 12
+global sc_canon    ulong 12
+global sc_all      ulong 12
+global sc_nodes    ulong 12
+global sc_wit0     ulong 12
+global sc_wit1     ulong 12
+global sc_wit2     ulong 12
+global sc_dual_ok  ulong 12
+global sc_neg_ok   ulong 12
+
+global dfs_ovf     ulong 1
+global dual_chk    ulong 1
+global dual_err    ulong 1
+global cur_cnt     ulong 1
+global cur_tot     ulong 1
+global cur_nodes   ulong 1
+global cur_w0      ulong 1
+global cur_w1      ulong 1
+global cur_w2      ulong 1
+global cur_have    ulong 1
+global cur_dok     ulong 1
+global cur_n       ulong 1
+global cur_k0      ulong 1
+global cur_k1      ulong 1
+global cur_fmask   ulong 1
+
+global g_cap       uchar 672
+global g_cap_bak   uchar 672
+global g_in        uchar 8
+global quiet_m     ulong 1
+global obuf        uchar 8192
+global olen        ulong 1
+
+text s_hdr  "OMSC01_VDW_SCHUR_COLLIDER (Pure OM-2, Bit-Parallel u64 Exact Exhaustive Additive Ramsey Sweep)\n"
+text s_vrow "  vdw["
+text s_w    "] W("
+text s_com  ","
+text s_n    ") N="
+text s_cnt  " canon="
+text s_all  " total="
+text s_nod  " nodes="
+text s_wit  " first_m0=0x"
+text s_dok  " dual_ok="
+text s_rok  " rev_ok="
+text s_nok  " neg_ok="
+text s_srow "  schur["
+text s_sr   "] S("
+text s_wsr  "] WS("
+text s_sn   ") N="
+text s_w0   " wit_c0=0x"
+text s_w1   " c1=0x"
+text s_ovf  "  dfs_overflow="
+text s_dchk " dual_checked="
+text s_derr " dual_err="
+text s_cap  "OMSC01_CAPSULE: x0=0x"
+text s_rt   " root=0x"
+text s_ok   "OMSC01_VDW_SCHUR_COLLIDER: PASS\n"
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 22
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  for i ulong n bound 24
+    oput get d sub sub n 1 i
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn init_debruijn to ulong
+  for i ulong 64
+    put debruijn i 0
+  end
+  for b ulong 64
+    idx = shr mul shl ulong 1 b ulong 0x03f79d71b4cb0a89 58
+    put debruijn idx b
+  end
+  for b2 ulong 64
+    idx2 = shr mul shl ulong 1 b2 ulong 0x03f79d71b4cb0a89 58
+    if ne get debruijn idx2 b2
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn ctz64 x ulong to ulong
+  lsb = and x sub ulong 0 x
+  idx = shr mul lsb ulong 0x03f79d71b4cb0a89 58
+  ret get debruijn idx
+end
+
+fn add_ap0 a ulong d ulong k0 ulong to void
+  m = ulong 0
+  for t ulong k0 bound 8
+    m = or m shl ulong 1 add a mul t d
+  end
+  idx = get ap0_cnt 0
+  put ap0_mask idx m
+  put ap0_cnt 0 add idx 1
+  for t2 ulong k0 bound 8
+    pos = add a mul t2 d
+    c = get p0_cnt pos
+    put p0_list add mul pos MAX_ADJ c idx
+    put p0_cnt pos add c 1
+  end
+end
+
+fn add_ap1 a ulong d ulong k1 ulong to void
+  m = ulong 0
+  for t ulong k1 bound 8
+    m = or m shl ulong 1 add a mul t d
+  end
+  idx = get ap1_cnt 0
+  put ap1_mask idx m
+  put ap1_cnt 0 add idx 1
+  for t2 ulong k1 bound 8
+    pos = add a mul t2 d
+    c = get p1_cnt pos
+    put p1_list add mul pos MAX_ADJ c idx
+    put p1_cnt pos add c 1
+  end
+end
+
+fn build_ap0 n ulong k0 ulong to void
+  put ap0_cnt 0 0
+  for p ulong n bound 48
+    put p0_cnt p 0
+  end
+  km1 = sub k0 1
+  for a ulong n bound 48
+    for d ulong n bound 48
+      if gt d 0
+        if lt add a mul km1 d n
+          add_ap0 a d k0
+        end
+      end
+    end
+  end
+end
+
+fn build_ap1 n ulong k1 ulong to void
+  put ap1_cnt 0 0
+  for p ulong n bound 48
+    put p1_cnt p 0
+  end
+  km2 = sub k1 1
+  for a ulong n bound 48
+    for d ulong n bound 48
+      if gt d 0
+        if lt add a mul km2 d n
+          add_ap1 a d k1
+        end
+      end
+    end
+  end
+end
+
+fn build_ap_tables n ulong k0 ulong k1 ulong to void
+  build_ap0 n k0
+  build_ap1 n k1
+  note Middle-out branching order
+  mid = div n 2
+  ord_i = ulong 0
+  put br_ord ord_i mid
+  ord_i = add ord_i 1
+  for off ulong n bound 48
+    if gt off 0
+      if ge mid off
+        put br_ord ord_i sub mid off
+        ord_i = add ord_i 1
+      end
+      hi = add mid off
+      if lt hi n
+        put br_ord ord_i hi
+        ord_i = add ord_i 1
+      end
+    end
+  end
+end
+
+fn place_vdw2 pos ulong col ulong to ulong
+  bit = shl ulong 1 pos
+  if eq col 0
+    m = or get vm0 0 bit
+    put vm0 0 m
+    f = get vf0 0
+    cnt = get p0_cnt pos
+    base = mul pos MAX_ADJ
+    for i ulong cnt bound 64
+      idx = get p0_list add base i
+      rem_m = and get ap0_mask idx xor ulong 0xffffffffffffffff m
+      if eq rem_m 0
+        ret 0
+      end
+      if eq and rem_m sub rem_m 1 0
+        f = or f rem_m
+      end
+    end
+    put vf0 0 f
+    ret 1
+  end
+  m = or get vm1 0 bit
+  put vm1 0 m
+  f = get vf1 0
+  cnt = get p1_cnt pos
+  base = mul pos MAX_ADJ
+  for i ulong cnt bound 64
+    idx = get p1_list add base i
+    rem_m = and get ap1_mask idx xor ulong 0xffffffffffffffff m
+    if eq rem_m 0
+      ret 0
+    end
+    if eq and rem_m sub rem_m 1 0
+      f = or f rem_m
+    end
+  end
+  put vf1 0 f
+  ret 1
+end
+
+fn propagate_vdw2 fmask ulong to ulong
+  for iter ulong 64
+    m0 = get vm0 0
+    m1 = get vm1 0
+    f0 = get vf0 0
+    f1 = get vf1 0
+    unass = and fmask xor ulong 0xffffffffffffffff or m0 m1
+    if ne and unass and f0 f1 0
+      ret 0
+    end
+    forced0 = and unass and f1 xor ulong 0xffffffffffffffff f0
+    if ne forced0 0
+      p = ctz64 forced0
+      if eq place_vdw2 p 0 0
+        ret 0
+      end
+    else
+      forced1 = and unass and f0 xor ulong 0xffffffffffffffff f1
+      if ne forced1 0
+        p = ctz64 forced1
+        if eq place_vdw2 p 1 0
+          ret 0
+        end
+      else
+        ret 1
+      end
+    end
+  end
+  ret 1
+end
+
+fn has_ap_in_mask n ulong k ulong m ulong to ulong
+  km = sub k 1
+  for a ulong n bound 48
+    for d ulong n bound 48
+      if gt d 0
+        if lt add a mul km d n
+          all = ulong 1
+          for t ulong k bound 8
+            if eq and shr m add a mul t d 1 0
+              all = ulong 0
+            end
+          end
+          if eq all 1
+            ret 1
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn dual_check_vdw n ulong k0 ulong k1 ulong m0 ulong to ulong
+  if ne has_ap_in_mask n k0 m0 0
+    ret 1
+  end
+  fmask = sub shl ulong 1 n 1
+  m1 = and fmask xor ulong 0xffffffffffffffff m0
+  if ne has_ap_in_mask n k1 m1 0
+    ret 2
+  end
+  ret 0
+end
+
+fn rev_bits n ulong m ulong to ulong
+  r = ulong 0
+  for i ulong n bound 48
+    if ne and shr m i 1 0
+      r = or r shl ulong 1 sub sub n 1 i
+    end
+  end
+  ret r
+end
+
+fn pick_vdw_var n ulong un ulong to ulong
+  for bi ulong n bound 48
+    cand = get br_ord bi
+    if ne and shr un cand 1 0
+      ret cand
+    end
+  end
+  ret 0
+end
+
+fn vdw_push sp ulong v ulong to void
+  put st_vm0 sp get vm0 0
+  put st_vm1 sp get vm1 0
+  put st_vf0 sp get vf0 0
+  put st_vf1 sp get vf1 0
+  put st_vvar sp v
+  put st_vstep sp 0
+end
+
+fn vdw_record_leaf n ulong k0 ulong k1 ulong to void
+  c = add get cur_cnt 0 1
+  put cur_cnt 0 c
+  m0w = get vm0 0
+  if eq get cur_have 0 0
+    put cur_w0 0 m0w
+    put cur_have 0 1
+  end
+  if le c 64
+    put dual_chk 0 add get dual_chk 0 1
+    if eq dual_check_vdw n k0 k1 m0w 0
+      put cur_dok 0 add get cur_dok 0 1
+    else
+      put dual_err 0 add get dual_err 0 1
+    end
+  end
+end
+
+fn vdw_unass to ulong
+  u = or get vm0 0 get vm1 0
+  ret and get cur_fmask 0 xor ulong 0xffffffffffffffff u
+end
+
+fn vdw_dfs to void
+  un0 = vdw_unass
+  if eq un0 0
+    vdw_record_leaf get cur_n 0 get cur_k0 0 get cur_k1 0
+    ret
+  end
+  vdw_push 0 pick_vdw_var get cur_n 0 un0
+  sp = ulong 1
+  while gt sp 0 bound 50000000
+    top = sub sp 1
+    step = get st_vstep top
+    if ge step 2
+      sp = top
+    else
+      put st_vstep top add step 1
+      put vm0 0 get st_vm0 top
+      put vm1 0 get st_vm1 top
+      put vf0 0 get st_vf0 top
+      put vf1 0 get st_vf1 top
+      nd = add get cur_nodes 0 1
+      put cur_nodes 0 nd
+      if ge nd MAX_NODES
+        put dfs_ovf 0 1
+        ret
+      end
+      ok = place_vdw2 get st_vvar top step
+      if eq ok 1
+        ok = propagate_vdw2 get cur_fmask 0
+      end
+      if eq ok 1
+        un = vdw_unass
+        if eq un 0
+          vdw_record_leaf get cur_n 0 get cur_k0 0 get cur_k1 0
+        else
+          vdw_push sp pick_vdw_var get cur_n 0 un
+          sp = add sp 1
+        end
+      end
+    end
+  end
+end
+
+fn vdw_flip_breaks n ulong k0 ulong k1 ulong fw ulong to ulong
+  brk = ulong 0
+  for i ulong n bound 48
+    fl = xor fw shl ulong 1 i
+    if ne dual_check_vdw n k0 k1 fl 0
+      brk = add brk 1
+    end
+  end
+  ret brk
+end
+
+fn vdw_neg_ctrl n ulong k0 ulong k1 ulong fw ulong to ulong
+  r0 = dual_check_vdw add n 1 k0 k1 or fw shl ulong 1 n
+  if eq r0 0
+    ret 0
+  end
+  r1 = dual_check_vdw add n 1 k0 k1 fw
+  if eq r1 0
+    ret 0
+  end
+  if eq vdw_flip_breaks n k0 k1 fw 0
+    ret 0
+  end
+  ret 1
+end
+
+fn run_vdw_sweep idx ulong n ulong k0 ulong k1 ulong to void
+  put vw_n idx n
+  put vw_k0 idx k0
+  put vw_k1 idx k1
+  sym = ulong 0
+  if eq k0 k1
+    sym = ulong 1
+  end
+  put vw_sym idx sym
+  build_ap_tables n k0 k1
+  fmask = sub shl ulong 1 n 1
+  put cur_n 0 n
+  put cur_k0 0 k0
+  put cur_k1 0 k1
+  put cur_fmask 0 fmask
+
+  put vm0 0 0
+  put vm1 0 0
+  put vf0 0 0
+  put vf1 0 0
+  put cur_cnt 0 0
+  put cur_nodes 0 0
+  put cur_w0 0 0
+  put cur_have 0 0
+  put cur_dok 0 0
+
+  ok_init = ulong 1
+  if eq sym 1
+    ok_init = place_vdw2 0 0
+    if eq ok_init 1
+      ok_init = propagate_vdw2 fmask
+    end
+  end
+  if eq ok_init 1
+    vdw_dfs
+  end
+
+  rok = ulong 0
+  nok = ulong 0
+  if eq get cur_have 0 1
+    fw = get cur_w0 0
+    if eq dual_check_vdw n k0 k1 rev_bits n fw 0
+      rok = ulong 1
+    end
+    nok = vdw_neg_ctrl n k0 k1 fw
+  end
+
+  cnt = get cur_cnt 0
+  put vw_cnt idx cnt
+  if eq sym 1
+    put vw_all idx mul cnt 2
+  else
+    put vw_all idx cnt
+  end
+  put vw_nodes idx get cur_nodes 0
+  put vw_wit idx get cur_w0 0
+  put vw_dual_ok idx get cur_dok 0
+  put vw_rev_ok idx rok
+  put vw_neg_ok idx nok
+end
+
+fn place_schur x ulong c ulong to ulong
+  m_old = get sm c
+  r_old = get sr c
+  m_new = or m_old shl ulong 1 x
+  r_new = or r_old shl ulong 1 sub 63 x
+  put sm c m_new
+  put sr c r_new
+  sh = sub 63 x
+  nf = ulong 0
+  if eq get cur_k1 0 0
+    nf = or shl m_new x shr m_new x
+    nf = or nf shr r_new sh
+    if eq and x 1 0
+      nf = or nf shl ulong 1 shr x 1
+    end
+  else
+    nf = or shl m_old x shr m_old x
+    nf = or nf shr r_old sh
+  end
+  put sf c and or get sf c nf get cur_fmask 0
+  ret 1
+end
+
+fn prop_s1 to ulong
+  for iter ulong 64
+    un = and get cur_fmask 0 xor ulong 0xffffffffffffffff get sm 0
+    if eq un 0
+      ret 1
+    end
+    if ne and un get sf 0 0
+      ret 0
+    end
+    ok = place_schur ctz64 un 0
+  end
+  ret 1
+end
+
+fn prop_s2 to ulong
+  for iter ulong 64
+    used = or get sm 0 get sm 1
+    un = and get cur_fmask 0 xor ulong 0xffffffffffffffff used
+    if eq un 0
+      ret 1
+    end
+    f0 = get sf 0
+    f1 = get sf 1
+    if ne and un and f0 f1 0
+      ret 0
+    end
+    fr0 = and un and f1 xor ulong 0xffffffffffffffff f0
+    if ne fr0 0
+      ok = place_schur ctz64 fr0 0
+    else
+      fr1 = and un and f0 xor ulong 0xffffffffffffffff f1
+      if ne fr1 0
+        ok = place_schur ctz64 fr1 1
+        if lt get s_maxc 0 2
+          put s_maxc 0 2
+        end
+      else
+        ret 1
+      end
+    end
+  end
+  ret 1
+end
+
+fn prop_s3 to ulong
+  for iter ulong 64
+    used = or get sm 0 or get sm 1 get sm 2
+    un = and get cur_fmask 0 xor ulong 0xffffffffffffffff used
+    if eq un 0
+      ret 1
+    end
+    f0 = get sf 0
+    f1 = get sf 1
+    f2 = get sf 2
+    if ne and un and f0 and f1 f2 0
+      ret 0
+    end
+    fr0 = and un and f1 and f2 xor ulong 0xffffffffffffffff f0
+    if ne fr0 0
+      ok = place_schur ctz64 fr0 0
+    else
+      fr1 = and un and f0 and f2 xor ulong 0xffffffffffffffff f1
+      if ne fr1 0
+        ok = place_schur ctz64 fr1 1
+        if lt get s_maxc 0 2
+          put s_maxc 0 2
+        end
+      else
+        fr2 = and un and f0 and f1 xor ulong 0xffffffffffffffff f2
+        if ne fr2 0
+          ok = place_schur ctz64 fr2 2
+          if lt get s_maxc 0 3
+            put s_maxc 0 3
+          end
+        else
+          ret 1
+        end
+      end
+    end
+  end
+  ret 1
+end
+
+fn propagate_schur to ulong
+  r = get cur_k0 0
+  if eq r 1
+    ret prop_s1
+  end
+  if eq r 2
+    ret prop_s2
+  end
+  ret prop_s3
+end
+
+fn has_schur_in_mask n ulong is_weak ulong m ulong to ulong
+  for x ulong n bound 48
+    ix = add x 1
+    if ne and shr m ix 1 0
+      for y ulong n bound 48
+        iy = add y 1
+        if ge iy ix
+          if or eq is_weak 0 gt iy ix
+            iz = add ix iy
+            if le iz n
+              if ne and shr m iy 1 0
+                if ne and shr m iz 1 0
+                  ret 1
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn dual_check_schur n ulong is_weak ulong m0 ulong m1 ulong m2 ulong to ulong
+  if ne has_schur_in_mask n is_weak m0 0
+    ret 1
+  end
+  if ne has_schur_in_mask n is_weak m1 0
+    ret 2
+  end
+  if ne has_schur_in_mask n is_weak m2 0
+    ret 3
+  end
+  ret 0
+end
+
+fn fact_mult r ulong u ulong to ulong
+  res = ulong 1
+  for i ulong u bound 4
+    res = mul res sub r i
+  end
+  ret res
+end
+
+fn schur_push sp ulong v ulong to void
+  nb = mul sp 4
+  for c ulong 4
+    put st_sm add nb c get sm c
+    put st_sr add nb c get sr c
+    put st_sf add nb c get sf c
+  end
+  put st_smaxc sp get s_maxc 0
+  put st_svar sp v
+  put st_scol sp 0
+end
+
+fn schur_pop top ulong to void
+  base = mul top 4
+  for c ulong 4
+    put sm c get st_sm add base c
+    put sr c get st_sr add base c
+    put sf c get st_sf add base c
+  end
+end
+
+fn schur_record_leaf to void
+  n = get cur_n 0
+  r = get cur_k0 0
+  is_weak = get cur_k1 0
+  c = add get cur_cnt 0 1
+  put cur_cnt 0 c
+  put cur_tot 0 add get cur_tot 0 fact_mult r get s_maxc 0
+  if eq get cur_have 0 0
+    put cur_w0 0 get sm 0
+    put cur_w1 0 get sm 1
+    put cur_w2 0 get sm 2
+    put cur_have 0 1
+  end
+  if le c 64
+    put dual_chk 0 add get dual_chk 0 1
+    if eq dual_check_schur n is_weak get sm 0 get sm 1 get sm 2 0
+      put cur_dok 0 add get cur_dok 0 1
+    else
+      put dual_err 0 add get dual_err 0 1
+    end
+  end
+end
+
+fn schur_unass to ulong
+  u = or get sm 0 or get sm 1 get sm 2
+  ret and get cur_fmask 0 xor ulong 0xffffffffffffffff u
+end
+
+fn schur_try_branch sp ulong top ulong col ulong mc ulong to ulong
+  schur_pop top
+  v = get st_svar top
+  if ne and shr get sf col v 1 0
+    ret sp
+  end
+  nd = add get cur_nodes 0 1
+  put cur_nodes 0 nd
+  if ge nd MAX_NODES
+    put dfs_ovf 0 1
+    ret 0
+  end
+  nmc = mc
+  if eq col mc
+    nmc = add mc 1
+  end
+  put s_maxc 0 nmc
+  ok = place_schur v col
+  ok = propagate_schur
+  if eq ok 1
+    un = schur_unass
+    if eq un 0
+      schur_record_leaf
+    else
+      schur_push sp ctz64 un
+      ret add sp 1
+    end
+  end
+  ret sp
+end
+
+fn schur_dfs to void
+  un0 = schur_unass
+  if eq un0 0
+    schur_record_leaf
+    ret
+  end
+  schur_push 0 ctz64 un0
+  sp = ulong 1
+  while gt sp 0 bound 50000000
+    top = sub sp 1
+    col = get st_scol top
+    mc = get st_smaxc top
+    lim = add mc 1
+    if gt lim get cur_k0 0
+      lim = get cur_k0 0
+    end
+    if ge col lim
+      sp = top
+    else
+      put st_scol top add col 1
+      sp = schur_try_branch sp top col mc
+    end
+  end
+end
+
+fn run_schur_sweep idx ulong n ulong r ulong is_weak ulong to void
+  put sc_n idx n
+  put sc_r idx r
+  put sc_weak idx is_weak
+  fmask = shl sub shl ulong 1 n 1 1
+  put cur_n 0 n
+  put cur_k0 0 r
+  put cur_k1 0 is_weak
+  put cur_fmask 0 fmask
+
+  for c ulong 4
+    put sm c 0
+    put sr c 0
+    put sf c 0
+  end
+  put s_maxc 0 1
+  put cur_cnt 0 0
+  put cur_tot 0 0
+  put cur_nodes 0 0
+  put cur_w0 0 0
+  put cur_w1 0 0
+  put cur_w2 0 0
+  put cur_have 0 0
+  put cur_dok 0 0
+
+  ok0 = place_schur 1 0
+  ok0 = propagate_schur
+  if eq ok0 1
+    schur_dfs
+  end
+
+  nok = ulong 0
+  if eq get cur_have 0 1
+    bitn = shl ulong 1 add n 1
+    w0 = get cur_w0 0
+    w1 = get cur_w1 0
+    w2 = get cur_w2 0
+    all_bad = ulong 1
+    if eq dual_check_schur add n 1 is_weak or w0 bitn w1 w2 0
+      all_bad = ulong 0
+    end
+    if ge r 2
+      if eq dual_check_schur add n 1 is_weak w0 or w1 bitn w2 0
+        all_bad = ulong 0
+      end
+    end
+    if ge r 3
+      if eq dual_check_schur add n 1 is_weak w0 w1 or w2 bitn 0
+        all_bad = ulong 0
+      end
+    end
+    nok = all_bad
+  end
+
+  put sc_canon idx get cur_cnt 0
+  put sc_all idx get cur_tot 0
+  put sc_nodes idx get cur_nodes 0
+  put sc_wit0 idx get cur_w0 0
+  put sc_wit1 idx get cur_w1 0
+  put sc_wit2 idx get cur_w2 0
+  put sc_dual_ok idx get cur_dok 0
+  put sc_neg_ok idx nok
+end
+
+note ============================================================
+note Canonical 672-byte Goldilocks F_p OMSC01 Capsule
+note ============================================================
+
+fn w2_gf_norm a ulong to ulong
+  if ge a W2_GF_P
+    ret sub a W2_GF_P
+  end
+  ret a
+end
+
+fn w2_gf_add a ulong b ulong to ulong
+  a = w2_gf_norm a
+  b = w2_gf_norm b
+  s = add a b
+  if lt s a
+    r = add s W2_GF_EPS
+    ret w2_gf_norm r
+  end
+  ret w2_gf_norm s
+end
+
+fn w2_gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi W2_GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = w2_gf_norm r1
+  t = mul hi_lo W2_GF_EPS
+  ret w2_gf_add r1 t
+end
+
+fn w2_gf_mul a ulong b ulong to ulong
+  a = w2_gf_norm a
+  b = w2_gf_norm b
+  a0 = and a 0xffffffff
+  a1 = shr a 32
+  b0 = and b 0xffffffff
+  b1 = shr b 32
+  p00 = mul a0 b0
+  p01 = mul a0 b1
+  p10 = mul a1 b0
+  p11 = mul a1 b1
+  a = add add shr p00 32 and p01 0xffffffff and p10 0xffffffff
+  b = or and p00 0xffffffff shl and a 0xffffffff 32
+  p11 = add add p11 shr a 32 add shr p01 32 shr p10 32
+  ret w2_gf_reduce p11 b
+end
+
+fn w2_mix64 a ulong b ulong to ulong
+  x = xor a add b 0x9e3779b97f4a7c15
+  x = mul xor x shr x 30 0xbf58476d1ce4e5b9
+  x = mul xor x shr x 27 0x94d049bb133111eb
+  ret xor x shr x 31
+end
+
+fn w2_cap_put32 off ulong v ulong to void
+  for i ulong 4
+    put g_cap add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn w2_cap_put64 off ulong v ulong to void
+  for i ulong 8
+    put g_cap add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn w2_cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    v = or v shl ulong get g_cap add off i mul i 8
+  end
+  ret v
+end
+
+fn w2_cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    v = or v shl ulong get g_cap add off i mul i 8
+  end
+  ret v
+end
+
+fn w2_frame_hash off ulong to ulong
+  h = w2_mix64 w2_cap_get64 off w2_cap_get64 add off 8
+  h = w2_mix64 h w2_cap_get64 add off 16
+  h = w2_mix64 h w2_cap_get64 add off 24
+  h = w2_mix64 h w2_cap_get64 add off 32
+  h = w2_mix64 h w2_cap_get64 add off 40
+  ret w2_mix64 h w2_cap_get64 add off 48
+end
+
+fn w2_pack_met cl ulong co ulong nc ulong bm ulong to ulong
+  ret or shl cl 48 or shl co 32 or shl nc 16 bm
+end
+
+fn w2_pack_lean th ulong so ulong nd ulong ok ulong to ulong
+  ret or shl th 32 or shl so 16 or shl nd 8 ok
+end
+
+fn stage_payload s ulong to ulong
+  if eq s 0
+    ret or shl get vw_all 0 32 get vw_all 1
+  end
+  if eq s 1
+    ret or shl get vw_all 2 32 get vw_all 3
+  end
+  if eq s 2
+    ret or shl get vw_all 4 32 get vw_all 5
+  end
+  if eq s 3
+    ret or shl get vw_all 6 32 get vw_all 7
+  end
+  if eq s 4
+    ret or shl get vw_all 8 32 get vw_all 9
+  end
+  if eq s 5
+    ret or shl get sc_canon 0 32 get sc_canon 2
+  end
+  if eq s 6
+    ret or shl get sc_canon 4 32 get sc_canon 5
+  end
+  if eq s 7
+    ret or shl get sc_canon 6 32 get sc_canon 8
+  end
+  if eq s 8
+    ret or shl get sc_canon 10 32 get sc_canon 11
+  end
+  ret or shl get dual_chk 0 32 get dual_err 0
+end
+
+fn stage_payload2 s ulong to ulong
+  if eq s 0
+    ret get vw_wit 0
+  end
+  if eq s 1
+    ret get vw_wit 2
+  end
+  if eq s 2
+    ret get vw_wit 4
+  end
+  if eq s 3
+    ret get vw_wit 6
+  end
+  if eq s 4
+    ret get vw_wit 8
+  end
+  if eq s 5
+    ret get sc_wit0 2
+  end
+  if eq s 6
+    ret get sc_wit0 4
+  end
+  if eq s 7
+    ret get sc_wit1 4
+  end
+  if eq s 8
+    ret get sc_wit0 10
+  end
+  ret get sc_wit1 10
+end
+
+fn w2_write_stage s ulong prev ulong met ulong lm ulong to ulong
+  off = add W2_HDR_LEN mul s W2_FRM_LEN
+  w2_cap_put64 off s
+  w2_cap_put64 add off 8 prev
+  w2_cap_put64 add off 16 add s 1
+  w2_cap_put64 add off 24 met
+  w2_cap_put64 add off 32 stage_payload s
+  w2_cap_put64 add off 40 stage_payload2 s
+  w2_cap_put64 add off 48 lm
+  fh = w2_frame_hash off
+  w2_cap_put64 add off 56 fh
+  ret fh
+end
+
+fn build_capsule to void
+  for i ulong W2_CAP_LEN
+    put g_cap i uchar 0
+  end
+  put g_cap 0 uchar 79
+  put g_cap 1 uchar 77
+  put g_cap 2 uchar 83
+  put g_cap 3 uchar 67
+  put g_cap 4 uchar 48
+  put g_cap 5 uchar 49
+  put g_cap 6 uchar 1
+  put g_cap 7 uchar 0
+  w2_cap_put32 8 31
+  w2_cap_put32 12 1023
+  l_none = w2_pack_lean 0 0 0 1
+  l_full = w2_pack_lean 35 0 0 1
+  h = W2_GENESIS
+  h = w2_write_stage 0 h w2_pack_met 4 0 0 1 l_none
+  h = w2_write_stage 1 h w2_pack_met 4 4 0 3 l_none
+  h = w2_write_stage 2 h w2_pack_met 4 4 0 7 l_none
+  h = w2_write_stage 3 h w2_pack_met 4 4 0 15 l_none
+  h = w2_write_stage 4 h w2_pack_met 4 4 0 31 l_none
+  h = w2_write_stage 5 h w2_pack_met 4 4 0 63 l_none
+  h = w2_write_stage 6 h w2_pack_met 4 4 4 127 l_none
+  h = w2_write_stage 7 h w2_pack_met 4 4 4 255 l_none
+  h = w2_write_stage 8 h w2_pack_met 4 4 4 511 l_full
+  h = w2_write_stage 9 h w2_pack_met 4 4 4 1023 l_full
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    off = add W2_HDR_LEN mul s W2_FRM_LEN
+    x0 = w2_gf_add w2_gf_mul x0 q1 w2_gf_add w2_cap_get64 add off 32 w2_cap_get64 add off 40
+  end
+  w2_cap_put64 16 x0
+  w2_cap_put64 24 h
+end
+
+fn w2_verify_stage s ulong prev ulong to ulong
+  off = add W2_HDR_LEN mul s W2_FRM_LEN
+  if ne w2_cap_get64 off s
+    ret 62
+  end
+  if ne w2_cap_get64 add off 8 prev
+    ret 65
+  end
+  if ne w2_cap_get64 add off 16 add s 1
+    ret 62
+  end
+  if ne w2_cap_get64 add off 56 w2_frame_hash off
+    ret 61
+  end
+  if eq s 6
+    met = w2_cap_get64 add off 24
+    cl = and shr met 48 0xffff
+    nc = and shr met 16 0xffff
+    if or eq nc 0 lt nc cl
+      ret 63
+    end
+  end
+  if eq s 8
+    lm = w2_cap_get64 add off 48
+    if eq shr lm 32 0
+      ret 64
+    end
+    if ne and shr lm 16 0xffff 0
+      ret 64
+    end
+    if ne and shr lm 8 0xff 0
+      ret 64
+    end
+    if ne and lm 0xff 1
+      ret 64
+    end
+  end
+  ret 0
+end
+
+fn w2_verify_hdr to ulong
+  if or ne get g_cap 0 uchar 79 ne get g_cap 1 uchar 77
+    ret 61
+  end
+  if or ne get g_cap 2 uchar 83 ne get g_cap 3 uchar 67
+    ret 61
+  end
+  if or ne get g_cap 4 uchar 48 ne get g_cap 5 uchar 49
+    ret 61
+  end
+  if ne get g_cap 6 uchar 1
+    ret 61
+  end
+  if eq and w2_cap_get32 8 16 0
+    ret 66
+  end
+  if ne w2_cap_get32 12 1023
+    ret 62
+  end
+  ret 0
+end
+
+fn verify_capsule to ulong
+  rh = w2_verify_hdr
+  if ne rh 0
+    ret rh
+  end
+  prev = W2_GENESIS
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    rc = w2_verify_stage s prev
+    if ne rc 0
+      ret rc
+    end
+    off = add W2_HDR_LEN mul s W2_FRM_LEN
+    x0 = w2_gf_add w2_gf_mul x0 q1 w2_gf_add w2_cap_get64 add off 32 w2_cap_get64 add off 40
+    prev = w2_cap_get64 add off 56
+  end
+  if or ne w2_cap_get64 16 x0 ne w2_cap_get64 24 prev
+    ret 61
+  end
+  ret 0
+end
+
+fn cap_save to void
+  for i ulong W2_CAP_LEN
+    put g_cap_bak i get g_cap i
+  end
+end
+
+fn cap_restore to void
+  for i ulong W2_CAP_LEN
+    put g_cap i get g_cap_bak i
+  end
+end
+
+fn cap_rechain start ulong to void
+  prev = W2_GENESIS
+  if gt start 0
+    poff = add W2_HDR_LEN mul sub start 1 W2_FRM_LEN
+    prev = w2_cap_get64 add poff 56
+  end
+  for s ulong W2_STAGES
+    if ge s start
+      off = add W2_HDR_LEN mul s W2_FRM_LEN
+      w2_cap_put64 add off 8 prev
+      fh = w2_frame_hash off
+      w2_cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    off = add W2_HDR_LEN mul s W2_FRM_LEN
+    x0 = w2_gf_add w2_gf_mul x0 q1 w2_gf_add w2_cap_get64 add off 32 w2_cap_get64 add off 40
+  end
+  w2_cap_put64 16 x0
+  w2_cap_put64 24 prev
+end
+
+fn verify_invariants to int
+  if or ne get dfs_ovf 0 0 ne get dual_err 0 0
+    ret 11
+  end
+  note Exact Van der Waerden thresholds: extremal > 0, threshold == 0
+  for p ulong 5
+    i0 = mul p 2
+    i1 = add i0 1
+    if or eq get vw_all i0 0 ne get vw_all i1 0
+      ret 12
+    end
+    if or eq get vw_dual_ok i0 0 or eq get vw_rev_ok i0 0 eq get vw_neg_ok i0 0
+      ret 13
+    end
+  end
+  note Exact Schur & Weak Schur thresholds: extremal > 0, threshold == 0
+  for p ulong 6
+    i0 = mul p 2
+    i1 = add i0 1
+    if or eq get sc_canon i0 0 ne get sc_canon i1 0
+      ret 14
+    end
+    if or eq get sc_dual_ok i0 0 eq get sc_neg_ok i0 0
+      ret 15
+    end
+  end
+  ret 0
+end
+
+fn verify_gates to int
+  build_capsule
+  cap_save
+  fails = int 0
+  if ne verify_capsule 0
+    fails = add fails int 1
+  end
+  cap_restore
+  off2 = add W2_HDR_LEN mul 2 W2_FRM_LEN
+  put g_cap add off2 32 xor get g_cap add off2 32 uchar 1
+  if ne verify_capsule 61
+    fails = add fails int 1
+  end
+  cap_restore
+  off6 = add W2_HDR_LEN mul 6 W2_FRM_LEN
+  w2_cap_put64 off6 8
+  cap_rechain 6
+  if ne verify_capsule 62
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put64 add off6 24 w2_pack_met 4 4 0 127
+  cap_rechain 6
+  if ne verify_capsule 63
+    fails = add fails int 1
+  end
+  cap_restore
+  off8 = add W2_HDR_LEN mul 8 W2_FRM_LEN
+  w2_cap_put64 add off8 48 w2_pack_lean 35 1 0 1
+  cap_rechain 8
+  if ne verify_capsule 64
+    fails = add fails int 1
+  end
+  cap_restore
+  off7 = add W2_HDR_LEN mul 7 W2_FRM_LEN
+  w2_cap_put64 add off7 8 xor w2_cap_get64 add off7 8 0xdeadbeef
+  w2_cap_put64 add off7 56 w2_frame_hash off7
+  if ne verify_capsule 65
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put32 8 15
+  if ne verify_capsule 66
+    fails = add fails int 1
+  end
+  cap_restore
+  ret fails
+end
+
+fn print_report to void
+  ostr s_hdr
+  for i ulong NUM_VDW
+    ostr s_vrow
+    odec i
+    ostr s_w
+    odec get vw_k0 i
+    ostr s_com
+    odec get vw_k1 i
+    ostr s_n
+    odec get vw_n i
+    ostr s_cnt
+    odec get vw_cnt i
+    ostr s_all
+    odec get vw_all i
+    ostr s_nod
+    odec get vw_nodes i
+    ostr s_wit
+    ohex64 get vw_wit i
+    ostr s_dok
+    odec get vw_dual_ok i
+    ostr s_rok
+    odec get vw_rev_ok i
+    ostr s_nok
+    odec get vw_neg_ok i
+    ostr s_nl
+  end
+  for i ulong NUM_SCHUR
+    ostr s_srow
+    odec i
+    if eq get sc_weak i 0
+      ostr s_sr
+    else
+      ostr s_wsr
+    end
+    odec get sc_r i
+    ostr s_sn
+    odec get sc_n i
+    ostr s_cnt
+    odec get sc_canon i
+    ostr s_all
+    odec get sc_all i
+    ostr s_nod
+    odec get sc_nodes i
+    ostr s_w0
+    ohex64 get sc_wit0 i
+    ostr s_w1
+    ohex64 get sc_wit1 i
+    ostr s_dok
+    odec get sc_dual_ok i
+    ostr s_nok
+    odec get sc_neg_ok i
+    ostr s_nl
+  end
+  ostr s_ovf
+  odec get dfs_ovf 0
+  ostr s_dchk
+  odec get dual_chk 0
+  ostr s_derr
+  odec get dual_err 0
+  ostr s_nl
+  ostr s_cap
+  ohex64 w2_cap_get64 16
+  ostr s_rt
+  ohex64 w2_cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+end
+
+fn main to int
+  n = read int 0 g_in ulong 0 ulong 4
+  is_caps = ulong 0
+  if and eq n long 4 eq get g_in 0 uchar 67
+    is_caps = ulong 1
+    put quiet_m 0 1
+  else
+    put quiet_m 0 0
+  end
+  if ne init_debruijn 0
+    ret 10
+  end
+  note Stage A: 2-Color Van der Waerden
+  run_vdw_sweep 0 8 3 3
+  run_vdw_sweep 1 9 3 3
+  run_vdw_sweep 2 17 3 4
+  run_vdw_sweep 3 18 3 4
+  run_vdw_sweep 4 21 3 5
+  run_vdw_sweep 5 22 3 5
+  run_vdw_sweep 6 31 3 6
+  run_vdw_sweep 7 32 3 6
+  run_vdw_sweep 8 34 4 4
+  run_vdw_sweep 9 35 4 4
+  note Stage B: Strong Schur S(1..3) and Weak Schur WS(1..3)
+  run_schur_sweep 0 1 1 0
+  run_schur_sweep 1 2 1 0
+  run_schur_sweep 2 4 2 0
+  run_schur_sweep 3 5 2 0
+  run_schur_sweep 4 13 3 0
+  run_schur_sweep 5 14 3 0
+  run_schur_sweep 6 2 1 1
+  run_schur_sweep 7 3 1 1
+  run_schur_sweep 8 8 2 1
+  run_schur_sweep 9 9 2 1
+  run_schur_sweep 10 23 3 1
+  run_schur_sweep 11 24 3 1
+
+  inv_rc = verify_invariants
+  if ne inv_rc int 0
+    print_report
+    ret inv_rc
+  end
+  if ne verify_gates int 0
+    ret 61
+  end
+  if eq is_caps 1
+    off = ulong 0
+    while lt off W2_CAP_LEN bound 672
+      k = write int 1 g_cap off sub W2_CAP_LEN off
+      if le k long 0
+        ret 2
+      end
+      off = add off ulong k
+    end
+    ret 0
+  end
+  print_report
+  ret 0
+end

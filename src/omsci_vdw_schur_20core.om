@@ -1,0 +1,1381 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_vdw_schur_20core.om -- 20-Core DGX Spark Grace ARMv9 Parallel Driver
+note Proves exact exhaustive additive Ramsey thresholds across 20 forked Grace workers:
+note   1. Parity checks vs single-core: S(3) (N=13,14), W(3,5) (N=21,22), W(4,4) (N=34,35)
+note   2. Heavy 20-core proofs: W(3,7)=46 (N=45,46), W(3,3,3)=27 (N=26,27), S(4)=44 (N=44,45)
+note Strictly fail-closed: verifies waitpid exit status=0 on all 20 workers, zero DFS overflow,
+note dual-oracle verification on extremal witnesses, and exact parity with portable collider.
+note 100% Pure Seeded OM-2 (zero Wolfram, zero C, zero gcc, zero libc, zero Python, zero floats).
+
+const NUM_WORKERS ulong 20
+const MAX_APS     ulong 640
+const MAX_ADJ     ulong 64
+const MAX_NODES   ulong 500000000
+const PAYLOAD_U64 ulong 32
+const PAYLOAD_BYT ulong 256
+
+global debruijn    ulong 64
+global my_wid      ulong 1
+global my_shard_d  ulong 1
+global task_seq    ulong 1
+global dfs_ovf     ulong 1
+
+note 2-color VdW tables & stack
+global ap0_mask    ulong 640
+global ap1_mask    ulong 640
+global ap0_cnt     ulong 1
+global ap1_cnt     ulong 1
+global p0_list     ulong 3072
+global p0_cnt      ulong 48
+global p1_list     ulong 3072
+global p1_cnt      ulong 48
+global br_ord      ulong 48
+
+global vm0         ulong 1
+global vm1         ulong 1
+global vf0         ulong 1
+global vf1         ulong 1
+global st_vm0      ulong 64
+global st_vm1      ulong 64
+global st_vf0      ulong 64
+global st_vf1      ulong 64
+global st_vvar     ulong 64
+global st_vstep    ulong 64
+
+note 3-color VdW & 4-color Schur state
+global sm          ulong 4
+global sr          ulong 4
+global sf          ulong 4
+global s_maxc      ulong 1
+global st_sm       ulong 256
+global st_sr       ulong 256
+global st_sf       ulong 256
+global st_smaxc    ulong 64
+global st_svar     ulong 64
+global st_scol     ulong 64
+
+global cur_n       ulong 1
+global cur_k0      ulong 1
+global cur_k1      ulong 1
+global cur_fmask   ulong 1
+global cur_cnt     ulong 1
+global cur_nodes   ulong 1
+global cur_w0      ulong 1
+global cur_w1      ulong 1
+global cur_w2      ulong 1
+global cur_w3      ulong 1
+global cur_have    ulong 1
+
+note Worker IPC & aggregation
+global w_res       ulong 32
+global tot_res     ulong 32
+global agg_res     ulong 640
+global w_out_buf   uchar 256
+global rcv_buf     uchar 256
+global pids        int   20
+global out_rd_fds  int   20
+global pbuf        uchar 16
+global wstatus     uchar 16
+global obuf        uchar 8192
+global olen        ulong 1
+
+text s_hdr  "OMSC01_VDW_SCHUR_20CORE (20-Core Grace ARMv9, Exact Exhaustive W(3,7)=46, W(3,3,3)=27, S(4)=44 + Parity)\n"
+text s_p1   "  parity W(3,5): N=21 total="
+text s_p2   " N=22 total="
+text s_p3   "  parity W(4,4): N=34 canon="
+text s_p4   " total="
+text s_p5   " N=35 total="
+text s_p6   "  parity S(3):   N=13 canon="
+text s_p7   " N=14 canon="
+text s_h1   "  heavy  W(3,7):   N=45 total="
+text s_h2   " N=46 total="
+text s_h3   "  heavy  W(3,3,3): N=26 canon="
+text s_h4   " N=27 canon="
+text s_h5   "  heavy  S(4):     N=44 canon="
+text s_h6   " N=45 canon="
+text s_w0   " wit0=0x"
+text s_w1   " wit1=0x"
+text s_w2   " wit2=0x"
+text s_w3   " wit3=0x"
+text s_nod  " nodes="
+text s_dok  " dual_ok="
+text s_tm   "PARALLEL_20CORE: workers=20 total_nodes="
+text s_ms   " time_ms="
+text s_ok   "OMSC01_VDW_SCHUR_20CORE: PASS\n"
+text s_fail "OMSC01_VDW_SCHUR_20CORE: FAIL code="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 22
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  for i ulong n bound 24
+    oput get d sub sub n 1 i
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn init_debruijn to ulong
+  for i ulong 64
+    put debruijn i 0
+  end
+  for b ulong 64
+    idx = shr mul shl ulong 1 b ulong 0x03f79d71b4cb0a89 58
+    put debruijn idx b
+  end
+  for b2 ulong 64
+    idx2 = shr mul shl ulong 1 b2 ulong 0x03f79d71b4cb0a89 58
+    if ne get debruijn idx2 b2
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn ctz64 x ulong to ulong
+  lsb = and x sub ulong 0 x
+  idx = shr mul lsb ulong 0x03f79d71b4cb0a89 58
+  ret get debruijn idx
+end
+
+note ============================================================
+note AP Table Builders & Middle-Out Order
+note ============================================================
+
+fn add_ap0 a ulong d ulong k0 ulong to void
+  m = ulong 0
+  for t ulong k0 bound 8
+    m = or m shl ulong 1 add a mul t d
+  end
+  idx = get ap0_cnt 0
+  put ap0_mask idx m
+  put ap0_cnt 0 add idx 1
+  for t2 ulong k0 bound 8
+    pos = add a mul t2 d
+    c = get p0_cnt pos
+    put p0_list add mul pos MAX_ADJ c idx
+    put p0_cnt pos add c 1
+  end
+end
+
+fn add_ap1 a ulong d ulong k1 ulong to void
+  m = ulong 0
+  for t ulong k1 bound 8
+    m = or m shl ulong 1 add a mul t d
+  end
+  idx = get ap1_cnt 0
+  put ap1_mask idx m
+  put ap1_cnt 0 add idx 1
+  for t2 ulong k1 bound 8
+    pos = add a mul t2 d
+    c = get p1_cnt pos
+    put p1_list add mul pos MAX_ADJ c idx
+    put p1_cnt pos add c 1
+  end
+end
+
+fn build_ap0 n ulong k0 ulong to void
+  put ap0_cnt 0 0
+  for p ulong n bound 48
+    put p0_cnt p 0
+  end
+  km1 = sub k0 1
+  for a ulong n bound 48
+    for d ulong n bound 48
+      if gt d 0
+        if lt add a mul km1 d n
+          add_ap0 a d k0
+        end
+      end
+    end
+  end
+end
+
+fn build_ap1 n ulong k1 ulong to void
+  put ap1_cnt 0 0
+  for p ulong n bound 48
+    put p1_cnt p 0
+  end
+  km2 = sub k1 1
+  for a ulong n bound 48
+    for d ulong n bound 48
+      if gt d 0
+        if lt add a mul km2 d n
+          add_ap1 a d k1
+        end
+      end
+    end
+  end
+end
+
+fn build_mid_ord n ulong to void
+  mid = div n 2
+  ord_i = ulong 0
+  put br_ord ord_i mid
+  ord_i = add ord_i 1
+  for off ulong n bound 48
+    if gt off 0
+      if ge mid off
+        put br_ord ord_i sub mid off
+        ord_i = add ord_i 1
+      end
+      hi = add mid off
+      if lt hi n
+        put br_ord ord_i hi
+        ord_i = add ord_i 1
+      end
+    end
+  end
+end
+
+note ============================================================
+note 2-Color Van der Waerden Solver (Sharded)
+note ============================================================
+
+fn place_vdw2 pos ulong col ulong to ulong
+  bit = shl ulong 1 pos
+  if eq col 0
+    m = or get vm0 0 bit
+    put vm0 0 m
+    f = get vf0 0
+    cnt = get p0_cnt pos
+    base = mul pos MAX_ADJ
+    for i ulong cnt bound 64
+      idx = get p0_list add base i
+      rem_m = and get ap0_mask idx xor ulong 0xffffffffffffffff m
+      if eq rem_m 0
+        ret 0
+      end
+      if eq and rem_m sub rem_m 1 0
+        f = or f rem_m
+      end
+    end
+    put vf0 0 f
+    ret 1
+  end
+  m = or get vm1 0 bit
+  put vm1 0 m
+  f = get vf1 0
+  cnt = get p1_cnt pos
+  base = mul pos MAX_ADJ
+  for i ulong cnt bound 64
+    idx = get p1_list add base i
+    rem_m = and get ap1_mask idx xor ulong 0xffffffffffffffff m
+    if eq rem_m 0
+      ret 0
+    end
+    if eq and rem_m sub rem_m 1 0
+      f = or f rem_m
+    end
+  end
+  put vf1 0 f
+  ret 1
+end
+
+fn prop_vdw2 to ulong
+  fmask = get cur_fmask 0
+  for iter ulong 64
+    m0 = get vm0 0
+    m1 = get vm1 0
+    f0 = get vf0 0
+    f1 = get vf1 0
+    un = and fmask xor ulong 0xffffffffffffffff or m0 m1
+    if ne and un and f0 f1 0
+      ret 0
+    end
+    fr0 = and un and f1 xor ulong 0xffffffffffffffff f0
+    if ne fr0 0
+      if eq place_vdw2 ctz64 fr0 0 0
+        ret 0
+      end
+    else
+      fr1 = and un and f0 xor ulong 0xffffffffffffffff f1
+      if ne fr1 0
+        if eq place_vdw2 ctz64 fr1 1 0
+          ret 0
+        end
+      else
+        ret 1
+      end
+    end
+  end
+  ret 1
+end
+
+fn pick_ord_var un ulong to ulong
+  n = get cur_n 0
+  for bi ulong n bound 48
+    cand = get br_ord bi
+    if ne and shr un cand 1 0
+      ret cand
+    end
+  end
+  ret 0
+end
+
+fn vdw2_push sp ulong v ulong to void
+  put st_vm0 sp get vm0 0
+  put st_vm1 sp get vm1 0
+  put st_vf0 sp get vf0 0
+  put st_vf1 sp get vf1 0
+  put st_vvar sp v
+  put st_vstep sp 0
+end
+
+fn vdw2_unass to ulong
+  u = or get vm0 0 get vm1 0
+  ret and get cur_fmask 0 xor ulong 0xffffffffffffffff u
+end
+
+fn vdw2_step sp ulong top ulong step ulong to ulong
+  put vm0 0 get st_vm0 top
+  put vm1 0 get st_vm1 top
+  put vf0 0 get st_vf0 top
+  put vf1 0 get st_vf1 top
+  nd = add get cur_nodes 0 1
+  put cur_nodes 0 nd
+  if ge nd MAX_NODES
+    put dfs_ovf 0 1
+    ret 0
+  end
+  ok = place_vdw2 get st_vvar top step
+  if eq ok 1
+    ok = prop_vdw2
+  end
+  if eq ok 1
+    un = vdw2_unass
+    if eq un 0
+      put cur_cnt 0 add get cur_cnt 0 1
+      if eq get cur_have 0 0
+        put cur_w0 0 get vm0 0
+        put cur_have 0 1
+      end
+    else
+      if eq sp get my_shard_d 0
+        tid = get task_seq 0
+        put task_seq 0 add tid 1
+        if ne rem tid NUM_WORKERS get my_wid 0
+          ret sp
+        end
+      end
+      vdw2_push sp pick_ord_var un
+      ret add sp 1
+    end
+  end
+  ret sp
+end
+
+fn solve_vdw2_sharded n ulong k0 ulong k1 ulong sd ulong to void
+  build_ap0 n k0
+  build_ap1 n k1
+  build_mid_ord n
+  fmask = sub shl ulong 1 n 1
+  put cur_n 0 n
+  put cur_k0 0 k0
+  put cur_k1 0 k1
+  put cur_fmask 0 fmask
+  put my_shard_d 0 sd
+  put task_seq 0 0
+  put cur_cnt 0 0
+  put cur_nodes 0 0
+  put cur_w0 0 0
+  put cur_have 0 0
+  put vm0 0 0
+  put vm1 0 0
+  put vf0 0 0
+  put vf1 0 0
+
+  ok0 = ulong 1
+  if eq k0 k1
+    ok0 = place_vdw2 0 0
+    if eq ok0 1
+      ok0 = prop_vdw2
+    end
+  end
+  if eq ok0 0
+    ret
+  end
+  un0 = vdw2_unass
+  if eq un0 0
+    if eq get my_wid 0 0
+      put cur_cnt 0 1
+      put cur_w0 0 get vm0 0
+      put cur_have 0 1
+    end
+    ret
+  end
+  vdw2_push 0 pick_ord_var un0
+  sp = ulong 1
+  while gt sp 0 bound 500000000
+    top = sub sp 1
+    step = get st_vstep top
+    if ge step 2
+      sp = top
+    else
+      put st_vstep top add step 1
+      sp = vdw2_step sp top step
+    end
+  end
+end
+
+note ============================================================
+note 3-Color Van der Waerden W(3,3,3) Solver (Sharded)
+note ============================================================
+
+fn place_vdw3 pos ulong col ulong to ulong
+  m = or get sm col shl ulong 1 pos
+  put sm col m
+  f = get sf col
+  cnt = get p0_cnt pos
+  base = mul pos MAX_ADJ
+  for i ulong cnt bound 64
+    idx = get p0_list add base i
+    rem_m = and get ap0_mask idx xor ulong 0xffffffffffffffff m
+    if eq rem_m 0
+      ret 0
+    end
+    if eq and rem_m sub rem_m 1 0
+      f = or f rem_m
+    end
+  end
+  put sf col f
+  ret 1
+end
+
+fn prop_vdw3 to ulong
+  fmask = get cur_fmask 0
+  for iter ulong 64
+    used = or get sm 0 or get sm 1 get sm 2
+    un = and fmask xor ulong 0xffffffffffffffff used
+    if eq un 0
+      ret 1
+    end
+    f0 = get sf 0
+    f1 = get sf 1
+    f2 = get sf 2
+    if ne and un and f0 and f1 f2 0
+      ret 0
+    end
+    fr0 = and un and f1 and f2 xor ulong 0xffffffffffffffff f0
+    if ne fr0 0
+      if eq place_vdw3 ctz64 fr0 0 0
+        ret 0
+      end
+    else
+      fr1 = and un and f0 and f2 xor ulong 0xffffffffffffffff f1
+      if ne fr1 0
+        if eq place_vdw3 ctz64 fr1 1 0
+          ret 0
+        end
+        if lt get s_maxc 0 2
+          put s_maxc 0 2
+        end
+      else
+        fr2 = and un and f0 and f1 xor ulong 0xffffffffffffffff f2
+        if ne fr2 0
+          if eq place_vdw3 ctz64 fr2 2 0
+            ret 0
+          end
+          if lt get s_maxc 0 3
+            put s_maxc 0 3
+          end
+        else
+          ret 1
+        end
+      end
+    end
+  end
+  ret 1
+end
+
+fn pick_vdw3_var un ulong to ulong
+  av2 = and un or get sf 0 or get sf 1 get sf 2
+  if ne av2 0
+    ret pick_ord_var av2
+  end
+  ret pick_ord_var un
+end
+
+fn s_push sp ulong v ulong to void
+  nb = mul sp 4
+  for c ulong 4
+    put st_sm add nb c get sm c
+    put st_sr add nb c get sr c
+    put st_sf add nb c get sf c
+  end
+  put st_smaxc sp get s_maxc 0
+  put st_svar sp v
+  put st_scol sp 0
+end
+
+fn s_pop top ulong to void
+  base = mul top 4
+  for c ulong 4
+    put sm c get st_sm add base c
+    put sr c get st_sr add base c
+    put sf c get st_sf add base c
+  end
+end
+
+fn vdw3_unass to ulong
+  u = or get sm 0 or get sm 1 get sm 2
+  ret and get cur_fmask 0 xor ulong 0xffffffffffffffff u
+end
+
+fn vdw3_step sp ulong top ulong col ulong mc ulong to ulong
+  s_pop top
+  v = get st_svar top
+  if ne and shr get sf col v 1 0
+    ret sp
+  end
+  nd = add get cur_nodes 0 1
+  put cur_nodes 0 nd
+  if ge nd MAX_NODES
+    put dfs_ovf 0 1
+    ret 0
+  end
+  nmc = mc
+  if eq col mc
+    nmc = add mc 1
+  end
+  put s_maxc 0 nmc
+  ok = place_vdw3 v col
+  if eq ok 1
+    ok = prop_vdw3
+  end
+  if eq ok 1
+    un = vdw3_unass
+    if eq un 0
+      put cur_cnt 0 add get cur_cnt 0 1
+      if eq get cur_have 0 0
+        put cur_w0 0 get sm 0
+        put cur_w1 0 get sm 1
+        put cur_w2 0 get sm 2
+        put cur_have 0 1
+      end
+    else
+      if eq sp get my_shard_d 0
+        tid = get task_seq 0
+        put task_seq 0 add tid 1
+        if ne rem tid NUM_WORKERS get my_wid 0
+          ret sp
+        end
+      end
+      s_push sp pick_vdw3_var un
+      ret add sp 1
+    end
+  end
+  ret sp
+end
+
+fn solve_vdw3_sharded n ulong sd ulong to void
+  build_ap0 n 3
+  build_mid_ord n
+  fmask = sub shl ulong 1 n 1
+  put cur_n 0 n
+  put cur_fmask 0 fmask
+  put my_shard_d 0 sd
+  put task_seq 0 0
+  put cur_cnt 0 0
+  put cur_nodes 0 0
+  put cur_w0 0 0
+  put cur_w1 0 0
+  put cur_w2 0 0
+  put cur_have 0 0
+  for c ulong 4
+    put sm c 0
+    put sr c 0
+    put sf c 0
+  end
+  put s_maxc 0 1
+  ok0 = place_vdw3 0 0
+  if eq ok0 1
+    ok0 = prop_vdw3
+  end
+  if eq ok0 0
+    ret
+  end
+  un0 = vdw3_unass
+  s_push 0 pick_vdw3_var un0
+  sp = ulong 1
+  while gt sp 0 bound 500000000
+    top = sub sp 1
+    col = get st_scol top
+    mc = get st_smaxc top
+    lim = add mc 1
+    if gt lim 3
+      lim = 3
+    end
+    if ge col lim
+      sp = top
+    else
+      put st_scol top add col 1
+      sp = vdw3_step sp top col mc
+    end
+  end
+end
+
+note ============================================================
+note 3-Color & 4-Color Strong Schur S(3), S(4) Solver (Sharded + MRV)
+note ============================================================
+
+fn place_schur x ulong c ulong to ulong
+  m_new = or get sm c shl ulong 1 x
+  r_new = or get sr c shl ulong 1 sub 63 x
+  put sm c m_new
+  put sr c r_new
+  sh = sub 63 x
+  nf = or shl m_new x shr m_new x
+  nf = or nf shr r_new sh
+  if eq and x 1 0
+    nf = or nf shl ulong 1 shr x 1
+  end
+  put sf c and or get sf c nf get cur_fmask 0
+  ret 1
+end
+
+fn prop_s3 to ulong
+  fmask = get cur_fmask 0
+  for iter ulong 64
+    used = or get sm 0 or get sm 1 get sm 2
+    un = and fmask xor ulong 0xffffffffffffffff used
+    if eq un 0
+      ret 1
+    end
+    f0 = get sf 0
+    f1 = get sf 1
+    f2 = get sf 2
+    if ne and un and f0 and f1 f2 0
+      ret 0
+    end
+    fr0 = and un and f1 and f2 xor ulong 0xffffffffffffffff f0
+    if ne fr0 0
+      ok = place_schur ctz64 fr0 0
+    else
+      fr1 = and un and f0 and f2 xor ulong 0xffffffffffffffff f1
+      if ne fr1 0
+        ok = place_schur ctz64 fr1 1
+        if lt get s_maxc 0 2
+          put s_maxc 0 2
+        end
+      else
+        fr2 = and un and f0 and f1 xor ulong 0xffffffffffffffff f2
+        if ne fr2 0
+          ok = place_schur ctz64 fr2 2
+          if lt get s_maxc 0 3
+            put s_maxc 0 3
+          end
+        else
+          ret 1
+        end
+      end
+    end
+  end
+  ret 1
+end
+
+fn prop_s4_step un ulong to ulong
+  f0 = get sf 0
+  f1 = get sf 1
+  f2 = get sf 2
+  f3 = get sf 3
+  if ne and un and and f0 f1 and f2 f3 0
+    ret 0
+  end
+  fr0 = and un and and f1 f2 and f3 xor ulong 0xffffffffffffffff f0
+  if ne fr0 0
+    ok = place_schur ctz64 fr0 0
+    ret 2
+  end
+  fr1 = and un and and f0 f2 and f3 xor ulong 0xffffffffffffffff f1
+  if ne fr1 0
+    ok = place_schur ctz64 fr1 1
+    if lt get s_maxc 0 2
+      put s_maxc 0 2
+    end
+    ret 2
+  end
+  fr2 = and un and and f0 f1 and f3 xor ulong 0xffffffffffffffff f2
+  if ne fr2 0
+    ok = place_schur ctz64 fr2 2
+    if lt get s_maxc 0 3
+      put s_maxc 0 3
+    end
+    ret 2
+  end
+  fr3 = and un and and f0 f1 and f2 xor ulong 0xffffffffffffffff f3
+  if ne fr3 0
+    ok = place_schur ctz64 fr3 3
+    if lt get s_maxc 0 4
+      put s_maxc 0 4
+    end
+    ret 2
+  end
+  ret 1
+end
+
+fn prop_s4 to ulong
+  fmask = get cur_fmask 0
+  for iter ulong 64
+    used = or or get sm 0 get sm 1 or get sm 2 get sm 3
+    un = and fmask xor ulong 0xffffffffffffffff used
+    if eq un 0
+      ret 1
+    end
+    st = prop_s4_step un
+    if eq st 0
+      ret 0
+    end
+    if eq st 1
+      ret 1
+    end
+  end
+  ret 1
+end
+
+fn pick_s4_var un ulong to ulong
+  a0 = and un xor ulong 0xffffffffffffffff get sf 0
+  a1 = and un xor ulong 0xffffffffffffffff get sf 1
+  a2 = and un xor ulong 0xffffffffffffffff get sf 2
+  a3 = and un xor ulong 0xffffffffffffffff get sf 3
+  g3 = or and and a0 a1 a2 and and a0 a1 a3
+  g3 = or g3 or and and a0 a2 a3 and and a1 a2 a3
+  av2 = and un xor ulong 0xffffffffffffffff g3
+  if ne av2 0
+    ret ctz64 av2
+  end
+  av3 = and un xor ulong 0xffffffffffffffff and and a0 a1 and a2 a3
+  if ne av3 0
+    ret ctz64 av3
+  end
+  ret ctz64 un
+end
+
+fn schur_unass to ulong
+  u = or or get sm 0 get sm 1 or get sm 2 get sm 3
+  ret and get cur_fmask 0 xor ulong 0xffffffffffffffff u
+end
+
+fn schur_step sp ulong top ulong col ulong mc ulong to ulong
+  s_pop top
+  v = get st_svar top
+  if ne and shr get sf col v 1 0
+    ret sp
+  end
+  nd = add get cur_nodes 0 1
+  put cur_nodes 0 nd
+  if ge nd MAX_NODES
+    put dfs_ovf 0 1
+    ret 0
+  end
+  nmc = mc
+  if eq col mc
+    nmc = add mc 1
+  end
+  put s_maxc 0 nmc
+  ok = place_schur v col
+  if eq get cur_k0 0 3
+    ok = prop_s3
+  else
+    ok = prop_s4
+  end
+  if eq ok 1
+    un = schur_unass
+    if eq un 0
+      put cur_cnt 0 add get cur_cnt 0 1
+      if eq get cur_have 0 0
+        put cur_w0 0 get sm 0
+        put cur_w1 0 get sm 1
+        put cur_w2 0 get sm 2
+        put cur_w3 0 get sm 3
+        put cur_have 0 1
+      end
+    else
+      if eq sp get my_shard_d 0
+        tid = get task_seq 0
+        put task_seq 0 add tid 1
+        if ne rem tid NUM_WORKERS get my_wid 0
+          ret sp
+        end
+      end
+      nv = ctz64 un
+      if eq get cur_k0 0 4
+        nv = pick_s4_var un
+      end
+      s_push sp nv
+      ret add sp 1
+    end
+  end
+  ret sp
+end
+
+fn solve_schur_sharded n ulong r ulong sd ulong to void
+  fmask = shl sub shl ulong 1 n 1 1
+  put cur_n 0 n
+  put cur_k0 0 r
+  put cur_fmask 0 fmask
+  put my_shard_d 0 sd
+  put task_seq 0 0
+  put cur_cnt 0 0
+  put cur_nodes 0 0
+  put cur_w0 0 0
+  put cur_w1 0 0
+  put cur_w2 0 0
+  put cur_w3 0 0
+  put cur_have 0 0
+  for c ulong 4
+    put sm c 0
+    put sr c 0
+    put sf c 0
+  end
+  put s_maxc 0 1
+  ok0 = place_schur 1 0
+  if eq r 3
+    ok0 = prop_s3
+  else
+    ok0 = prop_s4
+  end
+  if eq ok0 0
+    ret
+  end
+  un0 = schur_unass
+  nv0 = ctz64 un0
+  if eq r 4
+    nv0 = pick_s4_var un0
+  end
+  s_push 0 nv0
+  sp = ulong 1
+  while gt sp 0 bound 500000000
+    top = sub sp 1
+    col = get st_scol top
+    mc = get st_smaxc top
+    lim = add mc 1
+    if gt lim r
+      lim = r
+    end
+    if ge col lim
+      sp = top
+    else
+      put st_scol top add col 1
+      sp = schur_step sp top col mc
+    end
+  end
+end
+
+note ============================================================
+note Independent Dual-Oracle Verifiers (Parent Post-Aggregation)
+note ============================================================
+
+fn has_ap_in_mask n ulong k ulong m ulong to ulong
+  km = sub k 1
+  for a ulong n bound 48
+    for d ulong n bound 48
+      if gt d 0
+        if lt add a mul km d n
+          all = ulong 1
+          for t ulong k bound 8
+            if eq and shr m add a mul t d 1 0
+              all = ulong 0
+            end
+          end
+          if eq all 1
+            ret 1
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn has_schur_in_mask n ulong m ulong to ulong
+  for x ulong n bound 48
+    ix = add x 1
+    if ne and shr m ix 1 0
+      for y ulong n bound 48
+        iy = add y 1
+        if ge iy ix
+          iz = add ix iy
+          if le iz n
+            if ne and shr m iy 1 0
+              if ne and shr m iz 1 0
+                ret 1
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+note ============================================================
+note Worker Pipe & Fork Orchestration (Fail-Closed)
+note ============================================================
+
+fn pack_u64_le off ulong v ulong to void
+  for i ulong 8
+    put w_out_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn unpack_u64_le off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    v = or v shl ulong get rcv_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn read_wstatus_u32 to ulong
+  v = ulong 0
+  for i ulong 4
+    v = or v shl ulong get wstatus i mul i 8
+  end
+  ret v
+end
+
+fn run_child wid ulong wr_fd int to void
+  put my_wid 0 wid
+  put dfs_ovf 0 0
+  for k ulong PAYLOAD_U64
+    put w_res k 0
+  end
+  tot_n = ulong 0
+
+  note Parity: W(3,5) N=21, 22
+  solve_vdw2_sharded 21 3 5 3
+  put w_res 0 get cur_cnt 0
+  tot_n = add tot_n get cur_nodes 0
+  solve_vdw2_sharded 22 3 5 3
+  put w_res 1 get cur_cnt 0
+  tot_n = add tot_n get cur_nodes 0
+
+  note Parity: W(4,4) N=34, 35
+  solve_vdw2_sharded 34 4 4 3
+  put w_res 2 get cur_cnt 0
+  tot_n = add tot_n get cur_nodes 0
+  solve_vdw2_sharded 35 4 4 3
+  put w_res 3 get cur_cnt 0
+  tot_n = add tot_n get cur_nodes 0
+
+  note Parity: S(3) N=13, 14
+  solve_schur_sharded 13 3 2
+  put w_res 4 get cur_cnt 0
+  tot_n = add tot_n get cur_nodes 0
+  solve_schur_sharded 14 3 2
+  put w_res 5 get cur_cnt 0
+  tot_n = add tot_n get cur_nodes 0
+
+  note Heavy: W(3,7) N=45, 46
+  solve_vdw2_sharded 45 3 7 4
+  put w_res 6 get cur_cnt 0
+  put w_res 7 get cur_w0 0
+  put w_res 8 get cur_have 0
+  tot_n = add tot_n get cur_nodes 0
+  solve_vdw2_sharded 46 3 7 4
+  put w_res 9 get cur_cnt 0
+  tot_n = add tot_n get cur_nodes 0
+
+  note Heavy: W(3,3,3) N=26, 27
+  solve_vdw3_sharded 26 4
+  put w_res 10 get cur_cnt 0
+  put w_res 11 get cur_w0 0
+  put w_res 12 get cur_w1 0
+  put w_res 13 get cur_w2 0
+  put w_res 14 get cur_have 0
+  tot_n = add tot_n get cur_nodes 0
+  solve_vdw3_sharded 27 4
+  put w_res 15 get cur_cnt 0
+  tot_n = add tot_n get cur_nodes 0
+
+  note Heavy: S(4) N=44, 45
+  solve_schur_sharded 44 4 4
+  put w_res 16 get cur_cnt 0
+  put w_res 17 get cur_w0 0
+  put w_res 18 get cur_w1 0
+  put w_res 19 get cur_w2 0
+  put w_res 20 get cur_w3 0
+  put w_res 21 get cur_have 0
+  tot_n = add tot_n get cur_nodes 0
+  solve_schur_sharded 45 4 4
+  put w_res 22 get cur_cnt 0
+  tot_n = add tot_n get cur_nodes 0
+
+  put w_res 23 tot_n
+  put w_res 24 get dfs_ovf 0
+
+  for k2 ulong PAYLOAD_U64
+    pack_u64_le mul k2 8 get w_res k2
+  end
+  sent = ulong 0
+  while lt sent PAYLOAD_BYT bound 512
+    kw = write wr_fd w_out_buf sent sub PAYLOAD_BYT sent
+    if le kw 0
+      exit 91
+    end
+    sent = add sent ulong kw
+  end
+  cw = fclose wr_fd
+  exit 0
+end
+
+fn read_pbuf_i32 off ulong to int
+  v = ulong 0
+  for i ulong 4
+    v = or v shl ulong get pbuf add off i mul i 8
+  end
+  ret int v
+end
+
+fn spawn_worker w ulong to long
+  if lt pipefds pbuf 0 8 0 0
+    ret -11
+  end
+  out_rd = read_pbuf_i32 0
+  out_wr = read_pbuf_i32 4
+  pid = fork
+  if lt pid 0
+    ret -12
+  end
+  if eq pid 0
+    c_r = fclose out_rd
+    run_child w out_wr
+  end
+  c_w = fclose out_wr
+  put pids w int pid
+  put out_rd_fds w out_rd
+  ret 0
+end
+
+fn read_worker w ulong fd int to long
+  tot = ulong 0
+  while lt tot PAYLOAD_BYT bound 512
+    k = read fd rcv_buf tot sub PAYLOAD_BYT tot
+    if le k 0
+      ret -21
+    end
+    tot = add tot ulong k
+  end
+  base = mul w PAYLOAD_U64
+  for k ulong PAYLOAD_U64
+    put agg_res add base k unpack_u64_le mul k 8
+  end
+  ret 0
+end
+
+fn check_dok45 have ulong to ulong
+  if eq have 0
+    ret 0
+  end
+  m0 = get tot_res 7
+  fm = sub shl ulong 1 45 1
+  m1 = and fm xor ulong 0xffffffffffffffff m0
+  if ne has_ap_in_mask 45 3 m0 0
+    ret 0
+  end
+  if ne has_ap_in_mask 45 7 m1 0
+    ret 0
+  end
+  ret 1
+end
+
+fn check_dok26 have ulong to ulong
+  if eq have 0
+    ret 0
+  end
+  c0 = get tot_res 11
+  c1 = get tot_res 12
+  c2 = get tot_res 13
+  fm = sub shl ulong 1 26 1
+  if ne or c0 or c1 c2 fm
+    ret 0
+  end
+  if or ne and c0 c1 0 or ne and c0 c2 0 ne and c1 c2 0
+    ret 0
+  end
+  if ne has_ap_in_mask 26 3 c0 0
+    ret 0
+  end
+  if ne has_ap_in_mask 26 3 c1 0
+    ret 0
+  end
+  if ne has_ap_in_mask 26 3 c2 0
+    ret 0
+  end
+  ret 1
+end
+
+fn check_dok44 have ulong to ulong
+  if eq have 0
+    ret 0
+  end
+  s0 = get tot_res 17
+  s1 = get tot_res 18
+  s2 = get tot_res 19
+  s3 = get tot_res 20
+  fm = shl sub shl ulong 1 44 1 1
+  if ne or or s0 s1 or s2 s3 fm
+    ret 0
+  end
+  if ne has_schur_in_mask 44 s0 0
+    ret 0
+  end
+  if ne has_schur_in_mask 44 s1 0
+    ret 0
+  end
+  if ne has_schur_in_mask 44 s2 0
+    ret 0
+  end
+  if ne has_schur_in_mask 44 s3 0
+    ret 0
+  end
+  ret 1
+end
+
+fn aggregate_and_check dt_ms ulong to int
+  for k ulong PAYLOAD_U64
+    put tot_res k 0
+  end
+  have45 = ulong 0
+  have26 = ulong 0
+  have44 = ulong 0
+  for w ulong NUM_WORKERS
+    base = mul w PAYLOAD_U64
+    put tot_res 0 add get tot_res 0 get agg_res add base 0
+    put tot_res 1 add get tot_res 1 get agg_res add base 1
+    put tot_res 2 add get tot_res 2 get agg_res add base 2
+    put tot_res 3 add get tot_res 3 get agg_res add base 3
+    put tot_res 4 add get tot_res 4 get agg_res add base 4
+    put tot_res 5 add get tot_res 5 get agg_res add base 5
+    put tot_res 6 add get tot_res 6 get agg_res add base 6
+    put tot_res 9 add get tot_res 9 get agg_res add base 9
+    put tot_res 10 add get tot_res 10 get agg_res add base 10
+    put tot_res 15 add get tot_res 15 get agg_res add base 15
+    put tot_res 16 add get tot_res 16 get agg_res add base 16
+    put tot_res 22 add get tot_res 22 get agg_res add base 22
+    put tot_res 23 add get tot_res 23 get agg_res add base 23
+    put tot_res 24 add get tot_res 24 get agg_res add base 24
+    if and eq have45 0 ne get agg_res add base 8 0
+      put tot_res 7 get agg_res add base 7
+      have45 = ulong 1
+    end
+    if and eq have26 0 ne get agg_res add base 14 0
+      put tot_res 11 get agg_res add base 11
+      put tot_res 12 get agg_res add base 12
+      put tot_res 13 get agg_res add base 13
+      have26 = ulong 1
+    end
+    if and eq have44 0 ne get agg_res add base 21 0
+      put tot_res 17 get agg_res add base 17
+      put tot_res 18 get agg_res add base 18
+      put tot_res 19 get agg_res add base 19
+      put tot_res 20 get agg_res add base 20
+      have44 = ulong 1
+    end
+  end
+
+  dok45 = check_dok45 have45
+  dok26 = check_dok26 have26
+  dok44 = check_dok44 have44
+
+  ostr s_p1
+  odec get tot_res 0
+  ostr s_p2
+  odec get tot_res 1
+  ostr s_nl
+  ostr s_p3
+  odec get tot_res 2
+  ostr s_p4
+  odec mul get tot_res 2 2
+  ostr s_p5
+  odec get tot_res 3
+  ostr s_nl
+  ostr s_p6
+  odec get tot_res 4
+  ostr s_p7
+  odec get tot_res 5
+  ostr s_nl
+
+  ostr s_h1
+  odec get tot_res 6
+  ostr s_h2
+  odec get tot_res 9
+  ostr s_w0
+  ohex64 get tot_res 7
+  ostr s_dok
+  odec dok45
+  ostr s_nl
+
+  ostr s_h3
+  odec get tot_res 10
+  ostr s_h4
+  odec get tot_res 15
+  ostr s_w0
+  ohex64 get tot_res 11
+  ostr s_w1
+  ohex64 get tot_res 12
+  ostr s_w2
+  ohex64 get tot_res 13
+  ostr s_dok
+  odec dok26
+  ostr s_nl
+
+  ostr s_h5
+  odec get tot_res 16
+  ostr s_h6
+  odec get tot_res 22
+  ostr s_w0
+  ohex64 get tot_res 17
+  ostr s_w1
+  ohex64 get tot_res 18
+  ostr s_w2
+  ohex64 get tot_res 19
+  ostr s_w3
+  ohex64 get tot_res 20
+  ostr s_dok
+  odec dok44
+  ostr s_nl
+
+  ostr s_tm
+  odec get tot_res 23
+  ostr s_ms
+  odec dt_ms
+  ostr s_nl
+  oflush
+
+  if ne get tot_res 24 0
+    ret 30
+  end
+  note Exact parity with portable single-core collider
+  if ne get tot_res 0 14
+    ret 31
+  end
+  if ne get tot_res 1 0
+    ret 31
+  end
+  if ne get tot_res 2 14
+    ret 31
+  end
+  if ne get tot_res 3 0
+    ret 31
+  end
+  if ne get tot_res 4 3
+    ret 31
+  end
+  if ne get tot_res 5 0
+    ret 31
+  end
+  note Heavy threshold checks & dual-oracle witness checks
+  if or eq get tot_res 6 0 or ne get tot_res 9 0 ne dok45 1
+    ret 32
+  end
+  if or eq get tot_res 10 0 or ne get tot_res 15 0 ne dok26 1
+    ret 33
+  end
+  if or eq get tot_res 16 0 or ne get tot_res 22 0 ne dok44 1
+    ret 34
+  end
+  ret 0
+end
+
+fn main to int
+  if ne init_debruijn 0
+    ret 10
+  end
+  ostr s_hdr
+  oflush
+  t0 = ulong monons
+  for w ulong NUM_WORKERS
+    if lt spawn_worker w 0
+      ostr s_fail
+      odec 201
+      ostr s_nl
+      oflush
+      ret 201
+    end
+  end
+  for w2 ulong NUM_WORKERS
+    fd = get out_rd_fds w2
+    rr = read_worker w2 fd
+    cf = fclose fd
+    if lt rr 0
+      ostr s_fail
+      odec 202
+      ostr s_nl
+      oflush
+      ret 202
+    end
+  end
+  for w3 ulong NUM_WORKERS
+    wp = waitpid get pids w3 wstatus 0 4 0
+    if or le wp 0 ne read_wstatus_u32 0
+      ostr s_fail
+      odec 203
+      ostr s_nl
+      oflush
+      ret 203
+    end
+  end
+  t1 = ulong monons
+  dt_ms = div sub t1 t0 1000000
+  if eq dt_ms 0
+    dt_ms = ulong 1
+  end
+  rc = aggregate_and_check dt_ms
+  if ne rc int 0
+    ostr s_fail
+    odec ulong rc
+    ostr s_nl
+    oflush
+    ret rc
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end

@@ -104,6 +104,7 @@ if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_mcsp_witt_ghost_sm121_gemm.om" "$ROOT/build/omsci_mcsp_witt_ghost_sm121_gemm"
   compile_om "$ROOT/src/omsci_matmul4x4_sm121_gemm.om" "$ROOT/build/omsci_matmul4x4_sm121_gemm"
   compile_om "$ROOT/src/omsci_su2_wilson_rg_sm121_gemm.om" "$ROOT/build/omsci_su2_wilson_rg_sm121_gemm"
+  compile_om "$ROOT/src/omsci_navier_stokes_biot_savart_sm121_gemm.om" "$ROOT/build/omsci_navier_stokes_biot_savart_sm121_gemm"
 fi
 compile_om "$ROOT/src/omsci_ultrametric_bipartite_publish.om" "$ROOT/build/omsci_ultrametric_bipartite_publish"
 compile_om "$ROOT/src/omsci_open_kissing_collider.om" "$ROOT/build/omsci_open_kissing_collider"
@@ -118,6 +119,8 @@ compile_om "$ROOT/src/omsci_su2_wilson_rg_tomography.om" "$ROOT/build/omsci_su2_
 compile_om "$ROOT/src/omsci_su2_wilson_rg_publish.om" "$ROOT/build/omsci_su2_wilson_rg_publish"
 compile_om "$ROOT/src/omsci_bsd_noncm_murmuration_harmonics.om" "$ROOT/build/omsci_bsd_noncm_murmuration_harmonics"
 compile_om "$ROOT/src/omsci_bsd_noncm_murmuration_harmonics_publish.om" "$ROOT/build/omsci_bsd_noncm_murmuration_harmonics_publish"
+compile_om "$ROOT/src/omsci_navier_stokes_biot_savart.om" "$ROOT/build/omsci_navier_stokes_biot_savart"
+compile_om "$ROOT/src/omsci_navier_stokes_biot_savart_publish.om" "$ROOT/build/omsci_navier_stokes_biot_savart_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -321,6 +324,12 @@ if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
 fi
 "$ROOT/build/omsci_bsd_noncm_murmuration_harmonics" "$ROOT/paper/bsd_noncm_murmuration_harmonics.omp"
 { printf 'VERI'; cat "$ROOT/paper/bsd_noncm_murmuration_harmonics.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_navier_stokes_biot_savart" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_navier_stokes_biot_savart" > "$ROOT/paper/navier_stokes_biot_savart_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/navier_stokes_biot_savart_collider.omp"; } | "$ROOT/build/omsci_core"
+if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
+  "$ROOT/build/omsci_navier_stokes_biot_savart_sm121_gemm" --sim
+fi
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -436,6 +445,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/bsd_noncm_murmuration_harmonics.omp"; } | "$ROOT/build/omsci_bsd_noncm_murmuration_harmonics_publish" > "$ROOT/paper/bsd_noncm_murmuration_harmonics.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/bsd_noncm_murmuration_harmonics.omp"; } | "$ROOT/build/omsci_bsd_noncm_murmuration_harmonics_publish" > "$ROOT/paper/bsd_noncm_murmuration_harmonics.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/bsd_noncm_murmuration_harmonics.omp"; } | "$ROOT/build/omsci_bsd_noncm_murmuration_harmonics_publish" > "$ROOT/paper/bsd_noncm_murmuration_harmonics.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/navier_stokes_biot_savart_collider.omp"; } | "$ROOT/build/omsci_navier_stokes_biot_savart_publish" > "$ROOT/paper/navier_stokes_biot_savart_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/navier_stokes_biot_savart_collider.omp"; } | "$ROOT/build/omsci_navier_stokes_biot_savart_publish" > "$ROOT/paper/navier_stokes_biot_savart_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/navier_stokes_biot_savart_collider.omp"; } | "$ROOT/build/omsci_navier_stokes_biot_savart_publish" > "$ROOT/paper/navier_stokes_biot_savart_collider.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -521,24 +533,50 @@ cat \
   "$ROOT/paper/mcsp_witt_ghost_collider.omp" \
   "$ROOT/paper/matmul4x4_hensel_collider.omp" \
   "$ROOT/paper/su2_wilson_rg_tomography_collider.omp" \
-  "$ROOT/paper/bsd_noncm_murmuration_harmonics.omp" > "$ROOT/build/all37_tampered.bin"
-if [ "$(wc -c < "$ROOT/build/all37_tampered.bin" | tr -d ' ')" -ne 24864 ]; then
-  echo "FAIL: all37_tampered.bin length mismatch (expected 24864 bytes)" >&2
+  "$ROOT/paper/bsd_noncm_murmuration_harmonics.omp" \
+  "$ROOT/paper/navier_stokes_biot_savart_collider.omp" > "$ROOT/build/all38_tampered.bin"
+if [ "$(wc -c < "$ROOT/build/all38_tampered.bin" | tr -d ' ')" -ne 25536 ]; then
+  echo "FAIL: all38_tampered.bin length mismatch (expected 25536 bytes)" >&2
   exit 1
 fi
-# Flip 1 byte inside capsule #37 (bsd_noncm_murmuration_harmonics.omp, offset 36*672 + 192 = 24384) so length check passes and cryptographic verifier rejects
-printf '\377' | dd of="$ROOT/build/all37_tampered.bin" bs=1 seek=24384 count=1 conv=notrunc 2>/dev/null
+# Flip 1 byte inside capsule #38 (navier_stokes_biot_savart_collider.omp, offset 37*672 + 192 = 25056) so length check passes and cryptographic verifier rejects
+printf '\377' | dd of="$ROOT/build/all38_tampered.bin" bs=1 seek=25056 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all37_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all38_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all37_tampered.bin"
+rm -f "$ROOT/build/all38_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 37-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 38-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_37th_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_38th_capsule PASS rc=61 bytes_emitted=0"
+
+cp "$ROOT/paper/navier_stokes_biot_savart_collider.omp" "$ROOT/build/nsbs_tampered.omp"
+printf '\377' | dd of="$ROOT/build/nsbs_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'TEX1'; cat "$ROOT/build/nsbs_tampered.omp"; } | "$ROOT/build/omsci_navier_stokes_biot_savart_publish" > "$ROOT/build/tampered_nsbs.tex"
+NSTRC="$?"
+set -e
+rm -f "$ROOT/build/nsbs_tampered.omp"
+if [ "$NSTRC" -ne 61 ] || [ -s "$ROOT/build/tampered_nsbs.tex" ]; then
+  echo "FAIL: 1-byte tampered capsule was not refused cleanly by navier_stokes_biot_savart publisher (rc=$NSTRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_nsbs.tex"
+echo "  nsbs_neg_ctrl_1byte_tamper PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/bsd_collider.omp"; } | "$ROOT/build/omsci_navier_stokes_biot_savart_publish" > "$ROOT/build/swapped_nsbs.tex"
+NSSRC="$?"
+set -e
+if [ "$NSSRC" -ne 61 ] || [ -s "$ROOT/build/swapped_nsbs.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by navier_stokes_biot_savart publisher (rc=$NSSRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_nsbs.tex"
+echo "  nsbs_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
 set +e
 { printf 'TEX1'; cat "$ROOT/paper/bsd_cassels_tate_4selmer.omp"; } | "$ROOT/build/omsci_bsd_noncm_murmuration_harmonics_publish" > "$ROOT/build/swapped_noncm.tex"
@@ -709,8 +747,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null)
-  echo "  tectonic_pdf PASS (33/33 gate PDFs built: bsd_noncm_murmuration_harmonics=$(ls -lh "$ROOT/paper/bsd_noncm_murmuration_harmonics.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null)
+  echo "  tectonic_pdf PASS (34/34 gate PDFs built: navier_stokes_biot_savart_collider=$(ls -lh "$ROOT/paper/navier_stokes_biot_savart_collider.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -753,6 +791,7 @@ fi
     src/omsci_mcsp_witt_ghost.om src/omsci_mcsp_witt_ghost_20core.om src/omsci_mcsp_witt_ghost_sm121_gemm.om src/omsci_mcsp_witt_ghost_publish.om \
     src/omsci_matmul4x4_hensel.om src/omsci_matmul4x4_hensel_20core.om src/omsci_matmul4x4_sm121_gemm.om src/omsci_matmul4x4_hensel_publish.om \
     src/omsci_su2_wilson_rg_tomography.om src/omsci_su2_wilson_rg_20core.om src/omsci_su2_wilson_rg_sm121_gemm.om src/omsci_su2_wilson_rg_publish.om \
+    src/omsci_navier_stokes_biot_savart.om src/omsci_navier_stokes_biot_savart_20core.om src/omsci_navier_stokes_biot_savart_sm121_gemm.om src/omsci_navier_stokes_biot_savart_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
     proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean proofs/QuantumCircuitDecoherenceLookahead.lean proofs/OpenKissingDuality.lean \
@@ -802,6 +841,8 @@ fi
     paper/su2_wilson_rg_tomography_collider.omp paper/su2_wilson_rg_tomography_collider.tex paper/su2_wilson_rg_tomography_collider.zenodo.json paper/su2_wilson_rg_tomography_collider.cff \
     proofs/BsdNoncmMurmurations.lean receipts/bsd_noncm_murmuration_harmonics_receipt.md receipts/bsd_noncm_20core_run.txt \
     paper/bsd_noncm_murmuration_harmonics.omp paper/bsd_noncm_murmuration_harmonics.tex paper/bsd_noncm_murmuration_harmonics.zenodo.json paper/bsd_noncm_murmuration_harmonics.cff \
+    proofs/NavierStokesBiotSavartLaw.lean \
+    paper/navier_stokes_biot_savart_collider.omp paper/navier_stokes_biot_savart_collider.tex paper/navier_stokes_biot_savart_collider.zenodo.json paper/navier_stokes_biot_savart_collider.cff \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

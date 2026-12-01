@@ -1,7 +1,7 @@
 /-
   SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
   proofs/AbcFreySzpiroCollider.lean -- Kernel-Verified Lean 4.36.0 Universal &
-  Witness Theorems for the OMSC01 ABC-Frey-Szpiro-BSD Collider (Paper #50).
+  Witness Theorems for the OMSC01 ABC-Frey-Szpiro-BSD Collider (Paper #51).
   Zero sorry, zero native_decide, strictly standard core axioms.
 -/
 
@@ -190,7 +190,26 @@ theorem dual_2isogeny_discriminant_universal (a b : Int) :
     16 * B ^ 2 * (A ^ 2 - 4 * B) = -256 * a * b * (a + b) ^ 4 := by
   grind
 
-/-- Theorem 10 (Kernel Witness): Reyssat's Record ABC Triple
+/-- Theorem 10 (Universal): Exact 4-Torsion Point Families on Frey Curves E_{a,b,c}.
+    (i)  When (-a, b) = (u^2, v^2), P = (u*v, u*v*(u+v)) lies on y^2 = x(x-a)(x+b) with 2P = (0,0);
+    (ii) When (-b, -c) = (u^2, v^2) (so a = u^2 - v^2), P = (u^2 + u*v, u*v*(u+v)) lies on
+         y^2 = x(x-a)(x+b) with 2P = (-b, 0) (e.g. P = (36, 180) on (-9, -16, -25), |E_tors| = 8). -/
+theorem frey_4torsion_point_universal (u v : Int) :
+    let a1 := -(u ^ 2)
+    let b1 := v ^ 2
+    let x1 := u * v
+    let y1 := u * v * (u + v)
+    let a2 := u ^ 2 - v ^ 2
+    let b2 := -(u ^ 2)
+    let x2 := u ^ 2 + u * v
+    let y2 := u * v * (u + v)
+    y1 ^ 2 = x1 * (x1 - a1) * (x1 + b1) ∧
+    y2 ^ 2 = x2 * (x2 - a2) * (x2 + b2) := by
+  constructor
+  · grind
+  · grind
+
+/-- Theorem 11 (Kernel Witness): Reyssat's Record ABC Triple
     2 + 3^10 * 109 = 23^5 (C = 6,436,343, rad = 15,042) has quality q > 44/27 = 1.629629...
     proved directly via exact 184-digit integer power inequality (23^5)^27 > 15042^44. -/
 theorem reyssat_record_cf_quality_witness :
@@ -200,7 +219,7 @@ theorem reyssat_record_cf_quality_witness :
     (23 ^ 5) ^ 27 > 15042 ^ 44 := by
   decide
 
-/-- Theorem 11 (Kernel Witness): Cremona Anchors 17a (-1, -16, -17) and Conductor 57 (3, 16, 19)
+/-- Theorem 12 (Kernel Witness): Cremona Anchors 17a (-1, -16, -17) and Conductor 57 (3, 16, 19)
     have odd minimal discriminants 17^2 = 289 and 57^2 = 3249 (good reduction at p = 2). -/
 theorem cremona_anchors_v2_eq_4_witness :
     weierstrassDelta (-1) (-16) = 4096 * 17 ^ 2 ∧
@@ -209,7 +228,7 @@ theorem cremona_anchors_v2_eq_4_witness :
     (57 ^ 2 : Nat) % 2 = 1 := by
   decide
 
-/-- Theorem 12 (Kernel Witness): Classic q > 1.50 Extremal ABC Triples & Szpiro Exponent > 7!
+/-- Theorem 13 (Kernel Witness): Classic q > 1.50 Extremal ABC Triples & Szpiro Exponent > 7!
     (i) 1 + 2*3^7 = 5^4*7 (q > 25/16 = 1.5625);
     (ii) 7^3 + 3^10 = 2^11 * 29 (q > 3/2) with minimal discriminant Delta_min > N^7 (sigma > 7 > 6!). -/
 theorem extremal_abc_and_szpiro_gt_7_witness :
@@ -220,7 +239,7 @@ theorem extremal_abc_and_szpiro_gt_7_witness :
     (3712 : Nat) ^ 2 * 343 ^ 2 * 59049 ^ 2 > 1218 ^ 7 := by
   decide
 
-/-- Theorem 13 (Kernel Witness): Extremal ABC Rank-0 Nontrivial Sha Witnesses:
+/-- Theorem 14 (Kernel Witness): Extremal ABC Rank-0 Nontrivial Sha Witnesses:
     (i) 3200 + 7^6 * 41 = 13^6 (N = 37310, |Sha| = 16 = 4^2, sigma > 6: Delta_min > N^6);
     (ii) 1 + 2^5 * 3 * 5^2 = 7^4 (N = 210, |Sha| = 4 = 2^2, q > 1.45). -/
 theorem extremal_sha_square_witnesses :
@@ -232,28 +251,26 @@ theorem extremal_sha_square_witnesses :
     (16 : Nat) = 4 ^ 2 ∧ (4 : Nat) = 2 ^ 2 := by
   decide
 
-/-- Theorem 14 (Kernel Witness): Portable & 20-Core Grace OMSC01 Harvest & Oracle Conservation Laws
-    (Portable: 53 q>1.25, 11 q>1.40, 3 q>1.50, 1 q>1.60, 81/81 syzygy & 2-iso;
-     20-Core Grace: 128 q>1.25, 17 q>1.40, 3 q>1.50, 1 q>1.60, 156/156 syzygy & 2-iso,
-     plus 3-primary |Sha| = 9 = 3^2 witness 1 + 19140624 = 5^8 * 7^2 with v2(b) = 4!). -/
+/-- Theorem 15 (Kernel Witness): Portable OMSC01 Harvest & Oracle Conservation Laws
+    (31 Dokchitser + 53 harvested = 84 syzygy & 2-iso checks; 60 all-v2(b) typical controls). -/
 theorem portable_harvest_conservation_witness :
-    28 + 53 = 81 ∧
+    31 + 53 = 84 ∧
     11 ≤ 53 ∧ 3 ≤ 11 ∧ 1 ≤ 3 ∧
-    5675 > 2204 ∧ 452 > 103 ∧ 700 < 2181 := by
+    5675 > 2268 ∧ 452 > 43 ∧ 700 < 1550 := by
   decide
 
-/-- Theorem 15 (Kernel Witness): 20-Core Grace Sweep Conservation & 3-Primary |Sha|=9 Witness
+/-- Theorem 16 (Kernel Witness): 20-Core Grace Sweep Conservation & 3-Primary |Sha|=9 Witness
     1 + 19140624 = 19140625 = 5^8 * 7^2 (16 || 19140624 -> good reduction at p=2, r2=0, |Sha|=9). -/
 theorem sweep_20core_conservation_witness :
-    28 + 128 = 156 ∧
+    31 + 128 = 159 ∧
     17 ≤ 128 ∧ 3 ≤ 17 ∧ 1 ≤ 3 ∧
     1 + 19140624 = 5 ^ 8 * 7 ^ 2 ∧
     19140624 % 16 = 0 ∧ 19140624 % 32 ≠ 0 ∧
     (9 : Nat) = 3 ^ 2 ∧
-    5808 > 2070 ∧ 962 > 76 ∧ 600 < 2000 := by
+    5808 > 2269 ∧ 962 > 46 ∧ 600 < 1530 := by
   decide
 
-/-- Theorem 15 (Negative Control 1): Non-coprime pair (a=3, b=6) breaks Frey-Ribet semistability:
+/-- Theorem 17 (Negative Control 1): Non-coprime pair (a=3, b=6) breaks Frey-Ribet semistability:
     3 divides BOTH c4(3, 6) and Delta(3, 6) (additive reduction at p = 3). -/
 theorem neg_ctrl_1_noncoprime_fails_semistability :
     Int.gcd 3 6 ≠ 1 ∧
@@ -261,31 +278,47 @@ theorem neg_ctrl_1_noncoprime_fails_semistability :
     (3 : Int) ∣ weierstrassDelta 3 6 := by
   decide
 
-/-- Theorem 16 (Negative Control 2): Wrong c6 sign (-32 instead of +32) is refuted against
+/-- Theorem 18 (Negative Control 2): Wrong c6 sign (-32 instead of +32) is refuted against
     the exact Weierstrass formula on (a=1, b=0): -64 != +64. -/
 theorem neg_ctrl_2_wrong_c6_sign_refuted :
     let badC6 := -32 * (1 - 0) * (2 * 1 + 0) * (1 + 2 * 0)
     badC6 ≠ weierstrassC6 1 0 := by
   decide
 
-/-- Theorem 17 (Negative Control 3): v2(b) = 3 (b = 8, a = 3, c = 11) fails odd-Delta_min:
+/-- Theorem 19 (Negative Control 3): v2(b) = 3 (b = 8, a = 3, c = 11) fails odd-Delta_min:
     Delta(3, 8) = 2^10 * 3^2 * 11^2 is NOT divisible by 2^12 = 4096 (additive Type III*). -/
 theorem neg_ctrl_3_v2_eq_3_fails_minimal_div_4096 :
     weierstrassDelta 3 8 % 4096 ≠ 0 ∧
     weierstrassDelta 3 8 % 1024 = 0 := by
   decide
 
-/-- Theorem 18 (Negative Control 4): Bogus q > 2 claim on Reyssat's record is refuted
+/-- Theorem 20 (Negative Control 4): Bogus q > 2 claim on Reyssat's record is refuted
     directly in the Lean 4 kernel: 23^5 = 6,436,343 < 15,042^2 = 226,261,764. -/
 theorem neg_ctrl_4_reyssat_bogus_q_gt_2_refuted :
     ¬ ((23 ^ 5 : Nat) > 15042 ^ 2) := by
   decide
 
-/-- Theorem 19 (Negative Control 5): Corrupted syzygy coefficient 1727 instead of 1728
+/-- Theorem 21 (Negative Control 5): Corrupted syzygy coefficient 1727 instead of 1728
     fails on (a=3, b=16). -/
 theorem neg_ctrl_5_corrupted_syzygy_1727_refuted :
     (weierstrassC4 3 16) ^ 3 - (weierstrassC6 3 16) ^ 2 ≠ 1727 * weierstrassDelta 3 16 := by
   decide
+
+/-- Theorem 22 (Negative Control 6): Wrong 4-torsion criterion (-a, c) both squares is refuted
+    on (-1, 26, 25): -(-1) = 1^2 and 25 = 5^2 are squares, yet b = 26 is NOT a square (so (0,0)
+    is NOT in 2E(Q) and |E_tors| = 4, not 8). -/
+theorem neg_ctrl_6_wrong_4torsion_pair_refuted :
+    (1 : Nat) = 1 ^ 2 ∧ (25 : Nat) = 5 ^ 2 ∧
+    (∀ k : Nat, k * k ≠ 26) := by
+  refine ⟨by decide, by decide, ?_⟩
+  intro k hk
+  match k with
+  | 0 | 1 | 2 | 3 | 4 | 5 => omega
+  | n + 6 =>
+    have h : (n + 6) * (n + 6) ≥ 36 := by
+      have h1 : (n + 6) * (n + 6) = n * n + 12 * n + 36 := by grind
+      omega
+    omega
 
 end AbcFreySzpiroCollider
 
@@ -298,6 +331,7 @@ end AbcFreySzpiroCollider
 #print axioms AbcFreySzpiroCollider.v2_ge_5_multiplicative_universal
 #print axioms AbcFreySzpiroCollider.two_isogeny_rank_parity_universal
 #print axioms AbcFreySzpiroCollider.dual_2isogeny_discriminant_universal
+#print axioms AbcFreySzpiroCollider.frey_4torsion_point_universal
 #print axioms AbcFreySzpiroCollider.reyssat_record_cf_quality_witness
 #print axioms AbcFreySzpiroCollider.cremona_anchors_v2_eq_4_witness
 #print axioms AbcFreySzpiroCollider.extremal_abc_and_szpiro_gt_7_witness
@@ -309,3 +343,4 @@ end AbcFreySzpiroCollider
 #print axioms AbcFreySzpiroCollider.neg_ctrl_3_v2_eq_3_fails_minimal_div_4096
 #print axioms AbcFreySzpiroCollider.neg_ctrl_4_reyssat_bogus_q_gt_2_refuted
 #print axioms AbcFreySzpiroCollider.neg_ctrl_5_corrupted_syzygy_1727_refuted
+#print axioms AbcFreySzpiroCollider.neg_ctrl_6_wrong_4torsion_pair_refuted

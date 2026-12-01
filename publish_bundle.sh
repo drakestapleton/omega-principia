@@ -52,14 +52,32 @@ if [ "$ZENODO_ONLY" = "0" ]; then
   AI_DISC="$(printf '%s\n' "$AX_AUTH" | sed -n 's/^AI_DISCLOSURE=//p')"
 fi
 
-# 2. Fetch tokens from env or Atlas Vault on Spark (never echo tokens)
+# 2. Fetch tokens from env or Atlas Vault / config on Spark with LAN fallback (never echo tokens)
+resolve_spark_host() {
+  if ssh -o ControlPath=none -o ConnectTimeout=5 -o BatchMode=yes spark true >/dev/null 2>&1; then
+    printf 'spark'
+  elif ssh -o ControlPath=none -o ConnectTimeout=5 -o BatchMode=yes drakestapleton@192.168.1.108 true >/dev/null 2>&1; then
+    printf 'drakestapleton@192.168.1.108'
+  else
+    printf ''
+  fi
+}
 ZEN_TOKEN="${ZENODO_TOKEN:-}"
+SPARK_HOST=""
 if [ "$ALPHAXIV_ONLY" = "0" ] && [ -z "$ZEN_TOKEN" ]; then
-  ZEN_TOKEN="$(ssh -o ControlPath=none -o ConnectTimeout=8 -o BatchMode=yes spark '~/.local/bin/atlas-vault get ZENODO_TOKEN' 2>/dev/null | tr -d ' \t\r\n' || true)"
+  SPARK_HOST="$(resolve_spark_host)"
+  if [ -n "$SPARK_HOST" ]; then
+    ZEN_TOKEN="$(ssh -o ControlPath=none -o ConnectTimeout=8 -o BatchMode=yes "$SPARK_HOST" '~/.local/bin/atlas-vault get ZENODO_TOKEN 2>/dev/null || cat ~/.config/zenodo/token 2>/dev/null' 2>/dev/null | tr -d ' \t\r\n' || true)"
+  fi
 fi
 AX_KEY="${ALPHAXIV_API_KEY:-}"
 if [ "$ZENODO_ONLY" = "0" ] && [ -z "$AX_KEY" ]; then
-  AX_KEY="$(ssh -o ControlPath=none -o ConnectTimeout=8 -o BatchMode=yes spark '~/.local/bin/atlas-vault get ALPHAXIV_API_KEY' 2>/dev/null | tr -d ' \t\r\n' || true)"
+  if [ -z "$SPARK_HOST" ]; then
+    SPARK_HOST="$(resolve_spark_host)"
+  fi
+  if [ -n "$SPARK_HOST" ]; then
+    AX_KEY="$(ssh -o ControlPath=none -o ConnectTimeout=8 -o BatchMode=yes "$SPARK_HOST" '~/.local/bin/atlas-vault get ALPHAXIV_API_KEY' 2>/dev/null | tr -d ' \t\r\n' || true)"
+  fi
 fi
 if [ "$ALPHAXIV_ONLY" = "0" ] && [ -z "$ZEN_TOKEN" ]; then
   echo "FAIL: missing ZENODO_TOKEN" >&2

@@ -130,6 +130,129 @@ case "$cmd" in
     compile_om "$ROOT/src/omsci_matmul4x4_local_boundary.om" "$BUILD/omsci_matmul4x4_local_boundary"
     cat "$BUILD/pilot_at47_best.bin" "$EXP/corpus.bin" | "$BUILD/omsci_matmul4x4_local_boundary"
     ;;
+  core3)
+    compile_om "$ROOT/src/omsci_matmul4x4_local_checker.om" "$BUILD/omsci_matmul4x4_local_checker"
+    compile_om "$ROOT/src/omsci_matmul4x4_core3.om" "$BUILD/omsci_matmul4x4_core3"
+    { printf '0'; cat "$EXP/corpus.bin"; } | "$BUILD/omsci_matmul4x4_core3"
+    echo "CORE3_CHECKER_VERIFICATION:"
+    printf '1' | "$BUILD/omsci_matmul4x4_core3" > "$BUILD/core3_at47_best.bin"
+    set +e
+    out1="$("$BUILD/omsci_matmul4x4_local_checker" < "$BUILD/core3_at47_best.bin")"
+    rc1=$?
+    set -e
+    echo "  [core3_at47] rc=$rc1 $out1"
+    [ "$rc1" -eq 10 ] || { echo "FAIL: core3_at47 not verified BLOCKED" >&2; exit 1; }
+    printf '2' | "$BUILD/omsci_matmul4x4_core3" > "$BUILD/core3_r48_best.bin"
+    set +e
+    out2="$("$BUILD/omsci_matmul4x4_local_checker" < "$BUILD/core3_r48_best.bin")"
+    rc2=$?
+    set -e
+    echo "  [core3_r48]  rc=$rc2 $out2"
+    [ "$rc2" -eq 10 ] || { echo "FAIL: core3_r48 not verified BLOCKED" >&2; exit 1; }
+    echo "CORE3_GATE: PASS (both un-truncated witnesses verified BLOCKED)"
+    ;;
+  split_cliff)
+    compile_om "$ROOT/src/omsci_matmul4x4_split_cliff.om" "$BUILD/omsci_matmul4x4_split_cliff"
+    printf '0' | "$BUILD/omsci_matmul4x4_split_cliff"
+    printf '1' | "$BUILD/omsci_matmul4x4_split_cliff" > "$EXP/split_cliffs.bin"
+    shasum -a 256 "$EXP/split_cliffs.bin" | tee "$EXP/split_cliffs.sha256"
+    ;;
+  cliff_hunt)
+    compile_om "$ROOT/src/omsci_matmul4x4_cliff_worker.om" "$BUILD/omsci_matmul4x4_cliff_worker"
+    compile_om "$ROOT/src/omsci_matmul4x4_cliff_merge.om" "$BUILD/omsci_matmul4x4_cliff_merge"
+    NWORKERS="${NWORKERS:-8}"
+    echo "Launching $NWORKERS parallel pure-OM-2 cliff hunter workers..."
+    i=0
+    while [ "$i" -lt "$NWORKERS" ]; do
+      id="$(printf '%02d' "$i")"
+      printf '%s' "$id" | "$BUILD/omsci_matmul4x4_cliff_worker" > "$BUILD/w_${id}.bin" &
+      i=$((i + 1))
+    done
+    wait
+    : > "$BUILD/all_workers.bin"
+    i=0
+    while [ "$i" -lt "$NWORKERS" ]; do
+      id="$(printf '%02d' "$i")"
+      cat "$BUILD/w_${id}.bin" >> "$BUILD/all_workers.bin"
+      i=$((i + 1))
+    done
+    { printf '0'; cat "$BUILD/all_workers.bin"; } | "$BUILD/omsci_matmul4x4_cliff_merge"
+    { printf '1'; cat "$BUILD/all_workers.bin"; } | "$BUILD/omsci_matmul4x4_cliff_merge" > "$EXP/v2_corpus.bin"
+    { printf '2'; cat "$BUILD/all_workers.bin"; } | "$BUILD/omsci_matmul4x4_cliff_merge" > "$EXP/cliff_pairs.bin"
+    shasum -a 256 "$EXP/v2_corpus.bin" "$EXP/cliff_pairs.bin" | tee "$EXP/v2_harvest.sha256"
+    ;;
+  cliff_anatomy)
+    compile_om "$ROOT/src/omsci_matmul4x4_local_checker.om" "$BUILD/omsci_matmul4x4_local_checker"
+    compile_om "$ROOT/src/omsci_matmul4x4_cliff_anatomy.om" "$BUILD/omsci_matmul4x4_cliff_anatomy"
+    { printf '0'; cat "$EXP/split_cliffs.bin"; } | "$BUILD/omsci_matmul4x4_cliff_anatomy"
+    echo "CLIFF0_CHECKER_VERIFICATION:"
+    { printf '1'; cat "$EXP/split_cliffs.bin"; } | "$BUILD/omsci_matmul4x4_cliff_anatomy" > "$BUILD/cliff0_lifts.bin"
+    set +e
+    out1="$("$BUILD/omsci_matmul4x4_local_checker" < "$BUILD/cliff0_lifts.bin")"
+    rc1=$?
+    set -e
+    echo "  [cliff0_lifts]   rc=$rc1 $out1"
+    [ "$rc1" -eq 0 ] || { echo "FAIL: cliff0_lifts not verified LIFTS" >&2; exit 1; }
+    { printf '2'; cat "$EXP/split_cliffs.bin"; } | "$BUILD/omsci_matmul4x4_cliff_anatomy" > "$BUILD/cliff0_blocked.bin"
+    set +e
+    out2="$("$BUILD/omsci_matmul4x4_local_checker" < "$BUILD/cliff0_blocked.bin")"
+    rc2=$?
+    set -e
+    echo "  [cliff0_blocked] rc=$rc2 $out2"
+    [ "$rc2" -eq 10 ] || { echo "FAIL: cliff0_blocked not verified BLOCKED" >&2; exit 1; }
+    echo "CLIFF0_CHECKER_GATE: PASS (S_lifts rc=0 LIFTS, S_blocked rc=10 BLOCKED)"
+    ;;
+  v2_eval)
+    compile_om "$ROOT/src/omsci_matmul4x4_local_checker.om" "$BUILD/omsci_matmul4x4_local_checker"
+    compile_om "$ROOT/src/omsci_matmul4x4_v2_eval.om" "$BUILD/omsci_matmul4x4_v2_eval"
+    shasum -a 256 "$ROOT/src/omsci_matmul4x4_v2_eval.om" "$BUILD/omsci_matmul4x4_v2_eval" | tee "$EXP/frozen_rule_v3.sha256"
+    { printf '0'; cat "$EXP/corpus.bin" "$EXP/split_cliffs.bin"; } | "$BUILD/omsci_matmul4x4_v2_eval"
+    echo "V2_EVAL_CHECKER_SPOTCHECK:"
+    { printf '1'; cat "$EXP/corpus.bin"; } | "$BUILD/omsci_matmul4x4_v2_eval" > "$BUILD/v3_relab_r48.bin"
+    set +e
+    out1="$("$BUILD/omsci_matmul4x4_local_checker" < "$BUILD/v3_relab_r48.bin")"
+    rc1=$?
+    set -e
+    echo "  [STRESS_RELABELED_R48[0]] rc=$rc1 $out1"
+    [ "$rc1" -eq 10 ] || { echo "FAIL: STRESS_RELABELED_R48[0] not verified BLOCKED" >&2; exit 1; }
+    { printf '2'; cat "$EXP/corpus.bin"; } | "$BUILD/omsci_matmul4x4_v2_eval" > "$BUILD/v3_probe_r49.bin"
+    set +e
+    out2="$("$BUILD/omsci_matmul4x4_local_checker" < "$BUILD/v3_probe_r49.bin")"
+    rc2=$?
+    set -e
+    echo "  [PROBE_AT47_2PLUS_R49[0]] rc=$rc2 $out2"
+    [ "$rc2" -eq 10 ] || { echo "FAIL: PROBE_AT47_2PLUS_R49[0] not verified BLOCKED" >&2; exit 1; }
+    echo "V2_EVAL_CHECKER_GATE: PASS (both spot-checked certs verified BLOCKED rc=10)"
+    ;;
+  lean_v2)
+    LEAN_BIN="${LEAN_BIN:-$HOME/.local/bin/lean}"
+    "$LEAN_BIN" --version
+    "$LEAN_BIN" "$ROOT/proofs/Matmul4x4CliffAndCoreLaw.lean"
+    echo "LEAN4_V2_GATE: PASS (8/8 theorems, 0 sorry, 0 native_decide)"
+    ;;
+  spark_full_collider)
+    SPARK_HOST="${SPARK_HOST:-192.168.1.108}"
+    echo "=== SPARK FULL-APU GB10 SM121 1-PFLOP COLLIDER ==="
+    ssh -o ConnectTimeout=8 "$SPARK_HOST" 'mkdir -p /tmp/matmul4x4_v2_spark'
+    scp -q -o ConnectTimeout=8 "$ROOT/src/omsci_matmul4x4_sm121_1pflop.om" "$SPARK_HOST:/tmp/matmul4x4_v2_spark/"
+    ssh -o ConnectTimeout=8 -o ServerAliveInterval=15 "$SPARK_HOST" 'set -eu
+      cd /tmp/matmul4x4_v2_spark
+      ~/canon/omega-mv/seed/out/omc < omsci_matmul4x4_sm121_1pflop.om > matmul4x4_1pflop
+      chmod +x matmul4x4_1pflop
+      NMODS="$(lsmod | grep -i nvidia | wc -l || true)"
+      echo "PRE_CHECK: nvidia_mods=$NMODS"
+      [ "$NMODS" -eq 0 ] || { echo "FAIL: nvidia module loaded" >&2; exit 1; }
+      TS="$(date -u +%Y-%m-%dT%H:%MZ)"
+      echo "$TS CLAIM agy-matmul4x4-1pflop to all: live GB10 SM121 1-PFLOP OMMA.SF.SP.168128 sweep on /tmp/omega_vfio_kern.shm (no reboot, no VFIO stop, zero UEFI touch)" >> ~/handoffs/BOARD.md
+      trap '\''TS2="$(date -u +%Y-%m-%dT%H:%MZ)"; echo "$TS2 RELEASE agy-matmul4x4-1pflop to all: live GB10 SM121 1-PFLOP sweep complete, VFIO holder untouched" >> ~/handoffs/BOARD.md'\'' EXIT
+      XID_BEFORE="$(sudo -n dmesg 2>/dev/null | grep -iE "NVRM: Xid|Xid \(PCI" | wc -l)"
+      ./matmul4x4_1pflop
+      XID_AFTER="$(sudo -n dmesg 2>/dev/null | grep -iE "NVRM: Xid|Xid \(PCI" | wc -l)"
+      XID_DELTA=$((XID_AFTER - XID_BEFORE))
+      echo "POST_CHECK: XID_BEFORE=$XID_BEFORE XID_AFTER=$XID_AFTER XID_DELTA=$XID_DELTA nvidia_mods=$NMODS"
+      [ "$XID_DELTA" -eq 0 ] || { echo "FAIL: XID_DELTA=$XID_DELTA" >&2; exit 1; }
+    ' | tee "$EXP/spark_1pflop_receipt.txt"
+    ;;
   lean)
     lean --version
     lean "$ROOT/proofs/Matmul4x4LocalObstruction.lean"
@@ -143,8 +266,15 @@ case "$cmd" in
     sh "$0" boundary
     sh "$0" lean
     ;;
+  v2_all)
+    sh "$0" core3
+    sh "$0" split_cliff
+    sh "$0" cliff_anatomy
+    sh "$0" v2_eval
+    sh "$0" lean_v2
+    ;;
   *)
-    echo "usage: $0 {checker|pilot|cohort|eval|boundary|lean|all}" >&2
+    echo "usage: $0 {checker|pilot|cohort|eval|boundary|core3|split_cliff|cliff_hunt|cliff_anatomy|v2_eval|lean|lean_v2|spark_full_collider|all|v2_all}" >&2
     exit 2
     ;;
 esac

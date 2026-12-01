@@ -498,6 +498,91 @@ render_reproduce_md_from_list() {
   [ -n "$omp_files" ] || omp_files="none"
   [ -n "$om_files" ] || om_files="none"
 
+  # Build dependency-ordered Lean commands (extracting any .tar.gz archives first and using -o .olean + LEAN_PATH=. when sibling imports exist)
+  lean_build_cmds="$(awk '
+    function bname(p,   n, a) { n = split(p, a, "/"); return a[n] }
+    {
+      if ($0 == "") next
+      b = bname($0)
+      if (b ~ /\.tar\.gz$/) {
+        tars[++nt] = b
+      } else if (b ~ /\.lean$/) {
+        m = b; sub(/\.lean$/, "", m)
+        mods[++nm] = m
+        mpath[m] = $0
+        mbase[m] = b
+        inset[m] = 1
+      }
+    }
+    END {
+      if (nm == 0) {
+        print "# No .lean files attached in this deposit"
+        exit 0
+      }
+      has_dep = 0
+      for (i = 1; i <= nm; i++) {
+        m = mods[i]; p = mpath[m]
+        while ((getline line < p) > 0) {
+          if (line ~ /^import[ \t]+[A-Za-z0-9_]+/) {
+            sub(/^import[ \t]+/, "", line)
+            sub(/[ \t\r\n].*$/, "", line)
+            if (inset[line] && line != m) {
+              if (!seen[m, line]) {
+                seen[m, line] = 1
+                indeg[m]++
+                dep_of[line] = dep_of[line] " " m
+                needed_olean[line] = 1
+                has_dep = 1
+              }
+            }
+          }
+        }
+        close(p)
+      }
+      for (i = 1; i <= nt; i++) {
+        printf "tar -xzf %s\n", tars[i]
+      }
+      if (!has_dep && nt == 0) {
+        for (i = 1; i <= nm; i++) {
+          printf "lean %s\n", mbase[mods[i]]
+        }
+        exit 0
+      }
+      # Deterministic Kahn topological sort
+      done_n = 0
+      while (done_n < nm) {
+        pick = ""
+        for (i = 1; i <= nm; i++) {
+          m = mods[i]
+          if (!emitted[m] && indeg[m] + 0 == 0) {
+            if (pick == "" || m < pick) pick = m
+          }
+        }
+        if (pick == "") {
+          for (i = 1; i <= nm; i++) {
+            m = mods[i]
+            if (!emitted[m]) { pick = m; break }
+          }
+        }
+        emitted[pick] = 1
+        order[++done_n] = pick
+        nch = split(dep_of[pick], ch, " ")
+        for (j = 1; j <= nch; j++) {
+          if (ch[j] != "") indeg[ch[j]]--
+        }
+      }
+      for (i = 1; i <= done_n; i++) {
+        m = order[i]
+        pfx = (has_dep || nt > 0) ? "LEAN_PATH=. " : ""
+        if (needed_olean[m]) {
+          printf "%slean -o %s.olean %s\n", pfx, m, mbase[m]
+        } else {
+          printf "%slean %s\n", pfx, mbase[m]
+        }
+      }
+    }
+  ' "$list_file")"
+
   primary_omp=""
   if [ -n "$primary_omp_hint" ]; then
     primary_omp="$(basename "$primary_omp_hint")"
@@ -514,6 +599,7 @@ render_reproduce_md_from_list() {
   R_TITLE="$clean_title" \
   R_SOURCE_REV="$source_rev" \
   R_LEAN_FILES="$lean_files" \
+  R_LEAN_BUILD_CMDS="$lean_build_cmds" \
   R_OMP_FILES="$omp_files" \
   R_OM_FILES="$om_files" \
   R_PRIMARY_OMP="$primary_omp" \
@@ -528,13 +614,14 @@ render_reproduce_md_from_list() {
     }
     {
       line = $0
-      line = rep(line, "{{RECORD_ID}}",   ENVIRON["R_REC_ID"])
-      line = rep(line, "{{TITLE}}",       ENVIRON["R_TITLE"])
-      line = rep(line, "{{SOURCE_REV}}",  ENVIRON["R_SOURCE_REV"])
-      line = rep(line, "{{LEAN_FILES}}",  ENVIRON["R_LEAN_FILES"])
-      line = rep(line, "{{OMP_FILES}}",   ENVIRON["R_OMP_FILES"])
-      line = rep(line, "{{OM_FILES}}",    ENVIRON["R_OM_FILES"])
-      line = rep(line, "{{PRIMARY_OMP}}", ENVIRON["R_PRIMARY_OMP"])
+      line = rep(line, "{{RECORD_ID}}",       ENVIRON["R_REC_ID"])
+      line = rep(line, "{{TITLE}}",           ENVIRON["R_TITLE"])
+      line = rep(line, "{{SOURCE_REV}}",      ENVIRON["R_SOURCE_REV"])
+      line = rep(line, "{{LEAN_FILES}}",      ENVIRON["R_LEAN_FILES"])
+      line = rep(line, "{{LEAN_BUILD_CMDS}}", ENVIRON["R_LEAN_BUILD_CMDS"])
+      line = rep(line, "{{OMP_FILES}}",       ENVIRON["R_OMP_FILES"])
+      line = rep(line, "{{OM_FILES}}",        ENVIRON["R_OM_FILES"])
+      line = rep(line, "{{PRIMARY_OMP}}",     ENVIRON["R_PRIMARY_OMP"])
       print line
     }
   ' "$tpl" > "$out_md"

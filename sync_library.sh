@@ -72,6 +72,7 @@ $ROOT/paper/omega_million_uring_collider.omp
 $ROOT/paper/matmul_universal_lb.omp
 $ROOT/paper/hec_n6_seven_new_facet_orbits.omp
 $ROOT/paper/qec_stabilizer_world_records.omp
+$ROOT/paper/matmul_dyadic_world_records.omp
 "
 
 for c in $CAPSULES; do

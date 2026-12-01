@@ -2,9 +2,9 @@
 
 **Title:** {{TITLE}}  
 **Author:** M. Drake Stapleton (ORCID: `0009-0002-6890-7111`)  
-**Source Repository:** https://github.com/drakestapleton/omega-principia (canonical mirror: https://interplane.io/drakestapleton/omega-principia)  
-**Pinned Source Revision:** `{{SOURCE_REV}}`  
-**License:** `Apache-2.0 WITH LLVM-exception` (code); `CC-BY-4.0` (manuscript)
+**Source Repository:** https://github.com/drakestapleton/omega-principia (canonical mirror: https://interplane.io/drakestapleton/omega-principia, branch `main`; parent commit `{{SOURCE_REV}}` at archive build time)  
+**Self-Contained Archive:** Every file required to verify this record (manuscript `.pdf`/`.tex`, 672-byte `.omp` capsule, Lean 4.36.0 `.lean` proofs, pure-`OM-2` `.om` sources, and `SHA256SUMS.txt`) is attached directly in this Zenodo deposit; do not assume parent commit `{{SOURCE_REV}}` (which predates the post-publication landing commit) already contains this paper's files—clone latest `main` for repository-wide gates.  
+**Dual License:** Manuscript text and figures are licensed under `CC-BY-4.0` (Zenodo metadata); attached `.om` and `.lean` source code files carry `SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception`.
 
 ---
 
@@ -43,14 +43,12 @@ shasum -a 256 -c SHA256SUMS.txt
 
 ---
 
-## 4. Exact Verification Commands
+## 4. Exact Self-Contained Verification Commands (Run Directly in Download Directory)
 
 ### A. Check Lean 4.36.0 Proofs (`0 sorry`, `0 native_decide`, standard axioms)
 ```sh
 lean --version   # Expect Lean (version 4.36.0, ...)
-for f in {{LEAN_FILES}}; do
-  lean "$f"
-done
+{{LEAN_BUILD_CMDS}}
 ```
 To inspect axioms for every declaration, append `#print axioms <decl_name>` to a temporary copy and run `lean` (all declarations must use only a subset of `propext`, `Classical.choice`, `Quot.sound`).
 
@@ -85,10 +83,10 @@ printf '\000' | dd of=/tmp/tampered.omp bs=1 seek=192 count=1 conv=notrunc 2>/de
 { printf 'VERI'; cat /tmp/tampered.omp; } | /tmp/omsci_core ; echo "tamper_rc=$?"
 ```
 
-### D. Full Repository Gate
+### D. Full Repository Gate (Latest `main`)
 ```sh
 git clone https://github.com/drakestapleton/omega-principia.git
-cd omega-principia && git checkout {{SOURCE_REV}}
+cd omega-principia
 sh verify_node.sh
 sh gate_all.sh --check-sums
 ```

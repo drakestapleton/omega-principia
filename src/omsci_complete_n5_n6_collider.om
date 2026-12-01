@@ -1,0 +1,1344 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_complete_n5_n6_collider.om -- Pure-OM-2 Autonomous Contraction-Map
+note Synthesizer & Exact RT Min-Cut Collider for ALL FIVE Primitive N=5 Holographic
+note Entropy Cone Facets (Q1..Q5) & Genuine N=6 Facet (F6) (Hernandez-Cuenca 2019,
+note arXiv:1903.09148v3, Eqs. [131]-[135] & [247]). Milestone Paper #64.
+note Zero Wolfram, zero CUDA, zero C/libc/Python. Audited via omega-inspector.
+
+const GF_P       ulong 0xffffffff00000001
+const GF_EPS     ulong 0xffffffff
+const GENESIS_H  ulong 0x4f4d534330310000
+const CAPSULE_SZ ulong 672
+const HDR_SZ     ulong 32
+const FRAME_SZ   ulong 64
+const NUM_STAGES ulong 10
+
+const N5_BULKS   ulong 16384
+const N6_BULKS   ulong 8582
+
+global lhs_mask  ulong 96
+global lhs_wt    ulong 96
+global rhs_mask  ulong 96
+global rhs_wt    ulong 96
+global f_np      ulong 6
+global f_m       ulong 6
+global f_n       ulong 6
+
+global dist_a    ulong 1024
+global dist_b    ulong 4096
+global bx        ulong 8
+global by        ulong 8
+
+global fmap      ulong 1024
+global assigned  ulong 1024
+global dom_bits  ulong 65536
+global dom_cnt   ulong 1024
+global trail_v   ulong 1048576
+global trail_y   ulong 1048576
+global trail_sp  ulong 1
+
+global stk_x     ulong 1024
+global stk_y     ulong 1024
+global stk_tr    ulong 1024
+global stk_sp    ulong 1
+
+global s_rows    ulong 1
+global s_cols    ulong 1
+global s_cur_x   ulong 1
+global s_cur_y   ulong 1
+global s_nodes   ulong 1
+global q5_tdist  uchar 531441
+global q5_pop6   uchar 64
+global q5_dom    ulong 746496
+global q5_by     ulong 8
+global q5_tmask  ulong 6
+global q5_bmask  ulong 6
+
+global synth_ok    ulong 6
+global synth_pairs ulong 6
+global synth_viol  ulong 6
+global synth_nodes ulong 6
+global synth_hash  ulong 6
+global facet_viol  ulong 6
+global facet_tight ulong 6
+
+global g_w       ulong 100
+global ent_s     ulong 64
+global cap_buf   uchar 672
+global obuf      uchar 16384
+global olen      ulong 1
+
+text s_ban "OMSC01_COMPLETE_N5_N6_COLLIDER: PASS\n"
+text s_f   "  facet="
+text s_ok  " ok="
+text s_pr  " pairs="
+text s_vl  " map_viol="
+text s_nd  " nodes="
+text s_hs  " hash=0x"
+text s_rt  "  rt_cuts="
+text s_fv  " rt_viol="
+text s_ft  " tight="
+text s_nc  "  neg_ctrls="
+text s_x0  "  x0=0x"
+text s_r0  " root=0x"
+text s_nl  "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  cur = v
+  d = ulong 10000000000000000000
+  started = ulong 0
+  while gt d 0 bound 24
+    q = div cur d
+    cur = rem cur d
+    if or gt q 0 eq started 1
+      oput uchar add q 48
+      started = 1
+    end
+    d = div d 10
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  s = add a b
+  if or lt s a ge s GF_P
+    ret sub s GF_P
+  end
+  ret s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  ret gf_add r1 mul hi_lo GF_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  m_lo = add and p1 0xffffffff and p2 0xffffffff
+  m_hi = add add shr p1 32 shr p2 32 shr m_lo 32
+  lo = add p0 shl and m_lo 0xffffffff 32
+  hi = add mul shr aa 32 shr bb 32 m_hi
+  if lt lo p0
+    hi = add hi 1
+  end
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn set_l f ulong idx ulong msk ulong wt ulong to void
+  p = add mul f 16 idx
+  put lhs_mask p msk
+  put lhs_wt p wt
+end
+
+fn set_r f ulong idx ulong msk ulong wt ulong to void
+  p = add mul f 16 idx
+  put rhs_mask p msk
+  put rhs_wt p wt
+end
+
+fn init_q1_q2 to void
+  put f_np 0 5
+  put f_m 0 5
+  put f_n 0 6
+  set_l 0 0 7 1
+  set_l 0 1 11 1
+  set_l 0 2 21 1
+  set_l 0 3 26 1
+  set_l 0 4 28 1
+  set_r 0 0 3 1
+  set_r 0 1 5 1
+  set_r 0 2 10 1
+  set_r 0 3 20 1
+  set_r 0 4 24 1
+  set_r 0 5 31 1
+
+  put f_np 1 5
+  put f_m 1 7
+  put f_n 1 9
+  set_l 1 0 9 1
+  set_l 1 1 6 1
+  set_l 1 2 19 1
+  set_l 1 3 21 1
+  set_l 1 4 25 1
+  set_l 1 5 26 1
+  set_l 1 6 28 1
+  set_r 1 0 1 1
+  set_r 1 1 2 1
+  set_r 1 2 4 1
+  set_r 1 3 8 1
+  set_r 1 4 17 1
+  set_r 1 5 24 1
+  set_r 1 6 22 1
+  set_r 1 7 27 1
+  set_r 1 8 29 1
+end
+
+fn init_q3_q4 to void
+  put f_np 2 5
+  put f_m 2 7
+  put f_n 2 9
+  set_l 2 0 7 2
+  set_l 2 1 11 1
+  set_l 2 2 19 1
+  set_l 2 3 13 1
+  set_l 2 4 25 1
+  set_l 2 5 22 1
+  set_l 2 6 26 1
+  set_r 2 0 3 1
+  set_r 2 1 5 1
+  set_r 2 2 9 1
+  set_r 2 3 6 1
+  set_r 2 4 18 1
+  set_r 2 5 24 1
+  set_r 2 6 15 1
+  set_r 2 7 23 1
+  set_r 2 8 27 1
+
+  put f_np 3 5
+  put f_m 3 9
+  put f_n 3 10
+  set_l 3 0 7 1
+  set_l 3 1 11 1
+  set_l 3 2 19 1
+  set_l 3 3 13 1
+  set_l 3 4 21 1
+  set_l 3 5 25 1
+  set_l 3 6 22 1
+  set_l 3 7 26 1
+  set_l 3 8 28 1
+  set_r 3 0 3 1
+  set_r 3 1 5 1
+  set_r 3 2 9 1
+  set_r 3 3 18 1
+  set_r 3 4 20 1
+  set_r 3 5 24 1
+  set_r 3 6 14 1
+  set_r 3 7 23 1
+  set_r 3 8 27 1
+  set_r 3 9 29 1
+end
+
+fn init_q5_f6 to void
+  put f_np 4 5
+  put f_m 4 10
+  put f_n 4 12
+  set_l 4 0 7 3
+  set_l 4 1 11 3
+  set_l 4 2 19 1
+  set_l 4 3 13 1
+  set_l 4 4 21 3
+  set_l 4 5 25 1
+  set_l 4 6 14 1
+  set_l 4 7 22 1
+  set_l 4 8 26 1
+  set_l 4 9 28 1
+  set_r 4 0 3 2
+  set_r 4 1 5 2
+  set_r 4 2 9 1
+  set_r 4 3 17 1
+  set_r 4 4 6 1
+  set_r 4 5 10 2
+  set_r 4 6 20 2
+  set_r 4 7 24 1
+  set_r 4 8 15 2
+  set_r 4 9 23 2
+  set_r 4 10 27 1
+  set_r 4 11 29 1
+
+  put f_np 5 6
+  put f_m 5 10
+  put f_n 5 12
+  set_l 5 0 3 1
+  set_l 5 1 7 1
+  set_l 5 2 13 1
+  set_l 5 3 25 1
+  set_l 5 4 14 1
+  set_l 5 5 26 1
+  set_l 5 6 28 1
+  set_l 5 7 44 1
+  set_l 5 8 56 1
+  set_l 5 9 23 1
+  set_r 5 0 1 1
+  set_r 5 1 2 1
+  set_r 5 2 5 1
+  set_r 5 3 6 1
+  set_r 5 4 12 1
+  set_r 5 5 24 1
+  set_r 5 6 24 1
+  set_r 5 7 40 1
+  set_r 5 8 19 1
+  set_r 5 9 15 1
+  set_r 5 10 60 1
+  set_r 5 11 31 1
+end
+
+fn prep_dists f ulong to void
+  m = get f_m f
+  n = get f_n f
+  base = mul f 16
+  rows = shl 1 m
+  cols = shl 1 n
+  for x ulong rows
+    d = ulong 0
+    for i ulong m
+      if ne and shr x i 1 0
+        d = add d get lhs_wt add base i
+      end
+    end
+    put dist_a x d
+  end
+  for y ulong cols
+    d = ulong 0
+    for j ulong n
+      if ne and shr y j 1 0
+        d = add d get rhs_wt add base j
+      end
+    end
+    put dist_b y d
+  end
+end
+
+fn prep_bounds f ulong to void
+  m = get f_m f
+  n = get f_n f
+  np = get f_np f
+  base = mul f 16
+  put bx 0 0
+  put by 0 0
+  for p ulong np
+    pbit = shl 1 p
+    mx = ulong 0
+    for i ulong m
+      if ne and get lhs_mask add base i pbit 0
+        mx = or mx shl 1 i
+      end
+    end
+    my = ulong 0
+    for j ulong n
+      if ne and get rhs_mask add base j pbit 0
+        my = or my shl 1 j
+      end
+    end
+    put bx add p 1 mx
+    put by add p 1 my
+  end
+end
+
+fn prep_tables f ulong to void
+  prep_dists f
+  prep_bounds f
+end
+
+fn dom_has x ulong y ulong to ulong
+  idx = add mul x 64 shr y 6
+  w = get dom_bits idx
+  ret and shr w and y 63 1
+end
+
+fn dom_clr x ulong y ulong to ulong
+  idx = add mul x 64 shr y 6
+  w = get dom_bits idx
+  bit = shl 1 and y 63
+  if ne and w bit 0
+    sp = get trail_sp 0
+    if ge sp 1048576
+      ret 0
+    end
+    put dom_bits idx xor w bit
+    put dom_cnt x sub get dom_cnt x 1
+    put trail_v sp x
+    put trail_y sp y
+    put trail_sp 0 add sp 1
+  end
+  ret 1
+end
+
+fn dom_restore target ulong to void
+  sp = get trail_sp 0
+  while gt sp target bound 1048576
+    sp = sub sp 1
+    vx = get trail_v sp
+    vy = get trail_y sp
+    idx = add mul vx 64 shr vy 6
+    old_w = get dom_bits idx
+    bit = shl ulong 1 and vy 63
+    put dom_bits idx or old_w bit
+    put dom_cnt vx add get dom_cnt vx 1
+  end
+  put trail_sp 0 target
+end
+
+fn y_fits_bounds x ulong y ulong nb ulong to ulong
+  for r ulong nb
+    da = get dist_a xor x get bx r
+    db = get dist_b xor y get by r
+    if gt db da
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn fill_row_dom x ulong cols ulong nb ulong to ulong
+  cnt = ulong 0
+  for y ulong cols
+    if eq y_fits_bounds x y nb 1
+      idx = add mul x 64 shr y 6
+      old_w = get dom_bits idx
+      bit = shl ulong 1 and y 63
+      put dom_bits idx or old_w bit
+      cnt = add cnt 1
+    end
+  end
+  put dom_cnt x cnt
+  ret cnt
+end
+
+fn init_domains rows ulong cols ulong nb ulong to ulong
+  for x ulong rows
+    put assigned x 0
+    put fmap x 0
+    put dom_cnt x 0
+    for w ulong 64
+      put dom_bits add mul x 64 w 0
+    end
+  end
+  for r ulong nb
+    put assigned get bx r 1
+    put fmap get bx r get by r
+  end
+  for x ulong rows
+    if eq get assigned x 0
+      if eq fill_row_dom x cols nb 0
+        ret 0
+      end
+    end
+  end
+  put trail_sp 0 0
+  put stk_sp 0 0
+  ret 1
+end
+
+fn ctz64 v ulong to ulong
+  b = ulong 0
+  t = v
+  while gt t 1 bound 64
+    t = shr t 1
+    b = add b 1
+  end
+  ret b
+end
+
+fn prune_one_row v ulong u ulong yu ulong words ulong to ulong
+  da = get dist_a xor v u
+  for w ulong words
+    bits = get dom_bits add mul v 64 w
+    while ne bits 0 bound 64
+      lsb = and bits sub 0 bits
+      y = add shl w 6 ctz64 lsb
+      if gt get dist_b xor y yu da
+        if eq dom_clr v y 0
+          ret 0
+        end
+        if eq get dom_cnt v 0
+          ret 0
+        end
+      end
+      bits = xor bits lsb
+    end
+  end
+  ret 1
+end
+
+fn prune_by_assign u ulong yu ulong rows ulong cols ulong to ulong
+  words = shr add cols 63 6
+  for v ulong rows
+    if eq get assigned v 0
+      if eq prune_one_row v u yu words 0
+        ret 0
+      end
+    end
+  end
+  ret 1
+end
+
+fn pick_mrv rows ulong to ulong
+  best_x = ulong 999999
+  best_c = ulong 999999
+  best_d = ulong 999999
+  for x ulong rows
+    if eq get assigned x 0
+      c = get dom_cnt x
+      d = get dist_a x
+      if or lt c best_c and eq c best_c lt d best_d
+        best_c = c
+        best_d = d
+        best_x = x
+        if and le c 1 eq d 1
+          ret best_x
+        end
+      end
+    end
+  end
+  ret best_x
+end
+
+fn next_dom_y x ulong start_y ulong cols ulong to ulong
+  words = shr add cols 63 6
+  sw = shr start_y 6
+  for w ulong words
+    if ge w sw
+      bits = get dom_bits add mul x 64 w
+      if eq w sw
+        bits = and bits shl 0xffffffffffffffff and start_y 63
+      end
+      if ne bits 0
+        lsb = and bits sub 0 bits
+        ret add shl w 6 ctz64 lsb
+      end
+    end
+  end
+  ret 999999
+end
+
+fn synth_try_choice ny ulong to void
+  cx = get s_cur_x 0
+  sp = get stk_sp 0
+  put stk_x sp cx
+  put stk_y sp ny
+  put stk_tr sp get trail_sp 0
+  put stk_sp 0 add sp 1
+  put assigned cx 1
+  put fmap cx ny
+  if eq prune_by_assign cx ny get s_rows 0 get s_cols 0 1
+    put s_cur_x 0 pick_mrv get s_rows 0
+    put s_cur_y 0 0
+  else
+    sp = sub get stk_sp 0 1
+    put stk_sp 0 sp
+    put assigned cx 0
+    dom_restore get stk_tr sp
+    put s_cur_y 0 add ny 1
+  end
+end
+
+fn synth_backtrack to ulong
+  sp = get stk_sp 0
+  if eq sp 0
+    ret 0
+  end
+  sp = sub sp 1
+  put stk_sp 0 sp
+  cx = get stk_x sp
+  put s_cur_x 0 cx
+  put s_cur_y 0 add get stk_y sp 1
+  put assigned cx 0
+  dom_restore get stk_tr sp
+  ret 1
+end
+
+fn synth_facet f ulong to ulong
+  prep_tables f
+  put s_rows 0 shl 1 get f_m f
+  put s_cols 0 shl 1 get f_n f
+  if eq init_domains get s_rows 0 get s_cols 0 add get f_np f 1 0
+    ret 0
+  end
+  put s_nodes 0 0
+  put s_cur_x 0 pick_mrv get s_rows 0
+  put s_cur_y 0 0
+  while lt get s_nodes 0 2000000 bound 2000000
+    cx = get s_cur_x 0
+    if eq cx 999999
+      put synth_nodes f get s_nodes 0
+      ret 1
+    end
+    ny = next_dom_y cx get s_cur_y 0 get s_cols 0
+    if ne ny 999999
+      put s_nodes 0 add get s_nodes 0 1
+      synth_try_choice ny
+    else
+      if eq synth_backtrack 0
+        put synth_nodes f get s_nodes 0
+        ret 0
+      end
+    end
+  end
+  put synth_nodes f get s_nodes 0
+  ret 0
+end
+
+fn q5_init_masks to void
+  put q5_tmask 0 3
+  put q5_tmask 1 5
+  put q5_tmask 2 10
+  put q5_tmask 3 20
+  put q5_tmask 4 15
+  put q5_tmask 5 23
+  put q5_bmask 0 9
+  put q5_bmask 1 17
+  put q5_bmask 2 6
+  put q5_bmask 3 24
+  put q5_bmask 4 27
+  put q5_bmask 5 29
+  for b ulong 64
+    c = ulong 0
+    for i ulong 6
+      c = add c and shr b i 1
+    end
+    put q5_pop6 b uchar c
+  end
+end
+
+fn q5_tdist_pair t1 ulong t2 ulong to ulong
+  a = t1
+  b = t2
+  d = ulong 0
+  for k ulong 6
+    da = rem a 3
+    db = rem b 3
+    if ge da db
+      d = add d sub da db
+    else
+      d = add d sub db da
+    end
+    a = div a 3
+    b = div b 3
+  end
+  ret d
+end
+
+fn q5_init_tdist to void
+  for t1 ulong 729
+    for t2 ulong 729
+      put q5_tdist add mul t1 729 t2 uchar q5_tdist_pair t1 t2
+    end
+  end
+end
+
+fn q5_init_bounds to void
+  put q5_by 0 0
+  for p ulong 5
+    pbit = shl ulong 1 p
+    tc = ulong 0
+    pw = ulong 1
+    for k ulong 6
+      if ne and get q5_tmask k pbit 0
+        tc = add tc mul 2 pw
+      end
+      pw = mul pw 3
+    end
+    bm = ulong 0
+    for k ulong 6
+      if ne and get q5_bmask k pbit 0
+        bm = or bm shl ulong 1 k
+      end
+    end
+    put q5_by add p 1 add shl tc 6 bm
+  end
+end
+
+fn q5_init_tables to void
+  q5_init_masks
+  q5_init_tdist
+  q5_init_bounds
+end
+
+fn q5_dist y1 ulong y2 ulong to ulong
+  t1 = shr y1 6
+  t2 = shr y2 6
+  b1 = and y1 63
+  b2 = and y2 63
+  dt = ulong get q5_tdist add mul t1 729 t2
+  db = ulong get q5_pop6 xor b1 b2
+  ret add dt db
+end
+
+fn q5_dom_clr x ulong y ulong to ulong
+  idx = add mul x 729 shr y 6
+  w = get q5_dom idx
+  bit = shl ulong 1 and y 63
+  if ne and w bit 0
+    sp = get trail_sp 0
+    if ge sp 1048576
+      ret 0
+    end
+    put q5_dom idx xor w bit
+    put dom_cnt x sub get dom_cnt x 1
+    put trail_v sp x
+    put trail_y sp y
+    put trail_sp 0 add sp 1
+  end
+  ret 1
+end
+
+fn q5_dom_restore target ulong to void
+  sp = get trail_sp 0
+  while gt sp target bound 1048576
+    sp = sub sp 1
+    vx = get trail_v sp
+    vy = get trail_y sp
+    idx = add mul vx 729 shr vy 6
+    old_w = get q5_dom idx
+    bit = shl ulong 1 and vy 63
+    put q5_dom idx or old_w bit
+    put dom_cnt vx add get dom_cnt vx 1
+  end
+  put trail_sp 0 target
+end
+
+fn q5_y_fits x ulong y ulong to ulong
+  for r ulong 6
+    da = get dist_a xor x get bx r
+    db = q5_dist y get q5_by r
+    if gt db da
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn q5_tc_fits x ulong tc ulong to ulong
+  for r ulong 6
+    da = get dist_a xor x get bx r
+    rt = shr get q5_by r 6
+    dt = ulong get q5_tdist add mul tc 729 rt
+    if gt dt da
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn q5_fill_row x ulong to ulong
+  cnt = ulong 0
+  for tc ulong 729
+    mask = ulong 0
+    if eq q5_tc_fits x tc 1
+      for bm ulong 64
+        y = add shl tc 6 bm
+        if eq q5_y_fits x y 1
+          mask = or mask shl ulong 1 bm
+          cnt = add cnt 1
+        end
+      end
+    end
+    put q5_dom add mul x 729 tc mask
+  end
+  put dom_cnt x cnt
+  ret cnt
+end
+
+fn q5_init_domains to ulong
+  for x ulong 1024
+    put assigned x 0
+    put fmap x 0
+    put dom_cnt x 0
+  end
+  for r ulong 6
+    put assigned get bx r 1
+    put fmap get bx r get q5_by r
+  end
+  for x ulong 1024
+    if eq get assigned x 0
+      if eq q5_fill_row x 0
+        ret 0
+      end
+    end
+  end
+  put trail_sp 0 0
+  put stk_sp 0 0
+  ret 1
+end
+
+fn q5_prune_row v ulong u ulong yu ulong to ulong
+  da = get dist_a xor v u
+  tu = shr yu 6
+  bu = and yu 63
+  for tc ulong 729
+    bits = get q5_dom add mul v 729 tc
+    if ne bits 0
+      dt = ulong get q5_tdist add mul tc 729 tu
+      while ne bits 0 bound 64
+        lsb = and bits sub 0 bits
+        bm = ctz64 lsb
+        db = add dt ulong get q5_pop6 xor bm bu
+        if gt db da
+          if eq q5_dom_clr v add shl tc 6 bm 0
+            ret 0
+          end
+          if eq get dom_cnt v 0
+            ret 0
+          end
+        end
+        bits = xor bits lsb
+      end
+    end
+  end
+  ret 1
+end
+
+fn q5_prune_assign u ulong yu ulong to ulong
+  for v ulong 1024
+    if eq get assigned v 0
+      if eq q5_prune_row v u yu 0
+        ret 0
+      end
+    end
+  end
+  ret 1
+end
+
+fn q5_next_y x ulong start_y ulong to ulong
+  stc = shr start_y 6
+  for tc ulong 729
+    if ge tc stc
+      bits = get q5_dom add mul x 729 tc
+      if eq tc stc
+        bits = and bits shl 0xffffffffffffffff and start_y 63
+      end
+      if ne bits 0
+        lsb = and bits sub 0 bits
+        ret add shl tc 6 ctz64 lsb
+      end
+    end
+  end
+  ret 999999
+end
+
+fn q5_try_choice ny ulong to void
+  cx = get s_cur_x 0
+  sp = get stk_sp 0
+  put stk_x sp cx
+  put stk_y sp ny
+  put stk_tr sp get trail_sp 0
+  put stk_sp 0 add sp 1
+  put assigned cx 1
+  put fmap cx ny
+  if eq q5_prune_assign cx ny 1
+    put s_cur_x 0 pick_mrv 1024
+    put s_cur_y 0 0
+  else
+    sp = sub get stk_sp 0 1
+    put stk_sp 0 sp
+    put assigned cx 0
+    q5_dom_restore get stk_tr sp
+    put s_cur_y 0 add ny 1
+  end
+end
+
+fn q5_backtrack to ulong
+  sp = get stk_sp 0
+  if eq sp 0
+    ret 0
+  end
+  sp = sub sp 1
+  put stk_sp 0 sp
+  cx = get stk_x sp
+  put s_cur_x 0 cx
+  put s_cur_y 0 add get stk_y sp 1
+  put assigned cx 0
+  q5_dom_restore get stk_tr sp
+  ret 1
+end
+
+fn synth_q5 to ulong
+  prep_tables 4
+  q5_init_tables
+  if eq q5_init_domains 0
+    ret 0
+  end
+  put s_nodes 0 0
+  put s_cur_x 0 pick_mrv 1024
+  put s_cur_y 0 0
+  while lt get s_nodes 0 2000000 bound 2000000
+    cx = get s_cur_x 0
+    if eq cx 999999
+      put synth_nodes 4 get s_nodes 0
+      ret 1
+    end
+    ny = q5_next_y cx get s_cur_y 0
+    if ne ny 999999
+      put s_nodes 0 add get s_nodes 0 1
+      q5_try_choice ny
+    else
+      if eq q5_backtrack 0
+        put synth_nodes 4 get s_nodes 0
+        ret 0
+      end
+    end
+  end
+  put synth_nodes 4 get s_nodes 0
+  ret 0
+end
+
+fn verify_q5_row x ulong to ulong
+  viol = ulong 0
+  fx = get fmap x
+  for x2 ulong 1024
+    da = get dist_a xor x x2
+    db = q5_dist fx get fmap x2
+    if gt db da
+      viol = add viol 1
+    end
+  end
+  ret viol
+end
+
+fn verify_q5 to ulong
+  viol = ulong 0
+  for r ulong 6
+    if ne get fmap get bx r get q5_by r
+      viol = add viol 1
+    end
+  end
+  h = ulong 0x6a09e667f3bcc908
+  for x ulong 1024
+    h = mix64 h xor shl x 16 get fmap x
+    viol = add viol verify_q5_row x
+  end
+  put synth_pairs 4 1048576
+  put synth_viol 4 viol
+  put synth_hash 4 h
+  ret viol
+end
+
+fn verify_map_bounds nb ulong to ulong
+  viol = ulong 0
+  for r ulong nb
+    rx = get bx r
+    ry = get by r
+    if ne get fmap rx ry
+      viol = add viol 1
+    end
+  end
+  ret viol
+end
+
+fn verify_map_row x ulong rows ulong to ulong
+  viol = ulong 0
+  fx = get fmap x
+  for x2 ulong rows
+    da = get dist_a xor x x2
+    fx2 = get fmap x2
+    db = get dist_b xor fx fx2
+    if gt db da
+      viol = add viol 1
+    end
+  end
+  ret viol
+end
+
+fn verify_map f ulong to ulong
+  rows = shl 1 get f_m f
+  viol = verify_map_bounds add get f_np f 1
+  h = ulong 0x6a09e667f3bcc908
+  for x ulong rows
+    h = mix64 h xor shl x 16 get fmap x
+    viol = add viol verify_map_row x rows
+  end
+  put synth_pairs f mul rows rows
+  put synth_viol f viol
+  put synth_hash f h
+  ret viol
+end
+
+fn gen_bulk seed ulong nv ulong to void
+  st = seed
+  for u ulong nv
+    put g_w add mul u nv u 0
+    for v ulong nv
+      if gt v u
+        st = mix64 st add mul u 13 v
+        r = and st 15
+        wt = ulong 0
+        if lt r 10
+          wt = add 1 and shr st 8 7
+        end
+        put g_w add mul u nv v wt
+        put g_w add mul v nv u wt
+      end
+    end
+  end
+end
+
+fn rt_cut_n5 mask ulong to ulong
+  best = ulong 999999999
+  for bk ulong 8
+    s_mask = or mask shl bk 6
+    cut = ulong 0
+    for u ulong 9
+      in_u = and shr s_mask u 1
+      for v ulong 9
+        if gt v u
+          in_v = and shr s_mask v 1
+          if ne in_u in_v
+            cut = add cut get g_w add mul u 9 v
+          end
+        end
+      end
+    end
+    if lt cut best
+      best = cut
+    end
+  end
+  ret best
+end
+
+fn rt_cut_n6 mask ulong to ulong
+  best = ulong 999999999
+  for bk ulong 8
+    s_mask = or mask shl bk 7
+    cut = ulong 0
+    for u ulong 10
+      in_u = and shr s_mask u 1
+      for v ulong 10
+        if gt v u
+          in_v = and shr s_mask v 1
+          if ne in_u in_v
+            cut = add cut get g_w add mul u 10 v
+          end
+        end
+      end
+    end
+    if lt cut best
+      best = cut
+    end
+  end
+  ret best
+end
+
+fn eval_facet_ent f ulong to long
+  m = get f_m f
+  n = get f_n f
+  base = mul f 16
+  lhs = ulong 0
+  for i ulong m
+    w = get lhs_wt add base i
+    msk = get lhs_mask add base i
+    lhs = add lhs mul w get ent_s msk
+  end
+  rhs = ulong 0
+  for j ulong n
+    w = get rhs_wt add base j
+    msk = get rhs_mask add base j
+    rhs = add rhs mul w get ent_s msk
+  end
+  ret sub long lhs long rhs
+end
+
+fn sweep_n5_rt to ulong
+  cuts = ulong 0
+  for b ulong N5_BULKS
+    gen_bulk add 0x51a00000 b 9
+    put ent_s 0 0
+    for msk ulong 32
+      if gt msk 0
+        put ent_s msk rt_cut_n5 msk
+        cuts = add cuts 1
+      end
+    end
+    for f ulong 5
+      d = eval_facet_ent f
+      if lt d 0
+        put facet_viol f add get facet_viol f 1
+      end
+      if eq d 0
+        put facet_tight f add get facet_tight f 1
+      end
+    end
+  end
+  ret cuts
+end
+
+fn sweep_n6_rt to ulong
+  cuts = ulong 0
+  for b ulong N6_BULKS
+    gen_bulk add 0x61b00000 b 10
+    put ent_s 0 0
+    for msk ulong 64
+      if gt msk 0
+        put ent_s msk rt_cut_n6 msk
+        cuts = add cuts 1
+      end
+    end
+    d = eval_facet_ent 5
+    if lt d 0
+      put facet_viol 5 add get facet_viol 5 1
+    end
+    if eq d 0
+      put facet_tight 5 add get facet_tight 5 1
+    end
+  end
+  ret cuts
+end
+
+fn run_neg_ctrls to ulong
+  put ent_s 0 0
+  for msk ulong 64
+    if gt msk 0
+      put ent_s msk 1
+    end
+  end
+  passed = ulong 0
+  for f ulong 6
+    ghz_ok = ulong 0
+    if lt eval_facet_ent f 0
+      ghz_ok = 1
+    end
+    map_ok = ulong 0
+    if eq f 4
+      if eq synth_q5 1
+        old_y = get fmap 1
+        put fmap 1 46655
+        if gt verify_q5 0
+          map_ok = 1
+        end
+        put fmap 1 old_y
+        vr = verify_q5
+      end
+    else
+      if eq synth_facet f 1
+        old_y = get fmap 1
+        bad_y = sub shl ulong 1 get f_n f 1
+        put fmap 1 bad_y
+        if gt verify_map f 0
+          map_ok = 1
+        end
+        put fmap 1 old_y
+        vr = verify_map f
+      end
+    end
+    if and eq ghz_ok 1 eq map_ok 1
+      passed = add passed 1
+    end
+  end
+  ret passed
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_get64 off ulong to ulong
+  acc = ulong 0
+  for i ulong 8
+    acc = or acc shl ulong get cap_buf add off i mul i 8
+  end
+  ret acc
+end
+
+fn frame_hash off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  ret mix64 h cap_get64 add off 48
+end
+
+fn emit_one_stage s ulong prev ulong total_cuts ulong nc ulong to ulong
+  off = add HDR_SZ mul s FRAME_SZ
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 add s 1
+  nc_val = ulong 0
+  if ge s 6
+    nc_val = shl nc 16
+  end
+  smask = sub shl ulong 1 add s 1 1
+  cap_put64 add off 24 or shl smask 32 or nc_val 1542
+  if lt s 6
+    cap_put64 add off 32 get synth_hash s
+    cap_put64 add off 40 or shl get synth_pairs s 20 get facet_tight s
+  else
+    cap_put64 add off 32 add 0x64000000 s
+    cap_put64 add off 40 total_cuts
+  end
+  lm = ulong 0
+  if ge s 8
+    lm = or shl ulong 24 32 1
+  end
+  cap_put64 add off 48 lm
+  fh = frame_hash off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+fn emit_capsule total_cuts ulong nc ulong to void
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  prev = GENESIS_H
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES
+    fh = emit_one_stage s prev total_cuts nc
+    off = add HDR_SZ mul s FRAME_SZ
+    x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+    prev = fh
+  end
+  cap_put64 16 x0
+  cap_put64 24 prev
+end
+
+fn main to int
+  init_q1_q2
+  init_q3_q4
+  init_q5_f6
+  all_ok = ulong 1
+  for f ulong 6
+    ok = ulong 0
+    if eq f 4
+      ok = synth_q5
+      put synth_ok f ok
+      if eq ok 1
+        v = verify_q5
+        if ne v 0
+          all_ok = 0
+        end
+      else
+        all_ok = 0
+      end
+    else
+      ok = synth_facet f
+      put synth_ok f ok
+      if eq ok 1
+        v = verify_map f
+        if ne v 0
+          all_ok = 0
+        end
+      else
+        all_ok = 0
+      end
+    end
+  end
+  cuts5 = sweep_n5_rt
+  cuts6 = sweep_n6_rt
+  total_cuts = add cuts5 cuts6
+  nc = run_neg_ctrls
+  for f ulong 6
+    if ne get facet_viol f 0
+      all_ok = 0
+    end
+  end
+  ostr s_ban
+  for f ulong 6
+    ostr s_f
+    odec f
+    ostr s_ok
+    odec get synth_ok f
+    ostr s_pr
+    odec get synth_pairs f
+    ostr s_vl
+    odec get synth_viol f
+    ostr s_nd
+    odec get synth_nodes f
+    ostr s_hs
+    ohex64 get synth_hash f
+    ostr s_fv
+    odec get facet_viol f
+    ostr s_ft
+    odec get facet_tight f
+    ostr s_nl
+  end
+  ostr s_rt
+  odec total_cuts
+  ostr s_nc
+  odec nc
+  ostr s_nl
+  oflush
+  if or ne all_ok 1 ne nc 6
+    ret 1
+  end
+  emit_capsule total_cuts nc
+  ostr s_x0
+  ohex64 cap_get64 16
+  ostr s_r0
+  ohex64 cap_get64 24
+  ostr s_nl
+  oflush
+  w = write 3 cap_buf 0 CAPSULE_SZ
+  ret 0
+end

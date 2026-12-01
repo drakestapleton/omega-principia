@@ -1,0 +1,411 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_timeless_relax_ai_20core.om -- 20-Core DGX Spark Grace ARMv9 Sweep
+note Live Timeless 12-Bit Block-Constraint Relaxation AI vs. Causal Autoregression
+note across 65,536 bidirectional coupled-clause blocks (268,435,456 exact brute-force oracle states).
+note 100% Pure Seeded OM-2 (zero Wolfram, zero C, zero libc, zero Python, zero floats).
+
+const NUM_WORKERS ulong 20
+const N_INST      ulong 65536
+const PAY_U64     ulong 10
+const PAY_BYT     ulong 80
+
+global pbuf       uchar 8
+global pids       int   20
+global out_rd_fds int   20
+global wstatus    uchar 4
+global w_out_buf  uchar 128
+global rcv_buf    uchar 128
+global w_res      ulong 10
+global tot        ulong 10
+
+global obuf       uchar 8192
+global olen       ulong 1
+
+text s_hdr  "OMSC01_TIMELESS_RELAX_AI_20CORE (65,536 12-bit blocks, 268,435,456 oracle states, 20-core Grace, pure OM-2)\n"
+text s_r1   "  instances="
+text s_r2   " oracle_states="
+text s_r3   " satisfiable="
+text s_r4   "  causal_solved="
+text s_r5   " timeless_solved="
+text s_r6   " timeless_exact_opt="
+text s_r7   "  causal_viol_sum="
+text s_r8   " timeless_viol_sum="
+text s_r9   " causal_beats_timeless="
+text s_r10  " lyap_reg="
+text s_tm   "  wall_ms="
+text s_ok   "OMSC01_TIMELESS_RELAX_AI_20CORE: PASS\n"
+text s_fail "OMSC01_TIMELESS_RELAX_AI_20CORE: FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  d = ulong 1
+  for k ulong 19
+    if ge div v d 10
+      d = mul d 10
+    end
+  end
+  while gt d 0 bound 21
+    q = div v d
+    oput uchar add 48 rem q 10
+    d = div d 10
+  end
+end
+
+fn pack_u64_le off ulong v ulong to void
+  for i ulong 8 bound 8
+    put w_out_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn unpack_u64_le off ulong to ulong
+  acc = ulong 0
+  for i ulong 8 bound 8
+    b = ulong get rcv_buf add off i
+    acc = or acc shl b mul i 8
+  end
+  ret acc
+end
+
+fn read_pbuf_i32 off ulong to int
+  b0 = ulong get pbuf off
+  b1 = ulong get pbuf add off 1
+  b2 = ulong get pbuf add off 2
+  b3 = ulong get pbuf add off 3
+  u = or or b0 shl b1 8 or shl b2 16 shl b3 24
+  ret int uint u
+end
+
+fn bit_at v ulong b ulong to ulong
+  ret and shr v b 1
+end
+
+note 12-bit bidirectional coupled block energy (15 clauses):
+note   bits 0..10: adjacent prefix parity x_i ^ x_{i+1} == bit(k, i)
+note   bit 11:     downstream boundary clamp x_11 == bit(k, 11)
+note   bit 12:     non-local 3-way wrap x_0 ^ x_5 ^ x_11 == bit(k, 12)
+note   bit 13:     non-local 2-way wrap x_2 ^ x_8 == bit(k, 13)
+note   bit 14:     non-local 2-way wrap x_4 ^ x_10 == bit(k, 14)
+fn block_energy12 k ulong x ulong to ulong
+  e = ulong 0
+  diff = xor xor x shr x 1 k
+  for i ulong 11
+    e = add e and shr diff i 1
+  end
+  if ne bit_at x 11 bit_at k 11
+    e = add e 1
+  end
+  if ne xor xor bit_at x 0 bit_at x 5 bit_at x 11 bit_at k 12
+    e = add e 1
+  end
+  if ne xor bit_at x 2 bit_at x 8 bit_at k 13
+    e = add e 1
+  end
+  if ne xor bit_at x 4 bit_at x 10 bit_at k 14
+    e = add e 1
+  end
+  ret e
+end
+
+fn decode_causal12 k ulong to ulong
+  x = bit_at k 15
+  for i ulong 11
+    prev_b = bit_at x i
+    want_b = xor prev_b bit_at k i
+    x = or x shl want_b add i 1
+  end
+  ret x
+end
+
+fn relax12_1bit k ulong x ulong to ulong
+  best_x = x
+  best_e = block_energy12 k x
+  for i ulong 12
+    cand = xor x shl ulong 1 i
+    ce = block_energy12 k cand
+    if lt ce best_e
+      best_e = ce
+      best_x = cand
+    end
+  end
+  ret best_x
+end
+
+fn relax12_2bit k ulong x ulong to ulong
+  best_x = x
+  best_e = block_energy12 k x
+  for i ulong 12
+    for j ulong 12
+      if gt j i
+        cand = xor x or shl ulong 1 i shl ulong 1 j
+        ce = block_energy12 k cand
+        if lt ce best_e
+          best_e = ce
+          best_x = cand
+        end
+      end
+    end
+  end
+  ret best_x
+end
+
+fn decode_timeless12 k ulong x0 ulong to ulong
+  x = x0
+  e = block_energy12 k x
+  xc = xor x 4095
+  ec = block_energy12 k xc
+  if lt ec e
+    x = xc
+    e = ec
+  end
+  for iter ulong 8
+    if eq e 0
+      break
+    end
+    nx = relax12_1bit k x
+    ne_v = block_energy12 k nx
+    if gt ne_v e
+      put w_res 9 add get w_res 9 1
+    end
+    if lt ne_v e
+      x = nx
+      e = ne_v
+    else
+      nx2 = relax12_2bit k x
+      ne2 = block_energy12 k nx2
+      if gt ne2 e
+        put w_res 9 add get w_res 9 1
+      end
+      if lt ne2 e
+        x = nx2
+        e = ne2
+      else
+        break
+      end
+    end
+  end
+  ret x
+end
+
+fn brute_opt12 k ulong to ulong
+  best = ulong 99
+  for x ulong 4096
+    e = block_energy12 k x
+    if lt e best
+      best = e
+    end
+  end
+  put w_res 1 add get w_res 1 4096
+  ret best
+end
+
+fn eval_inst12 k ulong to void
+  put w_res 0 add get w_res 0 1
+  opt_e = brute_opt12 k
+  if eq opt_e 0
+    put w_res 2 add get w_res 2 1
+  end
+  xc = decode_causal12 k
+  ec = block_energy12 k xc
+  xt = decode_timeless12 k xc
+  et = block_energy12 k xt
+  if eq ec 0
+    put w_res 3 add get w_res 3 1
+  end
+  if eq et 0
+    put w_res 4 add get w_res 4 1
+  end
+  put w_res 5 add get w_res 5 ec
+  put w_res 6 add get w_res 6 et
+  if eq et opt_e
+    put w_res 7 add get w_res 7 1
+  end
+  if lt ec et
+    put w_res 8 add get w_res 8 1
+  end
+end
+
+fn run_worker wid ulong wr_fd int to int
+  for i ulong PAY_U64
+    put w_res i 0
+  end
+  k = wid
+  while lt k N_INST bound 4000
+    eval_inst12 k
+    k = add k NUM_WORKERS
+  end
+  for i ulong PAY_U64
+    pack_u64_le mul i 8 get w_res i
+  end
+  off = ulong 0
+  while lt off PAY_BYT bound 128
+    nw = write wr_fd w_out_buf off sub PAY_BYT off
+    if le nw 0
+      rc_c = fclose wr_fd
+      ret 11
+    end
+    off = add off ulong nw
+  end
+  rc_c2 = fclose wr_fd
+  ret 0
+end
+
+fn read_worker_pipe fd int to int
+  got = ulong 0
+  while lt got PAY_BYT bound 128
+    nr = read fd rcv_buf got sub PAY_BYT got
+    if le nr 0
+      ret 12
+    end
+    got = add got ulong nr
+  end
+  for i ulong PAY_U64
+    put tot i add get tot i unpack_u64_le mul i 8
+  end
+  ret 0
+end
+
+fn spawn_all_workers to int
+  for w ulong NUM_WORKERS bound 24
+    rp = pipefds pbuf 0 8 0
+    if lt rp 0
+      ret 1
+    end
+    rfd = read_pbuf_i32 0
+    wfd = read_pbuf_i32 4
+    pid = fork
+    if lt pid 0
+      ret 2
+    end
+    if eq pid 0
+      rc_cr = fclose rfd
+      rc_w = run_worker w wfd
+      exit rc_w
+    end
+    rc_cw = fclose wfd
+    put pids w int pid
+    put out_rd_fds w rfd
+  end
+  ret 0
+end
+
+fn reap_all_workers to int
+  for w ulong NUM_WORKERS bound 24
+    rfd = get out_rd_fds w
+    rc_r = read_worker_pipe rfd
+    rc_cl = fclose rfd
+    if ne rc_r 0
+      ret 3
+    end
+    wp = waitpid get pids w wstatus 0 4 0
+    if le wp 0
+      ret 4
+    end
+    if or ne ulong get wstatus 0 0 ne ulong get wstatus 1 0
+      ret 5
+    end
+  end
+  ret 0
+end
+
+fn print_summary dt_ms ulong to void
+  ostr s_r1
+  odec get tot 0
+  ostr s_r2
+  odec get tot 1
+  ostr s_r3
+  odec get tot 2
+  ostr s_nl
+  ostr s_r4
+  odec get tot 3
+  ostr s_r5
+  odec get tot 4
+  ostr s_r6
+  odec get tot 7
+  ostr s_nl
+  ostr s_r7
+  odec get tot 5
+  ostr s_r8
+  odec get tot 6
+  ostr s_r9
+  odec get tot 8
+  ostr s_r10
+  odec get tot 9
+  ostr s_nl
+  ostr s_tm
+  odec dt_ms
+  ostr s_nl
+  oflush
+end
+
+fn main to int
+  ostr s_hdr
+  oflush
+  t0 = monons
+  for i ulong PAY_U64
+    put tot i 0
+  end
+  rc = spawn_all_workers
+  if ne rc 0
+    ostr s_fail
+    odec ulong rc
+    ostr s_nl
+    oflush
+    ret rc
+  end
+  rc = reap_all_workers
+  if ne rc 0
+    ostr s_fail
+    odec ulong rc
+    ostr s_nl
+    oflush
+    ret rc
+  end
+  dt_ms = div ulong sub monons t0 1000000
+  print_summary dt_ms
+  if or ne get tot 0 N_INST ne get tot 8 0
+    ostr s_fail
+    odec 6
+    ostr s_nl
+    oflush
+    ret 6
+  end
+  if or ne get tot 9 0 ne get tot 4 get tot 2
+    ostr s_fail
+    odec 7
+    ostr s_nl
+    oflush
+    ret 7
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end

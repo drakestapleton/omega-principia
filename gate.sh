@@ -106,6 +106,7 @@ if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_su2_wilson_rg_sm121_gemm.om" "$ROOT/build/omsci_su2_wilson_rg_sm121_gemm"
   compile_om "$ROOT/src/omsci_navier_stokes_biot_savart_sm121_gemm.om" "$ROOT/build/omsci_navier_stokes_biot_savart_sm121_gemm"
   compile_om "$ROOT/src/omsci_asymmetric_bipartite_sm121_gemm.om" "$ROOT/build/omsci_asymmetric_bipartite_sm121_gemm"
+  compile_om "$ROOT/src/omsci_ramsey_circulant_sm121_gemm.om" "$ROOT/build/omsci_ramsey_circulant_sm121_gemm"
 fi
 compile_om "$ROOT/src/omsci_ultrametric_bipartite_publish.om" "$ROOT/build/omsci_ultrametric_bipartite_publish"
 compile_om "$ROOT/src/omsci_open_kissing_collider.om" "$ROOT/build/omsci_open_kissing_collider"
@@ -124,6 +125,8 @@ compile_om "$ROOT/src/omsci_navier_stokes_biot_savart.om" "$ROOT/build/omsci_nav
 compile_om "$ROOT/src/omsci_navier_stokes_biot_savart_publish.om" "$ROOT/build/omsci_navier_stokes_biot_savart_publish"
 compile_om "$ROOT/src/omsci_asymmetric_bipartite_witt.om" "$ROOT/build/omsci_asymmetric_bipartite_witt"
 compile_om "$ROOT/src/omsci_asymmetric_bipartite_publish.om" "$ROOT/build/omsci_asymmetric_bipartite_publish"
+compile_om "$ROOT/src/omsci_ramsey_circulant_paley.om" "$ROOT/build/omsci_ramsey_circulant_paley"
+compile_om "$ROOT/src/omsci_ramsey_circulant_publish.om" "$ROOT/build/omsci_ramsey_circulant_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -339,6 +342,12 @@ printf 'CAPS' | "$ROOT/build/omsci_asymmetric_bipartite_witt" > "$ROOT/paper/asy
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   "$ROOT/build/omsci_asymmetric_bipartite_sm121_gemm" --sim
 fi
+"$ROOT/build/omsci_ramsey_circulant_paley" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_ramsey_circulant_paley" > "$ROOT/paper/ramsey_circulant_paley_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/ramsey_circulant_paley_collider.omp"; } | "$ROOT/build/omsci_core"
+if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
+  "$ROOT/build/omsci_ramsey_circulant_sm121_gemm" --sim
+fi
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -460,6 +469,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/asymmetric_bipartite_witt_collider.omp"; } | "$ROOT/build/omsci_asymmetric_bipartite_publish" > "$ROOT/paper/asymmetric_bipartite_witt_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/asymmetric_bipartite_witt_collider.omp"; } | "$ROOT/build/omsci_asymmetric_bipartite_publish" > "$ROOT/paper/asymmetric_bipartite_witt_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/asymmetric_bipartite_witt_collider.omp"; } | "$ROOT/build/omsci_asymmetric_bipartite_publish" > "$ROOT/paper/asymmetric_bipartite_witt_collider.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/ramsey_circulant_paley_collider.omp"; } | "$ROOT/build/omsci_ramsey_circulant_publish" > "$ROOT/paper/ramsey_circulant_paley_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/ramsey_circulant_paley_collider.omp"; } | "$ROOT/build/omsci_ramsey_circulant_publish" > "$ROOT/paper/ramsey_circulant_paley_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/ramsey_circulant_paley_collider.omp"; } | "$ROOT/build/omsci_ramsey_circulant_publish" > "$ROOT/paper/ramsey_circulant_paley_collider.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -547,24 +559,50 @@ cat \
   "$ROOT/paper/su2_wilson_rg_tomography_collider.omp" \
   "$ROOT/paper/bsd_noncm_murmuration_harmonics.omp" \
   "$ROOT/paper/navier_stokes_biot_savart_collider.omp" \
-  "$ROOT/paper/asymmetric_bipartite_witt_collider.omp" > "$ROOT/build/all39_tampered.bin"
-if [ "$(wc -c < "$ROOT/build/all39_tampered.bin" | tr -d ' ')" -ne 26208 ]; then
-  echo "FAIL: all39_tampered.bin length mismatch (expected 26208 bytes)" >&2
+  "$ROOT/paper/asymmetric_bipartite_witt_collider.omp" \
+  "$ROOT/paper/ramsey_circulant_paley_collider.omp" > "$ROOT/build/all40_tampered.bin"
+if [ "$(wc -c < "$ROOT/build/all40_tampered.bin" | tr -d ' ')" -ne 26880 ]; then
+  echo "FAIL: all40_tampered.bin length mismatch (expected 26880 bytes)" >&2
   exit 1
 fi
-# Flip 1 byte inside capsule #39 (asymmetric_bipartite_witt_collider.omp, offset 38*672 + 192 = 25728) so length check passes and cryptographic verifier rejects
-printf '\377' | dd of="$ROOT/build/all39_tampered.bin" bs=1 seek=25728 count=1 conv=notrunc 2>/dev/null
+# Flip 1 byte inside capsule #40 (ramsey_circulant_paley_collider.omp, offset 39*672 + 192 = 26400) so length check passes and cryptographic verifier rejects
+printf '\377' | dd of="$ROOT/build/all40_tampered.bin" bs=1 seek=26400 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all39_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all40_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all39_tampered.bin"
+rm -f "$ROOT/build/all40_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 39-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 40-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_39th_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_40th_capsule PASS rc=61 bytes_emitted=0"
+
+cp "$ROOT/paper/ramsey_circulant_paley_collider.omp" "$ROOT/build/ramsey_circ_tampered.omp"
+printf '\377' | dd of="$ROOT/build/ramsey_circ_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'TEX1'; cat "$ROOT/build/ramsey_circ_tampered.omp"; } | "$ROOT/build/omsci_ramsey_circulant_publish" > "$ROOT/build/tampered_ramsey_circ.tex"
+RCTRC="$?"
+set -e
+rm -f "$ROOT/build/ramsey_circ_tampered.omp"
+if [ "$RCTRC" -ne 61 ] || [ -s "$ROOT/build/tampered_ramsey_circ.tex" ]; then
+  echo "FAIL: 1-byte tampered capsule was not refused cleanly by ramsey_circulant publisher (rc=$RCTRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_ramsey_circ.tex"
+echo "  ramsey_circ_neg_ctrl_1byte_tamper PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/asymmetric_bipartite_witt_collider.omp"; } | "$ROOT/build/omsci_ramsey_circulant_publish" > "$ROOT/build/swapped_ramsey_circ.tex"
+RCSRC="$?"
+set -e
+if [ "$RCSRC" -ne 61 ] || [ -s "$ROOT/build/swapped_ramsey_circ.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by ramsey_circulant publisher (rc=$RCSRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_ramsey_circ.tex"
+echo "  ramsey_circ_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
 cp "$ROOT/paper/asymmetric_bipartite_witt_collider.omp" "$ROOT/build/asym_bipartite_tampered.omp"
 printf '\377' | dd of="$ROOT/build/asym_bipartite_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
@@ -785,8 +823,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null)
-  echo "  tectonic_pdf PASS (35/35 gate PDFs built: asymmetric_bipartite_witt_collider=$(ls -lh "$ROOT/paper/asymmetric_bipartite_witt_collider.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null)
+  echo "  tectonic_pdf PASS (36/36 gate PDFs built: ramsey_circulant_paley_collider=$(ls -lh "$ROOT/paper/ramsey_circulant_paley_collider.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -831,6 +869,7 @@ fi
     src/omsci_su2_wilson_rg_tomography.om src/omsci_su2_wilson_rg_20core.om src/omsci_su2_wilson_rg_sm121_gemm.om src/omsci_su2_wilson_rg_publish.om \
     src/omsci_navier_stokes_biot_savart.om src/omsci_navier_stokes_biot_savart_20core.om src/omsci_navier_stokes_biot_savart_sm121_gemm.om src/omsci_navier_stokes_biot_savart_publish.om \
     src/omsci_asymmetric_bipartite_witt.om src/omsci_asymmetric_bipartite_witt_20core.om src/omsci_asymmetric_bipartite_sm121_gemm.om src/omsci_asymmetric_bipartite_publish.om \
+    src/omsci_ramsey_circulant_paley.om src/omsci_ramsey_circulant_paley_20core.om src/omsci_ramsey_circulant_sm121_gemm.om src/omsci_ramsey_circulant_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
     proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean proofs/QuantumCircuitDecoherenceLookahead.lean proofs/OpenKissingDuality.lean \
@@ -884,6 +923,8 @@ fi
     paper/navier_stokes_biot_savart_collider.omp paper/navier_stokes_biot_savart_collider.tex paper/navier_stokes_biot_savart_collider.zenodo.json paper/navier_stokes_biot_savart_collider.cff \
     proofs/AsymmetricBipartiteWittLaw.lean \
     paper/asymmetric_bipartite_witt_collider.omp paper/asymmetric_bipartite_witt_collider.tex paper/asymmetric_bipartite_witt_collider.zenodo.json paper/asymmetric_bipartite_witt_collider.cff \
+    proofs/RamseyCirculantPaleyLaw.lean \
+    paper/ramsey_circulant_paley_collider.omp paper/ramsey_circulant_paley_collider.tex paper/ramsey_circulant_paley_collider.zenodo.json paper/ramsey_circulant_paley_collider.cff \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

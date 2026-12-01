@@ -46,6 +46,7 @@ $ROOT/paper/su2_wilson_rg_tomography_collider.omp
 $ROOT/paper/bsd_noncm_murmuration_harmonics.omp
 $ROOT/paper/navier_stokes_biot_savart_collider.omp
 $ROOT/paper/asymmetric_bipartite_witt_collider.omp
+$ROOT/paper/ramsey_circulant_paley_collider.omp
 "
 
 for c in $CAPSULES; do

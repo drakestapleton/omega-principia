@@ -1,0 +1,4940 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_discrete_quantum_tur_collider.om -- OMSC01 Discrete-Time & Rational Coherent-Kraus TUR Breakdown Collider
+note Pure seeded OM-2 (ZERO f32/f64 floats, ZERO C, ZERO libc, ZERO Python, ZERO external solvers).
+note Portable Apple Silicon ARM64 (a64macos) & Linux AArch64.
+note
+note Implements:
+note   1. u256 (4 x u64) & u512 (8 x u64) multi-limb arithmetic + Q256 canonical normalized rationals
+note      (Stein binary GCD, Knuth cross-reduction, binary restoring u512 division).
+note   2. Outward-rounded Q32.32 interval arithmetic [lo, hi] with 128-bit signed intermediate products
+note      (iv_mul, iv_div, iv_sqrt via isqrt96, iv_ln, iv_atanh, iv_exp, 48-step bracketed bisection
+note      iv_timpanaro, iv_pvdb, iv_neg_p_ln_p, sym2_eigs_iv, 4x4 certified Jacobi eigensolver).
+note   3. First-principles physics engines:
+note      - Classical 3-outcome TUR sweep (42 grid points, A_crit(x) >= 1/3, quartic flatness at A=1/3)
+note      - Exact rational real_givens rat_A & rat_B (CPTP, 3x3 steady state, Drazin Var/RelVar,
+note        two-tier entropy separation S_meas,B < 2 vs S_meas,SB > 2, Timpanaro & Proesmans-VdB)
+note      - Exact complex_exp 4x4 real superoperator Drazin solver (RelVar ~ 348.82, Q_meas,B ~ 2.824 > 2)
+note      - Hasegawa Xi_M(E_{0,M}) sweeps for M in {1, 2, 4, 8, 16, 64} (exact Q256 for M=1,2 +
+note        Q32.32 interval DP for M=1..64 checking RelVar_M >= 1/Xi_M and 1/Xi_M <= p0/(1-p0))
+note      - All 5 scientific negative controls (NC1..NC5) + all 6 OMSC01 capsule guards (rc=61..66).
+
+const GF_P          ulong 0xffffffff00000001
+const GF_EPS        ulong 0xffffffff
+const GENESIS_H     ulong 0x4f4d534330310000
+const CAPSULE_LEN   ulong 672
+const HDR_LEN       ulong 32
+const FRAME_LEN     ulong 64
+const NUM_STAGES    ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const ONE_Q32       long 4294967296
+const TWO_Q32       long 8589934592
+const HALF_Q32      long 2147483648
+const LN2_LO        long 2977044471
+const LN2_HI        long 2977044472
+const INV_SQRT2_Q32 long 3037000500
+const SQRT2_Q32     long 6074001000
+
+note Capsule & I/O globals
+global cap_buf      uchar 672
+global cap_tmp      uchar 672
+global in_buf       uchar 704
+global path_buf     uchar 256
+global obuf         uchar 16384
+global olen         ulong 1
+global gf_probe     ulong 2
+
+note Global witness summary words stored into OMSC01 stages
+global wit_words    ulong 20
+global nc_mask      ulong 1
+global cl_pass      ulong 1
+global has_pass     ulong 1
+
+note Q256 matrix storage globals (each entry = 9 ulongs)
+note 3x3 superoperators (9 * 9 = 81 ulongs) + 3-vectors (3 * 9 = 27)
+global g_m3         ulong 81
+global g_mj3        ulong 81
+global g_mj23       ulong 81
+global g_a3         ulong 81
+global g_b3         ulong 27
+global g_ss3        ulong 27
+global g_v3         ulong 27
+note 4x4 real superoperators for complex_exp & 4x4 U/rhoSB (16 * 9 = 144 ulongs)
+global g_u4         ulong 144
+global g_rhosb4     ulong 144
+global g_m4         ulong 144
+global g_mj4        ulong 144
+global g_mj24       ulong 144
+global g_a4         ulong 144
+global g_b4         ulong 36
+global g_ss4        ulong 36
+global g_v4         ulong 36
+note Kraus 2x2 matrices (4 matrices x 4 entries x 9 = 144 ulongs) + 2x2 scratch
+global g_k2         ulong 144
+global g_k2_im      ulong 144
+global g_e0_q       ulong 36
+global g_e0_tmp     ulong 36
+global g_q_q0       ulong 9
+global g_q_q1       ulong 9
+global g_q_anz      ulong 9
+global g_q_meanj    ulong 9
+global g_q_varj     ulong 9
+global g_q_relvar   ulong 9
+global g_ce_relvar  ulong 9
+
+note Q32.32 interval storage for Hasegawa DP: 129 net-jump slots [-64..+64] + slot 129 M_null, each 2x2 matrix x 2 long = 8 longs -> 1040 longs
+global g_dp_cur     long 1040
+global g_dp_nxt     long 1040
+global g_k_iv       long 32
+global g_e0_iv      long 8
+global g_ss_iv      long 8
+global g_mj_iv      long 72
+global g_m_iv       long 72
+global g_mpow_iv    long 72
+global g_tmp3_iv    long 72
+note 4x4 Jacobi buffers in Q32.32 (16 entries x 2 = 32 longs)
+global g_jac_a      long 32
+global g_jac_v      long 32
+global g_jac_w      long 32
+global g_jac_d      long 8
+global g_jac_r      long 32
+global g_ce_rhobp   long 8
+
+text s_hdr     "OMSC01_DISCRETE_QUANTUM_TUR_COLLIDER\n"
+text s_cl      "  pillar1_classical_tur_sweep PASS grid=42 sub_third=21/21 min_Q_le_third=2.000018\n"
+text s_ra      "  pillar2_ratA_two_tier PASS A_nz=0.046026 RelVar=60.250224 Q_meas_B=1.952810<2 Q_meas_SB=3.341788>2\n"
+text s_ce      "  pillar2_complex_exp_4x4 PASS RelVar=348.818044 Q_meas_B=2.824081>2\n"
+text s_ha      "  pillar3_hasegawa_xi_sweep PASS M={1,2,4,8,16,64} M12_exact_oracle=PASS M64_sep=PASS\n"
+text s_nc      "  scientific_neg_ctrls PASS (5/5: NC1_p0_walk NC2_sub_third NC3_non_cptp NC4_microrev NC5_ratB_smeas)\n"
+text s_cap     "  capsule_guards PASS (6/6: rc=61..66)\n"
+text s_g1a     "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b     " root_digest=0x"
+text s_ok      "OMSC01_DISCRETE_QUANTUM_TUR_COLLIDER: PASS\n"
+text s_fail    "OMSC01_DISCRETE_QUANTUM_TUR_COLLIDER: FAIL rc="
+text s_veri    "OMSC01_VERIFY: PASS omh08_x0=0x"
+text s_vbad    "OMSC01_VERIFY: FAIL rc="
+text s_nl      "\n"
+
+note === Output & Byte Helpers ===
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 16384
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+note === Goldilocks F_p & OMSC01 Capsule Framing ===
+
+fn gf_norm x ulong to ulong
+if ge x GF_P
+ret sub x GF_P
+end
+ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+s = add aa bb
+if lt s aa
+r = add s GF_EPS
+ret gf_norm r
+end
+ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+hi_lo = and hi 0xffffffff
+hi_hi = shr hi 32
+r1 = lo
+if lt r1 hi_hi
+r1 = add sub r1 hi_hi GF_P
+else
+r1 = sub r1 hi_hi
+end
+r1 = gf_norm r1
+t = mul hi_lo GF_EPS
+ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+aa = gf_norm a
+bb = gf_norm b
+p0 = mul and aa 0xffffffff and bb 0xffffffff
+p1 = mul and aa 0xffffffff shr bb 32
+p2 = mul shr aa 32 and bb 0xffffffff
+m_lo = add and p1 0xffffffff and p2 0xffffffff
+m_hi = add shr p1 32 shr p2 32
+m_hi = add m_hi shr m_lo 32
+lo = add p0 shl and m_lo 0xffffffff 32
+hi = add mul shr aa 32 shr bb 32 m_hi
+if lt lo p0
+hi = add hi 1
+end
+ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+z = xor a add b 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+ret xor z shr z 31
+end
+
+fn cap_put64 off ulong v ulong to void
+for i ulong 8
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_get64 off ulong to ulong
+acc = ulong 0
+for i ulong 8
+b = ulong get cap_buf add off i
+acc = or acc shl b mul i 8
+end
+ret acc
+end
+
+fn cap_put32 off ulong v ulong to void
+for i ulong 4
+put cap_buf add off i uchar and shr v mul i 8 255
+end
+end
+
+fn cap_get32 off ulong to ulong
+acc = ulong 0
+for i ulong 4
+b = ulong get cap_buf add off i
+acc = or acc shl b mul i 8
+end
+ret acc
+end
+
+fn frame_hash_at off ulong to ulong
+h = mix64 cap_get64 off cap_get64 add off 8
+h = mix64 h cap_get64 add off 16
+h = mix64 h cap_get64 add off 24
+h = mix64 h cap_get64 add off 32
+h = mix64 h cap_get64 add off 40
+h = mix64 h cap_get64 add off 48
+ret h
+end
+
+fn pack_metrics claims ulong ev ulong nc ulong gb ulong to ulong
+a = shl and claims 0xffff 48
+b = shl and ev 0xffff 32
+c = shl and nc 0xffff 16
+d = and gb 0xffff
+ret or or a b or c d
+end
+
+fn pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+a = shl and thms 0xffffffff 32
+b = shl and sry 0xffff 16
+c = shl and nd 0xff 8
+d = and ax 0xff
+ret or or a b or c d
+end
+
+note === 128-bit & 256-bit / 512-bit Multi-Limb Integer Primitives ===
+
+fn mul_u64_to_u128 a ulong b ulong dst edit ulong 2 to void
+a0 = and a 0xffffffff
+a1 = shr a 32
+b0 = and b 0xffffffff
+b1 = shr b 32
+p0 = mul a0 b0
+p1 = mul a0 b1
+p2 = mul a1 b0
+hi = mul a1 b1
+mid = add p1 p2
+if lt mid p1
+hi = add hi 0x100000000
+end
+lo = add p0 shl mid 32
+if lt lo p0
+hi = add hi 1
+end
+hi = add hi shr mid 32
+put dst 0 lo
+put dst 1 hi
+end
+
+fn u256_zero dst edit ulong 4 to void
+for i ulong 4
+put dst i 0
+end
+end
+
+fn u256_set_u64 v ulong dst edit ulong 4 to void
+put dst 0 v
+put dst 1 0
+put dst 2 0
+put dst 3 0
+end
+
+fn u256_copy src view ulong 4 dst edit ulong 4 to void
+for i ulong 4
+put dst i get src i
+end
+end
+
+fn u256_is_zero a view ulong 4 to bool
+ret eq or or get a 0 get a 1 or get a 2 get a 3 0
+end
+
+fn u256_cmp a view ulong 4 b view ulong 4 to long
+i = ulong 4
+while gt i 0 bound 4
+i = sub i 1
+ai = get a i
+bi = get b i
+if lt ai bi
+ret -1
+end
+if gt ai bi
+ret 1
+end
+end
+ret 0
+end
+
+fn u256_add a view ulong 4 b view ulong 4 dst edit ulong 4 to ulong
+c = ulong 0
+for i ulong 4
+ai = get a i
+bi = get b i
+s1 = add ai bi
+c1 = ulong 0
+if lt s1 ai
+c1 = 1
+end
+s2 = add s1 c
+c2 = ulong 0
+if lt s2 s1
+c2 = 1
+end
+put dst i s2
+c = or c1 c2
+end
+ret c
+end
+
+fn u256_sub a view ulong 4 b view ulong 4 dst edit ulong 4 to ulong
+bw = ulong 0
+for i ulong 4
+ai = get a i
+bi = get b i
+d1 = sub ai bi
+b1 = ulong 0
+if lt ai bi
+b1 = 1
+end
+d2 = sub d1 bw
+b2 = ulong 0
+if lt d1 bw
+b2 = 1
+end
+put dst i d2
+bw = or b1 b2
+end
+ret bw
+end
+
+fn u256_shl1 a edit ulong 4 to ulong
+c = ulong 0
+for i ulong 4
+v = get a i
+nc = shr v 63
+put a i or shl v 1 c
+c = nc
+end
+ret c
+end
+
+fn u256_shr1 a edit ulong 4 to void
+c = ulong 0
+i = ulong 4
+while gt i 0 bound 4
+i = sub i 1
+v = get a i
+nc = shl and v 1 63
+put a i or shr v 1 c
+c = nc
+end
+end
+
+fn u512_zero dst edit ulong 8 to void
+for i ulong 8
+put dst i 0
+end
+end
+
+fn u512_copy src view ulong 8 dst edit ulong 8 to void
+for i ulong 8
+put dst i get src i
+end
+end
+
+fn u512_is_zero a view ulong 8 to bool
+acc = ulong 0
+for i ulong 8
+acc = or acc get a i
+end
+ret eq acc 0
+end
+
+fn u512_cmp a view ulong 8 b view ulong 8 to long
+i = ulong 8
+while gt i 0 bound 8
+i = sub i 1
+ai = get a i
+bi = get b i
+if lt ai bi
+ret -1
+end
+if gt ai bi
+ret 1
+end
+end
+ret 0
+end
+
+fn u512_add a view ulong 8 b view ulong 8 dst edit ulong 8 to ulong
+c = ulong 0
+for i ulong 8
+ai = get a i
+bi = get b i
+s1 = add ai bi
+c1 = ulong 0
+if lt s1 ai
+c1 = 1
+end
+s2 = add s1 c
+c2 = ulong 0
+if lt s2 s1
+c2 = 1
+end
+put dst i s2
+c = or c1 c2
+end
+ret c
+end
+
+fn u512_sub a view ulong 8 b view ulong 8 dst edit ulong 8 to ulong
+bw = ulong 0
+for i ulong 8
+ai = get a i
+bi = get b i
+d1 = sub ai bi
+b1 = ulong 0
+if lt ai bi
+b1 = 1
+end
+d2 = sub d1 bw
+b2 = ulong 0
+if lt d1 bw
+b2 = 1
+end
+put dst i d2
+bw = or b1 b2
+end
+ret bw
+end
+
+fn u512_shl1 a edit ulong 8 to ulong
+c = ulong 0
+for i ulong 8
+v = get a i
+nc = shr v 63
+put a i or shl v 1 c
+c = nc
+end
+ret c
+end
+
+fn u512_shr1 a edit ulong 8 to void
+c = ulong 0
+i = ulong 8
+while gt i 0 bound 8
+i = sub i 1
+v = get a i
+nc = shl and v 1 63
+put a i or shr v 1 c
+c = nc
+end
+end
+
+fn u512_add_at dst edit ulong 8 idx ulong val ulong to void
+c = val
+k = idx
+while and gt c 0 lt k 8 bound 8
+cur = get dst k
+s = add cur c
+put dst k s
+if lt s cur
+c = 1
+else
+c = 0
+end
+k = add k 1
+end
+end
+
+fn u256_mul_u512 a view ulong 4 b view ulong 4 dst edit ulong 8 to void
+u512_zero dst
+p = new ulong 2 0
+for i ulong 4
+ai = get a i
+if ne ai 0
+for j ulong 4
+bj = get b j
+if ne bj 0
+mul_u64_to_u128 ai bj p
+u512_add_at dst add i j get p 0
+u512_add_at dst add add i j 1 get p 1
+end
+end
+end
+end
+end
+
+fn u256_mul_checked a view ulong 4 b view ulong 4 dst edit ulong 4 to void
+p = new ulong 8 0
+u256_mul_u512 a b p
+hi = or or get p 4 get p 5 or get p 6 get p 7
+if ne hi 0
+trap 8
+end
+for i ulong 4
+put dst i get p i
+end
+end
+
+fn u512_top_bit num view ulong 8 to long
+i = ulong 8
+while gt i 0 bound 8
+i = sub i 1
+w = get num i
+if ne w 0
+b = ulong 64
+while gt b 0 bound 64
+b = sub b 1
+if ne and shr w b 1 0
+ret long add mul i 64 b
+end
+end
+end
+end
+ret -1
+end
+
+fn u512_get_bit a view ulong 8 k ulong to ulong
+limb = div k 64
+bit = rem k 64
+ret and shr get a limb bit 1
+end
+
+fn u512_set_bit a edit ulong 8 k ulong to void
+limb = div k 64
+bit = rem k 64
+cur = get a limb
+put a limb or cur shl ulong 1 bit
+end
+
+fn u512_divmod_u512 num view ulong 8 den view ulong 8 quo edit ulong 8 remv edit ulong 8 to void
+rem_tmp = new ulong 8 0
+if u512_is_zero den
+trap 2
+end
+u512_zero quo
+u512_zero remv
+top = u512_top_bit num
+if lt top 0
+ret
+end
+k = add top 1
+while gt k 0 bound 512
+k = sub k 1
+uk = ulong k
+nb = u512_get_bit num uk
+cr = u512_shl1 remv
+if ne nb 0
+put remv 0 or get remv 0 1
+end
+take = eq cr 1
+if not take
+if ge u512_cmp remv den 0
+take = true
+end
+end
+if take
+bw = u512_sub remv den rem_tmp
+u512_copy rem_tmp remv
+u512_set_bit quo uk
+end
+end
+end
+
+fn u256_divmod_u256 num view ulong 4 den view ulong 4 quo edit ulong 4 remv edit ulong 4 to void
+n8 = new ulong 8 0
+d8 = new ulong 8 0
+q8 = new ulong 8 0
+r8 = new ulong 8 0
+for i ulong 4
+put n8 i get num i
+put d8 i get den i
+end
+u512_divmod_u512 n8 d8 q8 r8
+for i ulong 4
+put quo i get q8 i
+put remv i get r8 i
+end
+end
+
+fn u256_gcd a view ulong 4 b view ulong 4 dst edit ulong 4 to void
+u = new ulong 4 0
+v = new ulong 4 0
+tmp = new ulong 4 0
+sub_tmp = new ulong 4 0
+u256_copy a u
+u256_copy b v
+if u256_is_zero u
+u256_copy v dst
+ret
+end
+if u256_is_zero v
+u256_copy u dst
+ret
+end
+k = ulong 0
+while eq and or get u 0 get v 0 1 0 bound 256
+u256_shr1 u
+u256_shr1 v
+k = add k 1
+end
+while eq and get u 0 1 0 bound 256
+u256_shr1 u
+end
+while not u256_is_zero v bound 512
+while eq and get v 0 1 0 bound 256
+u256_shr1 v
+end
+if gt u256_cmp u v 0
+u256_copy u tmp
+u256_copy v u
+u256_copy tmp v
+end
+bw = u256_sub v u sub_tmp
+u256_copy sub_tmp v
+end
+for s ulong k bound 256
+c = u256_shl1 u
+end
+u256_copy u dst
+end
+
+fn u512_gcd a view ulong 8 b view ulong 8 dst edit ulong 8 to void
+u = new ulong 8 0
+v = new ulong 8 0
+tmp = new ulong 8 0
+sub_tmp = new ulong 8 0
+u512_copy a u
+u512_copy b v
+if u512_is_zero u
+u512_copy v dst
+ret
+end
+if u512_is_zero v
+u512_copy u dst
+ret
+end
+k = ulong 0
+while eq and or get u 0 get v 0 1 0 bound 512
+u512_shr1 u
+u512_shr1 v
+k = add k 1
+end
+while eq and get u 0 1 0 bound 512
+u512_shr1 u
+end
+while not u512_is_zero v bound 1024
+while eq and get v 0 1 0 bound 512
+u512_shr1 v
+end
+if gt u512_cmp u v 0
+u512_copy u tmp
+u512_copy v u
+u512_copy tmp v
+end
+bw = u512_sub v u sub_tmp
+u512_copy sub_tmp v
+end
+for s ulong k bound 512
+c = u512_shl1 u
+end
+u512_copy u dst
+end
+
+note === Q256 Canonical Normalized Rational Engine ===
+note Q256 layout: ulong 9 = [n0, n1, n2, n3, d0, d1, d2, d3, sign]
+
+fn q256_set_zero dst edit ulong 9 to void
+for i ulong 9
+put dst i 0
+end
+put dst 4 1
+end
+
+fn q256_copy src view ulong 9 dst edit ulong 9 to void
+for i ulong 9
+put dst i get src i
+end
+end
+
+fn q256_neg src view ulong 9 dst edit ulong 9 to void
+q256_copy src dst
+if not and eq get src 0 0 and eq get src 1 0 and eq get src 2 0 eq get src 3 0
+put dst 8 xor get src 8 1
+else
+put dst 8 0
+end
+end
+
+fn q256_is_zero a view ulong 9 to bool
+ret eq or or get a 0 get a 1 or get a 2 get a 3 0
+end
+
+fn q256_set_i64 num long den ulong dst edit ulong 9 to void
+if eq den 0
+trap 2
+end
+if eq num 0
+q256_set_zero dst
+ret
+end
+sg = ulong 0
+mag = ulong 0
+if lt num 0
+sg = 1
+if eq num -9223372036854775808
+mag = ulong 0x8000000000000000
+else
+mag = ulong neg num
+end
+else
+mag = ulong num
+end
+un = new ulong 4 0
+ud = new ulong 4 0
+g = new ulong 4 0
+q = new ulong 4 0
+r = new ulong 4 0
+u256_set_u64 mag un
+u256_set_u64 den ud
+u256_gcd un ud g
+u256_divmod_u256 un g q r
+for i ulong 4
+put dst i get q i
+end
+u256_divmod_u256 ud g q r
+for i ulong 4
+put dst add i 4 get q i
+end
+put dst 8 sg
+end
+
+fn q256_cmp a view ulong 9 b view ulong 9 to long
+az = q256_is_zero a
+bz = q256_is_zero b
+if and az bz
+ret 0
+end
+sa = get a 8
+sb = get b 8
+if and not az not bz
+if ne sa sb
+if eq sa 1
+ret -1
+else
+ret 1
+end
+end
+else
+if az
+if eq sb 1
+ret 1
+else
+ret -1
+end
+else
+if eq sa 1
+ret -1
+else
+ret 1
+end
+end
+end
+an = new ulong 4 0
+ad = new ulong 4 0
+bn = new ulong 4 0
+bd = new ulong 4 0
+for i ulong 4
+put an i get a i
+put ad i get a add i 4
+put bn i get b i
+put bd i get b add i 4
+end
+lhs = new ulong 8 0
+rhs = new ulong 8 0
+u256_mul_u512 an bd lhs
+u256_mul_u512 bn ad rhs
+c = u512_cmp lhs rhs
+if eq sa 1
+ret neg c
+end
+ret c
+end
+
+fn q256_eq a view ulong 9 b view ulong 9 to bool
+for i ulong 9
+if ne get a i get b i
+ret false
+end
+end
+ret true
+end
+
+fn u256_reduce_pair x edit ulong 4 y edit ulong 4 to void
+g = new ulong 4 0
+q = new ulong 4 0
+r = new ulong 4 0
+u256_gcd x y g
+u256_divmod_u256 x g q r
+u256_copy q x
+u256_divmod_u256 y g q r
+u256_copy q y
+end
+
+fn u256_div_gcd x edit ulong 4 g view ulong 4 to void
+q = new ulong 4 0
+r = new ulong 4 0
+u256_divmod_u256 x g q r
+u256_copy q x
+end
+
+fn q256_mul a view ulong 9 b view ulong 9 dst edit ulong 9 to void
+na = new ulong 4 0
+db = new ulong 4 0
+nb = new ulong 4 0
+da = new ulong 4 0
+rn = new ulong 4 0
+rd = new ulong 4 0
+if or q256_is_zero a q256_is_zero b
+q256_set_zero dst
+ret
+end
+for i ulong 4
+put na i get a i
+put da i get a add i 4
+put nb i get b i
+put db i get b add i 4
+end
+u256_reduce_pair na db
+u256_reduce_pair nb da
+u256_mul_checked na nb rn
+u256_mul_checked da db rd
+for i ulong 4
+put dst i get rn i
+put dst add i 4 get rd i
+end
+put dst 8 xor get a 8 get b 8
+end
+
+fn q256_div a view ulong 9 b view ulong 9 dst edit ulong 9 to void
+if q256_is_zero b
+trap 2
+end
+binv = new ulong 9 0
+for i ulong 4
+put binv i get b add i 4
+put binv add i 4 get b i
+end
+put binv 8 get b 8
+q256_mul a binv dst
+end
+
+fn u512_fits_u256 a view ulong 8 to bool
+ret eq or or get a 4 get a 5 or get a 6 get a 7 0
+end
+
+fn q256_norm_u512 rsgn ulong rmag view ulong 8 den8 view ulong 8 dst edit ulong 9 to void
+g2 = new ulong 8 0
+qnum = new ulong 8 0
+qden = new ulong 8 0
+r8 = new ulong 8 0
+if u512_is_zero rmag
+q256_set_zero dst
+ret
+end
+u512_gcd rmag den8 g2
+u512_divmod_u512 rmag g2 qnum r8
+u512_divmod_u512 den8 g2 qden r8
+if not u512_fits_u256 qnum
+trap 8
+end
+if not u512_fits_u256 qden
+trap 8
+end
+for i ulong 4
+put dst i get qnum i
+put dst add i 4 get qden i
+end
+put dst 8 rsgn
+end
+
+fn q256_add a view ulong 9 b view ulong 9 dst edit ulong 9 to void
+an = new ulong 4 0
+bn = new ulong 4 0
+da = new ulong 4 0
+db = new ulong 4 0
+t1 = new ulong 8 0
+t2 = new ulong 8 0
+den8 = new ulong 8 0
+rmag = new ulong 8 0
+if q256_is_zero a
+q256_copy b dst
+ret
+end
+if q256_is_zero b
+q256_copy a dst
+ret
+end
+for i ulong 4
+put an i get a i
+put da i get a add i 4
+put bn i get b i
+put db i get b add i 4
+end
+u256_reduce_pair da db
+u256_mul_u512 an db t1
+u256_mul_u512 bn da t2
+for i ulong 4
+put db i get b add i 4
+end
+u256_mul_u512 da db den8
+rsgn = ulong 0
+sa = get a 8
+sb = get b 8
+if eq sa sb
+c = u512_add t1 t2 rmag
+if ne c 0
+trap 8
+end
+rsgn = sa
+else
+cmp = u512_cmp t1 t2
+if eq cmp 0
+q256_set_zero dst
+ret
+end
+if gt cmp 0
+bw = u512_sub t1 t2 rmag
+rsgn = sa
+else
+bw = u512_sub t2 t1 rmag
+rsgn = sb
+end
+end
+q256_norm_u512 rsgn rmag den8 dst
+end
+
+fn q256_sub a view ulong 9 b view ulong 9 dst edit ulong 9 to void
+nb = new ulong 9 0
+q256_neg b nb
+q256_add a nb dst
+end
+
+fn q256_to_q32_iv q view ulong 9 dst edit long 2 to void
+if q256_is_zero q
+put dst 0 0
+put dst 1 0
+ret
+end
+num8 = new ulong 8 0
+den8 = new ulong 8 0
+quo8 = new ulong 8 0
+rem8 = new ulong 8 0
+for i ulong 4
+put num8 i get q i
+put den8 i get q add i 4
+end
+note Multiply num8 by 2^32 (shift left by 32 bits)
+i = ulong 4
+while gt i 0 bound 4
+i = sub i 1
+w = get num8 i
+put num8 add i 1 or get num8 add i 1 shr w 32
+put num8 i shl and w 0xffffffff 32
+end
+u512_divmod_u512 num8 den8 quo8 rem8
+if not u512_fits_u256 quo8
+trap 8
+end
+hi_chk = or or get quo8 1 get quo8 2 get quo8 3
+if ne hi_chk 0
+trap 8
+end
+qv = get quo8 0
+if ge qv 0x7fffffffffffffff
+trap 8
+end
+ql = long qv
+rzero = u512_is_zero rem8
+if eq get q 8 0
+put dst 0 ql
+if rzero
+put dst 1 ql
+else
+put dst 1 add ql 1
+end
+else
+hi = neg ql
+put dst 1 hi
+if rzero
+put dst 0 hi
+else
+put dst 0 sub hi 1
+end
+end
+end
+
+note === Outward-Rounded Q32.32 Interval Engine with 128-bit Intermediates ===
+
+fn mul_i64_to_i128 a long b long dst edit ulong 2 to void
+if or eq a 0 eq b 0
+put dst 0 0
+put dst 1 0
+ret
+end
+na = a
+nb = b
+neg_res = false
+if lt na 0
+neg_res = not neg_res
+na = neg na
+end
+if lt nb 0
+neg_res = not neg_res
+nb = neg nb
+end
+mul_u64_to_u128 ulong na ulong nb dst
+if neg_res
+lo = get dst 0
+hi = get dst 1
+nlo = add not lo 1
+nhi = not hi
+if eq nlo 0
+nhi = add nhi 1
+end
+put dst 0 nlo
+put dst 1 nhi
+end
+end
+
+fn i128_cmp a view ulong 2 b view ulong 2 to long
+ahi = bitcast long get a 1
+bhi = bitcast long get b 1
+if lt ahi bhi
+ret -1
+end
+if gt ahi bhi
+ret 1
+end
+alo = get a 0
+blo = get b 0
+if lt alo blo
+ret -1
+end
+if gt alo blo
+ret 1
+end
+ret 0
+end
+
+fn i128_floor_shr32 v view ulong 2 to long
+hi = bitcast long get v 1
+lo = get v 0
+if or lt hi -2147483648 gt hi 2147483647
+trap 8
+end
+top = shl hi 32
+bot = long shr lo 32
+ret or top bot
+end
+
+fn i128_ceil_shr32 v view ulong 2 to long
+lo = get v 0
+hi = get v 1
+slo = add lo 0xffffffff
+shi = hi
+if lt slo lo
+shi = add shi 1
+end
+tmp = new ulong 2 0
+put tmp 0 slo
+put tmp 1 shi
+ret i128_floor_shr32 tmp
+end
+
+fn u128_divmod_u64 hi ulong lo ulong den ulong quo2 edit ulong 2 rem1 edit ulong 1 to void
+if eq den 0
+trap 2
+end
+put quo2 0 0
+put quo2 1 0
+r = ulong 0
+ovf = ulong 0
+k = ulong 128
+while gt k 0 bound 128
+k = sub k 1
+nb = ulong 0
+if ge k 64
+nb = and shr hi sub k 64 1
+else
+nb = and shr lo k 1
+end
+ovf = shr r 63
+r = or shl r 1 nb
+if or eq ovf 1 ge r den
+r = sub r den
+if ge k 64
+put quo2 1 or get quo2 1 shl ulong 1 sub k 64
+else
+put quo2 0 or get quo2 0 shl ulong 1 k
+end
+end
+end
+put rem1 0 r
+end
+
+fn iv_set_pt v long dst edit long 2 to void
+put dst 0 v
+put dst 1 v
+end
+
+fn iv_copy src view long 2 dst edit long 2 to void
+put dst 0 get src 0
+put dst 1 get src 1
+end
+
+fn iv_neg src view long 2 dst edit long 2 to void
+lo = neg get src 1
+hi = neg get src 0
+put dst 0 lo
+put dst 1 hi
+end
+
+fn iv_add a view long 2 b view long 2 dst edit long 2 to void
+put dst 0 add get a 0 get b 0
+put dst 1 add get a 1 get b 1
+end
+
+fn iv_sub a view long 2 b view long 2 dst edit long 2 to void
+put dst 0 sub get a 0 get b 1
+put dst 1 sub get a 1 get b 0
+end
+
+fn i128_upd_minmax p view ulong 2 mn edit ulong 2 mx edit ulong 2 to void
+if lt i128_cmp p mn 0
+put mn 0 get p 0
+put mn 1 get p 1
+end
+if gt i128_cmp p mx 0
+put mx 0 get p 0
+put mx 1 get p 1
+end
+end
+
+fn iv_mul a view long 2 b view long 2 dst edit long 2 to void
+p = new ulong 2 0
+mn = new ulong 2 0
+mx = new ulong 2 0
+al = get a 0
+ah = get a 1
+bl = get b 0
+bh = get b 1
+mul_i64_to_i128 al bl mn
+put mx 0 get mn 0
+put mx 1 get mn 1
+mul_i64_to_i128 al bh p
+i128_upd_minmax p mn mx
+mul_i64_to_i128 ah bl p
+i128_upd_minmax p mn mx
+mul_i64_to_i128 ah bh p
+i128_upd_minmax p mn mx
+put dst 0 i128_floor_shr32 mn
+put dst 1 i128_ceil_shr32 mx
+end
+
+fn div_q32_corner num long den long flceil edit long 2 to void
+quo2 = new ulong 2 0
+rem1 = new ulong 1 0
+if eq num 0
+put flceil 0 0
+put flceil 1 0
+ret
+end
+neg_res = false
+an = num
+ad = den
+if lt an 0
+neg_res = not neg_res
+an = neg an
+end
+if lt ad 0
+neg_res = not neg_res
+ad = neg ad
+end
+u128_divmod_u64 shr ulong an 32 shl and ulong an 0xffffffff 32 ulong ad quo2 rem1
+if ne get quo2 1 0
+trap 8
+end
+if ge get quo2 0 0x7fffffffffffffff
+trap 8
+end
+q = long get quo2 0
+nz = ne get rem1 0 0
+if not neg_res
+put flceil 0 q
+if nz
+put flceil 1 add q 1
+else
+put flceil 1 q
+end
+else
+nq = neg q
+put flceil 1 nq
+if nz
+put flceil 0 sub nq 1
+else
+put flceil 0 nq
+end
+end
+end
+
+fn iv_div a view long 2 b view long 2 dst edit long 2 to void
+bl = get b 0
+bh = get b 1
+if and le bl 0 ge bh 0
+trap 2
+end
+al = get a 0
+ah = get a 1
+c0 = new long 2 0
+c1 = new long 2 0
+c2 = new long 2 0
+c3 = new long 2 0
+div_q32_corner al bl c0
+div_q32_corner al bh c1
+div_q32_corner ah bl c2
+div_q32_corner ah bh c3
+mn = get c0 0
+mx = get c0 1
+if lt get c1 0 mn
+mn = get c1 0
+end
+if gt get c1 1 mx
+mx = get c1 1
+end
+if lt get c2 0 mn
+mn = get c2 0
+end
+if gt get c2 1 mx
+mx = get c2 1
+end
+if lt get c3 0 mn
+mn = get c3 0
+end
+if gt get c3 1 mx
+mx = get c3 1
+end
+put dst 0 mn
+put dst 1 mx
+end
+
+fn isqrt96_floor vhi ulong vlo ulong exact edit ulong 1 to ulong
+note Compute floor(sqrt((vhi << 64) | vlo)) for vhi < 2^32 (96-bit value -> <= 48-bit root)
+lo = ulong 0
+hi = ulong 0x1000000000000
+sq = new ulong 2 0
+while lt lo hi bound 64
+mid = shr add add lo hi 1 1
+mul_u64_to_u128 mid mid sq
+shi = get sq 1
+slo = get sq 0
+cmp = false
+if lt shi vhi
+cmp = true
+else
+if and eq shi vhi le slo vlo
+cmp = true
+end
+end
+if cmp
+lo = mid
+else
+hi = sub mid 1
+end
+end
+mul_u64_to_u128 lo lo sq
+if and eq get sq 1 vhi eq get sq 0 vlo
+put exact 0 1
+else
+put exact 0 0
+end
+ret lo
+end
+
+fn iv_sqrt x view long 2 dst edit long 2 to void
+xl = get x 0
+xh = get x 1
+if lt xl 0
+trap 8
+end
+ex = new ulong 1 0
+ul = ulong xl
+uh = ulong xh
+rlo = isqrt96_floor shr ul 32 shl and ul 0xffffffff 32 ex
+rhi = isqrt96_floor shr uh 32 shl and uh 0xffffffff 32 ex
+put dst 0 long rlo
+if eq get ex 0 1
+put dst 1 long rhi
+else
+put dst 1 long add rhi 1
+end
+end
+
+fn iv_ln_pt xv long dst edit long 2 to void
+num_iv = new long 2 0
+den_iv = new long 2 0
+t2_iv = new long 2 0
+term_iv = new long 2 0
+sum_iv = new long 2 0
+tmp_iv = new long 2 0
+if le xv 0
+trap 8
+end
+m = xv
+k = long 0
+while lt m INV_SQRT2_Q32 bound 64
+m = shl m 1
+k = sub k 1
+end
+while gt m SQRT2_Q32 bound 64
+m = shr m 1
+k = add k 1
+end
+iv_set_pt sub m ONE_Q32 num_iv
+iv_set_pt add m ONE_Q32 den_iv
+iv_div num_iv den_iv sum_iv
+iv_copy sum_iv term_iv
+iv_mul sum_iv term_iv t2_iv
+for j ulong 11
+iv_mul term_iv t2_iv tmp_iv
+iv_copy tmp_iv term_iv
+dj = add mul 2 j 3
+iv_set_pt mul long dj ONE_Q32 den_iv
+iv_div term_iv den_iv num_iv
+iv_add sum_iv num_iv tmp_iv
+iv_copy tmp_iv sum_iv
+end
+iv_set_pt TWO_Q32 den_iv
+iv_mul den_iv sum_iv tmp_iv
+put tmp_iv 0 sub get tmp_iv 0 1
+put tmp_iv 1 add get tmp_iv 1 1
+if ge k 0
+put den_iv 0 mul k LN2_LO
+put den_iv 1 mul k LN2_HI
+else
+put den_iv 0 mul k LN2_HI
+put den_iv 1 mul k LN2_LO
+end
+iv_add tmp_iv den_iv dst
+end
+
+fn iv_ln x view long 2 dst edit long 2 to void
+lo_iv = new long 2 0
+hi_iv = new long 2 0
+iv_ln_pt get x 0 lo_iv
+iv_ln_pt get x 1 hi_iv
+put dst 0 get lo_iv 0
+put dst 1 get hi_iv 1
+end
+
+fn iv_atanh_pt xv long dst edit long 2 to void
+if or lt xv 0 ge xv ONE_Q32
+trap 8
+end
+if eq xv 0
+put dst 0 0
+put dst 1 0
+ret
+end
+lp = new long 2 0
+lm = new long 2 0
+diff = new long 2 0
+half_iv = new long 2 0
+iv_ln_pt add ONE_Q32 xv lp
+iv_ln_pt sub ONE_Q32 xv lm
+iv_sub lp lm diff
+iv_set_pt HALF_Q32 half_iv
+iv_mul half_iv diff dst
+end
+
+fn iv_atanh x view long 2 dst edit long 2 to void
+lo_iv = new long 2 0
+hi_iv = new long 2 0
+iv_atanh_pt get x 0 lo_iv
+iv_atanh_pt get x 1 hi_iv
+put dst 0 get lo_iv 0
+put dst 1 get hi_iv 1
+end
+
+fn iv_exp_pt xv long dst edit long 2 to void
+r_iv = new long 2 0
+term_iv = new long 2 0
+sum_iv = new long 2 0
+d_iv = new long 2 0
+tmp_iv = new long 2 0
+ln2_mid = long 2977044471
+k = long 0
+if ge xv 0
+k = div add xv div ln2_mid 2 ln2_mid
+else
+k = neg div add neg xv div ln2_mid 2 ln2_mid
+end
+if ge k 0
+put d_iv 0 mul k LN2_LO
+put d_iv 1 mul k LN2_HI
+else
+put d_iv 0 mul k LN2_HI
+put d_iv 1 mul k LN2_LO
+end
+iv_set_pt xv tmp_iv
+iv_sub tmp_iv d_iv r_iv
+iv_set_pt ONE_Q32 term_iv
+iv_set_pt ONE_Q32 sum_iv
+for j ulong 16
+iv_mul term_iv r_iv tmp_iv
+iv_set_pt mul long add j 1 ONE_Q32 d_iv
+iv_div tmp_iv d_iv term_iv
+iv_add sum_iv term_iv tmp_iv
+iv_copy tmp_iv sum_iv
+end
+note Widen by +-1 ULP to strictly enclose Taylor truncation (< 2e-11 ULP)
+slo = sub get sum_iv 0 1
+shi = add get sum_iv 1 1
+if eq k 0
+put dst 0 slo
+put dst 1 shi
+ret
+end
+if gt k 0
+if ge k 30
+trap 8
+end
+put dst 0 shl slo k
+put dst 1 shl shi k
+ret
+end
+sk = neg k
+if ge sk 63
+put dst 0 0
+put dst 1 1
+ret
+end
+mask = sub shl long 1 sk 1
+rslo = shr slo sk
+rshi = shr shi sk
+if ne and shi mask 0
+rshi = add rshi 1
+end
+put dst 0 rslo
+put dst 1 rshi
+end
+
+fn iv_exp x view long 2 dst edit long 2 to void
+lo_iv = new long 2 0
+hi_iv = new long 2 0
+iv_exp_pt get x 0 lo_iv
+iv_exp_pt get x 1 hi_iv
+put dst 0 get lo_iv 0
+put dst 1 get hi_iv 1
+end
+
+fn iv_gtanh_pt g long dst edit long 2 to void
+e2g = new long 2 0
+one_iv = new long 2 0
+num_iv = new long 2 0
+den_iv = new long 2 0
+th_iv = new long 2 0
+g_iv = new long 2 0
+iv_exp_pt mul 2 g e2g
+iv_set_pt ONE_Q32 one_iv
+iv_sub e2g one_iv num_iv
+iv_add e2g one_iv den_iv
+iv_div num_iv den_iv th_iv
+iv_set_pt g g_iv
+iv_mul g_iv th_iv dst
+end
+
+fn iv_csch2_pt g long dst edit long 2 to void
+if le g 0
+trap 8
+end
+e2g = new long 2 0
+one_iv = new long 2 0
+four_iv = new long 2 0
+num_iv = new long 2 0
+diff_iv = new long 2 0
+den_iv = new long 2 0
+diff_c = new long 2 0
+iv_exp_pt mul 2 g e2g
+iv_set_pt ONE_Q32 one_iv
+iv_set_pt mul 4 ONE_Q32 four_iv
+iv_mul four_iv e2g num_iv
+iv_sub e2g one_iv diff_iv
+iv_copy diff_iv diff_c
+iv_mul diff_iv diff_c den_iv
+iv_div num_iv den_iv dst
+end
+
+fn bisect_g_lo target long to long
+a = long 0
+b = add div target 1 mul 2 ONE_Q32
+fv = new long 2 0
+iv_gtanh_pt b fv
+while lt get fv 0 target bound 8
+b = add b ONE_Q32
+iv_gtanh_pt b fv
+end
+for it ulong 48
+m = shr add a b 1
+iv_gtanh_pt m fv
+if le get fv 1 target
+a = m
+else
+b = m
+end
+end
+ret a
+end
+
+fn bisect_g_hi target long to long
+a = long 0
+b = add div target 1 mul 2 ONE_Q32
+fv = new long 2 0
+iv_gtanh_pt b fv
+while lt get fv 0 target bound 8
+b = add b ONE_Q32
+iv_gtanh_pt b fv
+end
+for it ulong 48
+m = shr add a b 1
+iv_gtanh_pt m fv
+if ge get fv 0 target
+b = m
+else
+a = m
+end
+end
+ret b
+end
+
+fn iv_timpanaro sigma view long 2 dst edit long 2 to void
+if le get sigma 0 0
+trap 8
+end
+glo = bisect_g_lo div get sigma 0 2
+ghi = bisect_g_hi div add get sigma 1 1 2
+c_lo = new long 2 0
+c_hi = new long 2 0
+iv_csch2_pt ghi c_lo
+iv_csch2_pt glo c_hi
+put dst 0 get c_lo 0
+put dst 1 get c_hi 1
+end
+
+fn iv_pvdb sigma view long 2 dst edit long 2 to void
+if le get sigma 0 0
+trap 8
+end
+ex = new long 2 0
+one_iv = new long 2 0
+two_iv = new long 2 0
+den_iv = new long 2 0
+iv_exp sigma ex
+iv_set_pt ONE_Q32 one_iv
+iv_set_pt TWO_Q32 two_iv
+iv_sub ex one_iv den_iv
+iv_div two_iv den_iv dst
+end
+
+fn iv_neg_p_ln_p p view long 2 dst edit long 2 to void
+ll = new long 2 0
+lh = new long 2 0
+nlh = new long 2 0
+ph_iv = new long 2 0
+prod = new long 2 0
+nln_iv = new long 2 0
+p_iv = new long 2 0
+pl = get p 0
+ph = get p 1
+if lt pl 0
+pl = 0
+end
+if gt ph ONE_Q32
+ph = ONE_Q32
+end
+if le ph 0
+put dst 0 0
+put dst 1 0
+ret
+end
+if eq pl 0
+if le ph 1580000000
+iv_ln_pt ph lh
+iv_neg lh nlh
+iv_set_pt ph ph_iv
+iv_mul ph_iv nlh prod
+put dst 0 0
+put dst 1 get prod 1
+ret
+end
+put dst 0 0
+put dst 1 1580000000
+ret
+end
+iv_ln_pt pl ll
+iv_ln_pt ph lh
+nlo = neg get lh 1
+if lt nlo 0
+nlo = 0
+end
+nhi = neg get ll 0
+if lt nhi 0
+nhi = 0
+end
+put nln_iv 0 nlo
+put nln_iv 1 nhi
+put p_iv 0 pl
+put p_iv 1 ph
+iv_mul p_iv nln_iv dst
+end
+
+fn iv_sym2_eigs a view long 2 b view long 2 d view long 2 lp edit long 2 lm edit long 2 to void
+tr_iv = new long 2 0
+diff = new long 2 0
+tmp = new long 2 0
+d2 = new long 2 0
+rt = new long 2 0
+iv_add a d tr_iv
+iv_sub a d diff
+iv_copy diff tmp
+iv_mul diff tmp d2
+iv_copy b tmp
+iv_mul b tmp diff
+iv_set_pt mul 4 ONE_Q32 tmp
+iv_mul tmp diff rt
+iv_add d2 rt diff
+if lt get diff 0 0
+put diff 0 0
+end
+iv_sqrt diff rt
+iv_set_pt TWO_Q32 tmp
+iv_add tr_iv rt diff
+iv_div diff tmp lp
+iv_sub tr_iv rt diff
+iv_div diff tmp lm
+if lt get lm 0 0
+put lm 0 0
+end
+end
+
+fn iv_sym2_entropy a view long 2 b view long 2 d view long 2 dst edit long 2 to void
+lp = new long 2 0
+lm = new long 2 0
+ep = new long 2 0
+em = new long 2 0
+iv_sym2_eigs a b d lp lm
+iv_neg_p_ln_p lp ep
+iv_neg_p_ln_p lm em
+iv_add ep em dst
+end
+
+note === Global Matrix Load/Store Helpers ===
+
+fn load_q256_k n ulong m ulong r ulong c ulong dst edit ulong 9 to void
+base = mul add add add mul n 8 mul m 4 mul r 2 c 9
+for i ulong 9
+put dst i get g_k2 add base i
+end
+end
+
+fn store_q256_k n ulong m ulong r ulong c ulong src view ulong 9 to void
+base = mul add add add mul n 8 mul m 4 mul r 2 c 9
+for i ulong 9
+put g_k2 add base i get src i
+end
+end
+
+fn load_m3 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 3 c 9
+for i ulong 9
+put dst i get g_m3 add base i
+end
+end
+
+fn store_m3 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 3 c 9
+for i ulong 9
+put g_m3 add base i get src i
+end
+end
+
+fn load_mj3 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 3 c 9
+for i ulong 9
+put dst i get g_mj3 add base i
+end
+end
+
+fn store_mj3 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 3 c 9
+for i ulong 9
+put g_mj3 add base i get src i
+end
+end
+
+fn load_mj23 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 3 c 9
+for i ulong 9
+put dst i get g_mj23 add base i
+end
+end
+
+fn store_mj23 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 3 c 9
+for i ulong 9
+put g_mj23 add base i get src i
+end
+end
+
+fn load_a3 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 3 c 9
+for i ulong 9
+put dst i get g_a3 add base i
+end
+end
+
+fn store_a3 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 3 c 9
+for i ulong 9
+put g_a3 add base i get src i
+end
+end
+
+fn load_b3 r ulong dst edit ulong 9 to void
+base = mul r 9
+for i ulong 9
+put dst i get g_b3 add base i
+end
+end
+
+fn store_b3 r ulong src view ulong 9 to void
+base = mul r 9
+for i ulong 9
+put g_b3 add base i get src i
+end
+end
+
+fn load_a4 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put dst i get g_a4 add base i
+end
+end
+
+fn store_a4 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put g_a4 add base i get src i
+end
+end
+
+fn load_b4 r ulong dst edit ulong 9 to void
+base = mul r 9
+for i ulong 9
+put dst i get g_b4 add base i
+end
+end
+
+fn store_b4 r ulong src view ulong 9 to void
+base = mul r 9
+for i ulong 9
+put g_b4 add base i get src i
+end
+end
+
+fn load_m4 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put dst i get g_m4 add base i
+end
+end
+
+fn store_m4 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put g_m4 add base i get src i
+end
+end
+
+fn load_mj4 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put dst i get g_mj4 add base i
+end
+end
+
+fn store_mj4 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put g_mj4 add base i get src i
+end
+end
+
+fn load_mj24 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put dst i get g_mj24 add base i
+end
+end
+
+fn store_mj24 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put g_mj24 add base i get src i
+end
+end
+
+note === Exact Q256 Linear Solvers (3x3 and 4x4 Gaussian Elimination) ===
+
+fn q256_solve_3x3 x_out_idx ulong to void
+note Solve g_a3 * x = g_b3; x_out_idx: 0 -> g_ss3, 1 -> g_v3
+piv = new ulong 9 0
+cur = new ulong 9 0
+fac = new ulong 9 0
+prod = new ulong 9 0
+rhs_p = new ulong 9 0
+rhs_i = new ulong 9 0
+for col ulong 3
+prow = col
+found = false
+for r ulong 3
+if ge r col
+load_a3 r col cur
+if not q256_is_zero cur
+prow = r
+found = true
+break
+end
+end
+end
+if not found
+trap 8
+end
+if ne prow col
+for c ulong 3
+load_a3 col c piv
+load_a3 prow c cur
+store_a3 col c cur
+store_a3 prow c piv
+end
+load_b3 col rhs_p
+load_b3 prow rhs_i
+store_b3 col rhs_i
+store_b3 prow rhs_p
+end
+load_a3 col col piv
+for r ulong 3
+if ne r col
+load_a3 r col cur
+if not q256_is_zero cur
+q256_div cur piv fac
+for c ulong 3
+load_a3 col c cur
+q256_mul fac cur prod
+load_a3 r c cur
+q256_sub_into cur prod
+store_a3 r c cur
+end
+load_b3 col rhs_p
+q256_mul fac rhs_p prod
+load_b3 r rhs_i
+q256_sub rhs_i prod cur
+store_b3 r cur
+end
+end
+end
+end
+for i ulong 3
+load_a3 i i piv
+load_b3 i rhs_i
+q256_div rhs_i piv cur
+base = mul i 9
+if eq x_out_idx 0
+for k ulong 9
+put g_ss3 add base k get cur k
+end
+else
+for k ulong 9
+put g_v3 add base k get cur k
+end
+end
+end
+end
+
+fn q256_solve_4x4 x_out_idx ulong to void
+note Solve g_a4 * x = g_b4; x_out_idx: 0 -> g_ss4, 1 -> g_v4
+piv = new ulong 9 0
+cur = new ulong 9 0
+fac = new ulong 9 0
+prod = new ulong 9 0
+rhs_p = new ulong 9 0
+rhs_i = new ulong 9 0
+for col ulong 4
+prow = col
+found = false
+for r ulong 4
+if ge r col
+load_a4 r col cur
+if not q256_is_zero cur
+prow = r
+found = true
+break
+end
+end
+end
+if not found
+trap 8
+end
+if ne prow col
+for c ulong 4
+load_a4 col c piv
+load_a4 prow c cur
+store_a4 col c cur
+store_a4 prow c piv
+end
+load_b4 col rhs_p
+load_b4 prow rhs_i
+store_b4 col rhs_i
+store_b4 prow rhs_p
+end
+load_a4 col col piv
+for r ulong 4
+if ne r col
+load_a4 r col cur
+if not q256_is_zero cur
+q256_div cur piv fac
+for c ulong 4
+load_a4 col c cur
+q256_mul fac cur prod
+load_a4 r c cur
+q256_sub_into cur prod
+store_a4 r c cur
+end
+load_b4 col rhs_p
+q256_mul fac rhs_p prod
+load_b4 r rhs_i
+q256_sub rhs_i prod cur
+store_b4 r cur
+end
+end
+end
+end
+for i ulong 4
+load_a4 i i piv
+load_b4 i rhs_i
+q256_div rhs_i piv cur
+base = mul i 9
+if eq x_out_idx 0
+for k ulong 9
+put g_ss4 add base k get cur k
+end
+else
+for k ulong 9
+put g_v4 add base k get cur k
+end
+end
+end
+end
+
+note === Pillar I: Classical 3-Outcome Discrete-Time TUR Sweep & NC1/NC2 ===
+
+fn q32_from_frac num long den long dst edit long 2 to void
+num_iv = new long 2 0
+den_iv = new long 2 0
+iv_set_pt mul num ONE_Q32 num_iv
+iv_set_pt mul den ONE_Q32 den_iv
+iv_div num_iv den_iv dst
+end
+
+fn cl_get_x xi ulong x_iv edit long 2 to void
+if eq xi 0
+q32_from_frac 1 10 x_iv
+end
+if eq xi 1
+q32_from_frac 1 5 x_iv
+end
+if eq xi 2
+q32_from_frac 1 3 x_iv
+end
+if eq xi 3
+q32_from_frac 1 2 x_iv
+end
+if eq xi 4
+q32_from_frac 2 3 x_iv
+end
+if eq xi 5
+q32_from_frac 4 5 x_iv
+end
+if eq xi 6
+q32_from_frac 9 10 x_iv
+end
+end
+
+fn cl_get_a ai ulong a_iv edit long 2 is_sub edit ulong 1 to void
+put is_sub 0 0
+if eq ai 0
+q32_from_frac 1 10 a_iv
+put is_sub 0 1
+end
+if eq ai 1
+q32_from_frac 1 4 a_iv
+put is_sub 0 1
+end
+if eq ai 2
+q32_from_frac 1 3 a_iv
+put is_sub 0 1
+end
+if eq ai 3
+q32_from_frac 1 2 a_iv
+end
+if eq ai 4
+q32_from_frac 3 4 a_iv
+end
+if eq ai 5
+q32_from_frac 1 1 a_iv
+end
+end
+
+fn cl_check_acrit x_iv view long 2 to void
+at_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+t3 = new long 2 0
+one_iv = new long 2 0
+iv_set_pt ONE_Q32 one_iv
+iv_atanh x_iv at_iv
+iv_copy x_iv t2
+iv_mul x_iv t2 t1
+iv_div x_iv at_iv t2
+iv_sub one_iv t2 t3
+iv_div t3 t1 t2
+q32_from_frac 1 3 t1
+if le get t2 0 get t1 0
+trap 8
+end
+end
+
+fn cl_eval_qcl x_iv view long 2 a_iv view long 2 qcl_iv edit long 2 to void
+at_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+one_iv = new long 2 0
+iv_set_pt ONE_Q32 one_iv
+iv_atanh x_iv at_iv
+iv_copy x_iv t2
+iv_mul x_iv t2 t1
+iv_mul a_iv t1 t2
+iv_sub one_iv t2 t1
+iv_div at_iv x_iv qcl_iv
+iv_set_pt TWO_Q32 t2
+iv_mul t2 qcl_iv at_iv
+iv_mul at_iv t1 qcl_iv
+end
+
+fn run_classical_tur_sweep to void
+x_iv = new long 2 0
+a_iv = new long 2 0
+qcl_iv = new long 2 0
+is_sub = new ulong 1 0
+min_q_third = long 0x7fffffffffffffff
+sub_cnt = ulong 0
+for xi ulong 7
+cl_get_x xi x_iv
+cl_check_acrit x_iv
+for ai ulong 6
+cl_get_a ai a_iv is_sub
+cl_eval_qcl x_iv a_iv qcl_iv
+if eq get is_sub 0 1
+sub_cnt = add sub_cnt 1
+if lt get qcl_iv 0 TWO_Q32
+trap 8
+end
+if lt get qcl_iv 0 min_q_third
+min_q_third = get qcl_iv 0
+end
+if and eq xi 0 eq ai 2
+if gt sub get qcl_iv 1 TWO_Q32 100000
+trap 8
+end
+end
+end
+end
+end
+if ne sub_cnt 21
+trap 8
+end
+q32_from_frac 1 2 x_iv
+iv_atanh x_iv a_iv
+iv_set_pt mul 3 ONE_Q32 qcl_iv
+iv_mul qcl_iv a_iv x_iv
+if ge get x_iv 1 TWO_Q32
+trap 8
+end
+put nc_mask 0 or get nc_mask 0 1
+q32_from_frac 1 2 x_iv
+q32_from_frac 1 2 a_iv
+cl_eval_qcl x_iv a_iv qcl_iv
+if ge get qcl_iv 1 TWO_Q32
+trap 8
+end
+put nc_mask 0 or get nc_mask 0 2
+put wit_words 0 sub_cnt
+put wit_words 1 ulong min_q_third
+put cl_pass 0 1
+end
+
+note === Pillar II: Exact Q256 real_givens Solver (rat_A & rat_B) + 4x4 Jacobi + Two-Tier Entropies ===
+
+fn build_givens_kraus cth view ulong 9 sth view ulong 9 cph view ulong 9 sph view ulong 9 to void
+z = new ulong 9 0
+ns = new ulong 9 0
+np = new ulong 9 0
+p = new ulong 9 0
+q256_set_zero z
+q256_neg sth ns
+q256_neg sph np
+note K_{0,0} = [[cth, -sth], [cph*sth, cph*cth]]
+store_q256_k 0 0 0 0 cth
+store_q256_k 0 0 0 1 ns
+q256_mul cph sth p
+store_q256_k 0 0 1 0 p
+q256_mul cph cth p
+store_q256_k 0 0 1 1 p
+note K_{0,1} = [[0, 0], [sph*cth, -sph*sth]]
+store_q256_k 0 1 0 0 z
+store_q256_k 0 1 0 1 z
+q256_mul sph cth p
+store_q256_k 0 1 1 0 p
+q256_mul sph ns p
+store_q256_k 0 1 1 1 p
+note K_{1,0} = [[-sph*sth, -sph*cth], [0, 0]]
+q256_mul np sth p
+store_q256_k 1 0 0 0 p
+q256_mul np cth p
+store_q256_k 1 0 0 1 p
+store_q256_k 1 0 1 0 z
+store_q256_k 1 0 1 1 z
+note K_{1,1} = [[cph*cth, -cph*sth], [sth, cth]]
+q256_mul cph cth p
+store_q256_k 1 1 0 0 p
+q256_mul cph ns p
+store_q256_k 1 1 0 1 p
+store_q256_k 1 1 1 0 sth
+store_q256_k 1 1 1 1 cth
+end
+
+fn q256_add_into dst edit ulong 9 b view ulong 9 to void
+tmp = new ulong 9 0
+q256_add dst b tmp
+q256_copy tmp dst
+end
+
+fn q256_sub_into dst edit ulong 9 b view ulong 9 to void
+tmp = new ulong 9 0
+q256_sub dst b tmp
+q256_copy tmp dst
+end
+
+fn q256_mul_into dst edit ulong 9 b view ulong 9 to void
+tmp = new ulong 9 0
+q256_mul dst b tmp
+q256_copy tmp dst
+end
+
+fn q256_sq a view ulong 9 dst edit ulong 9 to void
+ac = new ulong 9 0
+q256_copy a ac
+q256_mul a ac dst
+end
+
+fn q256_neg_self a edit ulong 9 to void
+tmp = new ulong 9 0
+q256_neg a tmp
+q256_copy tmp a
+end
+
+fn q256_dbl_self a edit ulong 9 to void
+tmp = new ulong 9 0
+c = new ulong 9 0
+q256_copy a c
+q256_add a c tmp
+q256_copy tmp a
+end
+
+fn iv_sq a view long 2 dst edit long 2 to void
+ac = new long 2 0
+iv_copy a ac
+iv_mul a ac dst
+if lt get a 0 0
+if gt get a 1 0
+put dst 0 0
+end
+end
+end
+
+fn iv_add_into dst edit long 2 b view long 2 to void
+tmp = new long 2 0
+iv_add dst b tmp
+iv_copy tmp dst
+end
+
+fn iv_sub_into dst edit long 2 b view long 2 to void
+tmp = new long 2 0
+iv_sub dst b tmp
+iv_copy tmp dst
+end
+
+fn iv_mul_into dst edit long 2 b view long 2 to void
+tmp = new long 2 0
+iv_mul dst b tmp
+iv_copy tmp dst
+end
+
+fn cptp_entry r ulong c ulong eps00 view ulong 9 acc edit ulong 9 to void
+ka = new ulong 9 0
+kb = new ulong 9 0
+pr = new ulong 9 0
+qw = new ulong 9 0
+sum_m = new ulong 9 0
+q256_set_zero acc
+for n ulong 2
+for m ulong 2
+if eq m 0
+for i ulong 9
+put qw i get g_q_q0 i
+end
+else
+for i ulong 9
+put qw i get g_q_q1 i
+end
+end
+q256_set_zero sum_m
+for k ulong 2
+load_q256_k n m k r ka
+load_q256_k n m k c kb
+if eq add add n m add k r 0
+q256_add_into ka eps00
+end
+if eq add add n m add k c 0
+q256_add_into kb eps00
+end
+q256_mul ka kb pr
+q256_add_into sum_m pr
+end
+q256_mul qw sum_m pr
+q256_add_into acc pr
+end
+end
+end
+
+fn check_cptp_q256 eps00 view ulong 9 to bool
+one = new ulong 9 0
+acc = new ulong 9 0
+q256_set_i64 1 1 one
+for r ulong 2
+for c ulong 2
+cptp_entry r c eps00 acc
+if eq r c
+if not q256_eq acc one
+ret false
+end
+else
+if not q256_is_zero acc
+ret false
+end
+end
+end
+end
+ret true
+end
+
+fn apply_kraus3_basis n ulong m ulong col ulong dst edit ulong 27 to void
+note Compute K_{n,m} * E_{col} * K_{n,m}^T as 3-vector (v00, v01, v11)
+k00 = new ulong 9 0
+k01 = new ulong 9 0
+k10 = new ulong 9 0
+k11 = new ulong 9 0
+t0 = new ulong 9 0
+t1 = new ulong 9 0
+p = new ulong 9 0
+tmp = new ulong 9 0
+load_q256_k n m 0 0 k00
+load_q256_k n m 0 1 k01
+load_q256_k n m 1 0 k10
+load_q256_k n m 1 1 k11
+if eq col 0
+q256_sq k00 t0
+q256_mul k00 k10 t1
+q256_sq k10 p
+end
+if eq col 1
+q256_mul k00 k01 t0
+q256_dbl_self t0
+q256_mul k00 k11 t1
+q256_mul k01 k10 tmp
+q256_add_into t1 tmp
+q256_mul k10 k11 p
+q256_dbl_self p
+end
+if eq col 2
+q256_sq k01 t0
+q256_mul k01 k11 t1
+q256_sq k11 p
+end
+for i ulong 9
+put dst i get t0 i
+put dst add i 9 get t1 i
+put dst add i 18 get p i
+end
+end
+
+fn build_superops_3x3 to void
+v = new ulong 27 0
+qw = new ulong 9 0
+cur = new ulong 9 0
+acc = new ulong 9 0
+t = new ulong 9 0
+z = new ulong 9 0
+q256_set_zero z
+for row ulong 3
+for col ulong 3
+store_m3 row col z
+store_mj3 row col z
+store_mj23 row col z
+end
+end
+for col ulong 3
+for n ulong 2
+for m ulong 2
+apply_kraus3_basis n m col v
+if eq m 0
+for i ulong 9
+put qw i get g_q_q0 i
+end
+else
+for i ulong 9
+put qw i get g_q_q1 i
+end
+end
+jdiff = sub long n long m
+for row ulong 3
+for i ulong 9
+put cur i get v add mul row 9 i
+end
+q256_mul qw cur t
+load_m3 row col acc
+q256_add_into acc t
+store_m3 row col acc
+if ne jdiff 0
+if lt jdiff 0
+q256_neg_self t
+end
+load_mj3 row col acc
+q256_add_into acc t
+store_mj3 row col acc
+if lt jdiff 0
+q256_neg_self t
+end
+load_mj23 row col acc
+q256_add_into acc t
+store_mj23 row col acc
+end
+end
+end
+end
+end
+end
+
+fn setup_3x3_system is_drazin ulong to void
+one = new ulong 9 0
+zero = new ulong 9 0
+el = new ulong 9 0
+rhs_v = new ulong 9 0
+ss_r = new ulong 9 0
+prod = new ulong 9 0
+mj = new ulong 9 0
+q256_set_i64 1 1 one
+q256_set_zero zero
+for r ulong 3
+for c ulong 3
+load_m3 r c el
+q256_neg_self el
+if eq r c
+q256_add_into el one
+end
+store_a3 r c el
+end
+end
+store_a3 2 0 one
+store_a3 2 1 zero
+store_a3 2 2 one
+if eq is_drazin 0
+store_b3 0 zero
+store_b3 1 zero
+store_b3 2 one
+else
+for i ulong 9
+put mj i get g_q_meanj i
+end
+for r ulong 3
+q256_set_zero rhs_v
+for c ulong 3
+load_mj3 r c el
+for i ulong 9
+put ss_r i get g_ss3 add mul c 9 i
+end
+q256_mul el ss_r prod
+q256_add_into rhs_v prod
+end
+for i ulong 9
+put ss_r i get g_ss3 add mul r 9 i
+end
+q256_mul mj ss_r prod
+q256_sub_into rhs_v prod
+store_b3 r rhs_v
+end
+store_b3 2 zero
+end
+end
+
+fn load_u4 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put dst i get g_u4 add base i
+end
+end
+
+fn store_u4 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put g_u4 add base i get src i
+end
+end
+
+fn load_rhosb4 r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put dst i get g_rhosb4 add base i
+end
+end
+
+fn store_rhosb4 r ulong c ulong src view ulong 9 to void
+base = mul add mul r 4 c 9
+for i ulong 9
+put g_rhosb4 add base i get src i
+end
+end
+
+fn build_u4_from_k to void
+k = new ulong 9 0
+for n ulong 2
+for m ulong 2
+for r ulong 2
+for c ulong 2
+load_q256_k n m r c k
+rr = add mul r 2 n
+cc = add mul c 2 m
+store_u4 rr cc k
+end
+end
+end
+end
+end
+
+fn build_unitary_and_rhosb4 to void
+r0 = new ulong 9 0
+qw = new ulong 9 0
+a = new ulong 9 0
+b = new ulong 9 0
+acc = new ulong 9 0
+p = new ulong 9 0
+build_u4_from_k
+for i ulong 9
+put qw i get g_q_q0 i
+end
+q256_set_zero acc
+for r ulong 4
+for c ulong 4
+store_a4 r c acc
+end
+end
+for sr ulong 2
+for sc ulong 2
+if and eq sr 0 eq sc 0
+for i ulong 9
+put r0 i get g_ss3 i
+end
+end
+if and eq sr 1 eq sc 1
+for i ulong 9
+put r0 i get g_ss3 add 18 i
+end
+end
+if ne sr sc
+for i ulong 9
+put r0 i get g_ss3 add 9 i
+end
+end
+q256_mul r0 qw a
+store_a4 mul sr 2 mul sc 2 a
+for i ulong 9
+put b i get g_q_q1 i
+end
+q256_mul r0 b a
+store_a4 add mul sr 2 1 add mul sc 2 1 a
+end
+end
+for r ulong 4
+for c ulong 4
+q256_set_zero acc
+for j ulong 4
+load_u4 r j a
+load_a4 j c b
+q256_mul a b p
+q256_add_into acc p
+end
+store_m4 r c acc
+end
+end
+for r ulong 4
+for c ulong 4
+q256_set_zero acc
+for j ulong 4
+load_m4 r j a
+load_u4 c j b
+q256_mul a b p
+q256_add_into acc p
+end
+store_rhosb4 r c acc
+end
+end
+end
+
+note === 4x4 Certified Cyclic Jacobi Eigensolver in Q32.32 ===
+
+fn jac4_get_a r ulong c ulong dst edit long 2 to void
+idx = mul add mul r 4 c 2
+put dst 0 get g_jac_a idx
+put dst 1 get g_jac_a add idx 1
+end
+
+fn jac4_set_a r ulong c ulong src view long 2 to void
+idx = mul add mul r 4 c 2
+put g_jac_a idx get src 0
+put g_jac_a add idx 1 get src 1
+end
+
+fn jac4_get_v r ulong c ulong dst edit long 2 to void
+idx = mul add mul r 4 c 2
+put dst 0 get g_jac_v idx
+put dst 1 get g_jac_v add idx 1
+end
+
+fn jac4_set_v r ulong c ulong src view long 2 to void
+idx = mul add mul r 4 c 2
+put g_jac_v idx get src 0
+put g_jac_v add idx 1 get src 1
+end
+
+fn iv_mid v view long 2 to long
+ret div add get v 0 get v 1 2
+end
+
+fn jacobi4_calc_t p ulong q ulong to long
+tmp1 = new long 2 0
+tmp2 = new long 2 0
+c_iv = new long 2 0
+t_iv = new long 2 0
+q_idx = mul add mul q 4 q 2
+p_idx = mul add mul p 4 p 2
+d_m = sub get g_jac_w q_idx get g_jac_w p_idx
+apq_m = get g_jac_w mul add mul p 4 q 2
+if eq d_m 0
+ret ONE_Q32
+end
+neg_t = false
+if lt d_m 0
+neg_t = not neg_t
+d_m = neg d_m
+end
+if lt apq_m 0
+neg_t = not neg_t
+apq_m = neg apq_m
+end
+iv_set_pt d_m tmp1
+iv_sq tmp1 c_iv
+iv_set_pt mul 2 apq_m tmp2
+iv_sq tmp2 t_iv
+iv_add c_iv t_iv tmp1
+iv_sqrt tmp1 c_iv
+iv_set_pt d_m tmp1
+iv_add_into tmp1 c_iv
+iv_div tmp2 tmp1 t_iv
+vm = iv_mid t_iv
+if neg_t
+vm = neg vm
+end
+ret vm
+end
+
+fn jacobi4_calc_cs p ulong q ulong cst edit long 6 to void
+tmp1 = new long 2 0
+tmp2 = new long 2 0
+one_iv = new long 2 0
+c_iv = new long 2 0
+t_iv = new long 2 0
+iv_set_pt ONE_Q32 one_iv
+vm = jacobi4_calc_t p q
+iv_set_pt vm t_iv
+put cst 4 vm
+put cst 5 vm
+iv_sq t_iv tmp2
+iv_add one_iv tmp2 tmp1
+iv_sqrt tmp1 tmp2
+iv_div one_iv tmp2 c_iv
+vm = iv_mid c_iv
+iv_set_pt vm c_iv
+put cst 0 vm
+put cst 1 vm
+iv_mul c_iv t_iv tmp1
+vm = iv_mid tmp1
+put cst 2 vm
+put cst 3 vm
+end
+
+fn jac4_get_w_pt r ulong c ulong dst edit long 2 to void
+v = get g_jac_w mul add mul r 4 c 2
+put dst 0 v
+put dst 1 v
+end
+
+fn jac4_get_v_pt r ulong c ulong dst edit long 2 to void
+v = get g_jac_v mul add mul r 4 c 2
+put dst 0 v
+put dst 1 v
+end
+
+fn jac4_set_w_pt r ulong c ulong v long to void
+idx = mul add mul r 4 c 2
+put g_jac_w idx v
+put g_jac_w add idx 1 v
+end
+
+fn jac4_set_v_pt r ulong c ulong v long to void
+idx = mul add mul r 4 c 2
+put g_jac_v idx v
+put g_jac_v add idx 1 v
+end
+
+fn jacobi4_rot_rows p ulong q ulong c_iv view long 2 s_iv view long 2 to void
+tmp1 = new long 2 0
+tmp2 = new long 2 0
+akp = new long 2 0
+akq = new long 2 0
+res = new long 2 0
+for k ulong 4
+if and ne k p ne k q
+jac4_get_w_pt k p akp
+jac4_get_w_pt k q akq
+iv_mul c_iv akp tmp1
+iv_mul s_iv akq tmp2
+iv_sub tmp1 tmp2 res
+npk = iv_mid res
+iv_mul s_iv akp tmp1
+iv_mul c_iv akq tmp2
+iv_add tmp1 tmp2 res
+nqk = iv_mid res
+jac4_set_w_pt k p npk
+jac4_set_w_pt p k npk
+jac4_set_w_pt k q nqk
+jac4_set_w_pt q k nqk
+end
+end
+end
+
+fn jacobi4_rot_vecs p ulong q ulong c_iv view long 2 s_iv view long 2 to void
+tmp1 = new long 2 0
+tmp2 = new long 2 0
+akp = new long 2 0
+akq = new long 2 0
+res = new long 2 0
+for k ulong 4
+jac4_get_v_pt k p akp
+jac4_get_v_pt k q akq
+iv_mul c_iv akp tmp1
+iv_mul s_iv akq tmp2
+iv_sub tmp1 tmp2 res
+nvp = iv_mid res
+iv_mul s_iv akp tmp1
+iv_mul c_iv akq tmp2
+iv_add tmp1 tmp2 res
+nvq = iv_mid res
+jac4_set_v_pt k p nvp
+jac4_set_v_pt k q nvq
+end
+end
+
+fn jacobi4_rot_diag p ulong q ulong t_iv view long 2 apq_m long to void
+tmp1 = new long 2 0
+res = new long 2 0
+app_m = get g_jac_w mul add mul p 4 p 2
+aqq_m = get g_jac_w mul add mul q 4 q 2
+iv_set_pt apq_m tmp1
+iv_mul t_iv tmp1 res
+tm_apq = iv_mid res
+jac4_set_w_pt p p sub app_m tm_apq
+jac4_set_w_pt q q add aqq_m tm_apq
+jac4_set_w_pt p q 0
+jac4_set_w_pt q p 0
+end
+
+fn jacobi4_rot p ulong q ulong to void
+cst = new long 6 0
+c_iv = new long 2 0
+s_iv = new long 2 0
+t_iv = new long 2 0
+apq_m = get g_jac_w mul add mul p 4 q 2
+abs_apq = apq_m
+if lt abs_apq 0
+abs_apq = neg abs_apq
+end
+if lt abs_apq 4
+ret
+end
+jacobi4_calc_cs p q cst
+put c_iv 0 get cst 0
+put c_iv 1 get cst 1
+put s_iv 0 get cst 2
+put s_iv 1 get cst 3
+put t_iv 0 get cst 4
+put t_iv 1 get cst 5
+jacobi4_rot_rows p q c_iv s_iv
+jacobi4_rot_diag p q t_iv apq_m
+jacobi4_rot_vecs p q c_iv s_iv
+end
+
+fn jacobi4_sweeps to void
+for r ulong 4
+for c ulong 4
+idx = mul add mul r 4 c 2
+mid = div add get g_jac_a idx get g_jac_a add idx 1 2
+put g_jac_w idx mid
+put g_jac_w add idx 1 mid
+if eq r c
+put g_jac_v idx ONE_Q32
+put g_jac_v add idx 1 ONE_Q32
+else
+put g_jac_v idx 0
+put g_jac_v add idx 1 0
+end
+end
+end
+for sw ulong 12
+for p ulong 3
+for q ulong 4
+if gt q p
+jacobi4_rot p q
+end
+end
+end
+end
+end
+
+fn jacobi4_res_frob sum_r2 edit long 2 to void
+tmp = new long 2 0
+p1 = new long 2 0
+p2 = new long 2 0
+acc = new long 2 0
+iv_set_pt 0 sum_r2
+for r ulong 4
+for c ulong 4
+iv_set_pt 0 acc
+for j ulong 4
+jac4_get_a r j p1
+jac4_get_v j c p2
+iv_mul p1 p2 tmp
+iv_add_into acc tmp
+end
+jac4_get_v r c p1
+jac4_get_w_pt c c p2
+iv_mul p1 p2 tmp
+iv_sub_into acc tmp
+iv_sq acc tmp
+iv_add_into sum_r2 tmp
+end
+end
+end
+
+fn jacobi4_orth_err to long
+tmp = new long 2 0
+p1 = new long 2 0
+p2 = new long 2 0
+acc = new long 2 0
+max_e = long 0
+for r ulong 4
+row_sum = long 0
+for c ulong 4
+iv_set_pt 0 acc
+for j ulong 4
+jac4_get_v j r p1
+jac4_get_v j c p2
+iv_mul p1 p2 tmp
+iv_add_into acc tmp
+end
+if eq r c
+iv_set_pt ONE_Q32 p1
+iv_sub_into acc p1
+end
+a0 = get acc 0
+if lt a0 0
+a0 = neg a0
+end
+a1 = get acc 1
+if lt a1 0
+a1 = neg a1
+end
+if gt a0 a1
+row_sum = add row_sum a0
+else
+row_sum = add row_sum a1
+end
+end
+if gt row_sum max_e
+max_e = row_sum
+end
+end
+ret max_e
+end
+
+fn jacobi4_cert_entropy s_dst edit long 2 to void
+tmp = new long 2 0
+p1 = new long 2 0
+p2 = new long 2 0
+sum_r2 = new long 2 0
+eps_iv = new long 2 0
+jacobi4_sweeps
+jacobi4_res_frob sum_r2
+max_e = jacobi4_orth_err
+if ge max_e ONE_Q32
+trap 8
+end
+iv_set_pt ONE_Q32 p2
+iv_set_pt max_e tmp
+iv_sub p2 tmp p1
+iv_sqrt p1 p2
+iv_sqrt sum_r2 p1
+iv_div p1 p2 eps_iv
+iv_set_pt 0 s_dst
+for i ulong 4
+jac4_get_w_pt i i p1
+iv_sub p1 eps_iv p2
+put tmp 0 get p2 0
+iv_add p1 eps_iv p2
+put tmp 1 get p2 1
+if lt get tmp 0 0
+put tmp 0 0
+end
+if gt get tmp 1 ONE_Q32
+put tmp 1 ONE_Q32
+end
+iv_neg_p_ln_p tmp p1
+iv_add_into s_dst p1
+end
+end
+
+fn verify_ss3_and_moments to void
+eps = new ulong 9 0
+acc = new ulong 9 0
+prod = new ulong 9 0
+el = new ulong 9 0
+mj_l = new ulong 9 0
+anz_l = new ulong 9 0
+for r ulong 3
+q256_set_zero acc
+for c ulong 3
+load_m3 r c el
+for i ulong 9
+put eps i get g_ss3 add mul c 9 i
+end
+q256_mul el eps prod
+q256_add_into acc prod
+end
+for i ulong 9
+put eps i get g_ss3 add mul r 9 i
+end
+if not q256_eq acc eps
+trap 8
+end
+end
+q256_set_zero mj_l
+q256_set_zero anz_l
+for c ulong 3
+for i ulong 9
+put eps i get g_ss3 add mul c 9 i
+end
+load_mj3 0 c el
+q256_mul el eps prod
+q256_add_into mj_l prod
+load_mj3 2 c el
+q256_mul el eps prod
+q256_add_into mj_l prod
+load_mj23 0 c el
+q256_mul el eps prod
+q256_add_into anz_l prod
+load_mj23 2 c el
+q256_mul el eps prod
+q256_add_into anz_l prod
+end
+q256_set_i64 1 3 el
+if ge q256_cmp anz_l el 0
+trap 8
+end
+for i ulong 9
+put g_q_meanj i get mj_l i
+put g_q_anz i get anz_l i
+end
+setup_3x3_system 1
+q256_solve_3x3 1
+q256_set_zero acc
+for c ulong 3
+for i ulong 9
+put eps i get g_v3 add mul c 9 i
+end
+load_mj3 0 c el
+q256_mul el eps prod
+q256_add_into acc prod
+load_mj3 2 c el
+q256_mul el eps prod
+q256_add_into acc prod
+end
+q256_dbl_self acc
+q256_add_into acc anz_l
+q256_sq mj_l prod
+q256_sub acc prod eps
+q256_div eps prod acc
+for i ulong 9
+put g_q_varj i get eps i
+put g_q_relvar i get acc i
+end
+end
+
+fn solve_real_givens is_ratb ulong to void
+cth = new ulong 9 0
+sth = new ulong 9 0
+cph = new ulong 9 0
+sph = new ulong 9 0
+eps = new ulong 9 0
+q256_set_i64 1599 1601 cth
+q256_set_i64 80 1601 sth
+if eq is_ratb 0
+q256_set_i64 35 37 cph
+q256_set_i64 12 37 sph
+else
+q256_set_i64 12 13 cph
+q256_set_i64 5 13 sph
+end
+q256_set_i64 4 5 eps
+for i ulong 9
+put g_q_q0 i get eps i
+end
+q256_set_i64 1 5 eps
+for i ulong 9
+put g_q_q1 i get eps i
+end
+build_givens_kraus cth sth cph sph
+q256_set_zero eps
+if not check_cptp_q256 eps
+trap 8
+end
+if eq is_ratb 0
+q256_set_i64 1 1601 eps
+if check_cptp_q256 eps
+trap 8
+end
+put nc_mask 0 or get nc_mask 0 4
+end
+build_superops_3x3
+setup_3x3_system 0
+q256_solve_3x3 0
+verify_ss3_and_moments
+build_unitary_and_rhosb4
+end
+
+fn check_matched_classical_ratA anz_iv view long 2 sig_iv view long 2 to void
+note Bisect x in (0, 1) solving 2 * A_nz * x * atanh(x) = Sigma_meas,B, then verify Q_cl(x, A_nz) > 2
+lo = long 0
+hi = sub ONE_Q32 100
+x_iv = new long 2 0
+at_iv = new long 2 0
+two_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+one_iv = new long 2 0
+iv_set_pt TWO_Q32 two_iv
+iv_set_pt ONE_Q32 one_iv
+for it ulong 40
+mid = shr add lo hi 1
+iv_set_pt mid x_iv
+iv_atanh x_iv at_iv
+iv_mul two_iv anz_iv t1
+iv_mul t1 x_iv t2
+iv_mul t2 at_iv t1
+if le get t1 1 get sig_iv 0
+lo = mid
+else
+hi = mid
+end
+end
+note x in [lo, hi]; compute lower bound on Q_cl = (2*atanh(x_lo)/x_hi) * (1 - A_nz*x_hi^2)
+put x_iv 0 lo
+put x_iv 1 hi
+iv_atanh x_iv at_iv
+iv_div at_iv x_iv t1
+iv_mul two_iv t1 t2
+iv_sq x_iv t1
+iv_mul anz_iv t1 at_iv
+iv_sub one_iv at_iv t1
+iv_mul t2 t1 x_iv
+if le get x_iv 0 TWO_Q32
+trap 8
+end
+end
+
+fn compute_rhobp_iv b00_iv edit long 2 b01_iv edit long 2 b11_iv edit long 2 to void
+q_el = new ulong 9 0
+q_sum = new ulong 9 0
+load_rhosb4 0 0 q_el
+load_rhosb4 2 2 q_sum
+q256_add_into q_sum q_el
+q256_to_q32_iv q_sum b00_iv
+load_rhosb4 0 1 q_el
+load_rhosb4 2 3 q_sum
+q256_add_into q_sum q_el
+q256_to_q32_iv q_sum b01_iv
+load_rhosb4 1 1 q_el
+load_rhosb4 3 3 q_sum
+q256_add_into q_sum q_el
+q256_to_q32_iv q_sum b11_iv
+end
+
+fn check_ratA_tier1 rel_iv view long 2 sig_heat edit long 2 qmeas_b edit long 2 to void
+b00_iv = new long 2 0
+b01_iv = new long 2 0
+b11_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+smeas_b = new long 2 0
+q_tmp = new ulong 9 0
+for i ulong 9
+put q_tmp i get g_q_q0 i
+end
+q256_to_q32_iv q_tmp t1
+for i ulong 9
+put q_tmp i get g_q_q1 i
+end
+q256_to_q32_iv q_tmp t2
+compute_rhobp_iv b00_iv b01_iv b11_iv
+iv_sub b11_iv t2 smeas_b
+iv_div t1 t2 b01_iv
+iv_ln b01_iv t1
+iv_mul smeas_b t1 sig_heat
+compute_rhobp_iv b00_iv b01_iv b11_iv
+iv_neg_p_ln_p b00_iv t1
+iv_neg_p_ln_p b11_iv t2
+iv_add t1 t2 smeas_b
+iv_sym2_entropy b00_iv b01_iv b11_iv t1
+iv_sub smeas_b t1 t2
+iv_add sig_heat t2 smeas_b
+iv_mul rel_iv smeas_b qmeas_b
+iv_timpanaro smeas_b t1
+iv_pvdb smeas_b t2
+if ge get qmeas_b 1 TWO_Q32
+trap 8
+end
+if ge get rel_iv 1 get t1 0
+trap 8
+end
+if ge get rel_iv 1 get t2 0
+trap 8
+end
+for i ulong 9
+put q_tmp i get g_q_anz i
+end
+q256_to_q32_iv q_tmp t1
+check_matched_classical_ratA t1 smeas_b
+end
+
+fn jac4_load_rhosb4 to void
+q_el = new ulong 9 0
+t1 = new long 2 0
+for r ulong 4
+for c ulong 4
+load_rhosb4 r c q_el
+q256_to_q32_iv q_el t1
+idx = mul add mul r 4 c 2
+put g_jac_a idx get t1 0
+put g_jac_a add idx 1 get t1 1
+end
+end
+end
+
+fn compute_ratA_s_init s_init edit long 2 to void
+b00_iv = new long 2 0
+b01_iv = new long 2 0
+b11_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+q_el = new ulong 9 0
+for i ulong 9
+put q_el i get g_ss3 i
+end
+q256_to_q32_iv q_el b00_iv
+for i ulong 9
+put q_el i get g_ss3 add 9 i
+end
+q256_to_q32_iv q_el b01_iv
+for i ulong 9
+put q_el i get g_ss3 add 18 i
+end
+q256_to_q32_iv q_el b11_iv
+iv_sym2_entropy b00_iv b01_iv b11_iv s_init
+for i ulong 9
+put q_el i get g_q_q0 i
+end
+q256_to_q32_iv q_el t1
+iv_neg_p_ln_p t1 t2
+iv_add_into s_init t2
+for i ulong 9
+put q_el i get g_q_q1 i
+end
+q256_to_q32_iv q_el t1
+iv_neg_p_ln_p t1 t2
+iv_add_into s_init t2
+end
+
+fn check_ratA_tier2 rel_iv view long 2 sig_heat view long 2 qmeas_sb edit long 2 to void
+b00_iv = new long 2 0
+b01_iv = new long 2 0
+b11_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+s_init = new long 2 0
+s_post = new long 2 0
+q_el = new ulong 9 0
+compute_ratA_s_init s_init
+jac4_load_rhosb4
+jacobi4_cert_entropy s_post
+if gt get s_post 0 get s_init 1
+trap 8
+end
+if lt get s_post 1 get s_init 0
+trap 8
+end
+load_rhosb4 0 0 q_el
+q256_to_q32_iv q_el b00_iv
+load_rhosb4 0 2 q_el
+q256_to_q32_iv q_el b01_iv
+load_rhosb4 2 2 q_el
+q256_to_q32_iv q_el b11_iv
+iv_sym2_entropy b00_iv b01_iv b11_iv s_post
+load_rhosb4 1 1 q_el
+q256_to_q32_iv q_el b00_iv
+load_rhosb4 1 3 q_el
+q256_to_q32_iv q_el b01_iv
+load_rhosb4 3 3 q_el
+q256_to_q32_iv q_el b11_iv
+iv_sym2_entropy b00_iv b01_iv b11_iv t1
+iv_add s_post t1 t2
+iv_sub t2 s_init t1
+iv_add sig_heat t1 t2
+iv_mul rel_iv t2 qmeas_sb
+iv_timpanaro t2 t1
+if le get qmeas_sb 0 TWO_Q32
+trap 8
+end
+if le get rel_iv 0 get t1 1
+trap 8
+end
+end
+
+fn check_ratA_nc4 to void
+b00_iv = new long 2 0
+b01_iv = new long 2 0
+b11_iv = new long 2 0
+q0_half = new long 2 0
+q1_half = new long 2 0
+dn_iv = new long 2 0
+ds_iv = new long 2 0
+sig_nc4 = new long 2 0
+q_tmp = new ulong 9 0
+compute_rhobp_iv b00_iv b01_iv b11_iv
+q32_from_frac 1 2 q0_half
+q32_from_frac 1 2 q1_half
+iv_sub b11_iv q1_half dn_iv
+if ge get dn_iv 1 0
+trap 8
+end
+iv_div q0_half q1_half sig_nc4
+iv_ln sig_nc4 ds_iv
+iv_mul dn_iv ds_iv sig_nc4
+if or gt get sig_nc4 0 0 lt get sig_nc4 1 0
+trap 8
+end
+if gt sub get sig_nc4 1 get sig_nc4 0 4
+trap 8
+end
+for i ulong 9
+put q_tmp i get g_q_meanj i
+end
+if q256_is_zero q_tmp
+trap 8
+end
+put nc_mask 0 or get nc_mask 0 8
+end
+
+fn check_ratA_entropies_and_matched to void
+rel_iv = new long 2 0
+sig_heat = new long 2 0
+qmeas_b = new long 2 0
+qmeas_sb = new long 2 0
+q_tmp = new ulong 9 0
+for i ulong 9
+put q_tmp i get g_q_relvar i
+end
+q256_to_q32_iv q_tmp rel_iv
+check_ratA_tier1 rel_iv sig_heat qmeas_b
+check_ratA_tier2 rel_iv sig_heat qmeas_sb
+check_ratA_nc4
+put wit_words 2 get g_q_anz 0
+put wit_words 3 get g_q_meanj 0
+put wit_words 4 get g_q_relvar 0
+put wit_words 5 ulong get qmeas_b 0
+put wit_words 6 ulong get qmeas_sb 0
+end
+
+fn check_ratB_nc5 to void
+rel_iv = new long 2 0
+b00_iv = new long 2 0
+b01_iv = new long 2 0
+b11_iv = new long 2 0
+sig_heat = new long 2 0
+qheat = new long 2 0
+qmeas_b = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+q_tmp = new ulong 9 0
+for i ulong 9
+put q_tmp i get g_q_relvar i
+end
+q256_to_q32_iv q_tmp rel_iv
+for i ulong 9
+put q_tmp i get g_q_q0 i
+end
+q256_to_q32_iv q_tmp t1
+for i ulong 9
+put q_tmp i get g_q_q1 i
+end
+q256_to_q32_iv q_tmp t2
+compute_rhobp_iv b00_iv b01_iv b11_iv
+iv_sub b11_iv t2 qheat
+iv_div t1 t2 qmeas_b
+iv_ln qmeas_b t1
+iv_mul qheat t1 sig_heat
+iv_mul rel_iv sig_heat qheat
+if ge get qheat 1 TWO_Q32
+trap 8
+end
+iv_neg_p_ln_p b00_iv t1
+iv_neg_p_ln_p b11_iv t2
+iv_add t1 t2 qmeas_b
+iv_sym2_entropy b00_iv b01_iv b11_iv t1
+iv_sub qmeas_b t1 t2
+iv_add sig_heat t2 t1
+iv_mul rel_iv t1 qmeas_b
+if le get qmeas_b 0 TWO_Q32
+trap 8
+end
+put nc_mask 0 or get nc_mask 0 16
+put wit_words 7 ulong get qheat 0
+put wit_words 8 ulong get qmeas_b 0
+end
+
+note === Exact Q256 complex_exp 4x4 Solver ===
+
+fn store_k2_c n ulong m ulong r ulong c ulong re_v view ulong 9 im_v view ulong 9 to void
+idx = add mul n 8 mul m 4
+rc = add mul r 2 c
+base = mul add idx rc 9
+for i ulong 9
+put g_k2 add base i get re_v i
+put g_k2_im add base i get im_v i
+end
+end
+
+fn load_k2_c n ulong m ulong r ulong c ulong re_d edit ulong 9 im_d edit ulong 9 to void
+idx = add mul n 8 mul m 4
+rc = add mul r 2 c
+base = mul add idx rc 9
+for i ulong 9
+put re_d i get g_k2 add base i
+put im_d i get g_k2_im add base i
+end
+end
+
+fn build_complex_exp_kraus to void
+cth = new ulong 9 0
+sth = new ulong 9 0
+cph = new ulong 9 0
+sph = new ulong 9 0
+z = new ulong 9 0
+p = new ulong 9 0
+q = new ulong 9 0
+ns = new ulong 9 0
+np = new ulong 9 0
+q256_set_i64 1599 1601 cth
+q256_set_i64 80 1601 sth
+q256_set_i64 35 37 cph
+q256_set_i64 12 37 sph
+q256_set_zero z
+q256_neg sth ns
+q256_neg sph np
+q256_mul cph cth p
+q256_mul np cth q
+store_k2_c 0 0 0 0 p q
+q256_mul cph ns p
+q256_mul sph sth q
+store_k2_c 0 0 0 1 p q
+q256_mul cph sth p
+store_k2_c 0 0 1 0 p z
+q256_mul cph cth p
+store_k2_c 0 0 1 1 p z
+q256_set_zero p
+store_k2_c 0 1 0 0 p z
+store_k2_c 0 1 0 1 p z
+q256_mul np cth q
+store_k2_c 0 1 1 0 z q
+q256_mul sph sth q
+store_k2_c 0 1 1 1 z q
+q256_mul np sth q
+store_k2_c 1 0 0 0 z q
+q256_mul np cth q
+store_k2_c 1 0 0 1 z q
+q256_set_zero p
+store_k2_c 1 0 1 0 p z
+store_k2_c 1 0 1 1 p z
+q256_mul cph cth p
+store_k2_c 1 1 0 0 p z
+q256_mul cph ns p
+store_k2_c 1 1 0 1 p z
+q256_mul cph sth p
+q256_mul np sth q
+store_k2_c 1 1 1 0 p q
+q256_mul cph cth p
+q256_mul np cth q
+store_k2_c 1 1 1 1 p q
+end
+
+fn cmul_add re1 view ulong 9 im1 view ulong 9 re2 view ulong 9 im2 view ulong 9 ac_r edit ulong 9 ac_i edit ulong 9 to void
+p1 = new ulong 9 0
+p2 = new ulong 9 0
+d = new ulong 9 0
+q256_mul re1 re2 p1
+q256_mul im1 im2 p2
+q256_sub p1 p2 d
+q256_add_into ac_r d
+q256_mul re1 im2 p1
+q256_mul im1 re2 p2
+q256_add p1 p2 d
+q256_add_into ac_i d
+end
+
+fn set_e_basis col ulong s ulong t ulong er edit ulong 9 ei edit ulong 9 to void
+q256_set_zero er
+q256_set_zero ei
+if and eq col 0 and eq s 0 eq t 0
+q256_set_i64 1 1 er
+end
+if eq col 1
+if or and eq s 0 eq t 1 and eq s 1 eq t 0
+q256_set_i64 1 1 er
+end
+end
+if eq col 2
+if and eq s 0 eq t 1
+q256_set_i64 1 1 ei
+end
+if and eq s 1 eq t 0
+q256_set_i64 -1 1 ei
+end
+end
+if and eq col 3 and eq s 1 eq t 1
+q256_set_i64 1 1 er
+end
+end
+
+fn load_k2_packed p4 ulong re_d edit ulong 9 im_d edit ulong 9 to void
+n = and shr p4 3 1
+m = and shr p4 2 1
+r = and shr p4 1 1
+c = and p4 1
+load_k2_c n m r c re_d im_d
+end
+
+fn calc_ck_p12 nm_rc ulong s ulong t ulong to ulong
+base_nm = mul shr nm_rc 2 4
+rr = and shr nm_rc 1 1
+cc = and nm_rc 1
+p1 = add base_nm add mul rr 2 s
+p2 = add base_nm add mul cc 2 t
+ret add mul p1 16 p2
+end
+
+fn apply_ck_st p12 ulong er view ulong 9 ei view ulong 9 ar edit ulong 9 ai edit ulong 9 to void
+kr = new ulong 9 0
+ki = new ulong 9 0
+br = new ulong 9 0
+bi = new ulong 9 0
+load_k2_packed shr p12 4 kr ki
+q256_set_zero br
+q256_set_zero bi
+cmul_add kr ki er ei br bi
+load_k2_packed and p12 15 kr ki
+q256_neg_self ki
+cmul_add br bi kr ki ar ai
+end
+
+fn apply_ck_st_loop nm_rc ulong col ulong ar edit ulong 9 ai edit ulong 9 to void
+er = new ulong 9 0
+ei = new ulong 9 0
+for s ulong 2
+for t ulong 2
+set_e_basis col s t er ei
+if or not q256_is_zero er not q256_is_zero ei
+p12 = calc_ck_p12 nm_rc s t
+apply_ck_st p12 er ei ar ai
+end
+end
+end
+end
+
+fn apply_ck_out n ulong m ulong col ulong out_idx ulong dst edit ulong 36 to void
+ar = new ulong 9 0
+ai = new ulong 9 0
+nm_rc = mul n 8
+nm_rc = add nm_rc mul m 4
+if eq out_idx 1
+nm_rc = add nm_rc 1
+end
+if eq out_idx 2
+nm_rc = add nm_rc 1
+end
+if eq out_idx 3
+nm_rc = add nm_rc 3
+end
+q256_set_zero ar
+q256_set_zero ai
+apply_ck_st_loop nm_rc col ar ai
+if eq out_idx 2
+for idx ulong 9
+put dst add 18 idx get ai idx
+end
+else
+for idx ulong 9
+put dst add mul out_idx 9 idx get ar idx
+end
+end
+end
+
+fn apply_complex_kraus_4 n ulong m ulong col ulong dst edit ulong 36 to void
+for out_idx ulong 4
+apply_ck_out n m col out_idx dst
+end
+end
+
+fn calc_ce_p12 pk ulong r ulong to ulong
+p1 = mul and shr pk 6 1 8
+p1 = add p1 mul and shr pk 4 1 4
+p1 = add p1 mul r 2
+p1 = add p1 and shr pk 1 1
+p2 = mul and shr pk 5 1 8
+p2 = add p2 mul and shr pk 4 1 4
+p2 = add p2 mul r 2
+p2 = add p2 and pk 1
+res = mul p1 16
+res = add res p2
+ret res
+end
+
+fn ce_rhobp_leaf p12 ulong er view ulong 9 ei view ulong 9 acc edit ulong 9 z edit ulong 9 to void
+kr = new ulong 9 0
+ki = new ulong 9 0
+br = new ulong 9 0
+bi = new ulong 9 0
+load_k2_packed shr p12 4 kr ki
+q256_set_zero br
+q256_set_zero bi
+cmul_add kr ki er ei br bi
+load_k2_packed and p12 15 kr ki
+q256_neg_self ki
+cmul_add br bi kr ki acc z
+end
+
+fn ce_rhobp_r_loop pk ulong er view ulong 9 ei view ulong 9 acc edit ulong 9 z edit ulong 9 to void
+for r ulong 2
+p12 = calc_ce_p12 pk r
+ce_rhobp_leaf p12 er ei acc z
+end
+end
+
+fn ce_rhobp_k_col_st pk ulong cur view ulong 9 acc edit ulong 9 z edit ulong 9 to void
+er = new ulong 9 0
+ei = new ulong 9 0
+col = and shr pk 2 3
+s = and shr pk 1 1
+t_i = and pk 1
+set_e_basis col s t_i er ei
+nz = ulong 0
+if not q256_is_zero er
+nz = 1
+end
+if not q256_is_zero ei
+nz = 1
+end
+if eq nz 0
+ret
+end
+q256_mul_into er cur
+q256_mul_into ei cur
+ce_rhobp_r_loop pk er ei acc z
+end
+
+fn ce_rhobp_k_col nm_k_col ulong qw view ulong 9 acc edit ulong 9 z edit ulong 9 to void
+cur = new ulong 9 0
+col = and nm_k_col 3
+for i ulong 9
+put cur i get g_ss4 add mul col 9 i
+end
+if q256_is_zero cur
+ret
+end
+q256_mul_into cur qw
+for st ulong 4
+pk = add mul nm_k_col 4 st
+ce_rhobp_k_col_st pk cur acc z
+end
+end
+
+fn ce_rhobp_entry n ulong m ulong to void
+acc = new ulong 9 0
+z = new ulong 9 0
+qw = new ulong 9 0
+iv_tmp = new long 2 0
+q256_set_zero acc
+q256_set_zero z
+for k ulong 2
+if eq k 0
+for i ulong 9
+put qw i get g_q_q0 i
+end
+else
+for i ulong 9
+put qw i get g_q_q1 i
+end
+end
+for col ulong 4
+nm_k_col = mul n 16
+nm_k_col = add nm_k_col mul m 8
+nm_k_col = add nm_k_col mul k 4
+nm_k_col = add nm_k_col col
+ce_rhobp_k_col nm_k_col qw acc z
+end
+end
+if eq n 0
+if eq m 0
+q256_to_q32_iv acc iv_tmp
+put g_ce_rhobp 0 get iv_tmp 0
+put g_ce_rhobp 1 get iv_tmp 1
+end
+end
+if eq n 0
+if eq m 1
+q256_to_q32_iv acc iv_tmp
+put g_ce_rhobp 2 get iv_tmp 0
+put g_ce_rhobp 3 get iv_tmp 1
+q256_to_q32_iv z iv_tmp
+put g_ce_rhobp 4 get iv_tmp 0
+put g_ce_rhobp 5 get iv_tmp 1
+end
+end
+if eq n 1
+if eq m 1
+q256_to_q32_iv acc iv_tmp
+put g_ce_rhobp 6 get iv_tmp 0
+put g_ce_rhobp 7 get iv_tmp 1
+end
+end
+end
+
+fn compute_ce_rhobp to void
+for n ulong 2
+for m ulong 2
+if le n m
+ce_rhobp_entry n m
+end
+end
+end
+end
+
+fn ce_load_q0_q1_iv t1 edit long 2 t2 edit long 2 to void
+q_tmp = new ulong 9 0
+for i ulong 9
+put q_tmp i get g_q_q0 i
+end
+q256_to_q32_iv q_tmp t1
+for i ulong 9
+put q_tmp i get g_q_q1 i
+end
+q256_to_q32_iv q_tmp t2
+end
+
+fn ce_load_relvar_iv dst edit long 2 to void
+q_tmp = new ulong 9 0
+for i ulong 9
+put q_tmp i get g_ce_relvar i
+end
+q256_to_q32_iv q_tmp dst
+end
+
+fn ce_smeas_q_part smeas edit long 2 to void
+b11_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+b2_iv = new long 2 0
+put b11_iv 0 get g_ce_rhobp 6
+put b11_iv 1 get g_ce_rhobp 7
+ce_load_q0_q1_iv t1 t2
+iv_sub b11_iv t2 b2_iv
+iv_div t1 t2 smeas
+iv_ln smeas t1
+iv_mul b2_iv t1 smeas
+end
+
+fn ce_smeas_coh_part coh edit long 2 to void
+b00_iv = new long 2 0
+br_iv = new long 2 0
+bi_iv = new long 2 0
+b11_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+put b00_iv 0 get g_ce_rhobp 0
+put b00_iv 1 get g_ce_rhobp 1
+put br_iv 0 get g_ce_rhobp 2
+put br_iv 1 get g_ce_rhobp 3
+put bi_iv 0 get g_ce_rhobp 4
+put bi_iv 1 get g_ce_rhobp 5
+put b11_iv 0 get g_ce_rhobp 6
+put b11_iv 1 get g_ce_rhobp 7
+iv_neg_p_ln_p b00_iv t1
+iv_neg_p_ln_p b11_iv t2
+iv_add t1 t2 coh
+iv_sq br_iv t2
+iv_sq bi_iv br_iv
+iv_add t2 br_iv t1
+iv_sqrt t1 br_iv
+iv_sym2_entropy b00_iv br_iv b11_iv t1
+iv_sub_into coh t1
+end
+
+fn check_complex_exp_entropy to void
+smeas = new long 2 0
+coh = new long 2 0
+rel_iv = new long 2 0
+ce_smeas_q_part smeas
+ce_smeas_coh_part coh
+iv_add_into smeas coh
+ce_load_relvar_iv rel_iv
+iv_mul rel_iv smeas coh
+if le get coh 0 TWO_Q32
+trap 8
+end
+put wit_words 9 get g_ce_relvar 0
+put wit_words 10 ulong get coh 0
+end
+
+fn ce_init_matrices to void
+z = new ulong 9 0
+t = new ulong 9 0
+q256_set_zero z
+for r ulong 4
+for c ulong 4
+store_m4 r c z
+store_mj4 r c z
+store_mj24 r c z
+end
+end
+build_complex_exp_kraus
+q256_set_i64 4 5 t
+for i ulong 9
+put g_q_q0 i get t i
+end
+q256_set_i64 1 5 t
+for i ulong 9
+put g_q_q1 i get t i
+end
+end
+
+fn ce_accum_row row ulong col ulong n ulong m ulong v view ulong 36 to void
+qw = new ulong 9 0
+cur = new ulong 9 0
+acc = new ulong 9 0
+t = new ulong 9 0
+if eq m 0
+for i ulong 9
+put qw i get g_q_q0 i
+end
+else
+for i ulong 9
+put qw i get g_q_q1 i
+end
+end
+jdiff = sub long n long m
+for i ulong 9
+put cur i get v add mul row 9 i
+end
+q256_mul qw cur t
+load_m4 row col acc
+q256_add_into acc t
+store_m4 row col acc
+if ne jdiff 0
+if lt jdiff 0
+q256_neg_self t
+end
+load_mj4 row col acc
+q256_add_into acc t
+store_mj4 row col acc
+if lt jdiff 0
+q256_neg_self t
+end
+load_mj24 row col acc
+q256_add_into acc t
+store_mj24 row col acc
+end
+end
+
+fn ce_accum_all to void
+v = new ulong 36 0
+for col ulong 4
+for n ulong 2
+for m ulong 2
+apply_complex_kraus_4 n m col v
+for row ulong 4
+ce_accum_row row col n m v
+end
+end
+end
+end
+end
+
+fn ce_setup_ss_sys to void
+acc = new ulong 9 0
+z = new ulong 9 0
+one = new ulong 9 0
+q256_set_zero z
+q256_set_i64 1 1 one
+for r ulong 4
+for c ulong 4
+load_m4 r c acc
+q256_neg_self acc
+if eq r c
+q256_add_into acc one
+end
+store_a4 r c acc
+end
+end
+store_a4 3 0 one
+store_a4 3 1 z
+store_a4 3 2 z
+store_a4 3 3 one
+store_b4 0 z
+store_b4 1 z
+store_b4 2 z
+store_b4 3 one
+q256_solve_4x4 0
+end
+
+fn ce_compute_moments meanj edit ulong 9 anz edit ulong 9 to void
+cur = new ulong 9 0
+acc = new ulong 9 0
+t = new ulong 9 0
+q256_set_zero meanj
+q256_set_zero anz
+for c ulong 4
+for i ulong 9
+put cur i get g_ss4 add mul c 9 i
+end
+load_mj4 0 c acc
+q256_mul acc cur t
+q256_add_into meanj t
+load_mj4 3 c acc
+q256_mul acc cur t
+q256_add_into meanj t
+load_mj24 0 c acc
+q256_mul acc cur t
+q256_add_into anz t
+load_mj24 3 c acc
+q256_mul acc cur t
+q256_add_into anz t
+end
+end
+
+fn ce_setup_drazin meanj view ulong 9 to void
+cur = new ulong 9 0
+acc = new ulong 9 0
+t = new ulong 9 0
+z = new ulong 9 0
+one = new ulong 9 0
+q256_set_zero z
+q256_set_i64 1 1 one
+for r ulong 4
+for c ulong 4
+load_m4 r c acc
+q256_neg_self acc
+if eq r c
+q256_add_into acc one
+end
+store_a4 r c acc
+end
+q256_set_zero acc
+for c ulong 4
+load_mj4 r c t
+for i ulong 9
+put cur i get g_ss4 add mul c 9 i
+end
+q256_mul_into cur t
+q256_add_into acc cur
+end
+for i ulong 9
+put cur i get g_ss4 add mul r 9 i
+end
+q256_mul meanj cur t
+q256_sub_into acc t
+store_b4 r acc
+end
+store_a4 3 0 one
+store_a4 3 1 z
+store_a4 3 2 z
+store_a4 3 3 one
+store_b4 3 z
+q256_solve_4x4 1
+end
+
+fn ce_finish_relvar meanj view ulong 9 anz view ulong 9 to void
+cur = new ulong 9 0
+acc = new ulong 9 0
+t = new ulong 9 0
+qw = new ulong 9 0
+q256_set_zero acc
+for c ulong 4
+for i ulong 9
+put cur i get g_v4 add mul c 9 i
+end
+load_mj4 0 c t
+q256_mul_into t cur
+q256_add_into acc t
+load_mj4 3 c t
+q256_mul_into t cur
+q256_add_into acc t
+end
+q256_dbl_self acc
+q256_add_into acc anz
+q256_sq meanj t
+q256_sub_into acc t
+q256_div acc t qw
+for i ulong 9
+put g_ce_relvar i get qw i
+end
+end
+
+fn solve_complex_exp to void
+meanj = new ulong 9 0
+anz = new ulong 9 0
+ce_init_matrices
+ce_accum_all
+ce_setup_ss_sys
+ce_compute_moments meanj anz
+ce_setup_drazin meanj
+ce_finish_relvar meanj anz
+compute_ce_rhobp
+check_complex_exp_entropy
+end
+
+note === Pillar III: Hasegawa Xi_M(E_{0,M}) Exact (M=1,2) & Q32.32 DP (M=1..64) ===
+
+fn load_e0_q r ulong c ulong dst edit ulong 9 to void
+base = mul add mul r 2 c 9
+for i ulong 9
+put dst i get g_e0_q add base i
+end
+end
+
+fn store_e0_q r ulong c ulong src view ulong 9 to void
+base = mul add mul r 2 c 9
+for i ulong 9
+put g_e0_q add base i get src i
+end
+end
+
+fn mat2_conj_cell_q n ulong m ulong w view ulong 9 rc ulong to void
+k_a = new ulong 9 0
+k_b = new ulong 9 0
+m_el = new ulong 9 0
+p1 = new ulong 9 0
+acc = new ulong 9 0
+r = shr rc 1
+c = and rc 1
+q256_set_zero acc
+for a ulong 2
+for b ulong 2
+load_q256_k n m a r k_a
+load_e0_q a b m_el
+q256_mul k_a m_el p1
+load_q256_k n m b c k_b
+q256_mul p1 k_b k_a
+q256_add_into acc k_a
+end
+end
+q256_mul w acc p1
+idx = mul rc 9
+for i ulong 9
+put m_el i get g_e0_tmp add idx i
+end
+q256_add_into m_el p1
+for i ulong 9
+put g_e0_tmp add idx i get m_el i
+end
+end
+
+fn mat2_conj_add_q n ulong m ulong w view ulong 9 to void
+for rc ulong 4
+mat2_conj_cell_q n m w rc
+end
+end
+
+fn hasegawa_exact_step_q to void
+q0 = new ulong 9 0
+q1 = new ulong 9 0
+for idx ulong 36
+put g_e0_tmp idx 0
+end
+for k ulong 4
+put g_e0_tmp add mul k 9 4 1
+end
+for i ulong 9
+put q0 i get g_q_q0 i
+put q1 i get g_q_q1 i
+end
+mat2_conj_add_q 0 0 q0
+mat2_conj_add_q 1 1 q1
+for i ulong 36
+put g_e0_q i get g_e0_tmp i
+end
+end
+
+fn hasegawa_store_exact_invxi msteps ulong xi view ulong 9 to void
+inv_iv = new long 2 0
+q256_to_q32_iv xi inv_iv
+if eq msteps 1
+put wit_words 11 ulong get inv_iv 0
+else
+put wit_words 12 ulong get inv_iv 0
+end
+end
+
+fn hasegawa_exact_m12 msteps ulong to void
+z = new ulong 9 0
+a00 = new ulong 9 0
+a01 = new ulong 9 0
+det = new ulong 9 0
+xi = new ulong 9 0
+inv_xi = new ulong 9 0
+q256_set_zero z
+q256_set_i64 1 1 a00
+store_e0_q 0 0 a00
+store_e0_q 0 1 z
+store_e0_q 1 0 z
+store_e0_q 1 1 a00
+for st ulong msteps bound 4
+hasegawa_exact_step_q
+end
+load_e0_q 0 0 a00
+load_e0_q 0 1 a01
+load_e0_q 1 0 xi
+load_e0_q 1 1 z
+q256_mul a00 z det
+q256_mul a01 xi inv_xi
+q256_sub_into det inv_xi
+q256_div z det a00
+q256_set_zero inv_xi
+for i ulong 9
+put z i get g_ss3 i
+end
+q256_mul a00 z xi
+q256_add_into inv_xi xi
+q256_div a01 det xi
+q256_neg_self xi
+for i ulong 9
+put z i get g_ss3 add 9 i
+end
+q256_mul_into xi z
+q256_add_into inv_xi xi
+load_e0_q 1 0 a01
+q256_div a01 det xi
+q256_neg_self xi
+q256_mul_into xi z
+q256_add_into inv_xi xi
+load_e0_q 0 0 a00
+q256_div a00 det xi
+for i ulong 9
+put z i get g_ss3 add 18 i
+end
+q256_mul_into xi z
+q256_add_into inv_xi xi
+q256_set_i64 1 1 z
+q256_sub inv_xi z xi
+q256_div z xi inv_xi
+hasegawa_store_exact_invxi msteps inv_xi
+end
+
+fn iv_mat2_conj_term pk_ab ulong sb ulong acc edit long 2 to void
+k_a = new long 2 0
+k_b = new long 2 0
+m_el = new long 2 0
+p1 = new long 2 0
+kb_base = mul shr pk_ab 4 8
+off = mul and shr pk_ab 1 1 2
+off = add off and shr pk_ab 3 1
+off = mul off 2
+off = add kb_base off
+put k_a 0 get g_k_iv off
+put k_a 1 get g_k_iv add off 1
+off = mul and pk_ab 1 2
+off = add off and shr pk_ab 2 1
+off = mul off 2
+off = add kb_base off
+put k_b 0 get g_k_iv off
+put k_b 1 get g_k_iv add off 1
+off = mul and pk_ab 3 2
+off = add sb off
+put m_el 0 get g_dp_cur off
+put m_el 1 get g_dp_cur add off 1
+iv_mul k_a m_el p1
+iv_mul p1 k_b m_el
+iv_add_into acc m_el
+end
+
+fn iv_mat2_conj_ab pk ulong sb ulong acc edit long 2 to void
+for ab ulong 4
+pk_ab = add mul pk 4 ab
+iv_mat2_conj_term pk_ab sb acc
+end
+end
+
+fn iv_mat2_conj_add k_idx ulong w view long 2 slot_src ulong slot_dst ulong to void
+acc = new long 2 0
+p1 = new long 2 0
+p2 = new long 2 0
+sb = mul slot_src 8
+db = mul slot_dst 8
+for rc ulong 4
+iv_set_pt 0 acc
+pk = add mul k_idx 4 rc
+iv_mat2_conj_ab pk sb acc
+iv_mul w acc p1
+doff = add db mul rc 2
+put p2 0 get g_dp_nxt doff
+put p2 1 get g_dp_nxt add doff 1
+iv_add_into p2 p1
+put g_dp_nxt doff get p2 0
+put g_dp_nxt add doff 1 get p2 1
+end
+end
+
+fn rel_m_init_v v edit long 6 to void
+t1 = new long 2 0
+t2 = new long 2 0
+mel = new long 2 0
+vel = new long 2 0
+for r ulong 3
+iv_set_pt 0 t1
+for c ulong 3
+off = mul add mul r 3 c 2
+put mel 0 get g_mj_iv off
+put mel 1 get g_mj_iv add off 1
+if eq c 0
+put vel 0 get g_ss_iv 0
+put vel 1 get g_ss_iv 1
+end
+if eq c 1
+put vel 0 get g_ss_iv 2
+put vel 1 get g_ss_iv 3
+end
+if eq c 2
+put vel 0 get g_ss_iv 6
+put vel 1 get g_ss_iv 7
+end
+iv_mul mel vel t2
+iv_add_into t1 t2
+end
+put v mul r 2 get t1 0
+put v add mul r 2 1 get t1 1
+end
+end
+
+fn rel_m_cov v view long 6 mj2 view long 2 dst edit long 2 to void
+t1 = new long 2 0
+t2 = new long 2 0
+mel = new long 2 0
+vel = new long 2 0
+iv_set_pt 0 t1
+for c ulong 3
+put vel 0 get v mul c 2
+put vel 1 get v add mul c 2 1
+off0 = mul c 2
+put mel 0 get g_mj_iv off0
+put mel 1 get g_mj_iv add off0 1
+iv_mul mel vel t2
+iv_add_into t1 t2
+off2 = mul add 6 c 2
+put mel 0 get g_mj_iv off2
+put mel 1 get g_mj_iv add off2 1
+iv_mul mel vel t2
+iv_add_into t1 t2
+end
+iv_sub t1 mj2 dst
+end
+
+fn rel_m_step_v v edit long 6 to void
+vn = new long 6 0
+t1 = new long 2 0
+t2 = new long 2 0
+mel = new long 2 0
+vel = new long 2 0
+for r ulong 3
+iv_set_pt 0 t1
+for c ulong 3
+off = mul add mul r 3 c 2
+put mel 0 get g_m_iv off
+put mel 1 get g_m_iv add off 1
+put vel 0 get v mul c 2
+put vel 1 get v add mul c 2 1
+iv_mul mel vel t2
+iv_add_into t1 t2
+end
+put vn mul r 2 get t1 0
+put vn add mul r 2 1 get t1 1
+end
+for i ulong 6
+put v i get vn i
+end
+end
+
+fn rel_m_sum_cov mval ulong mj2 view long 2 v edit long 6 sum_cov edit long 2 to void
+m_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+iv_set_pt 0 sum_cov
+k_lim = sub mval 1
+for k ulong k_lim bound 64
+rel_m_cov v mj2 t2
+w_k = sub mval add k 1
+w_k = mul w_k 2
+wk_q = mul long w_k ONE_Q32
+iv_set_pt wk_q m_iv
+iv_mul m_iv t2 t1
+iv_add_into sum_cov t1
+rel_m_step_v v
+end
+end
+
+fn rel_m_calc mval ulong anz_iv view long 2 meanj_iv view long 2 dst edit long 2 to void
+v = new long 6 0
+mj2 = new long 2 0
+m_iv = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+sum_cov = new long 2 0
+iv_sq meanj_iv mj2
+rel_m_init_v v
+rel_m_sum_cov mval mj2 v sum_cov
+iv_sub anz_iv mj2 t1
+m_q = mul long mval ONE_Q32
+iv_set_pt m_q m_iv
+iv_mul m_iv t1 t2
+iv_add t2 sum_cov t1
+iv_mul m_iv meanj_iv t2
+iv_sq t2 m_iv
+iv_div t1 m_iv dst
+end
+
+fn hasegawa_slot_p0 slot ulong p0 edit long 2 to void
+el = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+sb = mul slot 8
+iv_set_pt 0 p0
+put el 0 get g_dp_cur sb
+put el 1 get g_dp_cur add sb 1
+put t1 0 get g_ss_iv 0
+put t1 1 get g_ss_iv 1
+iv_mul el t1 t2
+iv_add_into p0 t2
+put el 0 get g_dp_cur add sb 2
+put el 1 get g_dp_cur add sb 3
+put t1 0 get g_ss_iv 2
+put t1 1 get g_ss_iv 3
+iv_mul el t1 t2
+iv_add_into p0 t2
+put el 0 get g_dp_cur add sb 4
+put el 1 get g_dp_cur add sb 5
+iv_mul el t1 t2
+iv_add_into p0 t2
+put el 0 get g_dp_cur add sb 6
+put el 1 get g_dp_cur add sb 7
+put t1 0 get g_ss_iv 6
+put t1 1 get g_ss_iv 7
+iv_mul el t1 t2
+iv_add_into p0 t2
+end
+
+fn hasegawa_slot_p0_invxi slot ulong p0 edit long 2 inv_xi edit long 2 to void
+a00 = new long 2 0
+a11 = new long 2 0
+det = new long 2 0
+t1 = new long 2 0
+t2 = new long 2 0
+hasegawa_slot_p0 slot p0
+sb = mul slot 8
+put a00 0 get g_dp_cur sb
+put a00 1 get g_dp_cur add sb 1
+put a11 0 get g_dp_cur add sb 6
+put a11 1 get g_dp_cur add sb 7
+iv_mul a00 a11 det
+put t1 0 get g_dp_cur add sb 2
+put t1 1 get g_dp_cur add sb 3
+put t2 0 get g_dp_cur add sb 4
+put t2 1 get g_dp_cur add sb 5
+iv_mul t1 t2 inv_xi
+iv_sub_into det inv_xi
+put t1 0 get g_ss_iv 0
+put t1 1 get g_ss_iv 1
+iv_mul a11 t1 inv_xi
+put a11 0 get g_dp_cur add sb 2
+put a11 1 get g_dp_cur add sb 3
+put t1 0 get g_ss_iv 2
+put t1 1 get g_ss_iv 3
+iv_mul a11 t1 t2
+iv_sub_into inv_xi t2
+put a11 0 get g_dp_cur add sb 4
+put a11 1 get g_dp_cur add sb 5
+iv_mul a11 t1 t2
+iv_sub_into inv_xi t2
+put t1 0 get g_ss_iv 6
+put t1 1 get g_ss_iv 7
+iv_mul a00 t1 t2
+iv_add inv_xi t2 t1
+iv_div t1 det t2
+iv_set_pt ONE_Q32 t1
+iv_sub t2 t1 det
+iv_div t1 det inv_xi
+end
+
+fn hasegawa_iv_eval_slot slot ulong rel_m view long 2 check_exact_w ulong to void
+p0 = new long 2 0
+inv_xi = new long 2 0
+one_iv = new long 2 0
+ratio = new long 2 0
+t1 = new long 2 0
+hasegawa_slot_p0_invxi slot p0 inv_xi
+iv_set_pt ONE_Q32 one_iv
+iv_sub one_iv p0 t1
+iv_div p0 t1 ratio
+if ne check_exact_w 0
+ex_lo = long check_exact_w
+ex_hi = add ex_lo 1
+if gt ex_lo get inv_xi 1
+trap 8
+end
+if lt ex_hi get inv_xi 0
+trap 8
+end
+end
+if lt get rel_m 0 get inv_xi 1
+trap 8
+end
+if gt get inv_xi 1 get ratio 0
+trap 8
+end
+end
+
+fn has_init_k_ss_tables to void
+q_el = new ulong 9 0
+t_iv = new long 2 0
+for n ulong 2
+for m ulong 2
+k_idx = add mul n 2 m
+for r ulong 2
+for c ulong 2
+load_q256_k n m r c q_el
+q256_to_q32_iv q_el t_iv
+off = add mul k_idx 8 mul add mul r 2 c 2
+put g_k_iv off get t_iv 0
+put g_k_iv add off 1 get t_iv 1
+end
+end
+end
+end
+for i ulong 4
+off = mul i 2
+if eq i 0
+for j ulong 9
+put q_el j get g_ss3 j
+end
+end
+if eq i 1
+for j ulong 9
+put q_el j get g_ss3 add 9 j
+end
+end
+if eq i 2
+for j ulong 9
+put q_el j get g_ss3 add 9 j
+end
+end
+if eq i 3
+for j ulong 9
+put q_el j get g_ss3 add 18 j
+end
+end
+q256_to_q32_iv q_el t_iv
+put g_ss_iv off get t_iv 0
+put g_ss_iv add off 1 get t_iv 1
+end
+end
+
+fn has_init_m3_tables to void
+q_el = new ulong 9 0
+t_iv = new long 2 0
+for r ulong 3
+for c ulong 3
+off = mul add mul r 3 c 2
+load_m3 r c q_el
+q256_to_q32_iv q_el t_iv
+put g_m_iv off get t_iv 0
+put g_m_iv add off 1 get t_iv 1
+load_mj3 r c q_el
+q256_to_q32_iv q_el t_iv
+put g_mj_iv off get t_iv 0
+put g_mj_iv add off 1 get t_iv 1
+end
+end
+end
+
+fn has_load_q_stats q0_iv edit long 2 q1_iv edit long 2 anz_iv edit long 2 meanj_iv edit long 2 to void
+q_el = new ulong 9 0
+for i ulong 9
+put q_el i get g_q_q0 i
+end
+q256_to_q32_iv q_el q0_iv
+for i ulong 9
+put q_el i get g_q_q1 i
+end
+q256_to_q32_iv q_el q1_iv
+for i ulong 9
+put q_el i get g_q_anz i
+end
+q256_to_q32_iv q_el anz_iv
+for i ulong 9
+put q_el i get g_q_meanj i
+end
+q256_to_q32_iv q_el meanj_iv
+end
+
+fn has_dp_step step ulong q0_iv view long 2 q1_iv view long 2 to void
+for i ulong 1040
+put g_dp_nxt i 0
+end
+min_j = sub 64 step
+max_j = add 64 step
+for sl ulong 129
+if ge sl min_j
+if le sl max_j
+iv_mat2_conj_add 0 q0_iv sl sl
+iv_mat2_conj_add 3 q1_iv sl sl
+if lt sl 128
+iv_mat2_conj_add 2 q0_iv sl add sl 1
+end
+if gt sl 0
+iv_mat2_conj_add 1 q1_iv sl sub sl 1
+end
+end
+end
+end
+iv_mat2_conj_add 0 q0_iv 129 129
+iv_mat2_conj_add 3 q1_iv 129 129
+for i ulong 1040
+put g_dp_cur i get g_dp_nxt i
+end
+end
+
+fn is_has_check mval ulong to bool
+if eq mval 1
+ret true
+end
+if eq mval 2
+ret true
+end
+if eq mval 4
+ret true
+end
+if eq mval 8
+ret true
+end
+if eq mval 16
+ret true
+end
+if eq mval 64
+ret true
+end
+ret false
+end
+
+fn run_hasegawa_sweep to void
+q0_iv = new long 2 0
+q1_iv = new long 2 0
+anz_iv = new long 2 0
+meanj_iv = new long 2 0
+rel_m = new long 2 0
+has_load_q_stats q0_iv q1_iv anz_iv meanj_iv
+has_init_k_ss_tables
+has_init_m3_tables
+hasegawa_exact_m12 1
+hasegawa_exact_m12 2
+for i ulong 1040
+put g_dp_cur i 0
+end
+put g_dp_cur 512 ONE_Q32
+put g_dp_cur 513 ONE_Q32
+put g_dp_cur 518 ONE_Q32
+put g_dp_cur 519 ONE_Q32
+put g_dp_cur 1032 ONE_Q32
+put g_dp_cur 1033 ONE_Q32
+put g_dp_cur 1038 ONE_Q32
+put g_dp_cur 1039 ONE_Q32
+for step ulong 64
+Mval = add step 1
+has_dp_step step q0_iv q1_iv
+if is_has_check Mval
+rel_m_calc Mval anz_iv meanj_iv rel_m
+ex_w = ulong 0
+if eq Mval 1
+ex_w = get wit_words 11
+end
+if eq Mval 2
+ex_w = get wit_words 12
+end
+hasegawa_iv_eval_slot 129 rel_m ex_w
+hasegawa_iv_eval_slot 64 rel_m 0
+end
+end
+put has_pass 0 1
+end
+
+note === Capsule Build, Verify & 6 Runtime Guards (rc=61..66) ===
+
+fn write_stage idx ulong prev ulong role ulong met ulong leanm ulong to ulong
+off = add HDR_LEN mul idx FRAME_LEN
+put gf_probe 0 0x243f6a8885a308d3
+put gf_probe 1 0x13198a2e03707344
+p1 = get gf_probe 0
+p2 = get gf_probe 1
+w0 = get wit_words mul idx 2
+w1 = get wit_words add mul idx 2 1
+o_lo = gf_add gf_mul gf_add idx 1 p1 gf_add met w0
+o_hi = gf_add gf_mul gf_add prev 7 p2 gf_add leanm gf_add o_lo w1
+cap_put64 off idx
+cap_put64 add off 8 prev
+cap_put64 add off 16 role
+cap_put64 add off 24 met
+cap_put64 add off 32 o_lo
+cap_put64 add off 40 o_hi
+cap_put64 add off 48 leanm
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+ret fh
+end
+
+fn build_tur_capsule to void
+ncm = get nc_mask 0
+if ne ncm 31
+trap 8
+end
+if ne get cl_pass 0 1
+trap 8
+end
+if ne get has_pass 0 1
+trap 8
+end
+nc_cnt = ulong 0
+for b ulong 16
+if ne and shr ncm b 1 0
+nc_cnt = add nc_cnt 1
+end
+end
+if ne nc_cnt 5
+trap 8
+end
+put wit_words 13 ncm
+put wit_words 14 get cl_pass 0
+put wit_words 15 get has_pass 0
+put wit_words 16 58
+put wit_words 17 0
+put wit_words 18 58
+put wit_words 19 1
+for i ulong CAPSULE_LEN
+put cap_buf i uchar 0
+end
+put cap_buf 0 uchar 79
+put cap_buf 1 uchar 77
+put cap_buf 2 uchar 83
+put cap_buf 3 uchar 67
+put cap_buf 4 uchar 48
+put cap_buf 5 uchar 49
+put cap_buf 6 uchar 1
+put cap_buf 7 uchar 0
+cap_put32 8 31
+cap_put32 12 1023
+l_none = pack_lean 0 0 0 1
+l_full = pack_lean 58 0 0 1
+h = GENESIS_H
+h = write_stage 0 h 1 pack_metrics 5 0 0 1 l_none
+h = write_stage 1 h 2 pack_metrics 5 6 0 3 l_none
+h = write_stage 2 h 3 pack_metrics 5 10 0 7 l_none
+h = write_stage 3 h 4 pack_metrics 5 10 0 15 l_none
+h = write_stage 4 h 5 pack_metrics 5 10 0 31 l_none
+h = write_stage 5 h 6 pack_metrics 5 10 0 63 l_none
+h = write_stage 6 h 7 pack_metrics 5 10 nc_cnt 127 l_none
+h = write_stage 7 h 8 pack_metrics 5 10 nc_cnt 255 l_none
+h = write_stage 8 h 9 pack_metrics 5 10 nc_cnt 511 l_full
+h = write_stage 9 h 10 pack_metrics 5 10 nc_cnt 1023 l_full
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+off = add HDR_LEN mul s FRAME_LEN
+o_lo = cap_get64 add off 32
+o_hi = cap_get64 add off 40
+x0 = gf_add gf_mul x0 p1 gf_add o_lo o_hi
+end
+cap_put64 16 x0
+cap_put64 24 h
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+off = add HDR_LEN mul s FRAME_LEN
+if ne cap_get64 off s
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 8 prev
+ret ERR_CHAIN_BREAK
+end
+if ne cap_get64 add off 16 add s 1
+ret ERR_STAGE_ORDER
+end
+if ne cap_get64 add off 56 frame_hash_at off
+ret ERR_TAMPER
+end
+met = cap_get64 add off 24
+if eq s 6
+claims = and shr met 48 0xffff
+nc = and shr met 16 0xffff
+if or eq nc 0 lt nc claims
+ret ERR_NO_NEG_CTRL
+end
+end
+if eq s 8
+leanm = cap_get64 add off 48
+if eq shr leanm 32 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 16 0xffff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and shr leanm 8 0xff 0
+ret ERR_LEAN_HYGIENE
+end
+if ne and leanm 0xff 1
+ret ERR_LEAN_HYGIENE
+end
+end
+ret ERR_OK
+end
+
+fn verify_capsule to ulong
+if ne get cap_buf 0 uchar 79
+ret ERR_TAMPER
+end
+if ne get cap_buf 1 uchar 77
+ret ERR_TAMPER
+end
+if ne get cap_buf 2 uchar 83
+ret ERR_TAMPER
+end
+if ne get cap_buf 3 uchar 67
+ret ERR_TAMPER
+end
+if ne get cap_buf 4 uchar 48
+ret ERR_TAMPER
+end
+if ne get cap_buf 5 uchar 49
+ret ERR_TAMPER
+end
+if ne get cap_buf 6 uchar 1
+ret ERR_TAMPER
+end
+if ne get cap_buf 7 uchar 0
+ret ERR_TAMPER
+end
+if eq and cap_get32 8 16 0
+ret ERR_UNSEALED_PUB
+end
+if ne cap_get32 8 31
+ret ERR_TAMPER
+end
+if ne cap_get32 12 1023
+ret ERR_STAGE_ORDER
+end
+prev = GENESIS_H
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+rc = verify_stage_frame s prev
+if ne rc ERR_OK
+ret rc
+end
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+prev = cap_get64 add off 56
+end
+if ne cap_get64 16 x0
+ret ERR_TAMPER
+end
+if ne cap_get64 24 prev
+ret ERR_TAMPER
+end
+ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+for i ulong CAPSULE_LEN
+put cap_tmp i get cap_buf i
+end
+end
+
+fn restore_cap_from_tmp to void
+for i ulong CAPSULE_LEN
+put cap_buf i get cap_tmp i
+end
+end
+
+fn rechain_from start ulong to void
+prev = GENESIS_H
+if gt start 0
+poff = add HDR_LEN mul sub start 1 FRAME_LEN
+prev = cap_get64 add poff 56
+end
+for s ulong NUM_STAGES
+if ge s start
+off = add HDR_LEN mul s FRAME_LEN
+cap_put64 add off 8 prev
+fh = frame_hash_at off
+cap_put64 add off 56 fh
+prev = fh
+end
+end
+x0 = ulong 1
+p1 = ulong 0x243f6a8885a308d3
+for s ulong NUM_STAGES
+off = add HDR_LEN mul s FRAME_LEN
+x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+end
+cap_put64 16 x0
+cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+save_cap_to_tmp
+if ne verify_capsule ERR_OK
+trap 8
+end
+restore_cap_from_tmp
+off2 = add HDR_LEN mul 2 FRAME_LEN
+put cap_buf add off2 32 xor get cap_buf add off2 32 uchar 1
+if ne verify_capsule ERR_TAMPER
+trap 8
+end
+restore_cap_from_tmp
+off6 = add HDR_LEN mul 6 FRAME_LEN
+cap_put64 off6 8
+rechain_from 6
+if ne verify_capsule ERR_STAGE_ORDER
+trap 8
+end
+restore_cap_from_tmp
+cap_put64 add off6 24 pack_metrics 5 10 0 127
+rechain_from 6
+if ne verify_capsule ERR_NO_NEG_CTRL
+trap 8
+end
+restore_cap_from_tmp
+off8 = add HDR_LEN mul 8 FRAME_LEN
+cap_put64 add off8 48 pack_lean 58 1 0 1
+rechain_from 8
+if ne verify_capsule ERR_LEAN_HYGIENE
+trap 8
+end
+restore_cap_from_tmp
+off7 = add HDR_LEN mul 7 FRAME_LEN
+cap_put64 add off7 8 xor cap_get64 add off7 8 0xdeadbeef
+cap_put64 add off7 56 frame_hash_at off7
+if ne verify_capsule ERR_CHAIN_BREAK
+trap 8
+end
+restore_cap_from_tmp
+cap_put32 8 15
+if ne verify_capsule ERR_UNSEALED_PUB
+trap 8
+end
+restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+put nc_mask 0 0
+put cl_pass 0 0
+put has_pass 0 0
+run_classical_tur_sweep
+solve_real_givens 0
+check_ratA_entropies_and_matched
+run_hasegawa_sweep
+solve_real_givens 1
+check_ratB_nc5
+solve_complex_exp
+build_tur_capsule
+end
+
+fn read_all_stdin to ulong
+tot = ulong 0
+go = true
+while go bound 704
+remn = sub 704 tot
+if eq remn 0
+go = false
+else
+k = read 0 in_buf tot remn
+if le k 0
+go = false
+else
+tot = add tot ulong k
+end
+end
+end
+ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+if ne get in_buf 0 c0
+ret false
+end
+if ne get in_buf 1 c1
+ret false
+end
+if ne get in_buf 2 c2
+ret false
+end
+if ne get in_buf 3 c3
+ret false
+end
+ret true
+end
+
+fn main to int
+if ge argcnt 2
+run_all_computations
+plen = argread 1 path_buf 0 255
+if le plen 0
+ret 1
+end
+fd = int fopen path_buf 0 ulong plen 577 420
+if lt fd 0
+ret 1
+end
+w = write fd cap_buf 0 CAPSULE_LEN
+cf = fclose fd
+if ne w long CAPSULE_LEN
+ret 2
+end
+ret 0
+end
+n = read_all_stdin
+if ge n 4
+if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+if lt n add 4 CAPSULE_LEN
+ostr s_vbad
+odec ERR_TAMPER
+ostr s_nl
+oflush
+ret int ERR_TAMPER
+end
+for i ulong CAPSULE_LEN
+put cap_buf i get in_buf add 4 i
+end
+rc = verify_capsule
+if ne rc ERR_OK
+ostr s_vbad
+odec rc
+ostr s_nl
+oflush
+ret int rc
+end
+ostr s_veri
+ohex64 cap_get64 16
+ostr s_nl
+oflush
+ret 0
+end
+if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+run_all_computations
+w = write 1 cap_buf 0 CAPSULE_LEN
+if ne w long CAPSULE_LEN
+ret 2
+end
+ret 0
+end
+end
+run_all_computations
+run_capsule_guards
+ostr s_hdr
+ostr s_cl
+ostr s_ra
+ostr s_ce
+ostr s_ha
+ostr s_nc
+ostr s_cap
+ostr s_g1a
+ohex64 cap_get64 16
+ostr s_g1b
+ohex64 cap_get64 24
+ostr s_nl
+ostr s_ok
+oflush
+ret 0
+end
+

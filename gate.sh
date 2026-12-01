@@ -157,6 +157,10 @@ compile_om "$ROOT/src/omsci_partition_ramanujan.om" "$ROOT/build/omsci_partition
 compile_om "$ROOT/src/omsci_partition_ramanujan_publish.om" "$ROOT/build/omsci_partition_ramanujan_publish"
 compile_om "$ROOT/src/omsci_bsd_rank4_higher_derivatives.om" "$ROOT/build/omsci_bsd_rank4_higher_derivatives"
 compile_om "$ROOT/src/omsci_bsd_rank4_higher_derivatives_publish.om" "$ROOT/build/omsci_bsd_rank4_higher_derivatives_publish"
+compile_om "$ROOT/src/omsci_discrete_quantum_tur_collider.om" "$ROOT/build/omsci_discrete_quantum_tur_collider"
+compile_om "$ROOT/src/omsci_discrete_quantum_tur_collider_publish.om" "$ROOT/build/omsci_discrete_quantum_tur_collider_publish"
+compile_om "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$ROOT/build/omsci_integer_welch_superposition_collider"
+compile_om "$ROOT/src/omsci_integer_welch_superposition_collider_publish.om" "$ROOT/build/omsci_integer_welch_superposition_collider_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -442,6 +446,12 @@ if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
 fi
 "$ROOT/build/omsci_bsd_rank4_higher_derivatives" "$ROOT/paper/bsd_rank4_higher_derivatives.omp"
 { printf 'VERI'; cat "$ROOT/paper/bsd_rank4_higher_derivatives.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_discrete_quantum_tur_collider" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_discrete_quantum_tur_collider" > "$ROOT/paper/discrete_quantum_tur_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/discrete_quantum_tur_collider.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_integer_welch_superposition_collider" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_integer_welch_superposition_collider" > "$ROOT/paper/integer_welch_superposition_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -599,6 +609,12 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/bsd_rank4_higher_derivatives.omp"; } | "$ROOT/build/omsci_bsd_rank4_higher_derivatives_publish" > "$ROOT/paper/bsd_rank4_higher_derivatives.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/bsd_rank4_higher_derivatives.omp"; } | "$ROOT/build/omsci_bsd_rank4_higher_derivatives_publish" > "$ROOT/paper/bsd_rank4_higher_derivatives.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/bsd_rank4_higher_derivatives.omp"; } | "$ROOT/build/omsci_bsd_rank4_higher_derivatives_publish" > "$ROOT/paper/bsd_rank4_higher_derivatives.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/discrete_quantum_tur_collider.omp"; } | "$ROOT/build/omsci_discrete_quantum_tur_collider_publish" > "$ROOT/paper/discrete_quantum_tur_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/discrete_quantum_tur_collider.omp"; } | "$ROOT/build/omsci_discrete_quantum_tur_collider_publish" > "$ROOT/paper/discrete_quantum_tur_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/discrete_quantum_tur_collider.omp"; } | "$ROOT/build/omsci_discrete_quantum_tur_collider_publish" > "$ROOT/paper/discrete_quantum_tur_collider.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -645,7 +661,7 @@ fi
 rm -f "$ROOT/build/tampered_p35.tex"
 echo "  publish_p35_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0"
 
-# Generate Cosmic Nocturnal Owl Library of Liberty from all 30 verified capsules + exact-length 1-byte tamper negative control
+# Generate Cosmic Nocturnal Owl Library of Liberty from all 59 verified capsules + exact-length 1-byte tamper negative control
 sh "$ROOT/sync_library.sh"
 cat \
   "$ROOT/paper/inaugural.omp" \
@@ -697,24 +713,33 @@ cat \
   "$ROOT/paper/pell_cf_class_number_collider.omp" \
   "$ROOT/paper/mertens_chebyshev_prime_collider.omp" \
   "$ROOT/paper/waring_sums_of_powers_collider.omp" \
-  "$ROOT/paper/partition_ramanujan_congruence_collider.omp" > "$ROOT/build/all50_tampered.bin"
-if [ "$(wc -c < "$ROOT/build/all50_tampered.bin" | tr -d ' ')" -ne 33600 ]; then
-  echo "FAIL: all50_tampered.bin length mismatch (expected 33600 bytes)" >&2
+  "$ROOT/paper/partition_ramanujan_congruence_collider.omp" \
+  "$ROOT/paper/bsd_rank4_higher_derivatives.omp" \
+  "$ROOT/paper/timeless_wheeler_dewitt_clock_collider.omp" \
+  "$ROOT/paper/timeless_shape_dynamics_regge_collider.omp" \
+  "$ROOT/paper/timeless_holographic_entanglement_space_collider.omp" \
+  "$ROOT/paper/timeless_unified_action_intelligence_collider.omp" \
+  "$ROOT/paper/timeless_constraint_relaxation_ai_collider.omp" \
+  "$ROOT/paper/holographic_cone_n5_n6_gb10_collider.omp" \
+  "$ROOT/paper/discrete_quantum_tur_collider.omp" \
+  "$ROOT/paper/integer_welch_superposition_collider.omp" > "$ROOT/build/all59_tampered.bin"
+if [ "$(wc -c < "$ROOT/build/all59_tampered.bin" | tr -d ' ')" -ne 39648 ]; then
+  echo "FAIL: all59_tampered.bin length mismatch (expected 39648 bytes)" >&2
   exit 1
 fi
-# Flip 1 byte inside capsule #50 (partition_ramanujan_congruence_collider.omp, offset 49*672 + 192 = 33120) so length check passes and cryptographic verifier rejects
-printf '\377' | dd of="$ROOT/build/all50_tampered.bin" bs=1 seek=33120 count=1 conv=notrunc 2>/dev/null
+# Flip 1 byte inside capsule #59 (integer_welch_superposition_collider.omp, offset 58*672 + 192 = 39168) so length check passes and cryptographic verifier rejects
+printf '\377' | dd of="$ROOT/build/all59_tampered.bin" bs=1 seek=39168 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all50_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all59_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all50_tampered.bin"
+rm -f "$ROOT/build/all59_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 50-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 59-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_50th_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_59th_capsule PASS rc=61 bytes_emitted=0"
 
 cp "$ROOT/paper/partition_ramanujan_congruence_collider.omp" "$ROOT/build/partition_ram_tampered.omp"
 printf '\377' | dd of="$ROOT/build/partition_ram_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
@@ -1199,6 +1224,56 @@ fi
 rm -f "$ROOT/build/swapped_bsd_rank4.tex"
 echo "  bsd_rank4_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
+cp "$ROOT/paper/discrete_quantum_tur_collider.omp" "$ROOT/build/dqt_tampered.omp"
+printf '\377' | dd of="$ROOT/build/dqt_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'TEX1'; cat "$ROOT/build/dqt_tampered.omp"; } | "$ROOT/build/omsci_discrete_quantum_tur_collider_publish" > "$ROOT/build/tampered_dqt.tex"
+DQTTRC="$?"
+set -e
+rm -f "$ROOT/build/dqt_tampered.omp"
+if [ "$DQTTRC" -ne 61 ] || [ -s "$ROOT/build/tampered_dqt.tex" ]; then
+  echo "FAIL: 1-byte tampered capsule was not refused cleanly by discrete_quantum_tur publisher (rc=$DQTTRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_dqt.tex"
+echo "  discrete_quantum_tur_neg_ctrl_1byte_tamper PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_discrete_quantum_tur_collider_publish" > "$ROOT/build/swapped_dqt.tex"
+DQTSRC="$?"
+set -e
+if [ "$DQTSRC" -ne 61 ] || [ -s "$ROOT/build/swapped_dqt.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by discrete_quantum_tur publisher (rc=$DQTSRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_dqt.tex"
+echo "  discrete_quantum_tur_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
+
+cp "$ROOT/paper/integer_welch_superposition_collider.omp" "$ROOT/build/welch_tampered.omp"
+printf '\377' | dd of="$ROOT/build/welch_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'TEX1'; cat "$ROOT/build/welch_tampered.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/build/tampered_welch.tex"
+WELCHTRC="$?"
+set -e
+rm -f "$ROOT/build/welch_tampered.omp"
+if [ "$WELCHTRC" -ne 61 ] || [ -s "$ROOT/build/tampered_welch.tex" ]; then
+  echo "FAIL: 1-byte tampered capsule was not refused cleanly by integer_welch_superposition publisher (rc=$WELCHTRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_welch.tex"
+echo "  integer_welch_superposition_neg_ctrl_1byte_tamper PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/discrete_quantum_tur_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/build/swapped_welch.tex"
+WELCHSRC="$?"
+set -e
+if [ "$WELCHSRC" -ne 61 ] || [ -s "$ROOT/build/swapped_welch.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by integer_welch_superposition publisher (rc=$WELCHSRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_welch.tex"
+echo "  integer_welch_superposition_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
+
 echo "[5/6] Testing Zenodo & alphaXiv gatekeepers (dry-run + unconfirmed LIVE0/PUBX0 refusal rc=67)..."
 "$ROOT/publish_zenodo.sh" --sandbox --dry-run
 set +e
@@ -1235,8 +1310,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null)
-  echo "  tectonic_pdf PASS (46/46 gate PDFs built: bsd_rank4_higher_derivatives=$(ls -lh "$ROOT/paper/bsd_rank4_higher_derivatives.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null)
+  echo "  tectonic_pdf PASS (48/48 gate PDFs built: integer_welch_superposition_collider=$(ls -lh "$ROOT/paper/integer_welch_superposition_collider.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -1370,6 +1445,35 @@ fi
     paper/partition_ramanujan_congruence_collider.omp paper/partition_ramanujan_congruence_collider.tex paper/partition_ramanujan_congruence_collider.zenodo.json paper/partition_ramanujan_congruence_collider.cff \
     proofs/BsdRank4HigherDerivatives.lean receipts/bsd_rank4_higher_derivatives_receipt.md receipts/bsd_rank4_20core_run.txt \
     paper/bsd_rank4_higher_derivatives.omp paper/bsd_rank4_higher_derivatives.tex paper/bsd_rank4_higher_derivatives.zenodo.json paper/bsd_rank4_higher_derivatives.cff \
+    docs/owl-search.js \
+    src/omsci_timeless_wdw_collider.om src/omsci_timeless_wdw_sm121_1pflop.om src/omsci_timeless_wdw_publish.om \
+    proofs/TimelessWheelerDeWittLaw.lean receipts/timeless_wdw_gb10_1pflop.txt \
+    paper/timeless_wheeler_dewitt_clock_collider.omp paper/timeless_wheeler_dewitt_clock_collider.tex paper/timeless_wheeler_dewitt_clock_collider.zenodo.json paper/timeless_wheeler_dewitt_clock_collider.cff \
+    src/omsci_timeless_shape_regge_collider.om src/omsci_timeless_shape_sm121_1pflop.om src/omsci_timeless_shape_regge_publish.om \
+    proofs/TimelessShapeReggeLaw.lean receipts/timeless_shape_gb10_1pflop.txt \
+    paper/timeless_shape_dynamics_regge_collider.omp paper/timeless_shape_dynamics_regge_collider.tex paper/timeless_shape_dynamics_regge_collider.zenodo.json paper/timeless_shape_dynamics_regge_collider.cff \
+    src/omsci_timeless_holographic_collider.om src/omsci_timeless_holographic_sm121_1pflop.om src/omsci_timeless_holographic_publish.om \
+    proofs/TimelessHolographicSpaceLaw.lean receipts/timeless_holographic_gb10_1pflop.txt \
+    paper/timeless_holographic_entanglement_space_collider.omp paper/timeless_holographic_entanglement_space_collider.tex paper/timeless_holographic_entanglement_space_collider.zenodo.json paper/timeless_holographic_entanglement_space_collider.cff \
+    src/omsci_timeless_unified_collider.om src/omsci_timeless_unified_sm121_1pflop.om src/omsci_timeless_unified_publish.om \
+    proofs/TimelessUnifiedIntelligenceLaw.lean receipts/timeless_unified_gb10_1pflop.txt \
+    paper/timeless_unified_action_intelligence_collider.omp paper/timeless_unified_action_intelligence_collider.tex paper/timeless_unified_action_intelligence_collider.zenodo.json paper/timeless_unified_action_intelligence_collider.cff \
+    receipts/timeless_space_campaign_receipt.md \
+    src/omsci_vfio_v3_stress.om \
+    src/omsci_timeless_relax_ai_collider.om src/omsci_timeless_relax_ai_20core.om src/omsci_timeless_relax_ai_sm121_1pflop.om src/omsci_timeless_relax_ai_publish.om \
+    src/omsci_holographic_cone_n6_collider.om src/omsci_holographic_cone_n6_20core.om src/omsci_holographic_cone_n6_sm121_1pflop.om src/omsci_holographic_cone_n6_publish.om \
+    proofs/TimelessConstraintSolverLaw.lean proofs/HolographicConeN6Law.lean \
+    paper/timeless_constraint_relaxation_ai_collider.omp paper/timeless_constraint_relaxation_ai_collider.tex paper/timeless_constraint_relaxation_ai_collider.pdf paper/timeless_constraint_relaxation_ai_collider.zenodo.json paper/timeless_constraint_relaxation_ai_collider.CITATION.cff \
+    paper/holographic_cone_n5_n6_gb10_collider.omp paper/holographic_cone_n5_n6_gb10_collider.tex paper/holographic_cone_n5_n6_gb10_collider.pdf paper/holographic_cone_n5_n6_gb10_collider.zenodo.json paper/holographic_cone_n5_n6_gb10_collider.CITATION.cff \
+    receipts/vfio_v3_anti_wedge_stress.txt \
+    receipts/timeless_relax_ai_20core.txt receipts/timeless_relax_ai_gb10_1pflop.txt \
+    receipts/holographic_cone_n6_20core.txt receipts/holographic_cone_n6_gb10_1pflop.txt \
+    src/omsci_discrete_quantum_tur_collider.om src/omsci_discrete_quantum_tur_collider_publish.om \
+    proofs/DiscreteQuantumTurLaw.lean receipts/wolfram_discrete_quantum_tur_collider_checks.md \
+    paper/discrete_quantum_tur_collider.omp paper/discrete_quantum_tur_collider.tex paper/discrete_quantum_tur_collider.zenodo.json paper/discrete_quantum_tur_collider.cff \
+    src/omsci_integer_welch_superposition_collider.om src/omsci_integer_welch_superposition_collider_publish.om \
+    proofs/IntegerWelchSuperpositionLaw.lean receipts/wolfram_integer_welch_superposition_collider_checks.md \
+    paper/integer_welch_superposition_collider.omp paper/integer_welch_superposition_collider.tex paper/integer_welch_superposition_collider.zenodo.json paper/integer_welch_superposition_collider.cff \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

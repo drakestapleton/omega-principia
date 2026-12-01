@@ -111,6 +111,8 @@ compile_native "$ROOT/src/omsci_bsd_noncm_murmuration_harmonics.om" "$WORK/omsci
 compile_native "$ROOT/src/omsci_bsd_cubic_twist_3selmer.om" "$WORK/omsci_bsd_cubic_twist_3selmer"
 compile_native "$ROOT/src/omsci_abc_frey_szpiro_bsd_collider.om" "$WORK/omsci_abc_frey_szpiro_bsd_collider"
 compile_native "$ROOT/src/omsci_bsd_rank4_higher_derivatives.om" "$WORK/omsci_bsd_rank4_higher_derivatives"
+compile_native "$ROOT/src/omsci_discrete_quantum_tur_collider.om" "$WORK/omsci_discrete_quantum_tur_collider"
+compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
 
@@ -152,6 +154,8 @@ $ROOT/paper/bsd_noncm_murmuration_harmonics.omp
 $ROOT/paper/bsd_cubic_twist_3selmer.omp
 $ROOT/paper/abc_frey_szpiro_bsd_collider.omp
 $ROOT/paper/bsd_rank4_higher_derivatives.omp
+$ROOT/paper/discrete_quantum_tur_collider.omp
+$ROOT/paper/integer_welch_superposition_collider.omp
 "
 
 CNT=0
@@ -220,9 +224,13 @@ cmp -s "$ROOT/paper/bsd_cubic_twist_3selmer.omp" "$WORK/regen_cubic3s.omp"
 cmp -s "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp" "$WORK/regen_abc_frey.omp"
 "$WORK/omsci_bsd_rank4_higher_derivatives" "$WORK/regen_bsd_rank4.omp" >/dev/null
 cmp -s "$ROOT/paper/bsd_rank4_higher_derivatives.omp" "$WORK/regen_bsd_rank4.omp"
+printf 'CAPS' | "$WORK/omsci_discrete_quantum_tur_collider" > "$WORK/regen_dqt.omp"
+cmp -s "$ROOT/paper/discrete_quantum_tur_collider.omp" "$WORK/regen_dqt.omp"
+printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
+cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=18/18 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=20/20 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

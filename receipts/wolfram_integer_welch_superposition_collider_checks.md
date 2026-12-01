@@ -3,6 +3,13 @@
 **Verifier Tool**: `WolframLanguageEvaluator` (Wolfram MCP)
 **Scope**: Milestone M3 (`integer_welch_superposition_collider` / `proofs/IntegerWelchSuperpositionLaw.lean`)
 
+### Lean 4.36.0 Verification Summary (`proofs/IntegerWelchSuperpositionLaw.lean`)
+- **Compiler & Kernel Verification:** `ssh spark '~/.elan/bin/lean --stdin' < proofs/IntegerWelchSuperpositionLaw.lean` (`Lean 4.36.0`, `aarch64-unknown-linux-gnu`), exit `0`, `0` errors, `0` warnings (`51/51` theorems verified).
+- `sorry_count: 0`
+- `native_decide_count: 0`
+- `#print axioms: [propext, Classical.choice, Quot.sound]` (`48` theorems depend strictly on subsets of `[propext, Classical.choice, Quot.sound]`; `3` theorems — `sumNat_congr`, `n6_crt_exact_collision`, `p7_cubic_root_brackets` — depend on no axioms `[]`; zero non-standard or trust axioms).
+- `broken_model_controls` / `negative_controls` (`5/5` refuted in Lean 4.36.0): `neg_ctrl_non_psd_gram_beats_welch`, `neg_ctrl_integer_welch_achievability_false`, `neg_ctrl_unsafe_relu_threshold_trigger`, `neg_ctrl_composite_crt_subring_collision`, `neg_ctrl_prime_argmax_drop_false_claim`.
+
 ---
 
 ## Check 1 — Integer Norm Shells $|S_{\mathbb{Z}}(d, L)|$, Empty Shells & $B_d$-Orbit Counts

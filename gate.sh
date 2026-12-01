@@ -1474,6 +1474,13 @@ fi
     src/omsci_integer_welch_superposition_collider.om src/omsci_integer_welch_superposition_collider_publish.om \
     proofs/IntegerWelchSuperpositionLaw.lean receipts/wolfram_integer_welch_superposition_collider_checks.md \
     paper/integer_welch_superposition_collider.omp paper/integer_welch_superposition_collider.tex paper/integer_welch_superposition_collider.zenodo.json paper/integer_welch_superposition_collider.cff \
+    README.md RECEIPT.md \
+    src/omsci_timeless_real_decoder.om src/omsci_timeless_real_decoder_20core.om src/omsci_timeless_real_decoder_sm121_1pflop.om src/omsci_timeless_real_decoder_publish.om \
+    proofs/TimelessRealDecoderLaw.lean receipts/timeless_real_decoder_20core.txt receipts/timeless_real_decoder_gb10_1pflop.txt \
+    paper/timeless_block_ai_real_decoder.omp paper/timeless_block_ai_real_decoder.tex paper/timeless_block_ai_real_decoder.pdf paper/timeless_block_ai_real_decoder.zenodo.json paper/timeless_block_ai_real_decoder.CITATION.cff \
+    src/omsci_complete_n5_n6_collider.om src/omsci_complete_n5_n6_20core.om src/omsci_complete_n5_n6_sm121_1pflop.om src/omsci_complete_n5_n6_publish.om \
+    proofs/CompleteN5OpenN6ConeLaw.lean receipts/complete_n5_n6_20core.txt receipts/complete_n5_n6_gb10_1pflop.txt \
+    paper/complete_n5_open_n6_holographic_cone_collider.omp paper/complete_n5_open_n6_holographic_cone_collider.tex paper/complete_n5_open_n6_holographic_cone_collider.pdf paper/complete_n5_open_n6_holographic_cone_collider.zenodo.json paper/complete_n5_open_n6_holographic_cone_collider.CITATION.cff \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

@@ -4,6 +4,13 @@ Date: `2026-12-01`
 Tool: `WolframLanguageEvaluator` (`wolfram` MCP)
 Scope: First-principles symbolic and arbitrary-precision verification for Breakthrough A (`discrete_quantum_tur_collider` / `proofs/DiscreteQuantumTurLaw.lean`), covering all classical discrete-time TUR formulas, exact rational `real_givens` (`rat_A`, `rat_B`), `complex_exp`, two-tier entropy production ($S_{\mathrm{meas},B}$ vs. $S_{\mathrm{meas},SB}$), Hasegawa survival activity $\Xi_M(E_{0,M})$ across $M \in \{1,2,4,8,16,64\}$, Lean 4 rational witnesses, `Q32.32` constants, and all 5 scientific negative controls.
 
+### Lean 4.36.0 Verification Summary (`proofs/DiscreteQuantumTurLaw.lean`)
+- **Compiler & Kernel Verification:** `ssh spark '~/.elan/bin/lean --stdin' < proofs/DiscreteQuantumTurLaw.lean` (`Lean 4.36.0`, `aarch64-unknown-linux-gnu`), exit `0`, `0` errors, `0` warnings (`58/58` theorems verified).
+- `sorry_count: 0`
+- `native_decide_count: 0`
+- `#print axioms: [propext, Classical.choice, Quot.sound]` (`56` theorems depend strictly on subsets of `[propext, Classical.choice, Quot.sound]`; `2` theorems — `q_eqv_symm`, `factNat_pos` — depend on no axioms `[]`; zero non-standard or trust axioms).
+- `broken_model_controls` / `negative_controls` (`5/5` refuted in Lean 4.36.0): `neg_ctrl_unmatched_p0_zero_tur_claim`, `neg_ctrl_sub_third_activity_classical_violation_false`, `neg_ctrl_non_cptp_kraus_breaks_trace`, `neg_ctrl_broken_microreversibility_perpetual_motion`, `neg_ctrl_omitted_s_meas_false_advantage`.
+
 ---
 
 ## 1. `math-check`: Classical Discrete-Time TUR, 5th-Order Identity & Sweeps

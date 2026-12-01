@@ -39,6 +39,7 @@ $ROOT/paper/millennium_math_collider.omp
 $ROOT/paper/bsd_collider.omp
 $ROOT/paper/ultrametric_bipartite_collider.omp
 $ROOT/paper/open_kissing_collider.omp
+$ROOT/paper/bsd_cassels_tate_4selmer.omp
 "
 
 for c in $CAPSULES; do

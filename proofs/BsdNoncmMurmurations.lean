@@ -264,12 +264,15 @@ theorem neg_ctrl_q3_coprime6_required_refuted :
   have h9 := h 0 72 (-3) (by decide) (by decide) (by decide)
   exact (by decide : ¬ ((9 : Int) ∣ (-3))) h9
 
-/-- Negative Control 3: Additive reduction at q = 5 (5 | c4 and 5 | Delta) forces 25 | Delta,
-    refuting squarefreeness of Delta = 25 (e.g. c4 = 0, c6 = 0, Delta = 0 or 5 | c4, 25 | Delta). -/
+/-- Negative Control 3: Dropping the squarefree hypothesis allows additive reduction at q = 5.
+    Concrete Weierstrass counterexample E: y^2 = x^3 + 5x ([0,0,0,5,0]):
+    wc4 = -240, wDelta = -8000, so 5 | wDelta AND 5 | wc4 (and 25 | wDelta),
+    refuting the broken claim that 5 | wDelta alone implies ¬(5 | wc4). -/
 theorem neg_ctrl_q5_additive_breaks_squarefree_refuted :
-    ¬ (∃ Δ : Int, (25 : Int) ∣ Δ ∧ Δ = 5) := by
-  rintro ⟨Δ, hd, rfl⟩
-  exact (by decide : ¬ ((25 : Int) ∣ (5 : Int))) hd
+    ¬ (∀ a1 a2 a3 a4 a6 : Int, (5 : Int) ∣ wDelta a1 a2 a3 a4 a6 → ¬ ((5 : Int) ∣ wc4 a1 a2 a3 a4)) := by
+  intro h
+  have hnot := h 0 0 0 5 0 (by decide)
+  exact hnot (by decide)
 
 /-- Negative Control 4: Corrupted Weierstrass syzygy constant 1727 (instead of 1728)
     is refuted on Cremona curve 37a1. -/

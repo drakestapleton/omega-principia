@@ -107,6 +107,7 @@ compile_native "$ROOT/src/omsci_swap_fiber_asymptotic.om" "$WORK/omsci_swap_fibe
 compile_native "$ROOT/src/omsci_sp_t3_quantum_sorting.om" "$WORK/omsci_sp_t3_quantum_sorting"
 compile_native "$ROOT/src/omsci_bsd_collider.om" "$WORK/omsci_bsd_collider"
 compile_native "$ROOT/src/omsci_bsd_cassels_tate_4selmer.om" "$WORK/omsci_bsd_cassels_tate_4selmer"
+compile_native "$ROOT/src/omsci_bsd_noncm_murmuration_harmonics.om" "$WORK/omsci_bsd_noncm_murmuration_harmonics"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
 
@@ -144,6 +145,7 @@ $ROOT/paper/swap_fiber_asymptotic_quantum_sorting.omp
 $ROOT/paper/sp_cancellation_t3_quantum_sorting.omp
 $ROOT/paper/bsd_collider.omp
 $ROOT/paper/bsd_cassels_tate_4selmer.omp
+$ROOT/paper/bsd_noncm_murmuration_harmonics.omp
 "
 
 CNT=0
@@ -204,9 +206,11 @@ cmp -s "$ROOT/paper/sp_cancellation_t3_quantum_sorting.omp" "$WORK/regen_sp_t3.o
 cmp -s "$ROOT/paper/bsd_collider.omp" "$WORK/regen_bsd.omp"
 "$WORK/omsci_bsd_cassels_tate_4selmer" "$WORK/regen_ct4s.omp" >/dev/null
 cmp -s "$ROOT/paper/bsd_cassels_tate_4selmer.omp" "$WORK/regen_ct4s.omp"
+"$WORK/omsci_bsd_noncm_murmuration_harmonics" "$WORK/regen_noncm.omp" >/dev/null
+cmp -s "$ROOT/paper/bsd_noncm_murmuration_harmonics.omp" "$WORK/regen_noncm.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=14/14 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=15/15 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

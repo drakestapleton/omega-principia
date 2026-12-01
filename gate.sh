@@ -98,6 +98,9 @@ compile_om "$ROOT/src/omsci_millennium_collider_publish.om" "$ROOT/build/omsci_m
 compile_om "$ROOT/src/omsci_bsd_collider.om" "$ROOT/build/omsci_bsd_collider"
 compile_om "$ROOT/src/omsci_bsd_collider_publish.om" "$ROOT/build/omsci_bsd_collider_publish"
 compile_om "$ROOT/src/omsci_ultrametric_bipartite.om" "$ROOT/build/omsci_ultrametric_bipartite"
+if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
+  compile_om "$ROOT/src/omsci_ultrametric_bipartite_sm121_gemm.om" "$ROOT/build/omsci_ultrametric_bipartite_sm121_gemm"
+fi
 compile_om "$ROOT/src/omsci_ultrametric_bipartite_publish.om" "$ROOT/build/omsci_ultrametric_bipartite_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
@@ -267,6 +270,9 @@ printf 'CAPS' | "$ROOT/build/omsci_millennium_collider" > "$ROOT/paper/millenniu
 "$ROOT/build/omsci_ultrametric_bipartite" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_ultrametric_bipartite" > "$ROOT/paper/ultrametric_bipartite_collider.omp"
 { printf 'VERI'; cat "$ROOT/paper/ultrametric_bipartite_collider.omp"; } | "$ROOT/build/omsci_core"
+if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
+  "$ROOT/build/omsci_ultrametric_bipartite_sm121_gemm" --sim
+fi
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -461,6 +467,17 @@ if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
 fi
 rm -f "$ROOT/build/tampered_lib.html"
 echo "  library_neg_ctrl_tampered_31st_capsule PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/bsd_collider.omp"; } | "$ROOT/build/omsci_ultrametric_bipartite_publish" > "$ROOT/build/swapped_bipartite.tex"
+SWRC="$?"
+set -e
+if [ "$SWRC" -ne 61 ] || [ -s "$ROOT/build/swapped_bipartite.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by bipartite publisher (rc=$SWRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_bipartite.tex"
+echo "  bipartite_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
 echo "[5/6] Testing Zenodo & alphaXiv gatekeepers (dry-run + unconfirmed LIVE0/PUBX0 refusal rc=67)..."
 "$ROOT/publish_zenodo.sh" --sandbox --dry-run

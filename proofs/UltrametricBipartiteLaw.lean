@@ -1,7 +1,7 @@
 /-
   SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
   proofs/UltrametricBipartiteLaw.lean -- Kernel-Verified Lean 4.36.0 Universal Involution
-  Parity & Complete Bipartite K_{a,a} 2-Adic Witt Collider Proofs (Paper #35).
+  Parity & Complete Bipartite K_{a,a} 2-Adic Witt Collider Proofs (Paper #36).
   Zero sorry, zero native_decide, strictly standard core axioms [propext, Classical.choice, Quot.sound].
 
   Model-to-system link:

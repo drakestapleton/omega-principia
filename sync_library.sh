@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# sync_library.sh -- Generate Drake's Owl Library of Liberty from 32 verified .omp capsules
+# sync_library.sh -- Generate Drake's Owl Library of Liberty from 51 verified .omp capsules
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -69,6 +69,7 @@ done
 
 { printf 'HTML'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/index.html"
 { printf 'CSS1'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/owl-library.css"
+{ printf 'SCRP'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/owl-search.js"
 { printf 'JSON'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/library.json"
 
-echo "OWL_LIBRARY_SYNC: PASS (docs/index.html, docs/owl-library.css, docs/library.json)"
+echo "OWL_LIBRARY_SYNC: PASS (docs/index.html, docs/owl-library.css, docs/owl-search.js, docs/library.json)"

@@ -22,6 +22,7 @@ trap 'rm -rf "$WORK"' EXIT
 echo "=== [1/4] Reading canonical omega-principia manifest & checking live Zenodo DOIs ==="
 git --git-dir="$PRINCIPIA_GIT" show main:docs/library.json > "$WORK/library.json"
 git --git-dir="$PRINCIPIA_GIT" show main:docs/index.html > "$WORK/library.html"
+git --git-dir="$PRINCIPIA_GIT" show main:docs/owl-search.js > "$WORK/owl-search.js"
 PRINCIPIA_HEAD="$(git --git-dir="$PRINCIPIA_GIT" rev-parse refs/heads/main)"
 TODAY_UTC="$(date -u +%Y-%m-%d)"
 
@@ -226,9 +227,66 @@ if len(ip_chambers) == len(src_ch_cards):
     rebuilt.append(lib[pos:])
     lib = "".join(rebuilt)
 
+# Insert search bar and script if not present
+search_html = (
+    '\n<section class="owl-search" role="search" aria-label="Search Library of Liberty">\n'
+    '<form class="owl-search-form" id="owl-search-form">\n'
+    '<label class="owl-sr" for="owl-q">Search papers by title, topic, number, DOI, or Lean theorem</label>\n'
+    '<input class="owl-search-input" id="owl-q" type="search" placeholder="Search papers by title, topic, number, DOI, or hash (press / to focus)..." autocomplete="off">\n'
+    '<button class="owl-btn" id="owl-clear" type="button" hidden>Clear</button>\n'
+    '</form>\n'
+    '<div class="owl-search-meta">\n'
+    '<div class="owl-search-pills" role="group" aria-label="Filter by chamber">\n'
+    '<button class="owl-pill" type="button" data-chamber="0" aria-pressed="true">Full Library</button>\n'
+    '<button class="owl-pill" type="button" data-chamber="1" aria-pressed="false">Chamber I</button>\n'
+    '<button class="owl-pill" type="button" data-chamber="2" aria-pressed="false">Chamber II</button>\n'
+    '<button class="owl-pill" type="button" data-chamber="3" aria-pressed="false">Chamber III</button>\n'
+    '</div>\n'
+    f'<p class="owl-search-status" id="owl-status" role="status" aria-live="polite">Showing {total_papers} of {total_papers} papers</p>\n'
+    '</div>\n'
+    '<noscript><p class="owl-search-status">Use browser Find (Ctrl+F or Cmd+F) to search papers without JavaScript.</p></noscript>\n'
+    '</section>\n'
+    '<p class="owl-search-empty" id="owl-empty" hidden>Zero matching papers. Clear the query or switch chambers to view the full archive.</p>\n'
+)
+if 'id="owl-search-form"' not in lib:
+    lib = lib.replace("</header>", "</header>" + search_html, 1)
+else:
+    lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
+if "/public/owl-search.js" not in lib:
+    lib = lib.rstrip() + '\n<script defer src="/public/owl-search.js"></script>\n'
+
 open(lib_p, "w").write(lib)
+
+# 4. Ensure /public/owl-search.js is registered in content/routes.txt and .owl-search CSS is in public/style.css
+routes_p = os.path.join(ip_dir, "content/routes.txt")
+routes = open(routes_p).read()
+if "/public/owl-search.js" not in routes:
+    routes = routes.rstrip() + "\nraw main /public/owl-search.js public/owl-search.js\n"
+    open(routes_p, "w").write(routes)
+
+style_p = os.path.join(ip_dir, "public/style.css")
+style = open(style_p).read()
+if ".owl-search{" not in style:
+    owl_search_css = (
+        "\n.owl-search{margin-top:var(--s5);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s4);display:flex;flex-direction:column;gap:var(--s3)}\n"
+        ".owl-search-form{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
+        ".owl-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}\n"
+        ".owl-search-input{flex:1 1 260px;min-width:0;font:inherit;font-size:0.96rem;padding:var(--s2) var(--s3);border-radius:var(--r2);border:1px solid var(--line-strong);background:var(--paper);color:var(--ink)}\n"
+        ".owl-search-input::placeholder{color:var(--muted)}\n"
+        ".owl-search-input:focus{outline:2px solid var(--strand-b);outline-offset:2px;border-color:var(--strand-b)}\n"
+        ".owl-search-pills{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
+        ".owl-pill{font:inherit;font-size:0.8rem;font-weight:600;padding:0.34rem 0.78rem;border-radius:999px;border:1px solid var(--line-strong);background:var(--paper);color:var(--muted);cursor:pointer}\n"
+        ".owl-pill:hover{border-color:var(--strand-b);color:var(--ink)}\n"
+        ".owl-pill[aria-pressed=\"true\"]{border-color:var(--strand-b);background:var(--glow-b);color:var(--ink)}\n"
+        ".owl-search-meta{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s2);font-size:0.84rem;color:var(--muted)}\n"
+        ".owl-search-status{margin:0;font-family:var(--mono);font-size:0.82rem;color:var(--strand-b)}\n"
+        ".owl-search-empty{margin:var(--s4) 0 0;padding:var(--s4);text-align:center;border:1px dashed var(--line-strong);border-radius:var(--r2);color:var(--muted)}\n"
+        ".owl-card[hidden],.owl-chamber[hidden],.owl-search-empty[hidden],.owl-btn[hidden]{display:none}\n"
+    )
+    open(style_p, "w").write(style.rstrip() + owl_search_css)
 PYEOF
 
+cp "$WORK/owl-search.js" "$WORK/interplane.io/public/owl-search.js"
 cd "$WORK/interplane.io"
 if [ -n "$(git status --porcelain)" ]; then
   SHA="$(head -n1 native/omc.sha256 | awk '{print $1}')"
@@ -240,7 +298,7 @@ if [ -n "$(git status --porcelain)" ]; then
   ./target/site verify dist dist-hop
   sh scripts/tests/check-claims.sh --hop content/hop.release.txt dist dist-hop
   OMEGA_GIT=/nonexistent OMC="$OMC" sh scripts/tests/check-site.sh
-  git add content/library/index.html content/index.html content/papers.snapshot tests/fixtures/zenodo/ docs/CLAIMS.md
+  git add content/library/index.html content/index.html content/papers.snapshot content/routes.txt public/style.css public/owl-search.js tests/fixtures/zenodo/ docs/CLAIMS.md
   git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
   git push origin HEAD:main
   "$HOME/.local/lib/bazinga-git/sync.sh" interplane.io || true
@@ -294,8 +352,10 @@ if len(chambers) >= 2:
 
 if new_c2_cards:
     lib = re.sub(r"Papers 06 to 07[^&]*&amp; [0-9, ]+", "Papers 06 to 07, 11 to 13, 17, 19 &amp; " + ", ".join(n for n, _ in new_c2_cards), lib)
-    close_c2 = '</div></section>"\n\ntext lbh2 "'
-    assert close_c2 in lib, "could not find Chamber II closing token before lbh2"
+    close_c2 = '</div></section>"\n\ntext lbh3 "'
+    if close_c2 not in lib:
+        close_c2 = '</div></section>"\n\ntext lbh2 "'
+    assert close_c2 in lib, "could not find Chamber II closing token"
     c2_defs = []
     c2_calls = []
     for idx_i, (pnum, esc_card) in enumerate(new_c2_cards):
@@ -303,7 +363,8 @@ if new_c2_cards:
         tail = "</div></section>" if idx_i == len(new_c2_cards) - 1 else ""
         c2_defs.append(f'text {ident} "{esc_card}{tail}"')
         c2_calls.append(f"sr_raw {ident}")
-    lib = lib.replace(close_c2, '"\n\n' + "\n\n".join(c2_defs) + '\n\ntext lbh2 "', 1)
+    next_tok = close_c2.split("\n\n", 1)[1]
+    lib = lib.replace(close_c2, '"\n\n' + "\n\n".join(c2_defs) + "\n\n" + next_tok, 1)
     lib = lib.replace("sr_raw lbh3", "\n".join(c2_calls) + "\nsr_raw lbh3", 1)
 
 new_c3_cards = []
@@ -315,7 +376,7 @@ if len(chambers) >= 3:
 
 if new_c3_cards:
     # Split closing </div></section> off the last Chamber III text literal and append <= 8-byte lbhcNN literals
-    lib = re.sub(r"Papers 08 to 10 &amp; 14 to 16", "Papers 08 to 10, 14 to 16 &amp; " + ", ".join(n for n, _ in new_c3_cards), lib)
+    lib = re.sub(r"Papers 08 to 10[^<]*&middot;", "Papers 08 to 10, 14 to 16, 18 &amp; 34 to 56 &middot;", lib)
     close_tok = '</div></section>"\n\ntext lbh4'
     assert close_tok in lib, "could not find Chamber III closing token before lbh4"
     extra_defs = []
@@ -328,7 +389,61 @@ if new_c3_cards:
     lib = lib.replace(close_tok, '"\n\n' + "\n\n".join(extra_defs) + '\n\ntext lbh4', 1)
     lib = lib.replace("sr_raw lbh4", "\n".join(extra_calls) + "\nsr_raw lbh4", 1)
 
+# Insert search bar literal lbh0s right after lbh0 if not already present
+if 'id=\\"owl-search-form\\"' not in lib:
+    search_om = (
+        'text lbh0s "<section class=\\"owl-search\\" role=\\"search\\" aria-label=\\"Search Library of Liberty\\">'
+        '<form class=\\"owl-search-form\\" id=\\"owl-search-form\\">'
+        '<label class=\\"owl-sr\\" for=\\"owl-q\\">Search papers by title, topic, number, DOI, or Lean theorem</label>'
+        '<input class=\\"owl-search-input\\" id=\\"owl-q\\" type=\\"search\\" placeholder=\\"Search papers by title, topic, number, DOI, or hash (press / to focus)...\\" autocomplete=\\"off\\">'
+        '<button class=\\"owl-btn\\" id=\\"owl-clear\\" type=\\"button\\" hidden>Clear</button></form>'
+        '<div class=\\"owl-search-meta\\"><div class=\\"owl-search-pills\\" role=\\"group\\" aria-label=\\"Filter by chamber\\">'
+        '<button class=\\"owl-pill\\" type=\\"button\\" data-chamber=\\"0\\" aria-pressed=\\"true\\">Full Library</button>'
+        '<button class=\\"owl-pill\\" type=\\"button\\" data-chamber=\\"1\\" aria-pressed=\\"false\\">Chamber I</button>'
+        '<button class=\\"owl-pill\\" type=\\"button\\" data-chamber=\\"2\\" aria-pressed=\\"false\\">Chamber II</button>'
+        '<button class=\\"owl-pill\\" type=\\"button\\" data-chamber=\\"3\\" aria-pressed=\\"false\\">Chamber III</button>'
+        f'</div><p class=\\"owl-search-status\\" id=\\"owl-status\\" role=\\"status\\" aria-live=\\"polite\\">Showing {total_papers} of {total_papers} papers</p></div>'
+        '<noscript><p class=\\"owl-search-status\\">Use browser Find (Ctrl+F or Cmd+F) to search papers without JavaScript.</p></noscript></section>'
+        '<p class=\\"owl-search-empty\\" id=\\"owl-empty\\" hidden>Zero matching papers. Clear the query or switch chambers to view the full archive.</p>"'
+    )
+    lib = lib.replace('text lbh1 "', search_om + '\n\ntext lbh1 "', 1)
+    lib = lib.replace("sr_raw lbh0\n", "sr_raw lbh0\nsr_raw lbh0s\n", 1)
+else:
+    lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
+
 open(lib_p, "w").write(lib)
+
+# 1b. Wire /js/owl-search.js in om/site/route-assets.om and search CSS in public/assets/library.css
+ra_p = os.path.join(ai_dir, "om/site/route-assets.om")
+ra = open(ra_p).read()
+if "/js/owl-search.js" not in ra:
+    ra = ra.replace(
+        'text srlibcs "<link rel=\\"stylesheet\\" href=\\"/assets/library.css\\">"',
+        'text srlibcs "<link rel=\\"stylesheet\\" href=\\"/assets/library.css\\"><script defer src=\\"/js/owl-search.js\\"></script>"',
+        1,
+    )
+    open(ra_p, "w").write(ra)
+
+lcss_p = os.path.join(ai_dir, "public/assets/library.css")
+lcss = open(lcss_p).read()
+if ".owl-search {" not in lcss:
+    lcss_add = (
+        "\n.owl-search { margin-top: 1.5rem; background: var(--owl-wing); border: 1px solid var(--owl-border); border-radius: 16px; padding: 1rem 1.15rem; display: flex; flex-direction: column; gap: 0.8rem; }\n"
+        ".owl-search-form { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }\n"
+        ".owl-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }\n"
+        ".owl-search-input { flex: 1 1 260px; min-width: 0; font: inherit; font-size: 0.94rem; padding: 0.58rem 0.9rem; border-radius: 10px; border: 1px solid var(--owl-border); background: var(--owl-abyss); color: var(--owl-text); }\n"
+        ".owl-search-input::placeholder { color: var(--owl-muted); }\n"
+        ".owl-search-input:focus { outline: 2px solid var(--owl-gold); outline-offset: 2px; border-color: var(--owl-gold); }\n"
+        ".owl-search-pills { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }\n"
+        ".owl-pill { font: inherit; font-size: 0.78rem; font-weight: 600; padding: 0.32rem 0.74rem; border-radius: 999px; border: 1px solid var(--owl-border); background: var(--owl-abyss); color: var(--owl-muted); cursor: pointer; }\n"
+        ".owl-pill:hover { border-color: var(--owl-gold); color: var(--owl-text); }\n"
+        ".owl-pill[aria-pressed=\"true\"] { border-color: var(--owl-gold); background: rgba(224,170,62,0.16); color: var(--owl-gold-soft); }\n"
+        ".owl-search-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.82rem; color: var(--owl-muted); }\n"
+        ".owl-search-status { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--owl-gold-soft); }\n"
+        ".owl-search-empty { margin: 1.4rem 0 0; padding: 1.25rem; text-align: center; border: 1px dashed var(--owl-border); border-radius: 14px; color: var(--owl-muted); }\n"
+        ".owl-card[hidden], .owl-chamber[hidden], .owl-search-empty[hidden], .owl-btn[hidden] { display: none; }\n"
+    )
+    open(lcss_p, "w").write(lcss.rstrip() + lcss_add)
 
 # 2. Update om/site/floor.om live Zenodo paper count (replacing stale 24 Papers)
 fl_p = os.path.join(ai_dir, "om/site/floor.om")
@@ -364,9 +479,10 @@ for rel, pat, rep in [
     open(fp, "w").write(re.sub(pat, rep, txt))
 PYEOF
 
+cp "$WORK/owl-search.js" "$WORK/aienos.com/public/js/owl-search.js"
 cd "$WORK/aienos.com"
 if [ -n "$(git status --porcelain)" ]; then
-  git add om/site/library.om om/site/floor.om crates/site-builder/src/seo.rs om/site/pages.json om/site/discovery.json om/site/discovery.om public/turing/index.html
+  git add om/site/library.om om/site/floor.om om/site/route-assets.om public/js/owl-search.js public/assets/library.css crates/site-builder/src/seo.rs om/site/pages.json om/site/discovery.json om/site/discovery.om public/turing/index.html
   git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
   git push origin HEAD:main
   "$HOME/.local/lib/bazinga-git/sync.sh" aienos.com || true

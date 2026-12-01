@@ -58,6 +58,7 @@ text s_mp   " mp_viol="
 text s_div  " div="
 text s_sym  " sym="
 text s_res  " ell_res="
+text s_kef  " ke_fin="
 text s_tm   "PARALLEL_20CORE: workers=20 tasks=20 time_ms="
 text s_ok   "OMSC01_NAVIER_STOKES_BIOT_SAVART_20CORE: PASS\n"
 text s_fail "OMSC01_NAVIER_STOKES_BIOT_SAVART_20CORE: FAIL code="
@@ -437,6 +438,27 @@ fn measure_enstrophy to long
   ret div acc long mul n n
 end
 
+fn measure_ke to long
+  n = get cur_n 0
+  acc = long 0
+  for i ulong n bound 49
+    if gt i 0
+      r_q = div mul long i ONE_Q long n
+      for j ulong n bound 49
+        if gt j 0
+          k = idx i j
+          v2 = mul_q get ur k get ur k
+          v2 = add v2 mul_q get uz k get uz k
+          vt = div mul get gam k long n long i
+          v2 = add v2 mul_q vt vt
+          acc = add acc mul_q r_q v2
+        end
+      end
+    end
+  end
+  ret div acc mul long 2 long mul n n
+end
+
 fn cyl_wt i ulong sgn long nu_dt_h2 long to long
   ti = mul long 2 long i
   ret div mul add ti sgn nu_dt_h2 ti
@@ -512,15 +534,19 @@ fn step_omg_cell i ulong j ulong dt_h long nu_dt_h2 long to void
   put omg_new k add get omg k acc
 end
 
-fn step_coupled nu_q long to void
+fn step_coupled nu_q long to long
   n = get cur_n 0
   dt_h = mul get cur_dt 0 long n
   nu_dt_h2 = mul mul_q nu_q get cur_dt 0 long mul n n
+  cfl_max = long 0
   for i ulong n bound 49
     if gt i 0
       for j ulong n bound 49
         if gt j 0
           cfl = step_gam_cell i j dt_h nu_dt_h2
+          if gt cfl cfl_max
+            cfl_max = cfl
+          end
           step_omg_cell i j dt_h nu_dt_h2
         end
       end
@@ -537,6 +563,7 @@ fn step_coupled nu_q long to void
       end
     end
   end
+  ret cfl_max
 end
 
 fn task_nu w ulong to long
@@ -606,11 +633,15 @@ fn run_task w ulong to void
   put w_res 2 en
   put w_res 3 en
   put w_res 5 long 0
+  put w_res 12 long 0
   gprev = gm
 
   for st ulong get cur_steps 0 bound 1024
     put w_res 5 add get w_res 5 mul_q get cur_dt 0 measure_omg_max
-    step_coupled nu_q
+    u = step_coupled nu_q
+    if gt u get w_res 12
+      put w_res 12 u
+    end
     u = long solve_biot_savart
     if gt u get w_res 9
       put w_res 9 u
@@ -635,6 +666,7 @@ fn run_task w ulong to void
   end
   put w_res 4 measure_enstrophy
   put w_res 10 div_q get w_res 3 get w_res 2
+  put w_res 11 measure_ke
 end
 
 fn pack_u64_le off ulong v ulong to void
@@ -708,6 +740,47 @@ fn read_worker_128 w ulong fd int to long
   ret 0
 end
 
+fn read_wstatus to ulong
+  v = ulong 0
+  for k ulong 4
+    v = or v shl ulong get wstatus k mul k 8
+  end
+  ret v
+end
+
+fn verify_all_tasks to int
+  for w ulong NUM_WORKERS
+    base = mul w 16
+    if ne get agg_res add base 6 long 0
+      ret 204
+    end
+    if ne get agg_res add base 7 long 0
+      ret 205
+    end
+    if ne get agg_res add base 8 long 0
+      ret 206
+    end
+    if gt get agg_res add base 9 SOR_RES_LIM
+      ret 207
+    end
+    if ge get agg_res add base 12 ONE_Q
+      ret 208
+    end
+    nu_q = get agg_res add base 1
+    if eq nu_q long 0
+      if le get agg_res add base 10 ONE_Q
+        ret 209
+      end
+    end
+    if ge nu_q long 2097152
+      if ge get agg_res add base 4 get agg_res add base 2
+        ret 210
+      end
+    end
+  end
+  ret 0
+end
+
 fn main to int
   ostr s_hdr
   oflush
@@ -735,6 +808,13 @@ fn main to int
   end
   for w ulong NUM_WORKERS
     wp = waitpid get pids w wstatus 0 4 0
+    if or lt wp 0 ne read_wstatus 0
+      ostr s_fail
+      odec 203
+      ostr s_nl
+      oflush
+      ret 203
+    end
   end
   t1 = ulong monons
   dt_ms = div sub t1 t0 1000000
@@ -759,6 +839,8 @@ fn main to int
     oq24_4 get agg_res add base 4
     ostr s_bkm
     oq24_4 get agg_res add base 5
+    ostr s_kef
+    oq24_4 get agg_res add base 11
     ostr s_mp
     odec ulong get agg_res add base 6
     ostr s_div
@@ -768,6 +850,14 @@ fn main to int
     ostr s_res
     odec ulong get agg_res add base 9
     ostr s_nl
+  end
+  vrc = verify_all_tasks
+  if ne vrc int 0
+    ostr s_fail
+    odec ulong vrc
+    ostr s_nl
+    oflush
+    ret vrc
   end
   ostr s_tm
   odec dt_ms

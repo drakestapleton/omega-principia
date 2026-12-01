@@ -3,7 +3,7 @@ SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 proofs/NavierStokesBiotSavartLaw.lean
 Formal Lean 4.36.0 proofs for the Pure Seeded OM-2 Exact Zero-Float 2D Axisymmetric
 Cylindrical (r, z) Nonlinear Navier-Stokes / Euler Swirl-Vorticity & Discrete Biot-Savart
-Vortex-Stretching Collider (19 theorems, 0 sorry, 0 native_decide, standard core axioms only,
+Vortex-Stretching Collider (20 theorems, 0 sorry, 0 native_decide, standard core axioms only,
 4/4 broken-model negative controls).
 -/
 
@@ -223,6 +223,7 @@ theorem neg_ctrl_insufficient_viscosity_allows_enstrophy_growth :
 #print axioms cylindrical_biot_savart_diag_dominance
 #print axioms red_black_mirror_parity_invariant
 #print axioms odd_symmetry_preserved_by_neg_mirror
+#print axioms int_mul_abs_le
 #print axioms upwind_circulation_max_principle_3pt
 #print axioms upwind_circulation_max_principle_5pt
 #print axioms cylindrical_gamma_diff_weights_nonneg

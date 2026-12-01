@@ -114,6 +114,15 @@ global cres_chi_se ulong 5
 global cres_wblk   ulong 5
 global cres_cblk   long  5
 global cres_cblk_se ulong 5
+global cres_gdiff  ulong 5
+global cg_a        long  256
+global cg_b        long  256
+global cg_c        long  256
+global cg_d        long  256
+global cu_bak_a    long  1024
+global cu_bak_b    long  1024
+global cu_bak_c    long  1024
+global cu_bak_d    long  1024
 
 note Temporary jackknife arrays (16 blocks)
 global jk_chi      long  16
@@ -144,6 +153,7 @@ text s_wblk " Wblk="
 text s_cblk " chi_blk="
 text s_os   " OS_mgap_lo="
 text s_gd   " gdiff="
+text s_cgd  " cgdiff_q16="
 text s_cap  "  capsule_672B: x0=0x"
 text s_rt   " root=0x"
 text s_ok   "OMSC01_SU2_WILSON_RG_TOMOGRAPHY: PASS\n"
@@ -274,28 +284,25 @@ fn div_q32_u num ulong den ulong to ulong
   ret q
 end
 
-note Exact integer square root (floor(sqrt(n)))
+note Exact overflow-safe integer square root (floor(sqrt(n))) for all u64
 fn isqrt64 n ulong to ulong
-  if eq n 0
-    ret 0
-  end
-  x = ulong 1
-  sh = ulong 31
-  while gt sh 0 bound 32
-    cand = shl x 1
-    if le mul cand cand n
-      x = cand
-    end
-    sh = sub sh 1
-  end
-  note Refine with Newton steps
+  res = ulong 0
+  bit = shl ulong 1 62
   x = n
-  y = shr add x 1 1
-  while lt y x bound 64
-    x = y
-    y = shr add x div n x 1
+  while gt bit x bound 32
+    bit = shr bit 2
   end
-  ret x
+  while gt bit 0 bound 32
+    t = add res bit
+    if ge x t
+      x = sub x t
+      res = add shr res 1 bit
+    else
+      res = shr res 1
+    end
+    bit = shr bit 2
+  end
+  ret res
 end
 
 note Exact unsigned -ln(x / 2^32) in Q32.32 for 0 < x <= 2^32
@@ -1324,6 +1331,97 @@ fn c_measure_ape_rg to void
   put rg_out 3 c_measure_coarse_plaq
 end
 
+fn c_gen_gauge_field bi ulong to void
+  put rng_state 0 xor 0x67617567655f6200 bi
+  for s ulong N_SITES
+    put cq_r 0 sub long and sm64_next 65535 long 32768
+    put cq_r 1 sub long and sm64_next 65535 long 32768
+    put cq_r 2 sub long and sm64_next 65535 long 32768
+    put cq_r 3 sub long and sm64_next 65535 long 32768
+    cq_norm_r
+    put cg_a s get cq_r 0
+    put cg_b s get cq_r 1
+    put cg_c s get cq_r 2
+    put cg_d s get cq_r 3
+  end
+end
+
+fn c_apply_gauge_field to void
+  for s ulong N_SITES
+    for mu ulong 4
+      idx = add mul s 4 mu
+      xn = ulong get fwd_nb idx
+      put cq_p 0 get cg_a s
+      put cq_p 1 get cg_b s
+      put cq_p 2 get cg_c s
+      put cq_p 3 get cg_d s
+      put cq_q 0 get cu_bak_a idx
+      put cq_q 1 get cu_bak_b idx
+      put cq_q 2 get cu_bak_c idx
+      put cq_q 3 get cu_bak_d idx
+      cq_mul_pq
+      cq_copy_r_to_p
+      put cq_q 0 get cg_a xn
+      put cq_q 1 sub long 0 get cg_b xn
+      put cq_q 2 sub long 0 get cg_c xn
+      put cq_q 3 sub long 0 get cg_d xn
+      cq_mul_pq
+      cq_norm_r
+      put cu_a idx get cq_r 0
+      put cu_b idx get cq_r 1
+      put cu_c idx get cq_r 2
+      put cu_d idx get cq_r 3
+    end
+  end
+end
+
+fn c_abs_diff_avg a long b long den ulong to ulong
+  d = sub a b
+  if lt d long 0
+    d = sub long 0 d
+  end
+  ret div ulong d den
+end
+
+fn c_check_gauge_invariance bi ulong to ulong
+  saved_rng = get rng_state 0
+  c_measure_wilson
+  o0 = get m_out 0
+  o1 = get m_out 1
+  o2 = get m_out 2
+  o3 = get m_out 3
+  for i ulong N_LINKS
+    put cu_bak_a i get cu_a i
+    put cu_bak_b i get cu_b i
+    put cu_bak_c i get cu_c i
+    put cu_bak_d i get cu_d i
+  end
+  c_gen_gauge_field bi
+  c_apply_gauge_field
+  c_measure_wilson
+  md = c_abs_diff_avg get m_out 0 o0 1536
+  d1 = c_abs_diff_avg get m_out 1 o1 3072
+  if gt d1 md
+    md = d1
+  end
+  d2 = c_abs_diff_avg get m_out 2 o2 1536
+  if gt d2 md
+    md = d2
+  end
+  d3 = c_abs_diff_avg get m_out 3 o3 3072
+  if gt d3 md
+    md = d3
+  end
+  for i ulong N_LINKS
+    put cu_a i get cu_bak_a i
+    put cu_b i get cu_bak_b i
+    put cu_c i get cu_bak_c i
+    put cu_d i get cu_bak_d i
+  end
+  put rng_state 0 saved_rng
+  ret md
+end
+
 fn c_run_one_block bi ulong blk ulong to void
   seed = xor mul add bi 11 0x9e3779b97f4a7c15 mul add blk 31 0x94d049bb133111eb
   put rng_state 0 seed
@@ -1336,6 +1434,9 @@ fn c_run_one_block bi ulong blk ulong to void
   b_q = get beta_q32 bi
   for sw ulong THERM_SWEEPS
     c_metro_sweep b_q
+  end
+  if eq blk 0
+    put cres_gdiff bi c_check_gauge_invariance bi
   end
   b_off = mul blk 8
   for cfg ulong CFGS_PER_BLK
@@ -1771,6 +1872,9 @@ fn verify_invariants to int
     if le get cres_cblk bi long mul 2 get cres_cblk_se bi
       ret 17
     end
+    if gt get cres_gdiff bi 64
+      ret 18
+    end
     if lt bi 4
       if le get res_chi bi long mul 2 get res_chi_se bi
         ret 13
@@ -1893,6 +1997,8 @@ fn print_report to void
     oq32_4 mul 2 get cres_cblk_se bi
     ostr s_os
     oq32s_4 get res_os_lo bi
+    ostr s_cgd
+    odec get cres_gdiff bi
     ostr s_nl
   end
   ostr s_cap

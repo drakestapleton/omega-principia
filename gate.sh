@@ -168,6 +168,10 @@ compile_om "$ROOT/src/omsci_hec_n6_seven_new_facet_orbits.om" "$ROOT/build/omsci
 compile_om "$ROOT/src/omsci_hec6_ridge_hunter.om" "$ROOT/build/omsci_hec6_ridge_hunter"
 compile_om "$ROOT/src/omsci_hec_contraction_prover.om" "$ROOT/build/omsci_hec_contraction_prover"
 compile_om "$ROOT/src/omsci_hec_n6_seven_new_facet_orbits_publish.om" "$ROOT/build/omsci_hec_n6_seven_new_facet_orbits_publish"
+compile_om "$ROOT/src/omsci_qec_stabilizer_world_records.om" "$ROOT/build/omsci_qec_stabilizer_world_records"
+compile_om "$ROOT/src/omsci_qec_expurgate.om" "$ROOT/build/omsci_qec_expurgate"
+compile_om "$ROOT/src/omsci_qec_expurgate_d5_256.om" "$ROOT/build/omsci_qec_expurgate_d5_256"
+compile_om "$ROOT/src/omsci_qec_stabilizer_world_records_publish.om" "$ROOT/build/omsci_qec_stabilizer_world_records_publish"
 compile_om "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$ROOT/build/omsci_integer_welch_superposition_collider"
 compile_om "$ROOT/src/omsci_integer_welch_superposition_collider_publish.om" "$ROOT/build/omsci_integer_welch_superposition_collider_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
@@ -468,6 +472,9 @@ printf 'CAPS' | "$ROOT/build/omsci_matmul_universal_lb" > "$ROOT/paper/matmul_un
 "$ROOT/build/omsci_hec_n6_seven_new_facet_orbits" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_hec_n6_seven_new_facet_orbits" > "$ROOT/paper/hec_n6_seven_new_facet_orbits.omp"
 { printf 'VERI'; cat "$ROOT/paper/hec_n6_seven_new_facet_orbits.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_qec_stabilizer_world_records" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_qec_stabilizer_world_records" > "$ROOT/paper/qec_stabilizer_world_records.omp"
+{ printf 'VERI'; cat "$ROOT/paper/qec_stabilizer_world_records.omp"; } | "$ROOT/build/omsci_core"
 "$ROOT/build/omsci_integer_welch_superposition_collider" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_integer_welch_superposition_collider" > "$ROOT/paper/integer_welch_superposition_collider.omp"
 { printf 'VERI'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_core"
@@ -640,6 +647,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/hec_n6_seven_new_facet_orbits.omp"; } | "$ROOT/build/omsci_hec_n6_seven_new_facet_orbits_publish" > "$ROOT/paper/hec_n6_seven_new_facet_orbits.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/hec_n6_seven_new_facet_orbits.omp"; } | "$ROOT/build/omsci_hec_n6_seven_new_facet_orbits_publish" > "$ROOT/paper/hec_n6_seven_new_facet_orbits.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/hec_n6_seven_new_facet_orbits.omp"; } | "$ROOT/build/omsci_hec_n6_seven_new_facet_orbits_publish" > "$ROOT/paper/hec_n6_seven_new_facet_orbits.CITATION.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/qec_stabilizer_world_records.omp"; } | "$ROOT/build/omsci_qec_stabilizer_world_records_publish" > "$ROOT/paper/qec_stabilizer_world_records.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/qec_stabilizer_world_records.omp"; } | "$ROOT/build/omsci_qec_stabilizer_world_records_publish" > "$ROOT/paper/qec_stabilizer_world_records.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/qec_stabilizer_world_records.omp"; } | "$ROOT/build/omsci_qec_stabilizer_world_records_publish" > "$ROOT/paper/qec_stabilizer_world_records.CITATION.cff"
 { printf 'TEX1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.cff"
@@ -1377,6 +1387,31 @@ fi
 rm -f "$ROOT/build/swapped_hec_n6.tex"
 echo "  hec_n6_seven_new_facet_orbits_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
+cp "$ROOT/paper/qec_stabilizer_world_records.omp" "$ROOT/build/qec_tampered.omp"
+printf '\252' | dd of="$ROOT/build/qec_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'TEX1'; cat "$ROOT/build/qec_tampered.omp"; } | "$ROOT/build/omsci_qec_stabilizer_world_records_publish" > "$ROOT/build/tampered_qec.tex"
+QECTRC="$?"
+set -e
+rm -f "$ROOT/build/qec_tampered.omp"
+if [ "$QECTRC" -ne 61 ] || [ -s "$ROOT/build/tampered_qec.tex" ]; then
+  echo "FAIL: 1-byte tampered capsule was not refused cleanly by qec_stabilizer_world_records publisher (rc=$QECTRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_qec.tex"
+echo "  qec_stabilizer_world_records_neg_ctrl_1byte_tamper PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/hec_n6_seven_new_facet_orbits.omp"; } | "$ROOT/build/omsci_qec_stabilizer_world_records_publish" > "$ROOT/build/swapped_qec.tex"
+QECSRC="$?"
+set -e
+if [ "$QECSRC" -ne 61 ] || [ -s "$ROOT/build/swapped_qec.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by qec_stabilizer_world_records publisher (rc=$QECSRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_qec.tex"
+echo "  qec_stabilizer_world_records_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
+
 echo "[5/6] Testing Zenodo & alphaXiv gatekeepers (dry-run + unconfirmed LIVE0/PUBX0 refusal rc=67)..."
 "$ROOT/publish_zenodo.sh" --sandbox --dry-run
 set +e
@@ -1413,8 +1448,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null && tectonic omega_million_uring_collider.tex >/dev/null && tectonic matmul_universal_lb.tex >/dev/null && tectonic hec_n6_seven_new_facet_orbits.tex >/dev/null)
-  echo "  tectonic_pdf PASS (50/50 gate PDFs built: hec_n6_seven_new_facet_orbits=$(ls -lh "$ROOT/paper/hec_n6_seven_new_facet_orbits.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null && tectonic omega_million_uring_collider.tex >/dev/null && tectonic matmul_universal_lb.tex >/dev/null && tectonic hec_n6_seven_new_facet_orbits.tex >/dev/null && tectonic qec_stabilizer_world_records.tex >/dev/null)
+  echo "  tectonic_pdf PASS (51/51 gate PDFs built: qec_stabilizer_world_records=$(ls -lh "$ROOT/paper/qec_stabilizer_world_records.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -1597,6 +1632,13 @@ fi
     proofs/HecN6SevenFacets/NewHEC6Facet_1.lean proofs/HecN6SevenFacets/NewHEC6Facet_2.lean proofs/HecN6SevenFacets/NewHEC6Facet_3.lean proofs/HecN6SevenFacets/NewHEC6Facet_4.lean proofs/HecN6SevenFacets/NewHEC6Facet_5.lean proofs/HecN6SevenFacets/NewHEC6Facet_6.lean proofs/HecN6SevenFacets/NewHEC6Facet_7.lean \
     receipts/wolfram_hec_n6_seven_new_facet_orbits_checks.md \
     paper/hec_n6_seven_new_facet_orbits.omp paper/hec_n6_seven_new_facet_orbits.tex paper/hec_n6_seven_new_facet_orbits.pdf paper/hec_n6_seven_new_facet_orbits.zenodo.json paper/hec_n6_seven_new_facet_orbits.CITATION.cff paper/hec_n6_seven_new_facet_orbits.publication.json \
+    src/omsci_qec_stabilizer_world_records.om src/omsci_qec_expurgate.om src/omsci_qec_expurgate_d5_256.om src/omsci_qec_stabilizer_world_records_publish.om \
+    proofs/QecStabilizerRecords/QECSoundness.lean proofs/QecStabilizerRecords/QECSoundnessD5.lean \
+    proofs/QecStabilizerRecords/QEC101_68_7_Def.lean proofs/QecStabilizerRecords/QEC101_68_7_Cert.lean proofs/QecStabilizerRecords/stabilizers_101_68_7.log \
+    proofs/QecStabilizerRecords/QEC104_71_7_Def.lean proofs/QecStabilizerRecords/QEC104_71_7_Cert.lean proofs/QecStabilizerRecords/stabilizers_104_71_7.log \
+    proofs/QecStabilizerRecords/QEC244_218_5_Def.lean proofs/QecStabilizerRecords/QEC244_218_5_Cert.lean proofs/QecStabilizerRecords/stabilizers_244_218_5.log \
+    receipts/wolfram_qec_stabilizer_world_records_checks.md \
+    paper/qec_stabilizer_world_records.omp paper/qec_stabilizer_world_records.tex paper/qec_stabilizer_world_records.pdf paper/qec_stabilizer_world_records.zenodo.json paper/qec_stabilizer_world_records.CITATION.cff paper/qec_stabilizer_world_records.publication.json \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

@@ -1,0 +1,94 @@
+# Reproducibility & Scope Guide — Zenodo Record {{RECORD_ID}}
+
+**Title:** {{TITLE}}  
+**Author:** M. Drake Stapleton (ORCID: `0009-0002-6890-7111`)  
+**Source Repository:** https://github.com/drakestapleton/omega-principia (canonical mirror: https://interplane.io/drakestapleton/omega-principia)  
+**Pinned Source Revision:** `{{SOURCE_REV}}`  
+**License:** `Apache-2.0 WITH LLVM-exception` (code); `CC-BY-4.0` (manuscript)
+
+---
+
+## 1. Epistemic Scope Separation (What Is Proved vs. Replayed vs. Hardware-Measured)
+
+This archive separates three distinct evidence tiers—do not conflate them:
+
+1. **Formal Lean 4.36.0 Proofs (Kernel-Verified):** Only the exact theorem statements inside the attached `.lean` file(s) (`{{LEAN_FILES}}`) are mechanically proved by the Lean 4.36.0 kernel (`0 sorry`, `0 native_decide`, axioms subset of `{propext, Classical.choice, Quot.sound}`). Consult each theorem's exact type signature for whether it proves a finite exhaustive check, an algebraic identity, or a conditional structural lemma.
+2. **CPU-Reproducible Pure Seeded Omega (`OM-2`) Units & `.omp` Capsules:** All attached `.om` collider/witness/publisher units (`{{OM_FILES}}`) compile deterministically with pinned seeded `omc` (zero C, zero `gcc`, zero Python) and reproduce the attached 672-byte `OMSC01` capsule(s) (`{{OMP_FILES}}`) bit-for-bit on standard Apple Silicon (`Darwin/arm64`) or Linux (`aarch64` / `x86_64`) CPUs.
+3. **Hardware-Specific Measurements (Not Re-Executed by CPU Replay):** Any NVIDIA Blackwell GB10 (`SM121` / `vfio-pci` ARM SMMUv3) GPU throughput, `*_sm121_*.om` kernel runs, `*_20core.om` Grace ARMv9 timings, or live service measurements reported in the manuscript are archived hardware measurements requiring physical DGX Spark GB10 hardware (`Linux/aarch64`, `IOMMU group 20`, `nvidia_mods=0`). CPU-only verification confirms source compilation and capsule integrity, not historical GPU launch telemetry.
+
+---
+
+## 2. Verify Archive Integrity (`SHA256SUMS.txt`)
+
+Every non-manifest file in this Zenodo deposit (including `.pdf`, `.tex`, `.omp`, `.lean`, `REPRODUCE.md`, and all attached `.om` sources) is covered by `SHA256SUMS.txt`:
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt
+# On Linux: sha256sum -c SHA256SUMS.txt
+```
+
+---
+
+## 3. Pinned Toolchains
+
+### Seeded Omega Compiler (`omc`)
+- **macOS Apple Silicon (`Darwin/arm64`):** `omega-compiler-1ad353af8-macos-arm64.tar.gz`  
+  Pinned binary SHA-256: `68a590c37dfb1ec37a183f0032e02db1570db299266f574f65556edfc70feb9c`
+- **Linux AArch64 (DGX Spark / Raspberry Pi 5):** `omega-compiler-3086ed3ca106-linux-aarch64.tar.gz`
+- **Linux x86_64 (native & WSL 2):** `omega-compiler-bb1f6ccb-linux-x86_64.tar.gz`
+- Verified downloads & `.sha256` manifests: `https://interplane.io/omega/downloads/` (or run `sh verify_node.sh` from the repository).
+
+### Lean 4 Kernel
+- **Official Lean 4.36.0** (`leanprover/lean4` commit `611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9`, zero Mathlib required for standalone `proofs/*.lean` files).
+
+---
+
+## 4. Exact Verification Commands
+
+### A. Check Lean 4.36.0 Proofs (`0 sorry`, `0 native_decide`, standard axioms)
+```sh
+lean --version   # Expect Lean (version 4.36.0, ...)
+for f in {{LEAN_FILES}}; do
+  lean "$f"
+done
+```
+To inspect axioms for every declaration, append `#print axioms <decl_name>` to a temporary copy and run `lean` (all declarations must use only a subset of `propext`, `Classical.choice`, `Quot.sound`).
+
+### B. Compile Pure Seeded `OM-2` Sources (`omc`)
+On **macOS Apple Silicon (`Darwin/arm64`)**:
+```sh
+# Portable host units (collider / witness / publisher):
+{ printf 'target a64macos\n'; cat <unit>.om; } | omc > /tmp/<unit>
+chmod +x /tmp/<unit> && codesign -s - -f /tmp/<unit>
+```
+On **Linux AArch64** (required for `*_20core.om`, `vfio_compute_v3.om`, and `*_sm121_*.om` Spark units; also cross-compilable on macOS by omitting `target a64macos`):
+```sh
+omc < <unit>.om > /tmp/<unit>
+chmod +x /tmp/<unit>
+```
+On **Linux x86_64 / WSL 2**:
+```sh
+{ printf 'target x86linux\n'; cat <unit>.om; } | omc > /tmp/<unit>
+chmod +x /tmp/<unit>
+```
+*(Units referencing `note @prelude omsci` prepend `omsci_prelude.om` after the `om2` header; `omega-inspector` builds via `omega-inspector/build.sh`; `omsci_su2_gb10_sass.om` is an SM121 GPU SASS kernel.)*
+
+### C. Verify the 672-Byte `OMSC01` Capsule (`.omp`) & Tamper Control
+Using `omsci_core` (compiled from `src/omsci_core.om` in `omega-principia` or attached here):
+```sh
+# Intact capsule (must exit 0):
+{ printf 'VERI'; cat {{PRIMARY_OMP}}; } | /tmp/omsci_core
+
+# 1-bit tamper negative control at byte 192 (must fail closed with rc=61):
+cp {{PRIMARY_OMP}} /tmp/tampered.omp
+printf '\000' | dd of=/tmp/tampered.omp bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+{ printf 'VERI'; cat /tmp/tampered.omp; } | /tmp/omsci_core ; echo "tamper_rc=$?"
+```
+
+### D. Full Repository Gate
+```sh
+git clone https://github.com/drakestapleton/omega-principia.git
+cd omega-principia && git checkout {{SOURCE_REV}}
+sh verify_node.sh
+sh gate_all.sh --check-sums
+```

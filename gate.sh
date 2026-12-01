@@ -161,6 +161,9 @@ compile_om "$ROOT/src/omsci_discrete_quantum_tur_collider.om" "$ROOT/build/omsci
 compile_om "$ROOT/src/omsci_discrete_quantum_tur_collider_publish.om" "$ROOT/build/omsci_discrete_quantum_tur_collider_publish"
 compile_om "$ROOT/src/omsci_omega_million_uring.om" "$ROOT/build/omsci_omega_million_uring"
 compile_om "$ROOT/src/omsci_omega_million_uring_publish.om" "$ROOT/build/omsci_omega_million_uring_publish"
+compile_om "$ROOT/src/omsci_matmul_universal_lb.om" "$ROOT/build/omsci_matmul_universal_lb"
+compile_om "$ROOT/src/omsci_matmul_universal_lb_witness.om" "$ROOT/build/omsci_matmul_universal_lb_witness"
+compile_om "$ROOT/src/omsci_matmul_universal_lb_publish.om" "$ROOT/build/omsci_matmul_universal_lb_publish"
 compile_om "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$ROOT/build/omsci_integer_welch_superposition_collider"
 compile_om "$ROOT/src/omsci_integer_welch_superposition_collider_publish.om" "$ROOT/build/omsci_integer_welch_superposition_collider_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
@@ -454,6 +457,10 @@ printf 'CAPS' | "$ROOT/build/omsci_discrete_quantum_tur_collider" > "$ROOT/paper
 "$ROOT/build/omsci_omega_million_uring" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_omega_million_uring" > "$ROOT/paper/omega_million_uring_collider.omp"
 { printf 'VERI'; cat "$ROOT/paper/omega_million_uring_collider.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_matmul_universal_lb_witness" < /dev/null >/dev/null
+"$ROOT/build/omsci_matmul_universal_lb" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_matmul_universal_lb" > "$ROOT/paper/matmul_universal_lb.omp"
+{ printf 'VERI'; cat "$ROOT/paper/matmul_universal_lb.omp"; } | "$ROOT/build/omsci_core"
 "$ROOT/build/omsci_integer_welch_superposition_collider" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_integer_welch_superposition_collider" > "$ROOT/paper/integer_welch_superposition_collider.omp"
 { printf 'VERI'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_core"
@@ -620,6 +627,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/omega_million_uring_collider.omp"; } | "$ROOT/build/omsci_omega_million_uring_publish" > "$ROOT/paper/omega_million_uring_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/omega_million_uring_collider.omp"; } | "$ROOT/build/omsci_omega_million_uring_publish" > "$ROOT/paper/omega_million_uring_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/omega_million_uring_collider.omp"; } | "$ROOT/build/omsci_omega_million_uring_publish" > "$ROOT/paper/omega_million_uring_collider.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/matmul_universal_lb.omp"; } | "$ROOT/build/omsci_matmul_universal_lb_publish" > "$ROOT/paper/matmul_universal_lb.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/matmul_universal_lb.omp"; } | "$ROOT/build/omsci_matmul_universal_lb_publish" > "$ROOT/paper/matmul_universal_lb.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/matmul_universal_lb.omp"; } | "$ROOT/build/omsci_matmul_universal_lb_publish" > "$ROOT/paper/matmul_universal_lb.CITATION.cff"
 { printf 'TEX1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.cff"
@@ -1307,6 +1317,31 @@ fi
 rm -f "$ROOT/build/swapped_om_uring.tex"
 echo "  omega_million_uring_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
+cp "$ROOT/paper/matmul_universal_lb.omp" "$ROOT/build/matmul_lb_tampered.omp"
+printf '\252' | dd of="$ROOT/build/matmul_lb_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'TEX1'; cat "$ROOT/build/matmul_lb_tampered.omp"; } | "$ROOT/build/omsci_matmul_universal_lb_publish" > "$ROOT/build/tampered_matmul_lb.tex"
+MMTRC="$?"
+set -e
+rm -f "$ROOT/build/matmul_lb_tampered.omp"
+if [ "$MMTRC" -ne 61 ] || [ -s "$ROOT/build/tampered_matmul_lb.tex" ]; then
+  echo "FAIL: 1-byte tampered capsule was not refused cleanly by matmul_universal_lb publisher (rc=$MMTRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_matmul_lb.tex"
+echo "  matmul_universal_lb_neg_ctrl_1byte_tamper PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/omega_million_uring_collider.omp"; } | "$ROOT/build/omsci_matmul_universal_lb_publish" > "$ROOT/build/swapped_matmul_lb.tex"
+MMSRC="$?"
+set -e
+if [ "$MMSRC" -ne 61 ] || [ -s "$ROOT/build/swapped_matmul_lb.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by matmul_universal_lb publisher (rc=$MMSRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_matmul_lb.tex"
+echo "  matmul_universal_lb_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
+
 echo "[5/6] Testing Zenodo & alphaXiv gatekeepers (dry-run + unconfirmed LIVE0/PUBX0 refusal rc=67)..."
 "$ROOT/publish_zenodo.sh" --sandbox --dry-run
 set +e
@@ -1343,8 +1378,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null && tectonic omega_million_uring_collider.tex >/dev/null)
-  echo "  tectonic_pdf PASS (48/48 gate PDFs built: integer_welch_superposition_collider=$(ls -lh "$ROOT/paper/integer_welch_superposition_collider.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null && tectonic omega_million_uring_collider.tex >/dev/null && tectonic matmul_universal_lb.tex >/dev/null)
+  echo "  tectonic_pdf PASS (49/49 gate PDFs built: matmul_universal_lb=$(ls -lh "$ROOT/paper/matmul_universal_lb.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -1517,6 +1552,11 @@ fi
     src/omsci_omega_million_uring.om src/omsci_omega_million_uring_publish.om \
     proofs/OmegaMillionUringLaw.lean receipts/wolfram_omega_million_uring_checks.md \
     paper/omega_million_uring_collider.omp paper/omega_million_uring_collider.tex paper/omega_million_uring_collider.pdf paper/omega_million_uring_collider.zenodo.json paper/omega_million_uring_collider.cff \
+    src/omsci_matmul_universal_lb.om src/omsci_matmul_universal_lb_witness.om src/omsci_matmul_universal_lb_publish.om \
+    proofs/MatmulUniversalLB/MatmulLB.lean proofs/MatmulUniversalLB/lakefile.toml proofs/MatmulUniversalLB/lean-toolchain proofs/MatmulUniversalLB/lake-manifest.json \
+    proofs/MatmulUniversalLB/MatmulLB/Defs.lean proofs/MatmulUniversalLB/MatmulLB/StrongNorm.lean proofs/MatmulUniversalLB/MatmulLB/SkewAug.lean proofs/MatmulUniversalLB/MatmulLB/MasterBound.lean proofs/MatmulUniversalLB/MatmulLB/Main.lean \
+    receipts/wolfram_matmul_universal_lb_checks.md \
+    paper/matmul_universal_lb.omp paper/matmul_universal_lb.tex paper/matmul_universal_lb.pdf paper/matmul_universal_lb.zenodo.json paper/matmul_universal_lb.CITATION.cff paper/matmul_universal_lb.publication.json \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

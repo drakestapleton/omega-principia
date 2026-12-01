@@ -249,14 +249,16 @@ def countRankMod (ps : List (List Nat)) (m r : Nat) : Nat :=
   (ps.filter (fun lam => decide (((dysonRank lam % Int.ofNat m) + Int.ofNat m) % Int.ofNat m = Int.ofNat r))).length
 
 /-- Structural refutation: Dyson rank mod 11 is NOT uniform at n = 6 (p(6) = 11,
+    all 11 elements of partitionsOf6 are distinct valid partitions of 6,
     yet residue 1 has 2 partitions and residue 4 has 0 partitions). -/
 theorem neg_ctrl_dyson_rank_mod11_nonuniform_at_6 :
     partitionsOf6.length = 11 ∧
-    (∀ lam ∈ partitionsOf6, lam.sum = 6) ∧
+    partitionsOf6.Nodup ∧
+    (∀ lam ∈ partitionsOf6, IsPartition lam ∧ lam.sum = 6) ∧
     countRankMod partitionsOf6 11 1 = 2 ∧
     countRankMod partitionsOf6 11 4 = 0 ∧
     ¬ (∀ r < 11, countRankMod partitionsOf6 11 r = 1) := by
-  refine ⟨by decide, by decide, by decide, by decide, ?_⟩
+  refine ⟨by decide, by decide, by unfold IsPartition; decide, by decide, by decide, ?_⟩
   intro hunif
   have h4 := hunif 4 (by omega)
   have h0 : countRankMod partitionsOf6 11 4 = 0 := by decide

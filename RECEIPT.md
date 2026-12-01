@@ -327,6 +327,16 @@ audit_metadata:
     - { name: "neg_ctrl_2_all_30_fractional_dfj_cuts_fail_on_k5", refuted: true }
     - { name: "neg_ctrl_3_all_1022_fractional_dfj_cuts_fail_on_p10", refuted: true }
     - { name: "neg_ctrl_4_adding_non_twist_edge_breaks_g10_star", refuted: true }
+    - { name: "naive_dry_pillar_kick_refuted", refuted: true }
+    - { name: "ym_gapped_cover_refuted", refuted: true }
+    - { name: "forged_rup_step_refuted", refuted: true }
+    - { name: "delsarte_fake_bound_refuted", refuted: true }
+    - { name: "ym_1d_projection_unsound_refuted", refuted: true }
+    - { name: "ns_clm_wrong_exponent_refuted", refuted: true }
+    - { name: "lrat_bad_hint_refuted", refuted: true }
+    - { name: "delsarte_e8_fake_239_refuted", refuted: true }
+    - { name: "ns_2d_unweighted_radial_leak_refuted", refuted: true }
+    - { name: "mcsp_n5_parity5_3gate_refuted", refuted: true }
 ```
 
 - **Paper #31 — *A 45 KiB Zero-ROOT, Zero-CUDA Live CERN Open Data Discovery Engine on 48-SM Blackwell GB10* (`paper/cern_open_discovery.pdf`, `90 KiB`, `0` Overfull `\hbox`):**
@@ -354,3 +364,9 @@ audit_metadata:
   - **Wolfram Receipt:** Persisted in [`receipts/wolfram_subtour_lfp_checks.md`](receipts/wolfram_subtour_lfp_checks.md).
   - **Live Zenodo DOI (Zenodo-only, no alphaXiv):** **`10.5281/zenodo.24691403`** (`v1.0.1`, superseding `10.5281/zenodo.24690538`; `https://zenodo.org/records/24691403`, HTTP 200).
   - **Lean 4.36.0 `proofs/SubtourEliminationLfp.lean`:** `15/15` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model controls refuted.
+
+- **Paper #34 — *Zero-Float, Zero-C, Zero-Wolfram Millennium Math Collider: Fourteen Exact Integer `OM-2` Tracks, 62,046 Verified Certificates, and 37 Machine-Checked Lean 4 Theorems in a 105 KiB Static Binary* (`paper/millennium_math_collider.pdf`, `0` Overfull `\hbox`):**
+  - **Pure-`OM-2` Engine (`omega-refinery v0.4.0` commit `e82d8c4`, `105,280`-byte static zero-`libc` AArch64 ELF, zero Wolfram across Waves 2–3):** `15/15` positive controls PASS, `15/15` negative controls REJECTED, `62,046` verified certificates in `21.86 ms` on DGX Spark Grace cores `2–19` (`31.45 ms` on Apple Silicon ARM64 Mach-O), covering 5D $W_2$ Yang–Mills RG over real GB10 $32^4$ 5-operator $S^3$ tomography (`96` configs, `6` seeds), 1D/2D $(r,z)$ axisymmetric Navier–Stokes swirl-vorticity & discrete Poisson (`64` cells, `-<psi, A psi> > 0`), linear-time `LRAT` on `PHP(5,4)` (`676` hints) and `PHP(6,5)` (`206` clauses, `4,906` hints) + exhaustive `n=4`/`n=5` `B_2` MCSP colliders, and exact integer 3-term Gegenbauer kissing bounds (`d=2,3,4,8` $E_8=240$, `24` Leech `196,560`).
+  - **Cross-Platform Bit-Identical Capsule:** `paper/millennium_math_collider.omp` (`672 B`, `SHA-256: c622a37516aaef399d32edd67e19ded0c5f4434563cd9c50503a84e2c1764833`, `x0=0x5e6bd99d48ecdccc`, `root=0xf04cebb02bdb37ff`) bit-identical across Apple Silicon MacBook (`Darwin/arm64`), DGX Spark (`Linux/aarch64`), and `omega-refinery/docs/evidence/millennium_wave3.omp`.
+  - **Live Zenodo DOI (Zenodo-only, no alphaXiv):** **`10.5281/zenodo.24703673`** (`https://zenodo.org/records/24703673`, HTTP 200).
+  - **Lean 4 `proofs/MillenniumMathCollider.lean`:** `37/37` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `10/10` formal broken-model controls refuted.

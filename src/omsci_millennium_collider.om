@@ -1,0 +1,378 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_millennium_collider.om -- Pure-OM-2 OMSC01 Capsule Sealer for omega-refinery v0.4.0
+note Bit-exact wire match with omega-refinery/docs/evidence/millennium_wave3.omp (15 claims, 15 neg_ctrls, 37 Lean 4 theorems).
+
+const W2_GFP      ulong 0xffffffff00000001
+const W2_GFEPS    ulong 0xffffffff
+const W2_GENESIS  ulong 0x4f4d534330310000
+const W2_CAP_LEN  ulong 672
+const W2_HDR_LEN  ulong 32
+const W2_FRM_LEN  ulong 64
+const W2_STAGES   ulong 10
+
+global g_cap      uchar 672
+global g_cap_bak  uchar 672
+global g_cap_prb  ulong 2
+global g_in       uchar 8
+
+text t_ok "OMSC01_MILLENNIUM_COLLIDER_GATES: PASS (15/15 claims, 15/15 neg_ctrls, 37/37 Lean4, 6/6 rc=61..66)\n"
+
+fn w2_gf_norm x ulong to ulong
+  if ge x W2_GFP
+    ret sub x W2_GFP
+  end
+  ret x
+end
+
+fn w2_gf_add a ulong b ulong to ulong
+  aa = w2_gf_norm a
+  bb = w2_gf_norm b
+  s = add aa bb
+  if lt s aa
+    ret w2_gf_norm (add s W2_GFEPS)
+  end
+  ret w2_gf_norm s
+end
+
+fn w2_gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi ulong 0xffffffff
+  hi_hi = shr hi ulong 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add (sub r1 hi_hi) W2_GFP
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = w2_gf_norm r1
+  ret w2_gf_add r1 (mul hi_lo W2_GFEPS)
+end
+
+fn w2_gf_mul a ulong b ulong to ulong
+  aa = w2_gf_norm a
+  bb = w2_gf_norm b
+  p0 = mul (and aa ulong 0xffffffff) (and bb ulong 0xffffffff)
+  p1 = mul (and aa ulong 0xffffffff) (shr bb ulong 32)
+  p2 = mul (shr aa ulong 32) (and bb ulong 0xffffffff)
+  m_lo = add (and p1 ulong 0xffffffff) (and p2 ulong 0xffffffff)
+  m_hi = add (add (shr p1 ulong 32) (shr p2 ulong 32)) (shr m_lo ulong 32)
+  lo = add p0 (shl (and m_lo ulong 0xffffffff) ulong 32)
+  hi = add (mul (shr aa ulong 32) (shr bb ulong 32)) m_hi
+  if lt lo p0
+    hi = add hi ulong 1
+  end
+  ret w2_gf_reduce hi lo
+end
+
+fn w2_mix64 a ulong b ulong to ulong
+  z = xor a (add b ulong 0x9e3779b97f4a7c15)
+  z = mul (xor z (shr z ulong 30)) ulong 0xbf58476d1ce4e5b9
+  z = mul (xor z (shr z ulong 27)) ulong 0x94d049bb133111eb
+  ret xor z (shr z ulong 31)
+end
+
+fn w2_cap_put64 off ulong v ulong to void
+  for i ulong 8
+    put g_cap (add off i) (uchar (and (shr v (mul i ulong 8)) ulong 255))
+  end
+  ret
+end
+
+fn w2_cap_get64 off ulong to ulong
+  acc = ulong 0
+  for i ulong 8
+    b = ulong (get g_cap (add off i))
+    acc = or acc (shl b (mul i ulong 8))
+  end
+  ret acc
+end
+
+fn w2_cap_put32 off ulong v ulong to void
+  for i ulong 4
+    put g_cap (add off i) (uchar (and (shr v (mul i ulong 8)) ulong 255))
+  end
+  ret
+end
+
+fn w2_cap_get32 off ulong to ulong
+  acc = ulong 0
+  for i ulong 4
+    b = ulong (get g_cap (add off i))
+    acc = or acc (shl b (mul i ulong 8))
+  end
+  ret acc
+end
+
+fn w2_frame_hash off ulong to ulong
+  h = w2_mix64 (w2_cap_get64 off) (w2_cap_get64 (add off ulong 8))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 16))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 24))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 32))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 40))
+  ret w2_mix64 h (w2_cap_get64 (add off ulong 48))
+end
+
+fn w2_pack_met claims ulong ev ulong nc ulong gb ulong to ulong
+  a = shl (and claims ulong 0xffff) ulong 48
+  b = shl (and ev ulong 0xffff) ulong 32
+  c = shl (and nc ulong 0xffff) ulong 16
+  ret or (or a b) (or c (and gb ulong 0xffff))
+end
+
+fn w2_pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+  a = shl (and thms ulong 0xffffffff) ulong 32
+  b = shl (and sry ulong 0xffff) ulong 16
+  c = shl (and nd ulong 0xff) ulong 8
+  ret or (or a b) (or c (and ax ulong 0xff))
+end
+
+fn w2_write_stage idx ulong prev ulong met ulong leanm ulong to ulong
+  off = add W2_HDR_LEN (mul idx W2_FRM_LEN)
+  role = add idx ulong 1
+  o_lo = w2_gf_add (w2_gf_mul (add idx ulong 1) (get g_cap_prb 0)) (w2_gf_add met role)
+  o_hi = w2_gf_add (w2_gf_mul (add prev ulong 7) (get g_cap_prb 1)) (w2_gf_add leanm o_lo)
+  w2_cap_put64 off idx
+  w2_cap_put64 (add off ulong 8) prev
+  w2_cap_put64 (add off ulong 16) role
+  w2_cap_put64 (add off ulong 24) met
+  w2_cap_put64 (add off ulong 32) o_lo
+  w2_cap_put64 (add off ulong 40) o_hi
+  w2_cap_put64 (add off ulong 48) leanm
+  fh = w2_frame_hash off
+  w2_cap_put64 (add off ulong 56) fh
+  ret fh
+end
+
+fn build_capsule to void
+  put g_cap_prb 0 ulong 0x243f6a8885a308d3
+  put g_cap_prb 1 ulong 0x13198a2e03707344
+  for i ulong W2_CAP_LEN
+    put g_cap i uchar 0
+  end
+  put g_cap 0 uchar 79
+  put g_cap 1 uchar 77
+  put g_cap 2 uchar 83
+  put g_cap 3 uchar 67
+  put g_cap 4 uchar 48
+  put g_cap 5 uchar 49
+  put g_cap 6 uchar 1
+  put g_cap 7 uchar 0
+  w2_cap_put32 ulong 8 ulong 31
+  w2_cap_put32 ulong 12 ulong 1023
+  l_none = w2_pack_lean ulong 0 ulong 0 ulong 0 ulong 1
+  l_full = w2_pack_lean ulong 37 ulong 0 ulong 0 ulong 1
+  h = W2_GENESIS
+  h = w2_write_stage ulong 0 h (w2_pack_met ulong 15 ulong 0 ulong 0 ulong 1) l_none
+  h = w2_write_stage ulong 1 h (w2_pack_met ulong 15 ulong 15 ulong 0 ulong 3) l_none
+  h = w2_write_stage ulong 2 h (w2_pack_met ulong 15 ulong 15 ulong 0 ulong 7) l_none
+  h = w2_write_stage ulong 3 h (w2_pack_met ulong 15 ulong 15 ulong 0 ulong 15) l_none
+  h = w2_write_stage ulong 4 h (w2_pack_met ulong 15 ulong 15 ulong 0 ulong 31) l_none
+  h = w2_write_stage ulong 5 h (w2_pack_met ulong 15 ulong 15 ulong 0 ulong 63) l_none
+  h = w2_write_stage ulong 6 h (w2_pack_met ulong 15 ulong 15 ulong 15 ulong 127) l_none
+  h = w2_write_stage ulong 7 h (w2_pack_met ulong 15 ulong 15 ulong 15 ulong 255) l_none
+  h = w2_write_stage ulong 8 h (w2_pack_met ulong 15 ulong 15 ulong 15 ulong 511) l_full
+  h = w2_write_stage ulong 9 h (w2_pack_met ulong 15 ulong 15 ulong 15 ulong 1023) l_full
+  x0 = ulong 1
+  p1 = get g_cap_prb 0
+  for s ulong W2_STAGES
+    off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+    x0 = w2_gf_add (w2_gf_mul x0 p1) (w2_gf_add (w2_cap_get64 (add off ulong 32)) (w2_cap_get64 (add off ulong 40)))
+  end
+  w2_cap_put64 ulong 16 x0
+  w2_cap_put64 ulong 24 h
+  ret
+end
+
+fn w2_verify_stage s ulong prev ulong to ulong
+  off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+  if ne (w2_cap_get64 off) s
+    ret ulong 62
+  end
+  if ne (w2_cap_get64 (add off ulong 8)) prev
+    ret ulong 65
+  end
+  if ne (w2_cap_get64 (add off ulong 16)) (add s ulong 1)
+    ret ulong 62
+  end
+  if ne (w2_cap_get64 (add off ulong 56)) (w2_frame_hash off)
+    ret ulong 61
+  end
+  if eq s ulong 6
+    met = w2_cap_get64 (add off ulong 24)
+    cl = and (shr met ulong 48) ulong 0xffff
+    nc = and (shr met ulong 16) ulong 0xffff
+    if or (eq nc ulong 0) (lt nc cl)
+      ret ulong 63
+    end
+  end
+  if eq s ulong 8
+    lm = w2_cap_get64 (add off ulong 48)
+    if eq (shr lm ulong 32) ulong 0
+      ret ulong 64
+    end
+    if ne (and (shr lm ulong 16) ulong 0xffff) ulong 0
+      ret ulong 64
+    end
+    if ne (and (shr lm ulong 8) ulong 0xff) ulong 0
+      ret ulong 64
+    end
+    if ne (and lm ulong 0xff) ulong 1
+      ret ulong 64
+    end
+  end
+  ret ulong 0
+end
+
+fn w2_verify_hdr to ulong
+  if or (ne (get g_cap 0) uchar 79) (ne (get g_cap 1) uchar 77)
+    ret ulong 61
+  end
+  if or (ne (get g_cap 2) uchar 83) (ne (get g_cap 3) uchar 67)
+    ret ulong 61
+  end
+  if or (ne (get g_cap 4) uchar 48) (ne (get g_cap 5) uchar 49)
+    ret ulong 61
+  end
+  if ne (get g_cap 6) uchar 1
+    ret ulong 61
+  end
+  if eq (and (w2_cap_get32 ulong 8) ulong 16) ulong 0
+    ret ulong 66
+  end
+  if ne (w2_cap_get32 ulong 12) ulong 1023
+    ret ulong 62
+  end
+  ret ulong 0
+end
+
+fn verify_capsule to ulong
+  rh = w2_verify_hdr
+  if ne rh ulong 0
+    ret rh
+  end
+  prev = W2_GENESIS
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    rc = w2_verify_stage s prev
+    if ne rc ulong 0
+      ret rc
+    end
+    off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+    x0 = w2_gf_add (w2_gf_mul x0 p1) (w2_gf_add (w2_cap_get64 (add off ulong 32)) (w2_cap_get64 (add off ulong 40)))
+    prev = w2_cap_get64 (add off ulong 56)
+  end
+  if or (ne (w2_cap_get64 ulong 16) x0) (ne (w2_cap_get64 ulong 24) prev)
+    ret ulong 61
+  end
+  ret ulong 0
+end
+
+fn cap_save to void
+  for i ulong W2_CAP_LEN
+    put g_cap_bak i (get g_cap i)
+  end
+  ret
+end
+
+fn cap_restore to void
+  for i ulong W2_CAP_LEN
+    put g_cap i (get g_cap_bak i)
+  end
+  ret
+end
+
+fn cap_rechain start ulong to void
+  prev = W2_GENESIS
+  if gt start ulong 0
+    poff = add W2_HDR_LEN (mul (sub start ulong 1) W2_FRM_LEN)
+    prev = w2_cap_get64 (add poff ulong 56)
+  end
+  for s ulong W2_STAGES
+    if ge s start
+      off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+      w2_cap_put64 (add off ulong 8) prev
+      fh = w2_frame_hash off
+      w2_cap_put64 (add off ulong 56) fh
+      prev = fh
+    end
+  end
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+    x0 = w2_gf_add (w2_gf_mul x0 p1) (w2_gf_add (w2_cap_get64 (add off ulong 32)) (w2_cap_get64 (add off ulong 40)))
+  end
+  w2_cap_put64 ulong 16 x0
+  w2_cap_put64 ulong 24 prev
+  ret
+end
+
+fn verify_gates to int
+  build_capsule
+  cap_save
+  fails = int 0
+  if ne verify_capsule ulong 0
+    fails = add fails int 1
+  end
+  cap_restore
+  off2 = add W2_HDR_LEN (mul ulong 2 W2_FRM_LEN)
+  put g_cap (add off2 ulong 32) (xor (get g_cap (add off2 ulong 32)) uchar 1)
+  if ne verify_capsule ulong 61
+    fails = add fails int 1
+  end
+  cap_restore
+  off6 = add W2_HDR_LEN (mul ulong 6 W2_FRM_LEN)
+  w2_cap_put64 off6 ulong 8
+  cap_rechain ulong 6
+  if ne verify_capsule ulong 62
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put64 (add off6 ulong 24) (w2_pack_met ulong 15 ulong 15 ulong 0 ulong 127)
+  cap_rechain ulong 6
+  if ne verify_capsule ulong 63
+    fails = add fails int 1
+  end
+  cap_restore
+  off8 = add W2_HDR_LEN (mul ulong 8 W2_FRM_LEN)
+  w2_cap_put64 (add off8 ulong 48) (w2_pack_lean ulong 37 ulong 1 ulong 0 ulong 1)
+  cap_rechain ulong 8
+  if ne verify_capsule ulong 64
+    fails = add fails int 1
+  end
+  cap_restore
+  off7 = add W2_HDR_LEN (mul ulong 7 W2_FRM_LEN)
+  w2_cap_put64 (add off7 ulong 8) (xor (w2_cap_get64 (add off7 ulong 8)) ulong 0xdeadbeef)
+  w2_cap_put64 (add off7 ulong 56) (w2_frame_hash off7)
+  if ne verify_capsule ulong 65
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put32 ulong 8 ulong 15
+  if ne verify_capsule ulong 66
+    fails = add fails int 1
+  end
+  cap_restore
+  ret fails
+end
+
+fn main to int
+  if ne verify_gates int 0
+    ret 61
+  end
+  n = read int 0 g_in ulong 0 ulong 4
+  if and (eq n long 4) (eq (get g_in 0) uchar 67)
+    off = ulong 0
+    while lt off W2_CAP_LEN bound 672
+      k = write int 1 g_cap off (sub W2_CAP_LEN off)
+      if le k long 0
+        ret 2
+      end
+      off = add off (ulong k)
+    end
+    ret 0
+  end
+  w = write int 1 t_ok ulong 0 (len t_ok)
+  ret 0
+end

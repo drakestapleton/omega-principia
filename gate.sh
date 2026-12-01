@@ -141,6 +141,8 @@ compile_om "$ROOT/src/omsci_vdw_schur_collider.om" "$ROOT/build/omsci_vdw_schur_
 compile_om "$ROOT/src/omsci_vdw_schur_publish.om" "$ROOT/build/omsci_vdw_schur_publish"
 compile_om "$ROOT/src/omsci_collatz_2adic_cycle.om" "$ROOT/build/omsci_collatz_2adic_cycle"
 compile_om "$ROOT/src/omsci_collatz_2adic_publish.om" "$ROOT/build/omsci_collatz_2adic_publish"
+compile_om "$ROOT/src/omsci_abc_frey_szpiro_bsd_collider.om" "$ROOT/build/omsci_abc_frey_szpiro_bsd_collider"
+compile_om "$ROOT/src/omsci_abc_frey_szpiro_bsd_collider_publish.om" "$ROOT/build/omsci_abc_frey_szpiro_bsd_collider_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -162,6 +164,7 @@ if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_hadamard_williamson_20core.om" "$ROOT/build/omsci_hadamard_williamson_20core"
   compile_om "$ROOT/src/omsci_vdw_schur_20core.om" "$ROOT/build/omsci_vdw_schur_20core"
   compile_om "$ROOT/src/omsci_collatz_2adic_cycle_20core.om" "$ROOT/build/omsci_collatz_2adic_cycle_20core"
+  compile_om "$ROOT/src/omsci_abc_frey_szpiro_bsd_collider_20core.om" "$ROOT/build/omsci_abc_frey_szpiro_bsd_collider_20core"
 fi
 
 echo "[2/6] Running OMSC01 core epistemic engine + 6 adversarial negative controls..."
@@ -392,6 +395,8 @@ printf 'CAPS' | "$ROOT/build/omsci_collatz_2adic_cycle" > "$ROOT/paper/collatz_2
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   "$ROOT/build/omsci_collatz_2adic_sm121_gemm" --sim
 fi
+"$ROOT/build/omsci_abc_frey_szpiro_bsd_collider" "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -531,6 +536,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp"; } | "$ROOT/build/omsci_collatz_2adic_publish" > "$ROOT/paper/collatz_2adic_parity_cycle_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp"; } | "$ROOT/build/omsci_collatz_2adic_publish" > "$ROOT/paper/collatz_2adic_parity_cycle_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp"; } | "$ROOT/build/omsci_collatz_2adic_publish" > "$ROOT/paper/collatz_2adic_parity_cycle_collider.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp"; } | "$ROOT/build/omsci_abc_frey_szpiro_bsd_collider_publish" > "$ROOT/paper/abc_frey_szpiro_bsd_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp"; } | "$ROOT/build/omsci_abc_frey_szpiro_bsd_collider_publish" > "$ROOT/paper/abc_frey_szpiro_bsd_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp"; } | "$ROOT/build/omsci_abc_frey_szpiro_bsd_collider_publish" > "$ROOT/paper/abc_frey_szpiro_bsd_collider.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -624,24 +632,25 @@ cat \
   "$ROOT/paper/golomb_sidon_ruler_collider.omp" \
   "$ROOT/paper/hadamard_williamson_collider.omp" \
   "$ROOT/paper/van_der_waerden_schur_collider.omp" \
-  "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp" > "$ROOT/build/all45_tampered.bin"
-if [ "$(wc -c < "$ROOT/build/all45_tampered.bin" | tr -d ' ')" -ne 30240 ]; then
-  echo "FAIL: all45_tampered.bin length mismatch (expected 30240 bytes)" >&2
+  "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp" \
+  "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp" > "$ROOT/build/all46_tampered.bin"
+if [ "$(wc -c < "$ROOT/build/all46_tampered.bin" | tr -d ' ')" -ne 30912 ]; then
+  echo "FAIL: all46_tampered.bin length mismatch (expected 30912 bytes)" >&2
   exit 1
 fi
-# Flip 1 byte inside capsule #45 (collatz_2adic_parity_cycle_collider.omp, offset 44*672 + 192 = 29760) so length check passes and cryptographic verifier rejects
-printf '\377' | dd of="$ROOT/build/all45_tampered.bin" bs=1 seek=29760 count=1 conv=notrunc 2>/dev/null
+# Flip 1 byte inside capsule #46 (abc_frey_szpiro_bsd_collider.omp, offset 45*672 + 192 = 30432) so length check passes and cryptographic verifier rejects
+printf '\377' | dd of="$ROOT/build/all46_tampered.bin" bs=1 seek=30432 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all45_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all46_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all45_tampered.bin"
+rm -f "$ROOT/build/all46_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 45-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 46-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_45th_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_46th_capsule PASS rc=61 bytes_emitted=0"
 
 cp "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp" "$ROOT/build/collatz_2adic_tampered.omp"
 printf '\377' | dd of="$ROOT/build/collatz_2adic_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
@@ -667,6 +676,31 @@ if [ "$CSRC" -ne 61 ] || [ -s "$ROOT/build/swapped_collatz_2adic.tex" ]; then
 fi
 rm -f "$ROOT/build/swapped_collatz_2adic.tex"
 echo "  collatz_2adic_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
+
+cp "$ROOT/paper/abc_frey_szpiro_bsd_collider.omp" "$ROOT/build/abc_frey_tampered.omp"
+printf '\377' | dd of="$ROOT/build/abc_frey_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'TEX1'; cat "$ROOT/build/abc_frey_tampered.omp"; } | "$ROOT/build/omsci_abc_frey_szpiro_bsd_collider_publish" > "$ROOT/build/tampered_abc_frey.tex"
+ABCTRC="$?"
+set -e
+rm -f "$ROOT/build/abc_frey_tampered.omp"
+if [ "$ABCTRC" -ne 61 ] || [ -s "$ROOT/build/tampered_abc_frey.tex" ]; then
+  echo "FAIL: 1-byte tampered capsule was not refused cleanly by abc_frey publisher (rc=$ABCTRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_abc_frey.tex"
+echo "  abc_frey_neg_ctrl_1byte_tamper PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/bsd_cubic_twist_3selmer.omp"; } | "$ROOT/build/omsci_abc_frey_szpiro_bsd_collider_publish" > "$ROOT/build/swapped_abc_frey.tex"
+ABCSRC="$?"
+set -e
+if [ "$ABCSRC" -ne 61 ] || [ -s "$ROOT/build/swapped_abc_frey.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by abc_frey publisher (rc=$ABCSRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_abc_frey.tex"
+echo "  abc_frey_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
 cp "$ROOT/paper/van_der_waerden_schur_collider.omp" "$ROOT/build/vdw_schur_tampered.omp"
 printf '\377' | dd of="$ROOT/build/vdw_schur_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
@@ -1064,6 +1098,7 @@ fi
     src/omsci_hadamard_williamson.om src/omsci_hadamard_williamson_20core.om src/omsci_hadamard_williamson_sm121_gemm.om src/omsci_hadamard_williamson_publish.om \
     src/omsci_vdw_schur_collider.om src/omsci_vdw_schur_20core.om src/omsci_vdw_schur_sm121_gemm.om src/omsci_vdw_schur_publish.om \
     src/omsci_collatz_2adic_cycle.om src/omsci_collatz_2adic_cycle_20core.om src/omsci_collatz_2adic_sm121_gemm.om src/omsci_collatz_2adic_publish.om \
+    src/omsci_abc_frey_szpiro_bsd_collider.om src/omsci_abc_frey_szpiro_bsd_collider_20core.om src/omsci_abc_frey_szpiro_bsd_collider_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
     proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean proofs/QuantumCircuitDecoherenceLookahead.lean proofs/OpenKissingDuality.lean \
@@ -1129,6 +1164,8 @@ fi
     paper/van_der_waerden_schur_collider.omp paper/van_der_waerden_schur_collider.tex paper/van_der_waerden_schur_collider.zenodo.json paper/van_der_waerden_schur_collider.cff \
     proofs/Collatz2AdicParityCycleLaw.lean \
     paper/collatz_2adic_parity_cycle_collider.omp paper/collatz_2adic_parity_cycle_collider.tex paper/collatz_2adic_parity_cycle_collider.zenodo.json paper/collatz_2adic_parity_cycle_collider.cff \
+    proofs/AbcFreySzpiroCollider.lean receipts/abc_frey_szpiro_bsd_collider_receipt.md receipts/abc_frey_szpiro_bsd_20core_run.txt \
+    paper/abc_frey_szpiro_bsd_collider.omp paper/abc_frey_szpiro_bsd_collider.tex paper/abc_frey_szpiro_bsd_collider.zenodo.json paper/abc_frey_szpiro_bsd_collider.cff \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

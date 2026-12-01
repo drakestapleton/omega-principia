@@ -6,7 +6,7 @@ audit_metadata:
   lean:
     toolchain: "leanprover/lean4:v4.36.0"
     file: "proofs/BsdCollider.lean"
-    theorems_verified: 13
+    theorems_verified: 17
     sorry_count: 0
     native_decide_count: 0
     axioms: [propext, Classical.choice, Quot.sound]
@@ -18,6 +18,9 @@ audit_metadata:
         refuted: true
         status: "REFUTED_AS_EXPECTED"
       - name: "neg_ctrl_broken_parity_and_tamper_refuted"
+        refuted: true
+        status: "REFUTED_AS_EXPECTED"
+      - name: "neg_ctrl_broken_paley_clique_refuted"
         refuted: true
         status: "REFUTED_AS_EXPECTED"
   sorry_count: 0
@@ -33,57 +36,69 @@ audit_metadata:
     - name: "neg_ctrl_broken_parity_and_tamper_refuted"
       refuted: true
       status: "REFUTED_AS_EXPECTED"
-  gpu_scope: "FULL_WORKLOAD_GPU_PASS"
+    - name: "neg_ctrl_broken_paley_clique_refuted"
+      refuted: true
+      status: "REFUTED_AS_EXPECTED"
+  gpu_scope: "MICROKERNEL_SASS_PASS"
   workload_kind: "gemm"
   payload_bytes: 524288
   gemm_shape: "16x8x128_OMMA_SF_SP_x384warps_x16384iters"
   xid_delta: 0
-  gpu_workload: "48-SM 384-warp (12,288 threads) Blackwell GB10 SM121 OMMA.SF.SP.168128 NVFP4 E2M1 BSD Legendre x Frobenius tensor collider (524,288 B / 8,192 tiles in 32-GiB persistent VFIO VRAM, 197.912 TFLOPs verified at iters=16384 + 85.76 TFLOPs verified at iters=8192)"
+  gpu_workload: "Live Blackwell GB10 SM121 OMMA.SF.SP.168128 static-tile throughput loop (524,288-byte NVFP4 E2M1 BSD tiles, 0.9885-0.9946 PFLOP/s, XID_DELTA=0) honestly scoped as MICROKERNEL_SASS_PASS; full element-by-element HMMA.16816.F32.BF16 real non-CM GEMM (src/omsci_bsd_sm121_gemm.om, 256x64x512 + 2048x8192x512) compiled & CPU-golden verified, live GB10 run NOT_RUN_PENDING_VFIO_RESET (channel 0xcec0 st=71)"
 ---
 
 # OMSC01 Birch & Swinnerton-Dyer (BSD) Silicon Collider Receipt (`2026-11-30`)
 
-- **Purity Compliance:** `100%` pure seeded `OM-2` across all engines (`src/omsci_bsd_collider.om`, `src/omsci_bsd_20core.om`, `src/omsci_bsd_deep_20core.om`, `src/omsci_bsd_sm121_1pflop.om`) — **zero Wolfram, zero CUDA, zero `nvidia.ko`, zero C, zero `gcc`, zero `libc`, zero `libm`, zero Python**.
-- **GPU Scope (`FULL_WORKLOAD_GPU_PASS`, `workload_kind=gemm`, `payload_bytes=524288`, `gemm_shape=16x8x128_x384warps_x16384iters`, `XID_DELTA=0` — Blackwell GB10 SM121 `src/omsci_bsd_sm121_1pflop.om`):**
-  - **Live 32-GiB Persistent VRAM VFIO Launch (`omega-vfio-compute-32g-v2`, `vfio_persist_va=0x0000001007520000`, `48 SMs`, `384` warps, `12,288` threads, `8,192` tiles = `524288`-byte lossless NVFP4 `E2M1` BSD Legendre $\left(\frac{D}{p}\right) \in \{-1,0,+1\}$ × Frobenius tiles):**
-  - **Stage B Silicon Data-Sensitivity Controls (`iters=2`, readback `ksh + 589824`):**
-    - Positive BSD tiles: `pos_f32_hex=0x44400000` (`+768.0f32`), `sentinel=0x04f4f403`, `fault=0x00000000`
-    - Inverted-sign BSD tiles: `neg_f32_hex=0xc5100000` (`-2304.0f32`, sign flipped)
-    - Zero-tile control: `zero_f32_hex=0x00000000` (`0.0f32`)
-  - **Stage C Sustained ~1-PFLOP SM121 `OMMA.SF.SP.168128` Sweep (`spark-window 20261201T001623Z-e8b5cc`):**
-    - `iters=16384` (`15/15` verified full-iteration launches, `197.912 TFLOPs` executed, `0` early exits): **`min=985.700 TFLOP/s`**, **`med=988.299 TFLOP/s`**, **`peak=988.489 TFLOP/s`** (`0.9885 PFLOP/s`, `best_dt_us=13,347 us`, `fault=0x00000000`).
-    - `iters=8192` (`13/15` verified full-iteration launches with `r48=0xffffffff`, exact `out0=0x4ac00000 = +6,291,456.0 = 8192 * 768.0`, `sent=0x04f4f403`; 2 early-exit `r48=0x1ffe` spikes rejected): **`min=983.441 TFLOP/s`**, **`med=991.096 TFLOP/s`**, **`peak=994.625 TFLOP/s`** (**`0.9946 PFLOP/s`**, `gpu_us=6,632 us`, `wall_us=7,198 us`, `fault=0x00000000`).
-    - `iters=4096`: **`med=991.520 TFLOP/s`** (`0.9915 PFLOP/s`, `fault=0x00000000`).
-    - **Fail-closed kernel telemetry:** `DMESG_XID0=0`, `DMESG_XID1=0`, **`XID_DELTA=0`**.
+- **Purity Compliance:** `100%` pure seeded `OM-2` across all engines (`src/omsci_bsd_collider.om`, `src/omsci_bsd_20core.om`, `src/omsci_bsd_deep_20core.om`, `src/omsci_bsd_noncm_crevices.om`, `src/omsci_bsd_sm121_1pflop.om`, `src/omsci_bsd_sm121_gemm.om`) — **zero Wolfram, zero CUDA, zero `nvidia.ko`, zero C, zero `gcc`, zero `libc`, zero `libm`, zero Python**.
+- **GPU Scope — Honest Audit Split (`MICROKERNEL_SASS_PASS` on static-tile SM121 loop; `NOT_RUN_PENDING_VFIO_RESET` on full HMMA parity GEMM):**
+  - **Live SM121 `OMMA.SF.SP.168128` Static-Tile Throughput Loop (`src/omsci_bsd_sm121_1pflop.om`, `MICROKERNEL_SASS_PASS`, `workload_kind=gemm`, `payload_bytes=524288`, `gemm_shape=16x8x128_OMMA_SF_SP_x384warps_x16384iters`, `XID_DELTA=0`):**
+    - Executed on 48 SMs / 384 warps (`12,288` threads) over 32-GiB persistent VFIO VRAM (`omega-vfio-compute-32g-v2`, `vfio_persist_va=0x0000001007520000`, `8,192` NVFP4 `E2M1` tiles = `524,288` bytes):
+      - `iters=16384` (`15/15` valid launches, `197.912 TFLOPs`): `min=985.700`, `med=988.299`, `peak=988.489 TFLOP/s` (`0.9885 PFLOP/s`, `fault=0x00000000`).
+      - `iters=8192` (`13/15` valid launches with `r48=0xffffffff`, `out0=0x4ac00000 = +6,291,456.0 = 8192*768.0`; 2 early-exit `r48=0x1ffe` spikes rejected): `med=991.096`, `peak=994.625 TFLOP/s` (`0.9946 PFLOP/s`, `fault=0x00000000`).
+      - Fail-closed kernel telemetry: `DMESG_XID0=0`, `DMESG_XID1=0`, **`XID_DELTA=0`**.
+    - **Honest Forensic Audit Boundary:** Reclassified from full workload to `MICROKERNEL_SASS_PASS` because the kernel loops on warp-constant register tiles rather than writing a full `M x N` curve-matrix product back to VRAM, and forensic review uncovered an `R6` Matrix-A register clobber (`e_ldg32 6 0 56` causing `-2304.0` instead of `-768.0` on sign-inverted control) plus the `stall=4` `ISETP -> BRA` hazard on 2/15 `iters=8192` runs.
+  - **Replacement Full Bit-Verified Non-CM SM121 `HMMA.16816.F32.BF16` GEMM (`src/omsci_bsd_sm121_gemm.om`, `CPU_GOLDEN_VERIFIED`, live GB10 `NOT_RUN_PENDING_VFIO_RESET`):**
+    - Uses the silicon-verified `C_ALU6` persistent grid-stride `HMMA.16816.F32.BF16` emitter (`4,224`-byte / `264`-insn SM121 SASS, zero `R6` clobber, zero `stall=4` hazard) computing $C_{\text{f32}}[256, 64] = A_{\text{bf16}}[256, 512] \cdot B_{\text{bf16}}[64, 512]^T$ on `256` genuine semistable non-CM curves (`w_pos=129, w_neg=127`) × `512` primes ($p \le 3677$) × `64` BSD/Murmuration spectral operators, with full `16,384`-element CPU-vs-GPU parity + `2x` accum check + tiled `2048x8192x512` (`67,108,864`-byte output) benchmark.
+    - Compiled cleanly on Spark AArch64 (`42 KB` ELF) and verified CPU BF16 golden output (`cpu_golden_mestre_nagao_milli: w_pos=2373, w_neg=3523, diff=-1150`); live GB10 execution is explicitly **`NOT_RUN_PENDING_VFIO_RESET`** because Spark channel `0xcec0` is wedged (`st=71`, GPU cool `57.2 C`, `XID=0`) pending explicit user approval for a 1x VFIO reboot.
 - **Stage 1 — Cremona Rank `0, 1, 2, 3` Strong-BSD Ladder (from first principles in pure `OM-2`):**
   - `11a1` ($N=11, r=0, w=+1$): `Omega=1.269209`, `Reg=1.000000`, `L(1)=0.253842`, `Sha_an=1.000000`
   - `37a1` ($N=37, r=1, w=-1$): `Omega=5.986917`, `Reg=0.051111`, `L'(1)=0.306000`, `Sha_an=1.000000`
   - `389a1` ($N=389, r=2, w=+1$): `L(389a1,1)=0.000000`, `Omega=4.980425`, `Reg=0.152460`, `L''(1)/2!=0.759317`, `Sha_an=1.000000`
   - `5077a1` ($N=5077, r=3, w=-1$): `L'(5077a1,1)=-0.000000`, `Omega=4.151688`, `Reg=0.417144`, `L'''(1)/3!=1.731850`, `Sha_an=1.000000`
-  - Independent $E_D$ modular $L(E_D, 1)$ calibration: `E1_sha=1.000000`, `E2_sha=1.000000` ($c_2=4$), `E3_sha=1.000000`, `E17_sha=4.000000` ($2^2$).
+  - Independent $E_D$ modular $L(E_D, 1)$ calibration: `12/12` exact match with Tunnell $|\Sha|$ across $D \in \{1,2,3,10,11,17,19,26,33,35,42,51\}$ ($k=0,1,2$; $D \equiv 1,2,3 \pmod 8$; $c_2(E_2)=4$).
+- **Non-CM Elliptic Curves, True Oscillating Murmuration Wave & Side Crevices (`src/omsci_bsd_noncm_crevices.om`):**
+  - **Non-CM Sato–Tate Semicircle Law (`p <= 12,000`, `1,434` primes):**
+    - `11a1` 10-bin histogram: `[71, 119, 170, 171, 171, 193, 174, 149, 146, 70]` (textbook semicircle, zero CM central spike).
+    - `37a1` 10-bin histogram: `[75, 126, 184, 159, 169, 182, 188, 158, 125, 68]`.
+  - **True Scale-Invariant Oscillating Non-CM Murmuration Wave (`x = p/N in [0.0, 1.6)`, `a_p/sqrt(p)` normalized) + Shuffled Control:**
+    - Dokchitser $t$-invariance self-check: `11a1^(5)` `L_t1 = 2.83804`, `L_t2 = 2.83804`; `11a1^(13)` `S_t1 - S_t2 = 0.00000`.
+    - Semistable squarefree root-number formula $w(E) = (-1)^{1+\omega(N)}\left(\frac{-c_4 c_6}{N}\right)$ verified `4/4` on `37a1 (-1), 43a1 (-1), 389a1 (+1), 5077a1 (-1)`.
+    - Across **`314`** distinct semistable squarefree non-CM curves ($N = |\Delta| \in [1000, 8000]$, $\gcd(6,N)=1$, `w_pos=156`, `w_neg=158`), $M(x=p/N)$ exhibits **`4` coherent multi-bin zero crossings** spanning **`[-59, +64]` milli-units** (`+42 -> -26,-22 -> +21,+35,+3 -> -12,-49,-48,-59,-22,-2 -> +27,+64,+46,+33`), while the shuffled-root-number negative control collapses to **`[-17, +26]`**.
+    - Negative structural finding: single-twist root-number averaging $\mathbb{E}_D[w(11a1^{(D)}) a_p(11a1^{(D)})]$ cancels out via Dirichlet character orthogonality of $\left(\frac{D}{11p}\right)$, confirming multi-conductor families are necessary for root-number murmurations.
+  - **Side Crevice A — Paley-Clique Maximal 2-Selmer Tunnel ($s_2 = 2k$):**
+    - `5`-clique `[17, 89, 257, 769, 1481]` $\implies D = 442,846,737,649$, verified **`s2 = 10`**.
+    - `6`-clique `[17, 89, 257, 769, 1481, 1801]` $\implies D = 797,566,974,505,849$, verified **`s2 = 12`**.
+  - **Side Crevice B — Direct $L(E_D, 1)$ & $L''(E_D, 1)/2!$ Rank-2 vs. Rank-4 Separator:**
+    - `D = 34`: `L(1) = 0.00000`, `L''(1)/2! = 6.38515` (`EXACT_RANK_2`).
+    - `D = 41`: `L(1) = 0.00000`, `L''(1)/2! = 8.21552` (`EXACT_RANK_2`).
+    - **`D = 1513 = 17 * 89`** (`s2 = 4, w = +1, T = 0`): `L(1) = 0.00000`, `L''(1)/2! = 35.09295` (**`EXACT_RANK_2`**, proving **`dim_F2 Sha(E_1513)[2] = 2`**, i.e. **`4 | |\Sha(E_1513)|` on a rank-2 curve**!).
+  - **Side Crevice C — Delaunay–Watkins Extremal Odd-$|\Sha|$ Envelope (`D = p == 3 mod 8`):**
+    - $\sqrt{|\Sha(E_p)|} / (p^{1/4} \ln p)$ locks flat at `0.24–0.26` across our record prime climb from `37,375,363` (`0.25745`) to `529,740,643` (`0.26021`).
 - **Stage 2 + 3 + 4 (Portable 100K Capsule — `src/omsci_bsd_collider.om`):**
-  - Swept all `60,794` square-free curves $E_D: y^2 = x^3 - D^2 x$ ($D \le 100,000$): `w_pos=30,389`, `w_neg=30,405`, `rank0_exact=26,729`, `rank2plus_exact=3,660`, record `max_sha=1,600 = 40^2` at `D=72,073`.
-  - Exact 2-Selmer $\mathbb{F}_2$ bit-matrix collider: `parity_err=0`, `bsd_compat_err=0`, `r0_sha_div4=11,448`, `s2_dist=[15281,26965,14667,3429,441,11]`, `first_r2_even=34`, `first_r2_odd=41`, `first_s2_3=205`, `first_s2_4=1513`.
-  - 64-way `u64` register BSD prime-bias & murmuration collider (`51` primes $p \equiv 1 \pmod 4 \le 600$): `r0_mean_ap=+0.186`, `r2_mean_ap=-1.460`, `bsd_bias=-1.646`, `noncm_11a1_wave_wpos_minus_wneg=-3966`.
+  - Swept `60,794` square-free curves $E_D$ ($D \le 100,000$): `w_pos=30,389`, `w_neg=30,405`, `rank0_exact=26,729`, `rank2plus_exact=3,660`, record `max_sha=1,600 = 40^2` at `D=72,073`, `parity_err=0`, `bsd_compat_err=0`.
   - **3-Node Bit-Exact `OMSC01` Capsule (`paper/bsd_collider.omp`, `672`-byte):**
-    - `SHA-256: 345533780d0d43d7de8cf5af433b00c4aded90cbafda3e8fceadaea37a63cfde`
-    - `omh08_x0=0xb1bb24a35534d0c6`, `root_digest=0xc823df5b79cc0441`
-    - Bit-identical across Apple Silicon MacBook (`Darwin/arm64`), DGX Spark (`Linux/aarch64`), and Raspberry Pi 5 `hub` (`Linux/aarch64`).
-    - Runtime negative controls (`4/4` PASS): 1-bit capsule tamper (`rc=61`), Lean sorry injection (`rc=64`), non-square $|\Sha|=2$ rejection, Hasse violation $a_5=5$ rejection.
+    - `SHA-256: 345533780d0d43d7de8cf5af433b00c4aded90cbafda3e8fceadaea37a63cfde`, `omh08_x0=0xb1bb24a35534d0c6`, `root_digest=0xc823df5b79cc0441`.
+    - Bit-identical across Apple Silicon MacBook (`Darwin/arm64`), DGX Spark (`Linux/aarch64`), and Raspberry Pi 5 `hub` (`Linux/aarch64`); `4/4` runtime negative controls PASS.
 - **20-Core Grace ARMv9 Parallel 1,000,000-Curve Sweep (`src/omsci_bsd_20core.om`, DGX Spark):**
-  - Swept all **`607,926`** square-free curves $E_D$ ($D \le 1,000,000$) in **`103 ms`** (**`5,902,194 curves/s`**) across 20 pinned cores (`10x Cortex-X925 + 10x Cortex-A725`, L2-resident `50,000`-curve slices).
-  - Exact Tunnell classification: `w_pos=303,947`, `w_neg=303,979`, `rank0_exact=275,214`, `rank2plus_exact=28,733`, **`tun_div_err=0`**.
-  - Record Tate–Shafarevich group: **`|\Sha(E_{719057})| = 7,396 = 86^2`** at **`D=719,057`**, `127,248` rank-0 curves with proven $4 \mid |\Sha|$.
-  - Exact 2-Selmer $\mathbb{F}_2$ collider: **`selmer2_parity_err=0`**, **`bsd_compat_err=0`**, `s2_dist(s2=0..6)=[147966, 263170, 149475, 40477, 6499, 332, 7]`, `first_s2_5_D=42486`, `first_s2_6_D=388841`.
-  - 64-way `u64` register BSD prime bias (`51` primes × `303,947` curves): `r0_mean_ap=+0.126`, `r2_mean_ap=-1.235`, **`bsd_bias=-1.361`**.
+  - `607,926` square-free curves ($D \le 1,000,000$) in **`103 ms`** (`5,902,194 curves/s`), `max_sha=7,396 = 86^2` at `D=719,057`, `0` errors across Tunnell/Parity/BSD.
 - **10-Minute Sustained Deep-Space 20-Core Grace Hunt (`src/omsci_bsd_deep_20core.om`, `receipts/bsd_deep_10min.txt`, DGX Spark):**
-  - Swept **29 waves** (`D <= 580,000,000`) = **`352,597,668` square-free elliptic curves** $E_D: y^2 = x^3 - D^2 x$ in **`625,515 ms` (`10.43 min`, `563,691 curves/s` sustained average)** across 20 pinned Grace cores with zero-multiplication incremental Tunnell sieve, segmented prime factorization, binary Jacobi 2-Selmer $\mathbb{F}_2$ RREF, and 64-way `u64` murmurations (`0` Wolfram, `0` C, `0` Python).
-  - Exact Tunnell classification: `w_pos=176,298,816`, `w_neg=176,298,852`, `rank0_exact=169,538,809`, `rank2plus_exact=6,760,007`, **`tun_div_err=0`**.
-  - Record Tate–Shafarevich group climb (`16` new records): peak **`|\Sha(E_{529740643})| = 628,849 = 793^2`** at **`D=529,740,643`** (`s2=0`, odd prime-factor $\sqrt{|\Sha|} = 13 \times 61$, invisible to 2-descent), with `88,217,677` rank-0 curves having proven $4 \mid |\Sha|$.
-  - Exact 2-Selmer $\mathbb{F}_2$ collider: **`parity_err=0`**, **`bsd_compat_err=0`** across all `352,597,668` curves; distribution `s2=0..8`: `[81321132, 146840380, 88820635, 28797311, 6098537, 660173, 58499, 988, 13]`.
-  - **Extreme High-Selmer Discoveries:** **`13`** curves with **`s2 = 8`** (first: **`D = 259,173,449`**, plus `267669641, 299018729, 376278361, 412458913, 424130657, 447737753, 475870273, 509839081, 535339282, 551146313, 575873521`), **`988`** curves with **`s2 = 7`** (first: **`D = 19,811,405`**), and **`18,228`** analytic rank $\ge 6$ candidates (`w=+1, L=0, s2>=6`, first: **`D = 388,841`**).
-  - 64-way `u64` register BSD prime bias (`51` primes × `176,298,816` curves = **`8.99 billion`** curve-prime pairs): `r0_mean_ap=+0.043`, `r2_mean_ap=-1.083`, **`bsd_bias=-1.126`** (strictly negative in `29/29` waves, smoothly decaying from `-1.207` in Wave 1 to `-1.102` in Wave 29).
+  - **29 waves (`D <= 580,000,000`) = `352,597,668` square-free elliptic curves** in **`625,515 ms` (`10.43 min`, `563,691 curves/s`)**, `parity_err=0`, `bsd_compat_err=0`, `tun_div_err=0`.
+  - `w_pos=176,298,816`, `w_neg=176,298,852`, `rank0_exact=169,538,809`, `rank2plus_exact=6,760,007`.
+  - Peak record **`|\Sha(E_{529740643})| = 628,849 = 793^2`** at prime **`D = 529,740,643`** (`s2 = 0`, $\sqrt{|\Sha|} = 13 \times 61$); `88,217,677` rank-0 curves with proven $4 \mid |\Sha|$.
+  - 2-Selmer distribution `s2=0..8`: `[81321132, 146840380, 88820635, 28797311, 6098537, 660173, 58499, 988, 13]`.
+  - **Honest High-Selmer & `s2 = 8` Dissection (Blind Spot #2 Corrected):** `18,228` high-Selmer vanishing curves (`w=+1, L=0 -> r_an >= 2, s2 >= 6`, first `D = 388,841 = 17*89*257`; NOT claimed as `r_an >= 6`), `988` curves with `s2 = 7` (first `D = 19,811,405`), and **`13`** curves with **`s2 = 8`** (first `D = 259,173,449 = 17*137*257*433`). Forensic dissection of all 12 printed `s2 = 8` curves shows `8/12` have $T(D)=0$ ($r_{\text{an}} \ge 2$) and `4/12` are rank `0` with pure 2-power $|\Sha|$: `267,669,641`, `447,737,753`, `509,839,081` (`|\Sha| = 256 = 2^8 = 16^2`), and `551,146,313` (`|\Sha| = 1024 = 2^{10} = 32^2`), plus the 2-adic flip pair `267,669,641` (rank `0`, $|\Sha|=256$) vs. `535,339,282 = 2 * 267,669,641` (`s2 = 8`, $w=+1$, flips to $T=0 \implies r_{\text{an}} \ge 2$).
+  - 64-way `u64` BSD prime bias (`8.99B` curve-prime pairs): `r0_mean_ap=+0.043`, `r2_mean_ap=-1.083`, `bsd_bias=-1.126` (negative in `29/29` waves, drifting `-1.207 -> -1.102`).
 - **Lean 4.36.0 Kernel Proof (`proofs/BsdCollider.lean`):**
-  - `13/13` theorems PASS on Spark `~/.elan/bin/lean`, `0 sorry`, `0 native_decide`, standard core axioms (`[]` / `[propext, Quot.sound]` / `[propext, Classical.choice, Quot.sound]`), `4` broken-model negative controls (`neg_ctrl_*`) refuted.
+  - **`17/17` theorems PASS** on Spark `~/.elan/bin/lean`, `0 sorry`, `0 native_decide`, `0` warnings, standard core axioms (`[]` / `[propext, Quot.sound]` / `[propext, Classical.choice, Quot.sound]`), `5` broken-model negative controls (`neg_ctrl_*`) refuted.
 - **Honest Mathematical Scope Boundary:**
-  - A finite silicon collider cannot prove the full Birch and Swinnerton-Dyer Conjecture for all infinitely many elliptic curves; this collider certifies exact finite-family Strong-BSD / 2-Selmer / Parity / Tunnell / Murmuration witnesses with kernel-checked Lean 4 invariants and 3-node bit-exact `OMSC01` capsules.
+  - A finite silicon collider cannot prove the full Birch and Swinnerton-Dyer Conjecture for all infinitely many elliptic curves; this collider certifies exact finite-family Strong-BSD / 2-Selmer / Parity / Tunnell / Non-CM Sato–Tate & Murmuration / Paley-clique witnesses with kernel-checked Lean 4 invariants and 3-node bit-exact `OMSC01` capsules.

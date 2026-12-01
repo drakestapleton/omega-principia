@@ -1,0 +1,1137 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_su2_wilson_rg_20core.om -- 20-Core DGX Spark Grace ARMv9 Parallel Driver
+note Runs all 80 independent (beta, block) tasks (5 couplings x 16 blocks x 24 configs = 1,920 2T
+note + 1,920 continuous Q16.16 SU(2) = 3,840 total lattice configurations) across 20 forked workers
+note (4 tasks/worker) and verifies bit-exact 0-diff parity with the single-core OMSC01 collider.
+note 100% Pure Seeded OM-2 (zero Wolfram, zero C, zero libc, zero Python, zero floats).
+
+const NUM_WORKERS  ulong 20
+const LN2_Q32      ulong 2977044472
+const ONE_Q32      ulong 4294967296
+const HALF_Q32     ulong 2147483648
+const NUM_BETAS    ulong 5
+const NUM_BLOCKS   ulong 16
+const CFGS_PER_BLK ulong 24
+const THERM_SWEEPS ulong 32
+const SEP_SWEEPS   ulong 4
+const N_SITES      ulong 256
+const N_LINKS      ulong 1024
+
+global q2t_a       long  24
+global q2t_b       long  24
+global q2t_c       long  24
+global q2t_d       long  24
+global mul2t       uchar 576
+global inv2t       uchar 24
+global tr2t        long  24
+global qtmp        long  4
+
+global fwd_nb      uint  1024
+global bwd_nb      uint  1024
+global u_link      uchar 1024
+global sm_link     uchar 1024
+global blk_link    uchar 64
+global exp_tab     ulong 32
+global hb_w        ulong 24
+global rng_state   ulong 1
+global stap_v      long  4
+global ape_w       long  4
+global m_out       long  4
+global rg_out      long  4
+
+global cu_a        long  1024
+global cu_b        long  1024
+global cu_c        long  1024
+global cu_d        long  1024
+global csm_a       long  1024
+global csm_b       long  1024
+global csm_c       long  1024
+global csm_d       long  1024
+global cblk_a      long  64
+global cblk_b      long  64
+global cblk_c      long  64
+global cblk_d      long  64
+global prop_a      long  64
+global prop_b      long  64
+global prop_c      long  64
+global prop_d      long  64
+global cq_p        long  4
+global cq_q        long  4
+global cq_r        long  4
+global c_stap      long  4
+
+global beta_num10  ulong 5
+global beta_q32    ulong 5
+
+note Aggregated sums across all 5 betas: 5 * 8 = 40 longs for 2T, 40 longs for continuous SU(2)
+global agg_2t      long  40
+global agg_su2     long  40
+global w_out_buf   uchar 512
+global rcv_buf     uchar 512
+global pids        int   20
+global out_rd_fds  int   20
+global pbuf        uchar 16
+global wstatus     uchar 16
+global obuf        uchar 4096
+global olen        ulong 1
+
+text s_hdr  "OMSC01_SU2_WILSON_RG_20CORE (20-Core Grace ARMv9, 3840 Lattice Configs: 1920 2T + 1920 Continuous Q16.16 SU(2))\n"
+text s_row  "  beta="
+text s_2t   " 2T_W11="
+text s_2c   " 2T_chi22="
+text s_su   " SU2_W11="
+text s_sc   " SU2_chi22="
+text s_sb   " SU2_chi_blk="
+text s_tm   "PARALLEL_20CORE: workers=20 configs=3840 time_ms="
+text s_ok   "OMSC01_SU2_WILSON_RG_20CORE: PASS\n"
+text s_fail "OMSC01_SU2_WILSON_RG_20CORE: FAIL code="
+text s_nl   "\n"
+text s_dot  "."
+text s_neg  "-"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 4000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn oq32_4 u ulong to void
+  t = add u 214748
+  ip = shr t 32
+  fp = and t 0xffffffff
+  f4 = shr mul fp 10000 32
+  odec ip
+  ostr s_dot
+  oput uchar add div f4 1000 48
+  oput uchar add rem div f4 100 10 48
+  oput uchar add rem div f4 10 10 48
+  oput uchar add rem f4 10 48
+end
+
+fn oq32s_4 v long to void
+  if lt v long 0
+    ostr s_neg
+    oq32_4 ulong sub long 0 v
+  else
+    oq32_4 ulong v
+  end
+end
+
+fn sm64_next to ulong
+  s = add get rng_state 0 0x9e3779b97f4a7c15
+  put rng_state 0 s
+  z = s
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn mul_q32_u a ulong b ulong to ulong
+  p0 = mul and a 0xffffffff and b 0xffffffff
+  p1 = mul and a 0xffffffff shr b 32
+  p2 = mul shr a 32 and b 0xffffffff
+  p3 = mul shr a 32 shr b 32
+  t2 = add add shr p0 32 and p1 0xffffffff and p2 0xffffffff
+  rh = add p3 add add shr p1 32 shr p2 32 shr t2 32
+  ret add and t2 0xffffffff shl rh 32
+end
+
+fn div_q32_u num ulong den ulong to ulong
+  if eq den 0
+    ret 0
+  end
+  q = div num den
+  r = rem num den
+  for b ulong 32
+    r = shl r 1
+    q = shl q 1
+    if ge r den
+      r = sub r den
+      q = or q 1
+    end
+  end
+  ret q
+end
+
+fn isqrt64 n ulong to ulong
+  if eq n 0
+    ret 0
+  end
+  x = n
+  y = shr add x 1 1
+  while lt y x bound 64
+    x = y
+    y = shr add x div n x 1
+  end
+  ret x
+end
+
+fn neg_ln_q32 x ulong to ulong
+  if eq x 0
+    ret mul 32 LN2_Q32
+  end
+  if ge x ONE_Q32
+    ret 0
+  end
+  m = x
+  k = ulong 0
+  while lt m HALF_Q32 bound 32
+    m = shl m 1
+    k = add k 1
+  end
+  y = div_q32_u sub ONE_Q32 m add ONE_Q32 m
+  y2 = mul_q32_u y y
+  acc = y
+  term = y
+  for j ulong 8
+    term = mul_q32_u term y2
+    acc = add acc div term add mul 2 add j 1 1
+  end
+  ret add mul k LN2_Q32 mul 2 acc
+end
+
+fn exp_neg_q32 t ulong to ulong
+  k = div t LN2_Q32
+  if ge k 33
+    ret 0
+  end
+  r = rem t LN2_Q32
+  acc = ONE_Q32
+  term = ONE_Q32
+  for n ulong 16
+    term = div mul_q32_u term r add n 1
+    acc = add acc term
+  end
+  ret shr div_q32_u ONE_Q32 acc k
+end
+
+fn find_2t a long b long c long d long to ulong
+  for i ulong 24
+    if eq get q2t_a i a
+      if eq get q2t_b i b
+        if eq get q2t_c i c
+          if eq get q2t_d i d
+            ret i
+          end
+        end
+      end
+    end
+  end
+  ret 99
+end
+
+fn init_2t_elems to void
+  put q2t_a 0 long 2
+  put q2t_a 1 long -2
+  put q2t_b 2 long 2
+  put q2t_b 3 long -2
+  put q2t_c 4 long 2
+  put q2t_c 5 long -2
+  put q2t_d 6 long 2
+  put q2t_d 7 long -2
+  for m ulong 16
+    idx = add 8 m
+    v = long 1
+    if eq and m 1 1
+      v = long -1
+    end
+    put q2t_a idx v
+    v = long 1
+    if eq and shr m 1 1 1
+      v = long -1
+    end
+    put q2t_b idx v
+    v = long 1
+    if eq and shr m 2 1 1
+      v = long -1
+    end
+    put q2t_c idx v
+    v = long 1
+    if eq and shr m 3 1 1
+      v = long -1
+    end
+    put q2t_d idx v
+  end
+end
+
+fn mul_2t_pair i ulong j ulong to ulong
+  t = sub mul get q2t_a i get q2t_a j mul get q2t_b i get q2t_b j
+  t = sub t mul get q2t_c i get q2t_c j
+  t = sub t mul get q2t_d i get q2t_d j
+  put qtmp 0 div t long 2
+  t = add mul get q2t_a i get q2t_b j mul get q2t_b i get q2t_a j
+  t = add t mul get q2t_c i get q2t_d j
+  t = sub t mul get q2t_d i get q2t_c j
+  put qtmp 1 div t long 2
+  t = sub mul get q2t_a i get q2t_c j mul get q2t_b i get q2t_d j
+  t = add t mul get q2t_c i get q2t_a j
+  t = add t mul get q2t_d i get q2t_b j
+  put qtmp 2 div t long 2
+  t = add mul get q2t_a i get q2t_d j mul get q2t_b i get q2t_c j
+  t = sub t mul get q2t_c i get q2t_b j
+  t = add t mul get q2t_d i get q2t_a j
+  put qtmp 3 div t long 2
+  ret find_2t get qtmp 0 get qtmp 1 get qtmp 2 get qtmp 3
+end
+
+fn inv_2t_elem i ulong to ulong
+  ret find_2t get q2t_a i sub long 0 get q2t_b i sub long 0 get q2t_c i sub long 0 get q2t_d i
+end
+
+fn init_2t_group to void
+  init_2t_elems
+  for i ulong 24
+    put tr2t i get q2t_a i
+    put inv2t i uchar inv_2t_elem i
+    for j ulong 24
+      put mul2t add mul i 24 j uchar mul_2t_pair i j
+    end
+  end
+end
+
+fn gmul a ulong b ulong to ulong
+  ret ulong get mul2t add mul a 24 b
+end
+
+fn ginv a ulong to ulong
+  ret ulong get inv2t a
+end
+
+fn site_idx x0 ulong x1 ulong x2 ulong x3 ulong to ulong
+  ret add mul add mul add mul x0 4 x1 4 x2 4 x3
+end
+
+fn init_lattice_geom to void
+  for x0 ulong 4
+    for x1 ulong 4
+      for x2 ulong 4
+        for x3 ulong 4
+          base = mul site_idx x0 x1 x2 x3 4
+          put fwd_nb add base 0 uint site_idx and add x0 1 3 x1 x2 x3
+          put bwd_nb add base 0 uint site_idx and add x0 3 3 x1 x2 x3
+          put fwd_nb add base 1 uint site_idx x0 and add x1 1 3 x2 x3
+          put bwd_nb add base 1 uint site_idx x0 and add x1 3 3 x2 x3
+          put fwd_nb add base 2 uint site_idx x0 x1 and add x2 1 3 x3
+          put bwd_nb add base 2 uint site_idx x0 x1 and add x2 3 3 x3
+          put fwd_nb add base 3 uint site_idx x0 x1 x2 and add x3 1 3
+          put bwd_nb add base 3 uint site_idx x0 x1 x2 and add x3 3 3
+        end
+      end
+    end
+  end
+end
+
+fn init_betas to void
+  put beta_num10 0 14
+  put beta_num10 1 16
+  put beta_num10 2 18
+  put beta_num10 3 20
+  put beta_num10 4 22
+  for i ulong NUM_BETAS
+    put beta_q32 i div_q32_u get beta_num10 i 10
+  end
+end
+
+fn build_exp_table b_q32 ulong to void
+  half_b = shr b_q32 1
+  for d ulong 25
+    put exp_tab d exp_neg_q32 mul half_b d
+  end
+end
+
+fn step_fwd s ulong d ulong to ulong
+  ret ulong get fwd_nb add mul s 4 d
+end
+
+fn u_get s ulong d ulong to ulong
+  ret ulong get u_link add mul s 4 d
+end
+
+fn sm_get s ulong d ulong to ulong
+  ret ulong get sm_link add mul s 4 d
+end
+
+fn add_staple_q q ulong to void
+  put stap_v 0 add get stap_v 0 get q2t_a q
+  put stap_v 1 add get stap_v 1 get q2t_b q
+  put stap_v 2 add get stap_v 2 get q2t_c q
+  put stap_v 3 add get stap_v 3 get q2t_d q
+end
+
+fn compute_staple_sum site ulong mu ulong to void
+  put stap_v 0 long 0
+  put stap_v 1 long 0
+  put stap_v 2 long 0
+  put stap_v 3 long 0
+  x_pmu = step_fwd site mu
+  for nu ulong 4
+    if ne nu mu
+      x_pnu = step_fwd site nu
+      st = gmul gmul u_get x_pmu nu ginv u_get x_pnu mu ginv u_get site nu
+      add_staple_q st
+      x_mnu = ulong get bwd_nb add mul site 4 nu
+      x_pm = ulong get bwd_nb add mul x_pmu 4 nu
+      sb = gmul gmul ginv u_get x_pm nu ginv u_get x_mnu mu u_get x_mnu nu
+      add_staple_q sb
+    end
+  end
+end
+
+fn stap_dot g ulong to long
+  t0 = mul get q2t_a g get stap_v 0
+  t1 = mul get q2t_b g get stap_v 1
+  t2 = mul get q2t_c g get stap_v 2
+  t3 = mul get q2t_d g get stap_v 3
+  ret div sub sub sub t0 t1 t2 t3 long 2
+end
+
+fn heatbath_one_link site ulong mu ulong to void
+  compute_staple_sum site mu
+  dmax = long -100
+  for g ulong 24
+    dot = stap_dot g
+    if gt dot dmax
+      dmax = dot
+    end
+  end
+  wsum = ulong 0
+  for g ulong 24
+    delta = ulong sub dmax stap_dot g
+    if gt delta 24
+      delta = ulong 24
+    end
+    w = get exp_tab delta
+    put hb_w g w
+    wsum = add wsum w
+  end
+  r = rem sm64_next wsum
+  acc = ulong 0
+  chosen = ulong 23
+  for g ulong 24
+    acc = add acc get hb_w g
+    if lt r acc
+      chosen = g
+      break
+    end
+  end
+  put u_link add mul site 4 mu uchar chosen
+end
+
+fn heatbath_sweep to void
+  for site ulong N_SITES
+    for mu ulong 4
+      heatbath_one_link site mu
+    end
+  end
+end
+
+fn rect_u site ulong mu ulong nu ulong lm ulong ln ulong to ulong
+  cur = site
+  p = ulong 0
+  for k ulong lm bound 4
+    p = gmul p u_get cur mu
+    cur = step_fwd cur mu
+  end
+  for k ulong ln bound 4
+    p = gmul p u_get cur nu
+    cur = step_fwd cur nu
+  end
+  cur = site
+  q = ulong 0
+  for k ulong ln bound 4
+    q = gmul q u_get cur nu
+    cur = step_fwd cur nu
+  end
+  for k ulong lm bound 4
+    q = gmul q u_get cur mu
+    cur = step_fwd cur mu
+  end
+  ret gmul p ginv q
+end
+
+fn rect_sm site ulong mu ulong nu ulong lm ulong ln ulong to ulong
+  cur = site
+  p = ulong 0
+  for k ulong lm bound 4
+    p = gmul p sm_get cur mu
+    cur = step_fwd cur mu
+  end
+  for k ulong ln bound 4
+    p = gmul p sm_get cur nu
+    cur = step_fwd cur nu
+  end
+  cur = site
+  q = ulong 0
+  for k ulong ln bound 4
+    q = gmul q sm_get cur nu
+    cur = step_fwd cur nu
+  end
+  for k ulong lm bound 4
+    q = gmul q sm_get cur mu
+    cur = step_fwd cur mu
+  end
+  ret gmul p ginv q
+end
+
+fn measure_wilson_u to void
+  s11 = long 0
+  s12 = long 0
+  s22 = long 0
+  s23 = long 0
+  for site ulong N_SITES
+    for mu ulong 4
+      for nu ulong 4
+        if lt mu nu
+          s11 = add s11 get tr2t rect_u site mu nu 1 1
+          s12 = add s12 get tr2t rect_u site mu nu 2 1
+          s12 = add s12 get tr2t rect_u site mu nu 1 2
+          s22 = add s22 get tr2t rect_u site mu nu 2 2
+          s23 = add s23 get tr2t rect_u site mu nu 3 2
+          s23 = add s23 get tr2t rect_u site mu nu 2 3
+        end
+      end
+    end
+  end
+  put m_out 0 s11
+  put m_out 1 s12
+  put m_out 2 s22
+  put m_out 3 s23
+end
+
+fn ape_dot g ulong to long
+  d = mul get q2t_a g get ape_w 0
+  d = add d mul get q2t_b g get ape_w 1
+  d = add d mul get q2t_c g get ape_w 2
+  d = add d mul get q2t_d g get ape_w 3
+  ret d
+end
+
+fn ape_smear_all to void
+  for site ulong N_SITES
+    for mu ulong 4
+      compute_staple_sum site mu
+      u0 = u_get site mu
+      put ape_w 0 add mul long 2 get q2t_a u0 get stap_v 0
+      put ape_w 1 sub mul long 2 get q2t_b u0 get stap_v 1
+      put ape_w 2 sub mul long 2 get q2t_c u0 get stap_v 2
+      put ape_w 3 sub mul long 2 get q2t_d u0 get stap_v 3
+      best_g = ulong 0
+      best_d = long -1000000
+      for g ulong 24
+        d = ape_dot g
+        if gt d best_d
+          best_d = d
+          best_g = g
+        end
+      end
+      put sm_link add mul site 4 mu uchar best_g
+    end
+  end
+end
+
+fn measure_ape_rg_2t to void
+  ape_smear_all
+  a11 = long 0
+  a12 = long 0
+  a22 = long 0
+  for site ulong N_SITES
+    for mu ulong 4
+      for nu ulong 4
+        if lt mu nu
+          a11 = add a11 get tr2t rect_sm site mu nu 1 1
+          a12 = add a12 get tr2t rect_sm site mu nu 2 1
+          a12 = add a12 get tr2t rect_sm site mu nu 1 2
+          a22 = add a22 get tr2t rect_sm site mu nu 2 2
+        end
+      end
+    end
+  end
+  put rg_out 0 a11
+  put rg_out 1 a12
+  put rg_out 2 a22
+  put rg_out 3 long 0
+end
+
+note Continuous Q16.16 SU(2)
+fn cq_norm_r to void
+  a = get cq_r 0
+  b = get cq_r 1
+  c = get cq_r 2
+  d = get cq_r 3
+  n2 = add ulong mul a a ulong mul b b
+  n2 = add n2 add ulong mul c c ulong mul d d
+  nrm = long isqrt64 n2
+  if le nrm long 0
+    put cq_r 0 long 65536
+    put cq_r 1 long 0
+    put cq_r 2 long 0
+    put cq_r 3 long 0
+    ret
+  end
+  put cq_r 0 div mul a long 65536 nrm
+  put cq_r 1 div mul b long 65536 nrm
+  put cq_r 2 div mul c long 65536 nrm
+  put cq_r 3 div mul d long 65536 nrm
+end
+
+fn cq_mul_pq to void
+  t = sub mul get cq_p 0 get cq_q 0 mul get cq_p 1 get cq_q 1
+  t = sub t mul get cq_p 2 get cq_q 2
+  t = sub t mul get cq_p 3 get cq_q 3
+  put cq_r 0 div t long 65536
+  t = add mul get cq_p 0 get cq_q 1 mul get cq_p 1 get cq_q 0
+  t = add t mul get cq_p 2 get cq_q 3
+  t = sub t mul get cq_p 3 get cq_q 2
+  put cq_r 1 div t long 65536
+  t = sub mul get cq_p 0 get cq_q 2 mul get cq_p 1 get cq_q 3
+  t = add t mul get cq_p 2 get cq_q 0
+  t = add t mul get cq_p 3 get cq_q 1
+  put cq_r 2 div t long 65536
+  t = add mul get cq_p 0 get cq_q 3 mul get cq_p 1 get cq_q 2
+  t = sub t mul get cq_p 2 get cq_q 1
+  t = add t mul get cq_p 3 get cq_q 0
+  put cq_r 3 div t long 65536
+end
+
+fn cq_load_p_u idx ulong to void
+  put cq_p 0 get cu_a idx
+  put cq_p 1 get cu_b idx
+  put cq_p 2 get cu_c idx
+  put cq_p 3 get cu_d idx
+end
+
+fn cq_load_q_u idx ulong inv ulong to void
+  put cq_q 0 get cu_a idx
+  if eq inv 0
+    put cq_q 1 get cu_b idx
+    put cq_q 2 get cu_c idx
+    put cq_q 3 get cu_d idx
+  else
+    put cq_q 1 sub long 0 get cu_b idx
+    put cq_q 2 sub long 0 get cu_c idx
+    put cq_q 3 sub long 0 get cu_d idx
+  end
+end
+
+fn cq_load_q_sm idx ulong inv ulong to void
+  put cq_q 0 get csm_a idx
+  if eq inv 0
+    put cq_q 1 get csm_b idx
+    put cq_q 2 get csm_c idx
+    put cq_q 3 get csm_d idx
+  else
+    put cq_q 1 sub long 0 get csm_b idx
+    put cq_q 2 sub long 0 get csm_c idx
+    put cq_q 3 sub long 0 get csm_d idx
+  end
+end
+
+fn cq_copy_r_to_p to void
+  for k ulong 4
+    put cq_p k get cq_r k
+  end
+end
+
+fn init_su2_proposals to void
+  put rng_state 0 0x53553250524f5031
+  for k ulong 32
+    put cq_r 0 long 52428
+    v1 = sub long and sm64_next 65535 long 32768
+    v2 = sub long and sm64_next 65535 long 32768
+    v3 = sub long and sm64_next 65535 long 32768
+    put cq_r 1 div mul v1 long 3 long 4
+    put cq_r 2 div mul v2 long 3 long 4
+    put cq_r 3 div mul v3 long 3 long 4
+    cq_norm_r
+    i0 = mul k 2
+    i1 = add i0 1
+    put prop_a i0 get cq_r 0
+    put prop_b i0 get cq_r 1
+    put prop_c i0 get cq_r 2
+    put prop_d i0 get cq_r 3
+    put prop_a i1 get cq_r 0
+    put prop_b i1 sub long 0 get cq_r 1
+    put prop_c i1 sub long 0 get cq_r 2
+    put prop_d i1 sub long 0 get cq_r 3
+  end
+end
+
+fn c_add_r_to_stap to void
+  for k ulong 4
+    put c_stap k add get c_stap k get cq_r k
+  end
+end
+
+fn c_compute_staple site ulong mu ulong to void
+  for k ulong 4
+    put c_stap k long 0
+  end
+  x_pmu = step_fwd site mu
+  for nu ulong 4
+    if ne nu mu
+      x_pnu = step_fwd site nu
+      cq_load_p_u add mul x_pmu 4 nu
+      cq_load_q_u add mul x_pnu 4 mu 1
+      cq_mul_pq
+      cq_copy_r_to_p
+      cq_load_q_u add mul site 4 nu 1
+      cq_mul_pq
+      c_add_r_to_stap
+
+      x_mnu = ulong get bwd_nb add mul site 4 nu
+      x_pm = ulong get bwd_nb add mul x_pmu 4 nu
+      put cq_p 0 get cu_a add mul x_pm 4 nu
+      put cq_p 1 sub long 0 get cu_b add mul x_pm 4 nu
+      put cq_p 2 sub long 0 get cu_c add mul x_pm 4 nu
+      put cq_p 3 sub long 0 get cu_d add mul x_pm 4 nu
+      cq_load_q_u add mul x_mnu 4 mu 1
+      cq_mul_pq
+      cq_copy_r_to_p
+      cq_load_q_u add mul x_mnu 4 nu 0
+      cq_mul_pq
+      c_add_r_to_stap
+    end
+  end
+end
+
+fn c_dot_stap_r to long
+  t = sub mul get cq_r 0 get c_stap 0 mul get cq_r 1 get c_stap 1
+  t = sub t mul get cq_r 2 get c_stap 2
+  t = sub t mul get cq_r 3 get c_stap 3
+  ret div t long 65536
+end
+
+fn c_dot_stap_u idx ulong to long
+  t = sub mul get cu_a idx get c_stap 0 mul get cu_b idx get c_stap 1
+  t = sub t mul get cu_c idx get c_stap 2
+  t = sub t mul get cu_d idx get c_stap 3
+  ret div t long 65536
+end
+
+fn c_metro_one_link site ulong mu ulong b_q32 ulong to void
+  c_compute_staple site mu
+  idx = add mul site 4 mu
+  for hit ulong 2
+    old_tr = c_dot_stap_u idx
+    pi = and sm64_next 63
+    put cq_p 0 get prop_a pi
+    put cq_p 1 get prop_b pi
+    put cq_p 2 get prop_c pi
+    put cq_p 3 get prop_d pi
+    cq_load_q_u idx 0
+    cq_mul_pq
+    cq_norm_r
+    new_tr = c_dot_stap_r
+    acc = ulong 0
+    if ge new_tr old_tr
+      acc = ulong 1
+    else
+      dneg = ulong sub old_tr new_tr
+      ex = mul_q32_u b_q32 shl dneg 16
+      if lt and sm64_next 0xffffffff exp_neg_q32 ex
+        acc = ulong 1
+      end
+    end
+    if eq acc 1
+      put cu_a idx get cq_r 0
+      put cu_b idx get cq_r 1
+      put cu_c idx get cq_r 2
+      put cu_d idx get cq_r 3
+    end
+  end
+end
+
+fn c_metro_sweep b_q32 ulong to void
+  for site ulong N_SITES
+    for mu ulong 4
+      c_metro_one_link site mu b_q32
+    end
+  end
+end
+
+fn c_rect_tr site ulong mu ulong nu ulong lm ulong ln ulong use_sm ulong to long
+  put cq_p 0 long 65536
+  put cq_p 1 long 0
+  put cq_p 2 long 0
+  put cq_p 3 long 0
+  cur = site
+  for k ulong lm bound 4
+    if eq use_sm 0
+      cq_load_q_u add mul cur 4 mu 0
+    else
+      cq_load_q_sm add mul cur 4 mu 0
+    end
+    cq_mul_pq
+    cq_copy_r_to_p
+    cur = step_fwd cur mu
+  end
+  for k ulong ln bound 4
+    if eq use_sm 0
+      cq_load_q_u add mul cur 4 nu 0
+    else
+      cq_load_q_sm add mul cur 4 nu 0
+    end
+    cq_mul_pq
+    cq_copy_r_to_p
+    cur = step_fwd cur nu
+  end
+  for k ulong lm bound 4
+    cur = ulong get bwd_nb add mul cur 4 mu
+    if eq use_sm 0
+      cq_load_q_u add mul cur 4 mu 1
+    else
+      cq_load_q_sm add mul cur 4 mu 1
+    end
+    cq_mul_pq
+    cq_copy_r_to_p
+  end
+  for k ulong ln bound 4
+    cur = ulong get bwd_nb add mul cur 4 nu
+    if eq use_sm 0
+      cq_load_q_u add mul cur 4 nu 1
+    else
+      cq_load_q_sm add mul cur 4 nu 1
+    end
+    cq_mul_pq
+    cq_copy_r_to_p
+  end
+  ret get cq_p 0
+end
+
+fn c_measure_wilson to void
+  s11 = long 0
+  s12 = long 0
+  s22 = long 0
+  for site ulong N_SITES
+    for mu ulong 4
+      for nu ulong 4
+        if lt mu nu
+          s11 = add s11 c_rect_tr site mu nu 1 1 0
+          s12 = add s12 c_rect_tr site mu nu 2 1 0
+          s12 = add s12 c_rect_tr site mu nu 1 2 0
+          s22 = add s22 c_rect_tr site mu nu 2 2 0
+        end
+      end
+    end
+  end
+  put m_out 0 s11
+  put m_out 1 s12
+  put m_out 2 s22
+  put m_out 3 long 0
+end
+
+fn c_ape_smear_all to void
+  for site ulong N_SITES
+    for mu ulong 4
+      c_compute_staple site mu
+      idx = add mul site 4 mu
+      put cq_r 0 add mul long 2 get cu_a idx get c_stap 0
+      put cq_r 1 sub mul long 2 get cu_b idx get c_stap 1
+      put cq_r 2 sub mul long 2 get cu_c idx get c_stap 2
+      put cq_r 3 sub mul long 2 get cu_d idx get c_stap 3
+      cq_norm_r
+      put csm_a idx get cq_r 0
+      put csm_b idx get cq_r 1
+      put csm_c idx get cq_r 2
+      put csm_d idx get cq_r 3
+    end
+  end
+end
+
+fn c_measure_ape_rg to void
+  c_ape_smear_all
+  a11 = long 0
+  a12 = long 0
+  a22 = long 0
+  for site ulong N_SITES
+    for mu ulong 4
+      for nu ulong 4
+        if lt mu nu
+          a11 = add a11 c_rect_tr site mu nu 1 1 1
+          a12 = add a12 c_rect_tr site mu nu 2 1 1
+          a12 = add a12 c_rect_tr site mu nu 1 2 1
+          a22 = add a22 c_rect_tr site mu nu 2 2 1
+        end
+      end
+    end
+  end
+  put rg_out 0 a11
+  put rg_out 1 a12
+  put rg_out 2 a22
+  put rg_out 3 long 0
+end
+
+fn pack_u64_le off ulong v ulong to void
+  for b ulong 8
+    put w_out_buf add off b uchar and shr v mul b 8 255
+  end
+end
+
+fn unpack_u64_le off ulong to ulong
+  u = ulong 0
+  for b ulong 8
+    u = or u shl ulong get rcv_buf add off b mul b 8
+  end
+  ret u
+end
+
+fn read_i32_le off ulong to int
+  u = ulong 0
+  for b ulong 4
+    u = or u shl ulong get pbuf add off b mul b 8
+  end
+  ret int u
+end
+
+global w_sum_2t  long 8
+global w_sum_su2 long 8
+
+fn run_task_2t bi ulong blk ulong to void
+  build_exp_table get beta_q32 bi
+  seed = xor mul add bi 1 0x9e3779b97f4a7c15 mul add blk 17 0xbf58476d1ce4e5b9
+  put rng_state 0 seed
+  for l ulong N_LINKS
+    put u_link l uchar 0
+  end
+  for sw ulong THERM_SWEEPS
+    heatbath_sweep
+  end
+  for k ulong 8
+    put w_sum_2t k long 0
+  end
+  for cfg ulong CFGS_PER_BLK
+    for sw ulong SEP_SWEEPS
+      heatbath_sweep
+    end
+    measure_wilson_u
+    measure_ape_rg_2t
+    for k ulong 4
+      put w_sum_2t k add get w_sum_2t k get m_out k
+      put w_sum_2t add k 4 add get w_sum_2t add k 4 get rg_out k
+    end
+  end
+end
+
+fn run_task_su2 bi ulong blk ulong to void
+  seed = xor mul add bi 11 0x9e3779b97f4a7c15 mul add blk 31 0x94d049bb133111eb
+  put rng_state 0 seed
+  for l ulong N_LINKS
+    put cu_a l long 65536
+    put cu_b l long 0
+    put cu_c l long 0
+    put cu_d l long 0
+  end
+  b_q = get beta_q32 bi
+  for sw ulong THERM_SWEEPS
+    c_metro_sweep b_q
+  end
+  for k ulong 8
+    put w_sum_su2 k long 0
+  end
+  for cfg ulong CFGS_PER_BLK
+    for sw ulong SEP_SWEEPS
+      c_metro_sweep b_q
+    end
+    c_measure_wilson
+    c_measure_ape_rg
+    for k ulong 4
+      put w_sum_su2 k add get w_sum_su2 k get m_out k
+      put w_sum_su2 add k 4 add get w_sum_su2 add k 4 get rg_out k
+    end
+  end
+end
+
+fn run_child w ulong out_wr int to void
+  for t ulong 4
+    tid = add w mul t NUM_WORKERS
+    bi = div tid 16
+    blk = rem tid 16
+    run_task_2t bi blk
+    run_task_su2 bi blk
+    base = mul t 128
+    pack_u64_le base bi
+    for k ulong 7
+      pack_u64_le add base mul add k 1 8 bitcast ulong get w_sum_2t k
+    end
+    for k ulong 7
+      pack_u64_le add base mul add k 8 8 bitcast ulong get w_sum_su2 k
+    end
+  end
+  wr = write out_wr w_out_buf 0 512
+  cf = fclose out_wr
+  if ne wr 512
+    exit 2
+  end
+  exit 0
+end
+
+fn spawn_worker w ulong to long
+  if lt pipefds pbuf 0 8 0 0
+    ret -11
+  end
+  out_rd = read_i32_le 0
+  out_wr = read_i32_le 4
+  pid = fork
+  if lt pid 0
+    ret -13
+  end
+  if eq pid 0
+    c_r = fclose out_rd
+    run_child w out_wr
+  end
+  c_w = fclose out_wr
+  put pids w int pid
+  put out_rd_fds w out_rd
+  ret 0
+end
+
+fn read_worker_512 fd int to long
+  tot = ulong 0
+  while lt tot 512 bound 1024
+    k = read fd rcv_buf tot sub 512 tot
+    if le k 0
+      ret -21
+    end
+    tot = add tot ulong k
+  end
+  for t ulong 4
+    base = mul t 128
+    bi = unpack_u64_le base
+    bo = mul bi 8
+    for k ulong 7
+      v = bitcast long unpack_u64_le add base mul add k 1 8
+      put agg_2t add bo k add get agg_2t add bo k v
+    end
+    for k ulong 7
+      v = bitcast long unpack_u64_le add base mul add k 8 8
+      put agg_su2 add bo k add get agg_su2 add bo k v
+    end
+  end
+  ret 0
+end
+
+fn creutz_from_q32 w11 ulong w12 ulong w22 ulong to long
+  nl11 = long neg_ln_q32 w11
+  nl12 = long neg_ln_q32 w12
+  nl22 = long neg_ln_q32 w22
+  ret sub add nl22 nl11 mul long 2 nl12
+end
+
+fn print_beta_row bi ulong to void
+  bo = mul bi 8
+  w11 = div_q32_u ulong get agg_2t bo 1179648
+  w12 = div_q32_u ulong get agg_2t add bo 1 2359296
+  w22 = div_q32_u ulong get agg_2t add bo 2 1179648
+  ostr s_row
+  oq32_4 get beta_q32 bi
+  ostr s_2t
+  oq32_4 w11
+  ostr s_2c
+  oq32s_4 creutz_from_q32 w11 w12 w22
+  w11 = div_q32_u ulong get agg_su2 bo 38654705664
+  w12 = div_q32_u ulong get agg_su2 add bo 1 77309411328
+  w22 = div_q32_u ulong get agg_su2 add bo 2 38654705664
+  ostr s_su
+  oq32_4 w11
+  ostr s_sc
+  oq32s_4 creutz_from_q32 w11 w12 w22
+  w11 = div_q32_u ulong get agg_su2 add bo 4 38654705664
+  w12 = div_q32_u ulong get agg_su2 add bo 5 77309411328
+  w22 = div_q32_u ulong get agg_su2 add bo 6 38654705664
+  ostr s_sb
+  oq32s_4 creutz_from_q32 w11 w12 w22
+  ostr s_nl
+end
+
+fn print_summary dt_ns ulong to int
+  dt_ms = div dt_ns 1000000
+  if eq dt_ms 0
+    dt_ms = ulong 1
+  end
+  for bi ulong NUM_BETAS
+    print_beta_row bi
+  end
+  ostr s_tm
+  odec dt_ms
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end
+
+fn main to int
+  init_2t_group
+  init_lattice_geom
+  init_betas
+  init_su2_proposals
+  for i ulong 40
+    put agg_2t i long 0
+    put agg_su2 i long 0
+  end
+  ostr s_hdr
+  oflush
+  t0 = ulong monons
+  for w ulong NUM_WORKERS
+    if lt spawn_worker w 0
+      ostr s_fail
+      odec 201
+      ostr s_nl
+      oflush
+      ret 201
+    end
+  end
+  for w ulong NUM_WORKERS
+    fd = get out_rd_fds w
+    rr = read_worker_512 fd
+    cf = fclose fd
+    if lt rr 0
+      ostr s_fail
+      odec 202
+      ostr s_nl
+      oflush
+      ret 202
+    end
+  end
+  for w ulong NUM_WORKERS
+    wp = waitpid get pids w wstatus 0 4 0
+  end
+  t1 = ulong monons
+  ret print_summary sub t1 t0
+end

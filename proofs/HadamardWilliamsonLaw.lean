@@ -3,10 +3,10 @@
 -- Pure Lean 4.36.0 (zero Mathlib, zero sorry, zero native_decide) formal proofs for:
 --   1. Universal Hadamard Order Divisibility Theorem (4 | m for any 3 mutually orthogonal ±1 vectors)
 --   2. Universal Williamson 4x4 Quaternion-Block Orthogonality Theorem (W W^T = (a^2+b^2+c^2+d^2) I_4)
---   3. Universal PAF lag-0, PAF sum = rowsum^2, Row-Sum 4-Squares, and PAF(s) = n (mod 4) Congruence
---   4. Universal Symmetric Row-Sum mod 4 & Unique Sign Normalization Theorems
+--   3. Universal PAF lag-0, PAF lag-symmetry, PAF sum = rowsum^2, Row-Sum 4-Squares, and PAF(s) = n (mod 4)
+--   4. Universal Symmetric Row-Sum mod 4, Unique Sign Normalization & Lossless d-Compression PAF Theorems
 --   5. Concrete Verified Williamson Witnesses (n = 3, 5, 7) & Exact n = 35 Four-Squares Partition Census
---   6. Four Structural Broken-Model Refutations (neg_ctrl_*)
+--   6. Five Structural Broken-Model Refutations (neg_ctrl_*)
 
 namespace HadamardWilliamsonLaw
 
@@ -334,11 +334,273 @@ theorem pm1_bit_paf_mod4 (n : Nat) (hn : n > 0) (a : Nat → Int) (s : Nat) (hs 
   refine ⟨sumInt n (fun j => b j * b ((j + s) % n)) - sumInt n b, ?_⟩
   omega
 
+theorem sumInt_congr (n : Nat) (f g : Nat → Int) (h : ∀ i, i < n → f i = g i) :
+    sumInt n f = sumInt n g := by
+  induction n with
+  | zero => rfl
+  | succ k ih =>
+    simp only [sumInt]
+    rw [ih (fun i hi => h i (Nat.lt_succ_of_lt hi)), h k (Nat.lt_succ_self k)]
+
+theorem sumInt_split (p q : Nat) (f : Nat → Int) :
+    sumInt (p + q) f = sumInt p f + sumInt q (fun i => f (p + i)) := by
+  induction q with
+  | zero => simp [sumInt]
+  | succ k ih =>
+    have h1 : p + (k + 1) = (p + k) + 1 := by omega
+    rw [h1]
+    simp only [sumInt]
+    rw [ih]
+    omega
+
+theorem sumInt_rev (m : Nat) (f : Nat → Int) :
+    sumInt m (fun i => f (m - 1 - i)) = sumInt m f := by
+  induction m with
+  | zero => rfl
+  | succ k ih =>
+    have hfirst : sumInt (k + 1) (fun i => f (k - i)) =
+        f k + sumInt k (fun i => f (k - (1 + i))) := by
+      have hsp := sumInt_split 1 k (fun i => f (k - i))
+      have heq : 1 + k = k + 1 := by omega
+      rw [← heq, hsp]
+      simp [sumInt]
+    have hcongr1 : sumInt (k + 1) (fun i => f (k + 1 - 1 - i)) =
+        sumInt (k + 1) (fun i => f (k - i)) := by
+      apply sumInt_congr; intro i _; simp
+    rw [hcongr1, hfirst]
+    have hcongr2 : sumInt k (fun i => f (k - (1 + i))) =
+        sumInt k (fun i => f (k - 1 - i)) := by
+      apply sumInt_congr; intro i _; congr 1; omega
+    rw [hcongr2, ih]
+    simp only [sumInt]
+    omega
+
+theorem sumInt_mul_right (n : Nat) (f : Nat → Int) (c : Int) :
+    sumInt n (fun i => f i * c) = sumInt n f * c := by
+  induction n with
+  | zero => simp [sumInt]
+  | succ k ih => simp [sumInt, ih, Int.add_mul]
+
 /-- Theorem 12 (Universal Symmetric Row-Sum mod 4):
-    For any odd n = 2*m + 1 and k in {0..m}, r = n - 4*k satisfies 4 | (r - n). -/
-theorem sym_rowsum_mod4 (m k : Nat) :
-    (4 : Int) ∣ (((2 * m + 1 : Nat) : Int) - 4 * (k : Int) - ((2 * m + 1 : Nat) : Int)) := by
-  exact ⟨-(k : Int), by omega⟩
+    For any symmetric ±1 sequence a of odd length 2*m + 1 with a(0) = 1 and a(2*m+1-j) = a(j),
+    4 divides (rowSum (2*m+1) a - (2*m+1)). -/
+theorem sym_rowsum_mod4 (m : Nat) (a : Nat → Int)
+    (ha : ∀ j, j < 2 * m + 1 → IsPM1 (a j))
+    (h0 : a 0 = 1)
+    (hsym : ∀ j, 1 ≤ j → j ≤ m → a (2 * m + 1 - j) = a j) :
+    (4 : Int) ∣ (rowSum (2 * m + 1) a - ((2 * m + 1 : Nat) : Int)) := by
+  unfold rowSum
+  have h1 : 2 * m + 1 = (1 + m) + m := by omega
+  rw [h1, sumInt_split (1 + m) m a, sumInt_split 1 m a]
+  have hhead : sumInt 1 a = 1 := by simp [sumInt, h0]
+  have htail : sumInt m (fun i => a (1 + m + i)) = sumInt m (fun i => a (1 + i)) := by
+    rw [← sumInt_rev m (fun i => a (1 + m + i))]
+    apply sumInt_congr
+    intro i hi
+    have hj : 1 + m + (m - 1 - i) = 2 * m + 1 - (1 + i) := by omega
+    rw [hj]
+    exact hsym (1 + i) (by omega) (by omega)
+  have hbits : sumInt m (fun i => a (1 + i)) =
+      (m : Int) - 2 * sumInt m (fun i => pm1ToBit (a (1 + i))) := by
+    have heq : sumInt m (fun i => a (1 + i)) =
+        sumInt m (fun i => 1 + (-2) * pm1ToBit (a (1 + i))) := by
+      apply sumInt_congr
+      intro i hi
+      have hpm := pm1_eq_one_sub_two_bit (a (1 + i)) (ha (1 + i) (by omega))
+      omega
+    rw [heq, sumInt_add, sumInt_const, sumInt_mul_left]
+    omega
+  rw [hhead, htail, hbits]
+  refine ⟨-(sumInt m (fun i => pm1ToBit (a (1 + i)))), ?_⟩
+  omega
+
+/-- Theorem 22 (Universal PAF Lag Symmetry):
+    For any sequence a of length n and any lag s < n, PAF_a(n - s) = PAF_a(s). -/
+theorem paf_sym_lag (n s : Nat) (hs2 : s < n) (a : Nat → Int) :
+    paf n a (n - s) = paf n a s := by
+  unfold paf
+  rw [← sumInt_shift_aux n (fun j => a j * a ((j + (n - s)) % n)) s hs2]
+  apply sumInt_congr
+  intro j hj
+  have hmod1 : ((s + j) % n + (n - s)) % n = j := by
+    rw [Nat.mod_add_mod]
+    have hadd : s + j + (n - s) = n + j := by omega
+    rw [hadd, Nat.add_mod_left]
+    exact Nat.mod_eq_of_lt hj
+  have hmod2 : (s + j) % n = (j + s) % n := by rw [Nat.add_comm]
+  rw [hmod1, hmod2, Int.mul_comm]
+
+/-- d-compressed sequence of a length-(d*q) sequence: a_tilde(r) = sum_{t=0}^{q-1} a(r + t*d). -/
+def compSeq (d q : Nat) (a : Nat → Int) (r : Nat) : Int :=
+  sumInt q (fun t => a (r + t * d))
+
+/-- Helper: reindex double sum over (t < q, r < d) into single sum over j < d*q. -/
+theorem sumInt_grid_eq (d q : Nat) (f : Nat → Int) :
+    sumInt q (fun t => sumInt d (fun r => f (r + t * d))) = sumInt (d * q) f := by
+  induction q with
+  | zero => simp [sumInt]
+  | succ k ih =>
+    have hmul : d * (k + 1) = d * k + d := by
+      rw [Nat.mul_add, Nat.mul_one]
+    rw [hmul, sumInt_split (d * k) d f]
+    simp only [sumInt]
+    rw [ih]
+    have hlast : sumInt d (fun r => f (r + k * d)) = sumInt d (fun r => f (d * k + r)) := by
+      apply sumInt_congr
+      intro r _
+      congr 1
+      rw [Nat.mul_comm d k, Nat.add_comm]
+    rw [hlast]
+
+/-- Theorem 23 (Universal Lossless d-Compression PAF Identity):
+    For any d > 0, q > 0, sequence a of length n = d*q, and any lag s,
+    PAF_d(compSeq d q a, s) = sum_{v=0}^{q-1} PAF_{d*q}(a, s + v*d). -/
+theorem comp_paf_identity (d q : Nat) (hd : d > 0) (hq : q > 0) (a : Nat → Int) (s : Nat) :
+    paf d (compSeq d q a) s = sumInt q (fun v => paf (d * q) a (s + v * d)) := by
+  unfold paf compSeq
+  have hexpand : sumInt d (fun r =>
+      sumInt q (fun t => a (r + t * d)) *
+      sumInt q (fun u => a ((r + s) % d + u * d))) =
+    sumInt d (fun r => sumInt q (fun t => sumInt q (fun v =>
+      a (r + t * d) * a (((r + t * d) + (s + v * d)) % (d * q))))) := by
+    apply sumInt_congr
+    intro r hr
+    rw [← sumInt_mul_right]
+    apply sumInt_congr
+    intro t ht
+    rw [← sumInt_mul_left]
+    let c := (r + s) / d
+    let sh := (t + c) % q
+    have hsh : sh < q := Nat.mod_lt _ hq
+    rw [← sumInt_shift_aux q (fun u => a (r + t * d) * a ((r + s) % d + u * d)) sh hsh]
+    apply sumInt_congr
+    intro v hv
+    congr 2
+    have hdiv : (r + s) % d + c * d = r + s := by
+      simp only [c]
+      have hdm := Nat.div_add_mod (r + s) d
+      rw [Nat.mul_comm] at hdm
+      omega
+    have hmod_sh : (sh + v) % q = (t + c + v) % q := by
+      simp only [sh]
+      rw [Nat.mod_add_mod]
+    rw [hmod_sh]
+    have hlt_rem : (r + s) % d < d := Nat.mod_lt _ hd
+    have hlt_u : (t + c + v) % q < q := Nat.mod_lt _ hq
+    have hbound : (r + s) % d + (t + c + v) % q * d < d * q := by
+      have h1 : (t + c + v) % q + 1 ≤ q := hlt_u
+      have h2 : ((t + c + v) % q + 1) * d ≤ q * d := Nat.mul_le_mul_right d h1
+      rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm q d] at h2
+      omega
+    have hqeq : (r + t * d) + (s + v * d) = (r + s) % d + (t + c + v) * d := by
+      have hmul3 : (t + c + v) * d = t * d + c * d + v * d := by
+        rw [Nat.add_mul, Nat.add_mul]
+      rw [hmul3]
+      omega
+    rw [hqeq]
+    have hquot : t + c + v = (t + c + v) % q + q * ((t + c + v) / q) := by
+      have hdm := Nat.div_add_mod (t + c + v) q
+      omega
+    have hmul_q : (t + c + v) * d = (t + c + v) % q * d + (d * q) * ((t + c + v) / q) := by
+      have h1 : (t + c + v) * d = ((t + c + v) % q + q * ((t + c + v) / q)) * d := by
+        rw [← hquot]
+      rw [h1, Nat.add_mul]
+      have h2 : q * ((t + c + v) / q) * d = d * q * ((t + c + v) / q) := by
+        rw [Nat.mul_right_comm, Nat.mul_comm q d]
+      rw [h2]
+    rw [hmul_q, ← Nat.add_assoc, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hbound]
+  rw [hexpand]
+  rw [sumInt_swap d q]
+  have hswap2 : sumInt q (fun t => sumInt d (fun r => sumInt q (fun v =>
+      a (r + t * d) * a (((r + t * d) + (s + v * d)) % (d * q))))) =
+    sumInt q (fun v => sumInt q (fun t => sumInt d (fun r =>
+      a (r + t * d) * a (((r + t * d) + (s + v * d)) % (d * q))))) := by
+    have h1 : ∀ t, sumInt d (fun r => sumInt q (fun v =>
+        a (r + t * d) * a (((r + t * d) + (s + v * d)) % (d * q)))) =
+      sumInt q (fun v => sumInt d (fun r =>
+        a (r + t * d) * a (((r + t * d) + (s + v * d)) % (d * q)))) := by
+      intro t; exact sumInt_swap d q _
+    have h2 : sumInt q (fun t => sumInt d (fun r => sumInt q (fun v =>
+        a (r + t * d) * a (((r + t * d) + (s + v * d)) % (d * q))))) =
+      sumInt q (fun t => sumInt q (fun v => sumInt d (fun r =>
+        a (r + t * d) * a (((r + t * d) + (s + v * d)) % (d * q))))) := by
+      apply sumInt_congr; intro t _; exact h1 t
+    rw [h2, sumInt_swap q q]
+  rw [hswap2]
+  apply sumInt_congr
+  intro v _
+  exact sumInt_grid_eq d q (fun j => a j * a ((j + (s + v * d)) % (d * q)))
+
+/-- Theorem 24 (Universal Williamson Lossless d-Compression Law):
+    If four ±1 sequences of length n = d*q satisfy sum PAF(s) = 0 for all 1 <= s < n,
+    then their d-compressed sequences satisfy:
+      (a) sum PAF_d(compSeq X, 0) = 4*n, and
+      (b) sum PAF_d(compSeq X, s) = 0 for all 1 <= s < d. -/
+theorem williamson_comp_paf_law (d q : Nat) (hd : d > 0) (hq : q > 0)
+    (a b c e : Nat → Int)
+    (ha : ∀ j, j < d * q → IsPM1 (a j))
+    (hb : ∀ j, j < d * q → IsPM1 (b j))
+    (hc : ∀ j, j < d * q → IsPM1 (c j))
+    (he : ∀ j, j < d * q → IsPM1 (e j))
+    (hpaf : ∀ s, 0 < s → s < d * q →
+      paf (d * q) a s + paf (d * q) b s + paf (d * q) c s + paf (d * q) e s = 0) :
+    (paf d (compSeq d q a) 0 + paf d (compSeq d q b) 0 +
+     paf d (compSeq d q c) 0 + paf d (compSeq d q e) 0 = 4 * ((d * q : Nat) : Int)) ∧
+    (∀ s, 0 < s → s < d →
+      paf d (compSeq d q a) s + paf d (compSeq d q b) s +
+      paf d (compSeq d q c) s + paf d (compSeq d q e) s = 0) := by
+  constructor
+  · rw [comp_paf_identity d q hd hq a 0, comp_paf_identity d q hd hq b 0,
+        comp_paf_identity d q hd hq c 0, comp_paf_identity d q hd hq e 0]
+    rw [← sumInt_add, ← sumInt_add, ← sumInt_add]
+    have hzero : ∀ k, 1 ≤ k → k ≤ q →
+        sumInt k (fun v =>
+          paf (d * q) a (0 + v * d) + paf (d * q) b (0 + v * d) +
+          paf (d * q) c (0 + v * d) + paf (d * q) e (0 + v * d)) =
+        paf (d * q) a 0 + paf (d * q) b 0 + paf (d * q) c 0 + paf (d * q) e 0 := by
+      intro k hk1 hkq
+      induction k with
+      | zero => omega
+      | succ m ih =>
+        by_cases hm : m = 0
+        · subst hm; simp [sumInt]
+        · have hm1 : 1 ≤ m := by omega
+          have hlt : m < q := Nat.lt_of_succ_le hkq
+          have hpos : 0 < 0 + m * d := by
+            have : 1 * 1 ≤ m * d := Nat.mul_le_mul hm1 hd
+            omega
+          have hub : 0 + m * d < d * q := by
+            have h1 : m * d < q * d := Nat.mul_lt_mul_of_pos_right hlt hd
+            rw [Nat.mul_comm q d] at h1
+            omega
+          simp only [sumInt]
+          rw [ih hm1 (Nat.le_of_succ_le hkq), hpaf (0 + m * d) hpos hub]
+          omega
+    rw [hzero q hq (Nat.le_refl q)]
+    rw [paf_lag0_eq_n (d * q) a ha, paf_lag0_eq_n (d * q) b hb,
+        paf_lag0_eq_n (d * q) c hc, paf_lag0_eq_n (d * q) e he]
+    omega
+  · intro s hs1 hs2
+    rw [comp_paf_identity d q hd hq a s, comp_paf_identity d q hd hq b s,
+        comp_paf_identity d q hd hq c s, comp_paf_identity d q hd hq e s]
+    rw [← sumInt_add, ← sumInt_add, ← sumInt_add]
+    have hall : ∀ k, k ≤ q →
+        sumInt k (fun v =>
+          paf (d * q) a (s + v * d) + paf (d * q) b (s + v * d) +
+          paf (d * q) c (s + v * d) + paf (d * q) e (s + v * d)) = 0 := by
+      intro k hkq
+      induction k with
+      | zero => rfl
+      | succ m ih =>
+        have hlt : m < q := Nat.lt_of_succ_le hkq
+        have hpos : 0 < s + m * d := by omega
+        have hub : s + m * d < d * q := by
+          have h1 : m + 1 ≤ q := hlt
+          have h2 : (m + 1) * d ≤ q * d := Nat.mul_le_mul_right d h1
+          rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm q d] at h2
+          omega
+        simp [sumInt, ih (Nat.le_of_succ_le hkq), hpaf (s + m * d) hpos hub]
+    exact hall q (Nat.le_refl q)
 
 /-- Theorem 13 (Universal Unique Sign Normalization mod 4):
     For odd n and odd x, exactly one of +x or -x is congruent to n mod 4. -/
@@ -466,6 +728,24 @@ theorem neg_ctrl_wrong_sign_block_fails (a b c d : Int) (hab : a * b ≠ 0) :
   have hcd : c * d = d * c := Int.mul_comm c d
   omega
 
+/-- Theorem 25 (Negative Control 5): At n = 15 = 5*3, the valid Williamson quadruple
+    (15, 17, 44, 77) satisfies the d = 5 compressed PAF sum law at all lags (p0 = 60, p1 = p2 = 0),
+    whereas flipping bit 0 of A (15 -> 14) breaks the d = 5 compressed PAF law. -/
+theorem neg_ctrl_dcomp_rejects_broken :
+    (paf 5 (compSeq 5 3 (symSeq 15 7 15)) 0 + paf 5 (compSeq 5 3 (symSeq 15 7 17)) 0 +
+     paf 5 (compSeq 5 3 (symSeq 15 7 44)) 0 + paf 5 (compSeq 5 3 (symSeq 15 7 77)) 0 = 60 ∧
+     paf 5 (compSeq 5 3 (symSeq 15 7 15)) 1 + paf 5 (compSeq 5 3 (symSeq 15 7 17)) 1 +
+     paf 5 (compSeq 5 3 (symSeq 15 7 44)) 1 + paf 5 (compSeq 5 3 (symSeq 15 7 77)) 1 = 0 ∧
+     paf 5 (compSeq 5 3 (symSeq 15 7 15)) 2 + paf 5 (compSeq 5 3 (symSeq 15 7 17)) 2 +
+     paf 5 (compSeq 5 3 (symSeq 15 7 44)) 2 + paf 5 (compSeq 5 3 (symSeq 15 7 77)) 2 = 0) ∧
+    ¬ (paf 5 (compSeq 5 3 (symSeq 15 7 14)) 0 + paf 5 (compSeq 5 3 (symSeq 15 7 17)) 0 +
+       paf 5 (compSeq 5 3 (symSeq 15 7 44)) 0 + paf 5 (compSeq 5 3 (symSeq 15 7 77)) 0 = 60 ∧
+       paf 5 (compSeq 5 3 (symSeq 15 7 14)) 1 + paf 5 (compSeq 5 3 (symSeq 15 7 17)) 1 +
+       paf 5 (compSeq 5 3 (symSeq 15 7 44)) 1 + paf 5 (compSeq 5 3 (symSeq 15 7 77)) 1 = 0 ∧
+       paf 5 (compSeq 5 3 (symSeq 15 7 14)) 2 + paf 5 (compSeq 5 3 (symSeq 15 7 17)) 2 +
+       paf 5 (compSeq 5 3 (symSeq 15 7 44)) 2 + paf 5 (compSeq 5 3 (symSeq 15 7 77)) 2 = 0) := by
+  decide
+
 end HadamardWilliamsonLaw
 
 #print axioms HadamardWilliamsonLaw.pm1_sq
@@ -489,3 +769,7 @@ end HadamardWilliamsonLaw
 #print axioms HadamardWilliamsonLaw.neg_ctrl_no_hadamard_10
 #print axioms HadamardWilliamsonLaw.neg_ctrl_corrupted_n7_fails
 #print axioms HadamardWilliamsonLaw.neg_ctrl_wrong_sign_block_fails
+#print axioms HadamardWilliamsonLaw.paf_sym_lag
+#print axioms HadamardWilliamsonLaw.comp_paf_identity
+#print axioms HadamardWilliamsonLaw.williamson_comp_paf_law
+#print axioms HadamardWilliamsonLaw.neg_ctrl_dcomp_rejects_broken

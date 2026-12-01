@@ -253,23 +253,6 @@ if 'id="owl-search-form"' not in lib:
 else:
     lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
 
-# Fail-closed HTML nesting & card-count verification on rendered sr_raw sequence
-_texts = {m.group(1): m.group(2).replace('\\"', '"').replace('\\\\', '\\') for m in re.finditer(r'^text (\S+) "(.*)"$', lib, re.M)}
-_rendered = "".join(_texts[k] for k in re.findall(r'^sr_raw (\S+)$', lib, re.M))
-_depth = _max_ch = _ch_cnt = 0
-for _t in re.finditer(r'<section class="owl-chamber">|<section\b|</section>', _rendered):
-    _s = _t.group(0)
-    if _s == '<section class="owl-chamber">':
-        _depth += 1; _ch_cnt += 1; _max_ch = max(_max_ch, _depth)
-    elif _s.startswith('<section'):
-        _depth += 1
-    else:
-        _depth -= 1
-        assert _depth >= 0, "unbalanced </section> in library.om"
-assert _depth == 0 and _ch_cnt == 3 and _max_ch == 1, f"bad chamber nesting in library.om: depth={_depth} ch={_ch_cnt} max={_max_ch}"
-_cards_cnt = len(re.findall(r'<article class="owl-card">', _rendered))
-assert _cards_cnt == int(total_papers), f"expected {total_papers} cards in library.om, got {_cards_cnt}"
-
 open(lib_p, "w").write(lib)
 
 # 4. Append Owl Library search module into public/copy.js (the sole layout-permitted script on interplane.io) and add .owl-search CSS

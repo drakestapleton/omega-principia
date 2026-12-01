@@ -113,7 +113,7 @@ git clone -q "$INTERPLANE_GIT" "$WORK/interplane.io"
 ORCID_PAPERS=""
 FETCHED_DATE=""
 if sh "$WORK/interplane.io/scripts/fetch-papers.sh" --save "$WORK/zenodo-fx" "$WORK/papers.snapshot" 2>&1; then
-  if ! grep -q '\\u201' "$WORK/papers.snapshot"; then
+  if ! grep -qE '\\u201|[<>]' "$WORK/papers.snapshot"; then
     ORCID_PAPERS="$(awk '/^records /{print $2; exit}' "$WORK/papers.snapshot")"
     FETCHED_DATE="$(awk '/^fetched /{print $2; exit}' "$WORK/papers.snapshot")"
     cp "$WORK/papers.snapshot" "$WORK/interplane.io/content/papers.snapshot"

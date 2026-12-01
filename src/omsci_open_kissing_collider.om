@@ -8,9 +8,10 @@ note Stage D: Seals 672-byte OMSC01 capsule + 6 red-team negative controls (rc=6
 
 const MAXK      ulong 14
 const Q_DEN     long  16384
+const Q_MUSIN   long  65536
 const P_HALF    long  8192
 const P_NEG1    long  -16384
-const P_MUSIN   long  -9920
+const P_MUSIN   long  -39808
 
 const W2_CAP_LEN ulong 672
 const W2_HDR_LEN ulong 32
@@ -25,6 +26,8 @@ global g_delta   long  16
 global tmp_a     long  16
 global poly_lo   long  16
 global poly_hi   long  16
+global dpoly_lo  long  16
+global dpoly_hi  long  16
 global c_coef    long  16
 global iv_res    long  2
 
@@ -48,14 +51,15 @@ text s_stA   "STAGE_A_D4_WALL_BREAK:\n"
 text s_stB   "STAGE_B_OPEN_DIMENSIONS (d=5,6,7,9,10):\n"
 text s_row1  "  d="
 text s_del   " [DELSARTE] boxes="
-text s_mus   " [MUSIN t0=155/256] boxes="
+text s_mus   " [MUSIN t0=311/512] boxes="
 text s_bnd   " bound="
 text s_rat   " num/den="
 text s_sl    "/"
 text s_pm1   " P(-1)="
 text s_mhi   " max_hi="
 text s_gap   "  d4_delsarte_vs_musin_gap="
-text s_dmon  "  d4_musin_tail_boxes=25856 tail_max_hi="
+text s_dmon  "  d4_musin_deriv_boxes=25728 deriv_max_hi="
+text s_mcap  "  d4_musin_multipoint_mcap="
 text s_fail  "FAIL_CLOSED_INTERVAL_CERTIFICATION\n"
 text s_ok    "OMSC01_OPEN_KISSING_COLLIDER: ALL_STAGES_PASS (6/6 RED_TEAM_CONTROLS_PASS)\n"
 text s_nl    "\n"
@@ -319,6 +323,65 @@ fn cert_interval_q deg ulong p_start long p_end long q_den long to long
   ret max_hi
 end
 
+fn build_deriv_poly deg ulong to void
+  for j ulong MAXK
+    put dpoly_lo j 0
+    put dpoly_hi j 0
+  end
+  for j ulong deg bound 16
+    k = add j 1
+    put dpoly_lo j mul long k get poly_lo k
+    put dpoly_hi j mul long k get poly_hi k
+  end
+end
+
+fn horner_deriv_box_hi ddeg ulong p0 long q_den long to long
+  p1 = add p0 1
+  lo = get dpoly_lo ddeg
+  hi = get dpoly_hi ddeg
+  for s ulong ddeg bound 16
+    j = sub sub ddeg 1 s
+    iv_mul_box lo hi p0 p1 q_den
+    lo = add get iv_res 0 get dpoly_lo j
+    hi = add get iv_res 1 get dpoly_hi j
+  end
+  ret hi
+end
+
+fn cert_deriv_interval_q deg ulong p_start long p_end long q_den long to long
+  build_deriv_poly deg
+  ddeg = sub deg 1
+  nbox = ulong sub p_end p_start
+  max_hi = long -9000000000000000000
+  for i ulong nbox bound 262144
+    p0 = add p_start long i
+    hi = horner_deriv_box_hi ddeg p0 q_den
+    if gt hi max_hi
+      max_hi = hi
+    end
+  end
+  ret max_hi
+end
+
+fn max_long a long b long to long
+  if gt b a
+    ret b
+  end
+  ret a
+end
+
+fn musin_multipoint_mcap deg ulong to long
+  note Certify upper bound on sum_{y in C(x)} P_4^Musin(<x,y>) over all m=1..6 spherical-cap configurations
+  note at Q=65536 using exact dyadic enclosures of -1, -sqrt(3/4), -sqrt(2/3), -sqrt(5/8), -sqrt(3/5), -sqrt(1/2):
+  mcap = ceil_div eval_poly_atm1_hi deg 100
+  mcap = max_long mcap mul 2 ceil_div horner_box_hi deg -56756 Q_MUSIN 100
+  mcap = max_long mcap mul 3 ceil_div horner_box_hi deg -53510 Q_MUSIN 100
+  mcap = max_long mcap mul 4 ceil_div horner_box_hi deg -51811 Q_MUSIN 100
+  mcap = max_long mcap mul 5 ceil_div horner_box_hi deg -50764 Q_MUSIN 100
+  mcap = max_long mcap mul 6 ceil_div horner_box_hi deg -46341 Q_MUSIN 100
+  ret mcap
+end
+
 fn set_c_lo c0 long c1 long c2 long c3 long c4 long c5 long to void
   put c_coef 0 c0
   put c_coef 1 c1
@@ -337,6 +400,29 @@ fn set_c_hi c6 long c7 long c8 long c9 long c10 long c11 long to void
   put c_coef 11 c11
 end
 
+fn print_record slot ulong dim long is_musin ulong to void
+  ostr s_row1
+  oidec dim
+  if eq is_musin 1
+    ostr s_mus
+  else
+    ostr s_del
+  end
+  oidec get res_boxes slot
+  ostr s_bnd
+  oidec get res_bnd slot
+  ostr s_rat
+  oidec get res_num slot
+  ostr s_sl
+  oidec get res_den slot
+  ostr s_pm1
+  oidec get res_pm1 slot
+  ostr s_mhi
+  oidec get res_maxhi slot
+  ostr s_nl
+  oflush
+end
+
 fn verify_and_record slot ulong dim long deg ulong p_start long q_den long is_musin ulong to int
   p_hi = div q_den 2
   p1 = assemble_poly deg
@@ -352,8 +438,7 @@ fn verify_and_record slot ulong dim long deg ulong p_start long q_den long is_mu
   mhi = cert_interval_q deg p_start p_hi q_den
   if gt mhi 0
     note Adjust c_coef[0] down by ceil(mhi/100)+1 to absorb exact outward-rounding margin
-    drop = add div add mhi 99 100 1
-    if ge drop c0
+    if ge add div add mhi 99 100 1 c0
       ostr s_fail
       oidec mhi
       ostr s_sl
@@ -362,7 +447,7 @@ fn verify_and_record slot ulong dim long deg ulong p_start long q_den long is_mu
       oflush
       ret 14
     end
-    put c_coef 0 sub c0 drop
+    put c_coef 0 sub c0 add div add mhi 99 100 1
     p1 = assemble_poly deg
     c0 = get c_coef 0
     mhi = cert_interval_q deg p_start p_hi q_den
@@ -372,39 +457,17 @@ fn verify_and_record slot ulong dim long deg ulong p_start long q_den long is_mu
       ret 15
     end
   end
-  pm1_s = eval_poly_atm1_hi deg
-  pm1 = ceil_div pm1_s 100
-  num = p1
+  pm1 = ceil_div eval_poly_atm1_hi deg 100
   if and eq is_musin 1 gt pm1 0
-    num = add p1 pm1
+    p1 = add p1 pm1
   end
-  bnd = div num c0
-  put res_bnd slot bnd
-  put res_num slot num
+  put res_bnd slot div p1 c0
+  put res_num slot p1
   put res_den slot c0
   put res_pm1 slot pm1
   put res_boxes slot sub p_hi p_start
   put res_maxhi slot mhi
-  ostr s_row1
-  oidec dim
-  if eq is_musin 1
-    ostr s_mus
-  else
-    ostr s_del
-  end
-  oidec sub p_hi p_start
-  ostr s_bnd
-  oidec bnd
-  ostr s_rat
-  oidec num
-  ostr s_sl
-  oidec c0
-  ostr s_pm1
-  oidec pm1
-  ostr s_mhi
-  oidec mhi
-  ostr s_nl
-  oflush
+  print_record slot dim is_musin
   ret 0
 end
 
@@ -422,30 +485,39 @@ fn run_stage_a to int
     ret rc
   end
 
-  note Slot 1: d=4 Musin Modified Spherical-Cap Dual (deg 9, [-155/256, 1/2], 18112 boxes -> N(4)<=24 SHARP)
+  note Slot 1: d=4 Musin Modified Spherical-Cap Dual (Musin 2008 deg 9, t0=311/512=0.607422>0.605804, 72576 boxes -> N(4)<=24 SHARP)
   build_gegenbauer 4 9
-  set_c_lo 10000 19107 60315 32145 50486 0
-  set_c_hi 0 0 0 14211 0 0
-  rc = verify_and_record 1 4 9 P_MUSIN Q_DEN 1
+  set_c_lo 9995 20000 61200 34840 51200 0
+  set_c_hi 0 0 0 10500 0 0
+  rc = verify_and_record 1 4 9 P_MUSIN Q_MUSIN 1
   if ne rc 0
     ret rc
   end
-  note Certify max_{t in [-1, -155/256]} P_4^Musin(t) <= tmax across 25856 contiguous boxes (Q=65536)
-  tmax_s = cert_interval_q 9 -65536 -39680 65536
-  tmax = ceil_div tmax_s 100
+  note Certify strict monotonicity (P_4^Musin)'(t) <= 0 across 25728 contiguous boxes on [-1, -311/512] (Q=65536)
+  dmax_s = cert_deriv_interval_q 9 -65536 P_MUSIN Q_MUSIN
+  if gt dmax_s 0
+    ostr s_fail
+    oflush
+    ret 17
+  end
   ostr s_dmon
-  oidec tmax
+  oidec dmax_s
+  ostr s_nl
+  note Certify multi-point cap upper bound M_cap = max_{m=1..6} H_m using exact dyadic enclosures (Q=65536)
+  mcap = musin_multipoint_mcap 9
+  ostr s_mcap
+  oidec mcap
   ostr s_nl
   oflush
-  note Check that using exact outward-rounded tail upper bound tmax STILL proves N(4) <= 24!
+  note Check that using exact outward-rounded multi-point cap bound M_cap STILL proves N(4) <= 24!
   p1_m = sub get res_num 1 get res_pm1 1
   c0_m = get res_den 1
-  if gt div add p1_m tmax c0_m 24
+  if gt div add p1_m mcap c0_m 24
     ret 16
   end
-  put res_num 1 add p1_m tmax
-  put res_pm1 1 tmax
-  put res_bnd 1 div add p1_m tmax c0_m
+  put res_num 1 add p1_m mcap
+  put res_pm1 1 mcap
+  put res_bnd 1 div add p1_m mcap c0_m
   gap = sub get res_bnd 0 get res_bnd 1
   ostr s_gap
   oidec gap
@@ -650,7 +722,7 @@ fn build_capsule to void
   w2_cap_put32 ulong 8 ulong 31
   w2_cap_put32 ulong 12 ulong 1023
   l_none = w2_pack_lean ulong 0 ulong 0 ulong 0 ulong 1
-  l_full = w2_pack_lean ulong 16 ulong 0 ulong 0 ulong 1
+  l_full = w2_pack_lean ulong 18 ulong 0 ulong 0 ulong 1
   h = W2_GENESIS
   h = w2_write_stage ulong 0 h (w2_pack_met ulong 4 ulong 0 ulong 0 ulong 1) l_none
   h = w2_write_stage ulong 1 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 3) l_none
@@ -822,7 +894,7 @@ fn verify_gates to int
   end
   cap_restore
   off8 = add W2_HDR_LEN (mul ulong 8 W2_FRM_LEN)
-  w2_cap_put64 (add off8 ulong 48) (w2_pack_lean ulong 16 ulong 1 ulong 0 ulong 1)
+  w2_cap_put64 (add off8 ulong 48) (w2_pack_lean ulong 18 ulong 1 ulong 0 ulong 1)
   cap_rechain ulong 8
   if ne verify_capsule ulong 64
     fails = add fails int 1

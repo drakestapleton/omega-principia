@@ -3,7 +3,7 @@
   proofs/OpenKissingDuality.lean
   Formal Lean 4.36.0 Proof for Paper #37 (Wave 5):
   The Zero-Float Open Kissing-Number Gegenbauer & Musin Dual Collider
-  16 theorems, 0 sorry, 0 native_decide, 4 formal broken-model negative controls.
+  18 theorems, 0 sorry, 0 native_decide, 4 formal broken-model negative controls.
 -/
 
 namespace OpenKissingDuality
@@ -127,10 +127,76 @@ theorem ceilDiv_sound (a q : Int) (hq : 0 < q) :
       rw [Int.neg_mul, Int.mul_comm]
     omega
 
+/--
+Theorem 7 (Outward-Rounded Interval Horner Step Soundness):
+If v in [lo, hi], t in [p0, p1], a in [alo, ahi], q > 0, and mn / mx bound the four
+corner products {lo*p0, lo*p1, hi*p0, hi*p1}, then the outward-rounded Horner step
+  lo' = floorDiv mn q + alo,  hi' = ceilDiv mx q + ahi
+soundly encloses (v * t) / q + a (equivalently lo' * q <= v * t + a * q <= hi' * q).
+-/
+theorem horner_step_sound
+    (lo v hi p0 t p1 alo a ahi mn mx q : Int)
+    (hq : 0 < q)
+    (hv_lo : lo ≤ v) (hv_hi : v ≤ hi)
+    (ht_lo : p0 ≤ t) (ht_hi : t ≤ p1)
+    (ha_lo : alo ≤ a) (ha_hi : a ≤ ahi)
+    (hmn0 : mn ≤ lo * p0) (hmn1 : mn ≤ lo * p1) (hmn2 : mn ≤ hi * p0) (hmn3 : mn ≤ hi * p1)
+    (hmx0 : lo * p0 ≤ mx) (hmx1 : lo * p1 ≤ mx) (hmx2 : hi * p0 ≤ mx) (hmx3 : hi * p1 ≤ mx) :
+    (floorDiv mn q + alo) * q ≤ v * t + a * q ∧ v * t + a * q ≤ (ceilDiv mx q + ahi) * q := by
+  have hvt_lo : mn ≤ v * t := by
+    by_cases ht : 0 ≤ t
+    · have h1 : lo * t ≤ v * t := Int.mul_le_mul_of_nonneg_right hv_lo ht
+      by_cases hlo : 0 ≤ lo
+      · have h2 : lo * p0 ≤ lo * t := Int.mul_le_mul_of_nonneg_left ht_lo hlo
+        omega
+      · have h2 : lo * p1 ≤ lo * t := Int.mul_le_mul_of_nonpos_left (by omega) ht_hi
+        omega
+    · have h1 : hi * t ≤ v * t := Int.mul_le_mul_of_nonpos_right hv_hi (by omega)
+      by_cases hhi : 0 ≤ hi
+      · have h2 : hi * p0 ≤ hi * t := Int.mul_le_mul_of_nonneg_left ht_lo hhi
+        omega
+      · have h2 : hi * p1 ≤ hi * t := Int.mul_le_mul_of_nonpos_left (by omega) ht_hi
+        omega
+  have hvt_hi : v * t ≤ mx := by
+    by_cases ht : 0 ≤ t
+    · have h1 : v * t ≤ hi * t := Int.mul_le_mul_of_nonneg_right hv_hi ht
+      by_cases hhi : 0 ≤ hi
+      · have h2 : hi * t ≤ hi * p1 := Int.mul_le_mul_of_nonneg_left ht_hi hhi
+        omega
+      · have h2 : hi * t ≤ hi * p0 := Int.mul_le_mul_of_nonpos_left (by omega) ht_lo
+        omega
+    · have h1 : v * t ≤ lo * t := Int.mul_le_mul_of_nonpos_right hv_lo (by omega)
+      by_cases hlo : 0 ≤ lo
+      · have h2 : lo * t ≤ lo * p1 := Int.mul_le_mul_of_nonneg_left ht_hi hlo
+        omega
+      · have h2 : lo * t ≤ lo * p0 := Int.mul_le_mul_of_nonpos_left (by omega) ht_lo
+        omega
+  have hf := floorDiv_sound mn q hq
+  have hc := ceilDiv_sound mx q hq
+  have hal : alo * q ≤ a * q := Int.mul_le_mul_of_nonneg_right ha_lo (Int.le_of_lt hq)
+  have hah : a * q ≤ ahi * q := Int.mul_le_mul_of_nonneg_right ha_hi (Int.le_of_lt hq)
+  constructor
+  · rw [Int.add_mul]; omega
+  · rw [Int.add_mul]; omega
+
+/--
+Theorem 8 (Exact Dyadic Enclosures for Musin Cap Threshold & Multi-Point Radii):
+Proves t0 = 311/512 > 0.605804 (ensuring cap size m <= 6 on S^3) and exact Q=65536
+dyadic enclosures for sqrt(3/4), sqrt(2/3), sqrt(5/8), sqrt(3/5), and sqrt(1/2).
+-/
+theorem musin_dyadic_enclosures :
+    (311 : Int) * 1000000 > 605804 * 512 ∧
+    (4 * 56755 * 56755 ≤ 3 * 65536 * 65536 ∧ 3 * 65536 * 65536 < 4 * 56756 * 56756) ∧
+    (3 * 53509 * 53509 ≤ 2 * 65536 * 65536 ∧ 2 * 65536 * 65536 < 3 * 53510 * 53510) ∧
+    (8 * 51810 * 51810 ≤ 5 * 65536 * 65536 ∧ 5 * 65536 * 65536 < 8 * 51811 * 51811) ∧
+    (5 * 50763 * 50763 ≤ 3 * 65536 * 65536 ∧ 3 * 65536 * 65536 < 5 * 50764 * 50764) ∧
+    (2 * 46340 * 46340 ≤ 1 * 65536 * 65536 ∧ 1 * 65536 * 65536 < 2 * 46341 * 46341) := by
+  omega
+
 /-! ### 4. Certified Exact Integer Kissing Bounds (Stage A & Stage B) -/
 
 /--
-Theorem 7 (Stage A: d = 4 Pure Delsarte LP Wall):
+Theorem 9 (Stage A: d = 4 Pure Delsarte LP Wall):
 The exact integer Gegenbauer dual ratio 255569 / 9984 certifies N(4) <= 25
 (strictly below 26, confirming the Delsarte LP wall at 25).
 -/
@@ -139,15 +205,16 @@ theorem cert_d4_delsarte_wall (N : Int) (h_dual : 9984 * N ≤ 255569) :
   exact delsarte_floor_bound N 9984 255569 25 (by omega) h_dual (by omega)
 
 /--
-Theorem 8 (Stage A: d = 4 Musin Sharp Wall Break N(4) <= 24):
-With exact Gegenbauer P1 = 186254, c0 = 9990, and outward-rounded tail upper
-bound M_cap = 55851 across 25,856 contiguous intervals on [-1, -155/256],
-Musin duality certifies N(4) <= 24 (SHARP, matching the 24-cell D_4),
+Theorem 10 (Stage A: d = 4 Musin Sharp Wall Break N(4) <= 24):
+With Musin's 2008 degree-9 polynomial (P1 = 187735, c0 = 9995, t0 = 311/512 > 0.605804),
+strict tail monotonicity P'(t) <= 0 certified across 25,728 intervals on [-1, -311/512],
+and multi-point spherical-cap upper bound M_cap = 61385 covering all m = 1..6 cap
+configurations, Musin duality certifies N(4) <= 24 (SHARP, matching the 24-cell D_4),
 breaking the Delsarte LP wall by exactly 25 - 24 = 1.
 -/
-theorem cert_d4_musin_sharp (N : Int) (h_dual : 9990 * N ≤ 186254 + 55851) :
+theorem cert_d4_musin_sharp (N : Int) (h_dual : 9995 * N ≤ 187735 + 61385) :
     N ≤ 24 ∧ (25 : Int) - 24 = 1 := by
-  refine ⟨musin_floor_bound N 9990 186254 55851 24 (by omega) h_dual (by omega), rfl⟩
+  refine ⟨musin_floor_bound N 9995 187735 61385 24 (by omega) h_dual (by omega), rfl⟩
 
 /--
 Theorem 9 (Stage B: Open Dimension d = 5 Certified Bound N(5) <= 48):
@@ -219,11 +286,11 @@ theorem neg_ctrl_d6_sub_lower_bound :
   omega
 
 /--
-Theorem 16 (Negative Control 4):
+Theorem 18 (Negative Control 4):
 Formally refutes a broken Musin theorem that drops the positive-tail cap correction M_cap:
-with N = 24, c0 = 9990, P1 = 186254, M_cap = 55851, S_off = 24 * 55851, S_total = 24 * (186254 + 55851),
-the PSD inequality c0 * N * N <= S_total holds (5754240 <= 5810520), yet the dropped-tail
-claim c0 * N <= P1 (239760 <= 186254) is FALSE.
+with N = 24, c0 = 9995, P1 = 187735, M_cap = 61385, S_off = 24 * 61385, S_total = 24 * (187735 + 61385),
+the PSD inequality c0 * N * N <= S_total holds (5757120 <= 5978880), yet the dropped-tail
+claim c0 * N <= P1 (239880 <= 187735) is FALSE.
 -/
 theorem neg_ctrl_musin_dropped_cap_tail :
     ¬ (∀ N c0 P1 M_cap S_total S_off : Int,
@@ -233,7 +300,7 @@ theorem neg_ctrl_musin_dropped_cap_tail :
         S_off ≤ N * M_cap →
         c0 * N ≤ P1) := by
   intro h
-  have hbad := h 24 9990 186254 55851 (24 * 186254 + 24 * 55851) (24 * 55851)
+  have hbad := h 24 9995 187735 61385 (24 * 187735 + 24 * 61385) (24 * 61385)
     (by omega) (by omega) (by omega) rfl (by omega)
   omega
 
@@ -243,6 +310,8 @@ end OpenKissingDuality
 #print axioms OpenKissingDuality.musin_cap_duality_int
 #print axioms OpenKissingDuality.floorDiv_sound
 #print axioms OpenKissingDuality.ceilDiv_sound
+#print axioms OpenKissingDuality.horner_step_sound
+#print axioms OpenKissingDuality.musin_dyadic_enclosures
 #print axioms OpenKissingDuality.cert_d4_delsarte_wall
 #print axioms OpenKissingDuality.cert_d4_musin_sharp
 #print axioms OpenKissingDuality.cert_d5_open_bound

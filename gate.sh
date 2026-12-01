@@ -110,6 +110,7 @@ if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_golomb_sidon_sm121_gemm.om" "$ROOT/build/omsci_golomb_sidon_sm121_gemm"
   compile_om "$ROOT/src/omsci_hadamard_williamson_sm121_gemm.om" "$ROOT/build/omsci_hadamard_williamson_sm121_gemm"
   compile_om "$ROOT/src/omsci_vdw_schur_sm121_gemm.om" "$ROOT/build/omsci_vdw_schur_sm121_gemm"
+  compile_om "$ROOT/src/omsci_collatz_2adic_sm121_gemm.om" "$ROOT/build/omsci_collatz_2adic_sm121_gemm"
 fi
 compile_om "$ROOT/src/omsci_ultrametric_bipartite_publish.om" "$ROOT/build/omsci_ultrametric_bipartite_publish"
 compile_om "$ROOT/src/omsci_open_kissing_collider.om" "$ROOT/build/omsci_open_kissing_collider"
@@ -138,6 +139,8 @@ compile_om "$ROOT/src/omsci_hadamard_williamson.om" "$ROOT/build/omsci_hadamard_
 compile_om "$ROOT/src/omsci_hadamard_williamson_publish.om" "$ROOT/build/omsci_hadamard_williamson_publish"
 compile_om "$ROOT/src/omsci_vdw_schur_collider.om" "$ROOT/build/omsci_vdw_schur_collider"
 compile_om "$ROOT/src/omsci_vdw_schur_publish.om" "$ROOT/build/omsci_vdw_schur_publish"
+compile_om "$ROOT/src/omsci_collatz_2adic_cycle.om" "$ROOT/build/omsci_collatz_2adic_cycle"
+compile_om "$ROOT/src/omsci_collatz_2adic_publish.om" "$ROOT/build/omsci_collatz_2adic_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -158,6 +161,7 @@ if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_golomb_sidon_20core.om" "$ROOT/build/omsci_golomb_sidon_20core"
   compile_om "$ROOT/src/omsci_hadamard_williamson_20core.om" "$ROOT/build/omsci_hadamard_williamson_20core"
   compile_om "$ROOT/src/omsci_vdw_schur_20core.om" "$ROOT/build/omsci_vdw_schur_20core"
+  compile_om "$ROOT/src/omsci_collatz_2adic_cycle_20core.om" "$ROOT/build/omsci_collatz_2adic_cycle_20core"
 fi
 
 echo "[2/6] Running OMSC01 core epistemic engine + 6 adversarial negative controls..."
@@ -382,6 +386,12 @@ printf 'CAPS' | "$ROOT/build/omsci_vdw_schur_collider" > "$ROOT/paper/van_der_wa
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   "$ROOT/build/omsci_vdw_schur_sm121_gemm" --sim
 fi
+"$ROOT/build/omsci_collatz_2adic_cycle" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_collatz_2adic_cycle" > "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp"; } | "$ROOT/build/omsci_core"
+if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
+  "$ROOT/build/omsci_collatz_2adic_sm121_gemm" --sim
+fi
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -518,6 +528,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/van_der_waerden_schur_collider.omp"; } | "$ROOT/build/omsci_vdw_schur_publish" > "$ROOT/paper/van_der_waerden_schur_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/van_der_waerden_schur_collider.omp"; } | "$ROOT/build/omsci_vdw_schur_publish" > "$ROOT/paper/van_der_waerden_schur_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/van_der_waerden_schur_collider.omp"; } | "$ROOT/build/omsci_vdw_schur_publish" > "$ROOT/paper/van_der_waerden_schur_collider.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp"; } | "$ROOT/build/omsci_collatz_2adic_publish" > "$ROOT/paper/collatz_2adic_parity_cycle_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp"; } | "$ROOT/build/omsci_collatz_2adic_publish" > "$ROOT/paper/collatz_2adic_parity_cycle_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp"; } | "$ROOT/build/omsci_collatz_2adic_publish" > "$ROOT/paper/collatz_2adic_parity_cycle_collider.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -610,24 +623,50 @@ cat \
   "$ROOT/paper/bsd_cubic_twist_3selmer.omp" \
   "$ROOT/paper/golomb_sidon_ruler_collider.omp" \
   "$ROOT/paper/hadamard_williamson_collider.omp" \
-  "$ROOT/paper/van_der_waerden_schur_collider.omp" > "$ROOT/build/all44_tampered.bin"
-if [ "$(wc -c < "$ROOT/build/all44_tampered.bin" | tr -d ' ')" -ne 29568 ]; then
-  echo "FAIL: all44_tampered.bin length mismatch (expected 29568 bytes)" >&2
+  "$ROOT/paper/van_der_waerden_schur_collider.omp" \
+  "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp" > "$ROOT/build/all45_tampered.bin"
+if [ "$(wc -c < "$ROOT/build/all45_tampered.bin" | tr -d ' ')" -ne 30240 ]; then
+  echo "FAIL: all45_tampered.bin length mismatch (expected 30240 bytes)" >&2
   exit 1
 fi
-# Flip 1 byte inside capsule #44 (van_der_waerden_schur_collider.omp, offset 43*672 + 192 = 29088) so length check passes and cryptographic verifier rejects
-printf '\377' | dd of="$ROOT/build/all44_tampered.bin" bs=1 seek=29088 count=1 conv=notrunc 2>/dev/null
+# Flip 1 byte inside capsule #45 (collatz_2adic_parity_cycle_collider.omp, offset 44*672 + 192 = 29760) so length check passes and cryptographic verifier rejects
+printf '\377' | dd of="$ROOT/build/all45_tampered.bin" bs=1 seek=29760 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all44_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all45_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all44_tampered.bin"
+rm -f "$ROOT/build/all45_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 44-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 45-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_44th_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_45th_capsule PASS rc=61 bytes_emitted=0"
+
+cp "$ROOT/paper/collatz_2adic_parity_cycle_collider.omp" "$ROOT/build/collatz_2adic_tampered.omp"
+printf '\377' | dd of="$ROOT/build/collatz_2adic_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
+set +e
+{ printf 'TEX1'; cat "$ROOT/build/collatz_2adic_tampered.omp"; } | "$ROOT/build/omsci_collatz_2adic_publish" > "$ROOT/build/tampered_collatz_2adic.tex"
+CTRC="$?"
+set -e
+rm -f "$ROOT/build/collatz_2adic_tampered.omp"
+if [ "$CTRC" -ne 61 ] || [ -s "$ROOT/build/tampered_collatz_2adic.tex" ]; then
+  echo "FAIL: 1-byte tampered capsule was not refused cleanly by collatz_2adic publisher (rc=$CTRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/tampered_collatz_2adic.tex"
+echo "  collatz_2adic_neg_ctrl_1byte_tamper PASS rc=61 bytes_emitted=0"
+
+set +e
+{ printf 'TEX1'; cat "$ROOT/paper/van_der_waerden_schur_collider.omp"; } | "$ROOT/build/omsci_collatz_2adic_publish" > "$ROOT/build/swapped_collatz_2adic.tex"
+CSRC="$?"
+set -e
+if [ "$CSRC" -ne 61 ] || [ -s "$ROOT/build/swapped_collatz_2adic.tex" ]; then
+  echo "FAIL: swapped capsule was not refused cleanly by collatz_2adic publisher (rc=$CSRC)" >&2
+  exit 1
+fi
+rm -f "$ROOT/build/swapped_collatz_2adic.tex"
+echo "  collatz_2adic_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
 cp "$ROOT/paper/van_der_waerden_schur_collider.omp" "$ROOT/build/vdw_schur_tampered.omp"
 printf '\377' | dd of="$ROOT/build/vdw_schur_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
@@ -973,8 +1012,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null)
-  echo "  tectonic_pdf PASS (40/40 gate PDFs built: van_der_waerden_schur_collider=$(ls -lh "$ROOT/paper/van_der_waerden_schur_collider.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null)
+  echo "  tectonic_pdf PASS (41/41 gate PDFs built: collatz_2adic_parity_cycle_collider=$(ls -lh "$ROOT/paper/collatz_2adic_parity_cycle_collider.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -1024,6 +1063,7 @@ fi
     src/omsci_golomb_sidon_ruler.om src/omsci_golomb_sidon_20core.om src/omsci_golomb_sidon_sm121_gemm.om src/omsci_golomb_sidon_publish.om \
     src/omsci_hadamard_williamson.om src/omsci_hadamard_williamson_20core.om src/omsci_hadamard_williamson_sm121_gemm.om src/omsci_hadamard_williamson_publish.om \
     src/omsci_vdw_schur_collider.om src/omsci_vdw_schur_20core.om src/omsci_vdw_schur_sm121_gemm.om src/omsci_vdw_schur_publish.om \
+    src/omsci_collatz_2adic_cycle.om src/omsci_collatz_2adic_cycle_20core.om src/omsci_collatz_2adic_sm121_gemm.om src/omsci_collatz_2adic_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
     proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean proofs/QuantumCircuitDecoherenceLookahead.lean proofs/OpenKissingDuality.lean \
@@ -1087,6 +1127,8 @@ fi
     paper/hadamard_williamson_collider.omp paper/hadamard_williamson_collider.tex paper/hadamard_williamson_collider.zenodo.json paper/hadamard_williamson_collider.cff \
     proofs/VanDerWaerdenSchurLaw.lean \
     paper/van_der_waerden_schur_collider.omp paper/van_der_waerden_schur_collider.tex paper/van_der_waerden_schur_collider.zenodo.json paper/van_der_waerden_schur_collider.cff \
+    proofs/Collatz2AdicParityCycleLaw.lean \
+    paper/collatz_2adic_parity_cycle_collider.omp paper/collatz_2adic_parity_cycle_collider.tex paper/collatz_2adic_parity_cycle_collider.zenodo.json paper/collatz_2adic_parity_cycle_collider.cff \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

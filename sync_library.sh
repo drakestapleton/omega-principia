@@ -51,6 +51,7 @@ $ROOT/paper/bsd_cubic_twist_3selmer.omp
 $ROOT/paper/golomb_sidon_ruler_collider.omp
 $ROOT/paper/hadamard_williamson_collider.omp
 $ROOT/paper/van_der_waerden_schur_collider.omp
+$ROOT/paper/collatz_2adic_parity_cycle_collider.omp
 "
 
 for c in $CAPSULES; do

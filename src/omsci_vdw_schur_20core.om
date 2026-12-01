@@ -66,6 +66,8 @@ global cur_w1      ulong 1
 global cur_w2      ulong 1
 global cur_w3      ulong 1
 global cur_have    ulong 1
+global cur_dok     ulong 1
+global cur_derr    ulong 1
 
 note Worker IPC & aggregation
 global w_res       ulong 32
@@ -100,6 +102,9 @@ text s_w2   " wit2=0x"
 text s_w3   " wit3=0x"
 text s_nod  " nodes="
 text s_dok  " dual_ok="
+text s_derr " dual_err="
+text s_rok  " rev_ok="
+text s_nok  " neg_ok="
 text s_tm   "PARALLEL_20CORE: workers=20 total_nodes="
 text s_ms   " time_ms="
 text s_ok   "OMSC01_VDW_SCHUR_20CORE: PASS\n"
@@ -273,6 +278,121 @@ fn build_mid_ord n ulong to void
 end
 
 note ============================================================
+note Independent O(N^2) Dual-Oracle Verifiers & Reversal Helper
+note ============================================================
+
+fn has_ap_in_mask n ulong k ulong m ulong to ulong
+  km = sub k 1
+  for a ulong n bound 48
+    for d ulong n bound 48
+      if gt d 0
+        if lt add a mul km d n
+          all = ulong 1
+          for t ulong k bound 8
+            if eq and shr m add a mul t d 1 0
+              all = ulong 0
+            end
+          end
+          if eq all 1
+            ret 1
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn has_schur_in_mask n ulong m ulong to ulong
+  for x ulong n bound 48
+    ix = add x 1
+    if ne and shr m ix 1 0
+      for y ulong n bound 48
+        iy = add y 1
+        if ge iy ix
+          iz = add ix iy
+          if le iz n
+            if ne and shr m iy 1 0
+              if ne and shr m iz 1 0
+                ret 1
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn rev_bits n ulong m ulong to ulong
+  r = ulong 0
+  for i ulong n bound 48
+    if ne and shr m i 1 0
+      r = or r shl ulong 1 sub sub n 1 i
+    end
+  end
+  ret r
+end
+
+fn dual_check_vdw2 n ulong k0 ulong k1 ulong m0 ulong to ulong
+  if ne has_ap_in_mask n k0 m0 0
+    ret 1
+  end
+  fm = sub shl ulong 1 n 1
+  m1 = and fm xor ulong 0xffffffffffffffff m0
+  if ne has_ap_in_mask n k1 m1 0
+    ret 2
+  end
+  ret 0
+end
+
+fn dual_check_vdw3 n ulong c0 ulong c1 ulong c2 ulong to ulong
+  fm = sub shl ulong 1 n 1
+  if ne or c0 or c1 c2 fm
+    ret 1
+  end
+  if or ne and c0 c1 0 or ne and c0 c2 0 ne and c1 c2 0
+    ret 2
+  end
+  if ne has_ap_in_mask n 3 c0 0
+    ret 3
+  end
+  if ne has_ap_in_mask n 3 c1 0
+    ret 4
+  end
+  if ne has_ap_in_mask n 3 c2 0
+    ret 5
+  end
+  ret 0
+end
+
+fn dual_check_s4 n ulong s0 ulong s1 ulong s2 ulong s3 ulong to ulong
+  fm = shl sub shl ulong 1 n 1 1
+  if ne or or s0 s1 or s2 s3 fm
+    ret 1
+  end
+  ov = or and s0 s1 or and s0 s2 and s0 s3
+  ov = or ov or and s1 s2 or and s1 s3 and s2 s3
+  if ne ov 0
+    ret 2
+  end
+  if ne has_schur_in_mask n s0 0
+    ret 3
+  end
+  if ne has_schur_in_mask n s1 0
+    ret 4
+  end
+  if ne has_schur_in_mask n s2 0
+    ret 5
+  end
+  if ne has_schur_in_mask n s3 0
+    ret 6
+  end
+  ret 0
+end
+
+note ============================================================
 note 2-Color Van der Waerden Solver (Sharded)
 note ============================================================
 
@@ -371,6 +491,20 @@ fn vdw2_unass to ulong
   ret and get cur_fmask 0 xor ulong 0xffffffffffffffff u
 end
 
+fn vdw2_record_leaf to void
+  put cur_cnt 0 add get cur_cnt 0 1
+  m0w = get vm0 0
+  if eq get cur_have 0 0
+    put cur_w0 0 m0w
+    put cur_have 0 1
+  end
+  if eq dual_check_vdw2 get cur_n 0 get cur_k0 0 get cur_k1 0 m0w 0
+    put cur_dok 0 add get cur_dok 0 1
+  else
+    put cur_derr 0 add get cur_derr 0 1
+  end
+end
+
 fn vdw2_step sp ulong top ulong step ulong to ulong
   put vm0 0 get st_vm0 top
   put vm1 0 get st_vm1 top
@@ -389,10 +523,8 @@ fn vdw2_step sp ulong top ulong step ulong to ulong
   if eq ok 1
     un = vdw2_unass
     if eq un 0
-      put cur_cnt 0 add get cur_cnt 0 1
-      if eq get cur_have 0 0
-        put cur_w0 0 get vm0 0
-        put cur_have 0 1
+      if or gt sp get my_shard_d 0 eq get my_wid 0 0
+        vdw2_record_leaf
       end
     else
       if eq sp get my_shard_d 0
@@ -424,6 +556,7 @@ fn solve_vdw2_sharded n ulong k0 ulong k1 ulong sd ulong to void
   put cur_nodes 0 0
   put cur_w0 0 0
   put cur_have 0 0
+  put cur_dok 0 0
   put vm0 0 0
   put vm1 0 0
   put vf0 0 0
@@ -443,8 +576,14 @@ fn solve_vdw2_sharded n ulong k0 ulong k1 ulong sd ulong to void
   if eq un0 0
     if eq get my_wid 0 0
       put cur_cnt 0 1
-      put cur_w0 0 get vm0 0
+      m0w = get vm0 0
+      put cur_w0 0 m0w
       put cur_have 0 1
+      if eq dual_check_vdw2 n k0 k1 m0w 0
+        put cur_dok 0 1
+      else
+        put cur_derr 0 add get cur_derr 0 1
+      end
     end
     ret
   end
@@ -566,6 +705,24 @@ fn vdw3_unass to ulong
   ret and get cur_fmask 0 xor ulong 0xffffffffffffffff u
 end
 
+fn vdw3_record_leaf to void
+  put cur_cnt 0 add get cur_cnt 0 1
+  c0 = get sm 0
+  c1 = get sm 1
+  c2 = get sm 2
+  if eq get cur_have 0 0
+    put cur_w0 0 c0
+    put cur_w1 0 c1
+    put cur_w2 0 c2
+    put cur_have 0 1
+  end
+  if eq dual_check_vdw3 get cur_n 0 c0 c1 c2 0
+    put cur_dok 0 add get cur_dok 0 1
+  else
+    put cur_derr 0 add get cur_derr 0 1
+  end
+end
+
 fn vdw3_step sp ulong top ulong col ulong mc ulong to ulong
   s_pop top
   v = get st_svar top
@@ -590,12 +747,8 @@ fn vdw3_step sp ulong top ulong col ulong mc ulong to ulong
   if eq ok 1
     un = vdw3_unass
     if eq un 0
-      put cur_cnt 0 add get cur_cnt 0 1
-      if eq get cur_have 0 0
-        put cur_w0 0 get sm 0
-        put cur_w1 0 get sm 1
-        put cur_w2 0 get sm 2
-        put cur_have 0 1
+      if or gt sp get my_shard_d 0 eq get my_wid 0 0
+        vdw3_record_leaf
       end
     else
       if eq sp get my_shard_d 0
@@ -626,6 +779,7 @@ fn solve_vdw3_sharded n ulong sd ulong to void
   put cur_w1 0 0
   put cur_w2 0 0
   put cur_have 0 0
+  put cur_dok 0 0
   for c ulong 4
     put sm c 0
     put sr c 0
@@ -800,6 +954,26 @@ fn schur_unass to ulong
   ret and get cur_fmask 0 xor ulong 0xffffffffffffffff u
 end
 
+fn schur_record_leaf to void
+  put cur_cnt 0 add get cur_cnt 0 1
+  s0 = get sm 0
+  s1 = get sm 1
+  s2 = get sm 2
+  s3 = get sm 3
+  if eq get cur_have 0 0
+    put cur_w0 0 s0
+    put cur_w1 0 s1
+    put cur_w2 0 s2
+    put cur_w3 0 s3
+    put cur_have 0 1
+  end
+  if eq dual_check_s4 get cur_n 0 s0 s1 s2 s3 0
+    put cur_dok 0 add get cur_dok 0 1
+  else
+    put cur_derr 0 add get cur_derr 0 1
+  end
+end
+
 fn schur_step sp ulong top ulong col ulong mc ulong to ulong
   s_pop top
   v = get st_svar top
@@ -826,13 +1000,8 @@ fn schur_step sp ulong top ulong col ulong mc ulong to ulong
   if eq ok 1
     un = schur_unass
     if eq un 0
-      put cur_cnt 0 add get cur_cnt 0 1
-      if eq get cur_have 0 0
-        put cur_w0 0 get sm 0
-        put cur_w1 0 get sm 1
-        put cur_w2 0 get sm 2
-        put cur_w3 0 get sm 3
-        put cur_have 0 1
+      if or gt sp get my_shard_d 0 eq get my_wid 0 0
+        schur_record_leaf
       end
     else
       if eq sp get my_shard_d 0
@@ -867,6 +1036,7 @@ fn solve_schur_sharded n ulong r ulong sd ulong to void
   put cur_w2 0 0
   put cur_w3 0 0
   put cur_have 0 0
+  put cur_dok 0 0
   for c ulong 4
     put sm c 0
     put sr c 0
@@ -907,54 +1077,6 @@ fn solve_schur_sharded n ulong r ulong sd ulong to void
 end
 
 note ============================================================
-note Independent Dual-Oracle Verifiers (Parent Post-Aggregation)
-note ============================================================
-
-fn has_ap_in_mask n ulong k ulong m ulong to ulong
-  km = sub k 1
-  for a ulong n bound 48
-    for d ulong n bound 48
-      if gt d 0
-        if lt add a mul km d n
-          all = ulong 1
-          for t ulong k bound 8
-            if eq and shr m add a mul t d 1 0
-              all = ulong 0
-            end
-          end
-          if eq all 1
-            ret 1
-          end
-        end
-      end
-    end
-  end
-  ret 0
-end
-
-fn has_schur_in_mask n ulong m ulong to ulong
-  for x ulong n bound 48
-    ix = add x 1
-    if ne and shr m ix 1 0
-      for y ulong n bound 48
-        iy = add y 1
-        if ge iy ix
-          iz = add ix iy
-          if le iz n
-            if ne and shr m iy 1 0
-              if ne and shr m iz 1 0
-                ret 1
-              end
-            end
-          end
-        end
-      end
-    end
-  end
-  ret 0
-end
-
-note ============================================================
 note Worker Pipe & Fork Orchestration (Fail-Closed)
 note ============================================================
 
@@ -983,6 +1105,7 @@ end
 fn run_child wid ulong wr_fd int to void
   put my_wid 0 wid
   put dfs_ovf 0 0
+  put cur_derr 0 0
   for k ulong PAYLOAD_U64
     put w_res k 0
   end
@@ -1017,6 +1140,7 @@ fn run_child wid ulong wr_fd int to void
   put w_res 6 get cur_cnt 0
   put w_res 7 get cur_w0 0
   put w_res 8 get cur_have 0
+  put w_res 25 get cur_dok 0
   tot_n = add tot_n get cur_nodes 0
   solve_vdw2_sharded 46 3 7 4
   put w_res 9 get cur_cnt 0
@@ -1029,6 +1153,7 @@ fn run_child wid ulong wr_fd int to void
   put w_res 12 get cur_w1 0
   put w_res 13 get cur_w2 0
   put w_res 14 get cur_have 0
+  put w_res 26 get cur_dok 0
   tot_n = add tot_n get cur_nodes 0
   solve_vdw3_sharded 27 4
   put w_res 15 get cur_cnt 0
@@ -1042,6 +1167,7 @@ fn run_child wid ulong wr_fd int to void
   put w_res 19 get cur_w2 0
   put w_res 20 get cur_w3 0
   put w_res 21 get cur_have 0
+  put w_res 27 get cur_dok 0
   tot_n = add tot_n get cur_nodes 0
   solve_schur_sharded 45 4 4
   put w_res 22 get cur_cnt 0
@@ -1049,6 +1175,7 @@ fn run_child wid ulong wr_fd int to void
 
   put w_res 23 tot_n
   put w_res 24 get dfs_ovf 0
+  put w_res 28 get cur_derr 0
 
   for k2 ulong PAYLOAD_U64
     pack_u64_le mul k2 8 get w_res k2
@@ -1109,49 +1236,86 @@ fn read_worker w ulong fd int to long
   ret 0
 end
 
-fn check_dok45 have ulong to ulong
+fn check_rev45 have ulong to ulong
   if eq have 0
     ret 0
   end
   m0 = get tot_res 7
-  fm = sub shl ulong 1 45 1
-  m1 = and fm xor ulong 0xffffffffffffffff m0
-  if ne has_ap_in_mask 45 3 m0 0
-    ret 0
-  end
-  if ne has_ap_in_mask 45 7 m1 0
+  if ne dual_check_vdw2 45 3 7 rev_bits 45 m0 0
     ret 0
   end
   ret 1
 end
 
-fn check_dok26 have ulong to ulong
+fn check_neg45 have ulong to ulong
+  if eq have 0
+    ret 0
+  end
+  m0 = get tot_res 7
+  if eq dual_check_vdw2 46 3 7 or m0 shl ulong 1 45 0
+    ret 0
+  end
+  if eq dual_check_vdw2 46 3 7 m0 0
+    ret 0
+  end
+  brk = ulong 0
+  for i ulong 45 bound 48
+    if ne dual_check_vdw2 45 3 7 xor m0 shl ulong 1 i 0
+      brk = add brk 1
+    end
+  end
+  if eq brk 0
+    ret 0
+  end
+  ret 1
+end
+
+fn check_rev26 have ulong to ulong
+  if eq have 0
+    ret 0
+  end
+  c0 = rev_bits 26 get tot_res 11
+  c1 = rev_bits 26 get tot_res 12
+  c2 = rev_bits 26 get tot_res 13
+  if ne dual_check_vdw3 26 c0 c1 c2 0
+    ret 0
+  end
+  ret 1
+end
+
+fn check_neg26 have ulong to ulong
   if eq have 0
     ret 0
   end
   c0 = get tot_res 11
   c1 = get tot_res 12
   c2 = get tot_res 13
-  fm = sub shl ulong 1 26 1
-  if ne or c0 or c1 c2 fm
+  b26 = shl ulong 1 26
+  if eq dual_check_vdw3 27 or c0 b26 c1 c2 0
     ret 0
   end
-  if or ne and c0 c1 0 or ne and c0 c2 0 ne and c1 c2 0
+  if eq dual_check_vdw3 27 c0 or c1 b26 c2 0
     ret 0
   end
-  if ne has_ap_in_mask 26 3 c0 0
+  if eq dual_check_vdw3 27 c0 c1 or c2 b26 0
     ret 0
   end
-  if ne has_ap_in_mask 26 3 c1 0
-    ret 0
+  brk = ulong 0
+  for i ulong 26 bound 32
+    bi = shl ulong 1 i
+    if ne and c0 bi 0
+      if ne dual_check_vdw3 26 xor c0 bi or c1 bi c2 0
+        brk = add brk 1
+      end
+    end
   end
-  if ne has_ap_in_mask 26 3 c2 0
+  if eq brk 0
     ret 0
   end
   ret 1
 end
 
-fn check_dok44 have ulong to ulong
+fn check_neg44 have ulong to ulong
   if eq have 0
     ret 0
   end
@@ -1159,32 +1323,39 @@ fn check_dok44 have ulong to ulong
   s1 = get tot_res 18
   s2 = get tot_res 19
   s3 = get tot_res 20
-  fm = shl sub shl ulong 1 44 1 1
-  if ne or or s0 s1 or s2 s3 fm
+  b45 = shl ulong 1 45
+  if eq dual_check_s4 45 or s0 b45 s1 s2 s3 0
     ret 0
   end
-  if ne has_schur_in_mask 44 s0 0
+  if eq dual_check_s4 45 s0 or s1 b45 s2 s3 0
     ret 0
   end
-  if ne has_schur_in_mask 44 s1 0
+  if eq dual_check_s4 45 s0 s1 or s2 b45 s3 0
     ret 0
   end
-  if ne has_schur_in_mask 44 s2 0
+  if eq dual_check_s4 45 s0 s1 s2 or s3 b45 0
     ret 0
   end
-  if ne has_schur_in_mask 44 s3 0
+  brk = ulong 0
+  for i ulong 44 bound 48
+    bi = shl ulong 1 add i 1
+    if ne and s0 bi 0
+      if ne dual_check_s4 44 xor s0 bi or s1 bi s2 s3 0
+        brk = add brk 1
+      end
+    end
+  end
+  if eq brk 0
     ret 0
   end
   ret 1
 end
 
-fn aggregate_and_check dt_ms ulong to int
+fn aggregate_workers to ulong
   for k ulong PAYLOAD_U64
     put tot_res k 0
   end
-  have45 = ulong 0
-  have26 = ulong 0
-  have44 = ulong 0
+  hmask = ulong 0
   for w ulong NUM_WORKERS
     base = mul w PAYLOAD_U64
     put tot_res 0 add get tot_res 0 get agg_res add base 0
@@ -1201,28 +1372,38 @@ fn aggregate_and_check dt_ms ulong to int
     put tot_res 22 add get tot_res 22 get agg_res add base 22
     put tot_res 23 add get tot_res 23 get agg_res add base 23
     put tot_res 24 add get tot_res 24 get agg_res add base 24
-    if and eq have45 0 ne get agg_res add base 8 0
+    put tot_res 25 add get tot_res 25 get agg_res add base 25
+    put tot_res 26 add get tot_res 26 get agg_res add base 26
+    put tot_res 27 add get tot_res 27 get agg_res add base 27
+    put tot_res 28 add get tot_res 28 get agg_res add base 28
+    if and eq and hmask 1 0 ne get agg_res add base 8 0
       put tot_res 7 get agg_res add base 7
-      have45 = ulong 1
+      hmask = or hmask 1
     end
-    if and eq have26 0 ne get agg_res add base 14 0
+    if and eq and hmask 2 0 ne get agg_res add base 14 0
       put tot_res 11 get agg_res add base 11
       put tot_res 12 get agg_res add base 12
       put tot_res 13 get agg_res add base 13
-      have26 = ulong 1
+      hmask = or hmask 2
     end
-    if and eq have44 0 ne get agg_res add base 21 0
+    if and eq and hmask 4 0 ne get agg_res add base 21 0
       put tot_res 17 get agg_res add base 17
       put tot_res 18 get agg_res add base 18
       put tot_res 19 get agg_res add base 19
       put tot_res 20 get agg_res add base 20
-      have44 = ulong 1
+      hmask = or hmask 4
     end
   end
+  ret hmask
+end
 
-  dok45 = check_dok45 have45
-  dok26 = check_dok26 have26
-  dok44 = check_dok44 have44
+fn aggregate_and_check dt_ms ulong to int
+  hmask = aggregate_workers
+  rev45 = check_rev45 and hmask 1
+  neg45 = check_neg45 and hmask 1
+  rev26 = check_rev26 and shr hmask 1 1
+  neg26 = check_neg26 and shr hmask 1 1
+  neg44 = check_neg44 and shr hmask 2 1
 
   ostr s_p1
   odec get tot_res 0
@@ -1249,7 +1430,11 @@ fn aggregate_and_check dt_ms ulong to int
   ostr s_w0
   ohex64 get tot_res 7
   ostr s_dok
-  odec dok45
+  odec get tot_res 25
+  ostr s_rok
+  odec rev45
+  ostr s_nok
+  odec neg45
   ostr s_nl
 
   ostr s_h3
@@ -1263,7 +1448,11 @@ fn aggregate_and_check dt_ms ulong to int
   ostr s_w2
   ohex64 get tot_res 13
   ostr s_dok
-  odec dok26
+  odec get tot_res 26
+  ostr s_rok
+  odec rev26
+  ostr s_nok
+  odec neg26
   ostr s_nl
 
   ostr s_h5
@@ -1279,17 +1468,21 @@ fn aggregate_and_check dt_ms ulong to int
   ostr s_w3
   ohex64 get tot_res 20
   ostr s_dok
-  odec dok44
+  odec get tot_res 27
+  ostr s_nok
+  odec neg44
   ostr s_nl
 
   ostr s_tm
   odec get tot_res 23
+  ostr s_derr
+  odec get tot_res 28
   ostr s_ms
   odec dt_ms
   ostr s_nl
   oflush
 
-  if ne get tot_res 24 0
+  if or ne get tot_res 24 0 ne get tot_res 28 0
     ret 30
   end
   note Exact parity with portable single-core collider
@@ -1311,15 +1504,42 @@ fn aggregate_and_check dt_ms ulong to int
   if ne get tot_res 5 0
     ret 31
   end
-  note Heavy threshold checks & dual-oracle witness checks
-  if or eq get tot_res 6 0 or ne get tot_res 9 0 ne dok45 1
+  note Heavy threshold checks & exhaustive dual-oracle + rev + neg_ctrl checks
+  if eq get tot_res 6 0
     ret 32
   end
-  if or eq get tot_res 10 0 or ne get tot_res 15 0 ne dok26 1
+  if ne get tot_res 9 0
+    ret 32
+  end
+  if ne get tot_res 25 get tot_res 6
+    ret 32
+  end
+  if or ne rev45 1 ne neg45 1
+    ret 35
+  end
+  if eq get tot_res 10 0
     ret 33
   end
-  if or eq get tot_res 16 0 or ne get tot_res 22 0 ne dok44 1
+  if ne get tot_res 15 0
+    ret 33
+  end
+  if ne get tot_res 26 get tot_res 10
+    ret 33
+  end
+  if or ne rev26 1 ne neg26 1
+    ret 36
+  end
+  if eq get tot_res 16 0
     ret 34
+  end
+  if ne get tot_res 22 0
+    ret 34
+  end
+  if ne get tot_res 27 get tot_res 16
+    ret 34
+  end
+  if ne neg44 1
+    ret 37
   end
   ret 0
 end

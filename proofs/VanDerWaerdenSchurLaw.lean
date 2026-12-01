@@ -517,7 +517,7 @@ theorem neg_ctrl_schur_S4_mut_elem2 :
 
 end VanDerWaerdenSchurLaw
 
--- Exhaustive #print axioms audit on ALL 29 theorems (must print only [propext, Classical.choice, Quot.sound])
+-- Exhaustive #print axioms audit on ALL 35 theorems (must print only [propext, Classical.choice, Quot.sound])
 #print axioms VanDerWaerdenSchurLaw.schur_strong_implies_weak
 #print axioms VanDerWaerdenSchurLaw.schur_prefix_mono
 #print axioms VanDerWaerdenSchurLaw.schur_recolor_invariance

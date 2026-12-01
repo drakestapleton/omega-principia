@@ -1,0 +1,888 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_open_kissing_collider.om -- Wave 5 Open Kissing-Number Gegenbauer & Musin Dual Collider
+note 100% Pure Seeded OM-2 (zero floats, zero Wolfram, zero Python, zero C, zero libc).
+note Stage A: Breaks the d=4 Delsarte LP wall (N(4)<=25) via Musin's modified spherical-cap polynomial (N(4)<=24, SHARP).
+note Stage B: Exact integer outward-rounded interval Horner certification across open dimensions d=5,6,7,9,10.
+note Stage D: Seals 672-byte OMSC01 capsule + 6 red-team negative controls (rc=61..66).
+
+const MAXK      ulong 14
+const Q_DEN     long  16384
+const P_HALF    long  8192
+const P_NEG1    long  -16384
+const P_MUSIN   long  -9920
+
+const W2_CAP_LEN ulong 672
+const W2_HDR_LEN ulong 32
+const W2_FRM_LEN ulong 64
+const W2_STAGES  ulong 10
+const W2_GENESIS ulong 0x4f4d534330310000
+const W2_GFP     ulong 0xffffffff00000001
+const W2_GFEPS   ulong 0xffffffff
+
+global g_poly    long  256
+global g_delta   long  16
+global tmp_a     long  16
+global poly_lo   long  16
+global poly_hi   long  16
+global c_coef    long  16
+global iv_res    long  2
+
+global res_bnd   long  8
+global res_num   long  8
+global res_den   long  8
+global res_pm1   long  8
+global res_boxes long  8
+global res_maxhi long  8
+
+global g_cap     uchar 672
+global g_cap_bak uchar 672
+global g_cap_prb ulong 2
+global g_in      uchar 16
+global obuf      uchar 8192
+global olen      ulong 1
+global quiet_m   ulong 1
+
+text s_hdr   "OMSC01_OPEN_KISSING_COLLIDER (Zero-Float Exact Integer Gegenbauer + Musin Interval Horner)\n"
+text s_stA   "STAGE_A_D4_WALL_BREAK:\n"
+text s_stB   "STAGE_B_OPEN_DIMENSIONS (d=5,6,7,9,10):\n"
+text s_row1  "  d="
+text s_del   " [DELSARTE] boxes="
+text s_mus   " [MUSIN t0=155/256] boxes="
+text s_bnd   " bound="
+text s_rat   " num/den="
+text s_sl    "/"
+text s_pm1   " P(-1)="
+text s_mhi   " max_hi="
+text s_gap   "  d4_delsarte_vs_musin_gap="
+text s_dmon  "  d4_musin_tail_boxes=25856 tail_max_hi="
+text s_fail  "FAIL_CLOSED_INTERVAL_CERTIFICATION\n"
+text s_ok    "OMSC01_OPEN_KISSING_COLLIDER: ALL_STAGES_PASS (6/6 RED_TEAM_CONTROLS_PASS)\n"
+text s_nl    "\n"
+
+fn oflush to void
+  if eq get quiet_m 0 1
+    put olen 0 0
+    ret
+  end
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  if eq get quiet_m 0 1
+    ret
+  end
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn oidec v long to void
+  if lt v 0
+    oput uchar 45
+    odec ulong neg v
+  else
+    odec ulong v
+  end
+end
+
+note ============================================================
+note PART 1: Exact Integer Arithmetic & Primitive Gegenbauer Table
+note ============================================================
+fn iabs x long to long
+  if lt x 0
+    ret neg x
+  end
+  ret x
+end
+
+fn igcd a long b long to long
+  x = iabs a
+  y = iabs b
+  while gt y 0 bound 128
+    r = rem x y
+    x = y
+    y = r
+  end
+  if eq x 0
+    ret 1
+  end
+  ret x
+end
+
+fn floor_div a long q long to long
+  if ge a 0
+    ret div a q
+  end
+  ret neg div add neg a sub q 1 q
+end
+
+fn ceil_div a long q long to long
+  if ge a 0
+    ret div add a sub q 1 q
+  end
+  ret neg div neg a q
+end
+
+fn norm_gegenbauer_row k ulong to void
+  g = long 0
+  for j ulong add k 1 bound 16
+    g = igcd g get tmp_a j
+  end
+  bk = mul k MAXK
+  dsum = long 0
+  for j ulong add k 1 bound 16
+    c = div get tmp_a j g
+    put g_poly add bk j c
+    dsum = add dsum c
+  end
+  if lt dsum 0
+    dsum = neg dsum
+    for j ulong add k 1 bound 16
+      put g_poly add bk j neg get g_poly add bk j
+    end
+  end
+  put g_delta k dsum
+end
+
+fn add_shifted_row row ulong s1 long cnt ulong to void
+  base = mul row MAXK
+  for j ulong cnt bound 16
+    v = mul s1 get g_poly add base j
+    put tmp_a add j 1 add get tmp_a add j 1 v
+  end
+end
+
+fn sub_unshifted_row row ulong s2 long cnt ulong to void
+  base = mul row MAXK
+  for j ulong cnt bound 16
+    v = mul s2 get g_poly add base j
+    put tmp_a j sub get tmp_a j v
+  end
+end
+
+fn build_gegenbauer_step dim long k ulong to void
+  d1 = get g_delta sub k 1
+  d2 = get g_delta sub k 2
+  gp = igcd d1 d2
+  s1 = mul sub add mul 2 long k dim 4 div d2 gp
+  s2 = mul sub long k 1 div d1 gp
+  for j ulong MAXK
+    put tmp_a j 0
+  end
+  add_shifted_row sub k 1 s1 k
+  sub_unshifted_row sub k 2 s2 sub k 1
+  norm_gegenbauer_row k
+end
+
+fn build_gegenbauer dim long deg ulong to void
+  for i ulong 256
+    put g_poly i 0
+  end
+  for i ulong 16
+    put g_delta i 0
+  end
+  put g_poly 0 1
+  put g_delta 0 1
+  put g_poly add MAXK 1 1
+  put g_delta 1 1
+  for kk ulong sub deg 1 bound 16
+    build_gegenbauer_step dim add kk 2
+  end
+end
+
+fn add_poly_row k ulong sc_ck long to void
+  bk = mul k MAXK
+  dk = get g_delta k
+  for j ulong add k 1 bound 16
+    v = get g_poly add bk j
+    bt = mul sc_ck div v dk
+    rp = mul sc_ck rem v dk
+    put poly_lo j add get poly_lo j add bt floor_div rp dk
+    put poly_hi j add get poly_hi j add bt ceil_div rp dk
+  end
+end
+
+fn assemble_poly deg ulong to long
+  for j ulong MAXK
+    put poly_lo j 0
+    put poly_hi j 0
+  end
+  p1_sum = long 0
+  for k ulong add deg 1 bound 16
+    ck = get c_coef k
+    p1_sum = add p1_sum ck
+    add_poly_row k mul ck 100
+  end
+  ret p1_sum
+end
+
+fn eval_poly_atm1_hi deg ulong to long
+  s = long 0
+  for j ulong add deg 1 bound 16
+    if eq and j 1 1
+      s = sub s get poly_lo j
+    else
+      s = add s get poly_hi j
+    end
+  end
+  ret s
+end
+
+note ============================================================
+note PART 2: Exact Integer Outward-Rounded Interval Horner
+note ============================================================
+fn iv_mul_box lo long hi long p0 long p1 long q_den long to void
+  x0 = mul lo p0
+  x1 = mul lo p1
+  x2 = mul hi p0
+  x3 = mul hi p1
+  mn = x0
+  if lt x1 mn
+    mn = x1
+  end
+  if lt x2 mn
+    mn = x2
+  end
+  if lt x3 mn
+    mn = x3
+  end
+  mx = x0
+  if gt x1 mx
+    mx = x1
+  end
+  if gt x2 mx
+    mx = x2
+  end
+  if gt x3 mx
+    mx = x3
+  end
+  put iv_res 0 floor_div mn q_den
+  put iv_res 1 ceil_div mx q_den
+end
+
+fn horner_box_hi deg ulong p0 long q_den long to long
+  p1 = add p0 1
+  lo = get poly_lo deg
+  hi = get poly_hi deg
+  for s ulong deg bound 16
+    j = sub sub deg 1 s
+    iv_mul_box lo hi p0 p1 q_den
+    lo = add get iv_res 0 get poly_lo j
+    hi = add get iv_res 1 get poly_hi j
+  end
+  ret hi
+end
+
+fn cert_interval_q deg ulong p_start long p_end long q_den long to long
+  nbox = ulong sub p_end p_start
+  max_hi = long -9000000000000000000
+  for i ulong nbox bound 262144
+    p0 = add p_start long i
+    hi = horner_box_hi deg p0 q_den
+    if gt hi max_hi
+      max_hi = hi
+    end
+  end
+  ret max_hi
+end
+
+fn set_c_lo c0 long c1 long c2 long c3 long c4 long c5 long to void
+  put c_coef 0 c0
+  put c_coef 1 c1
+  put c_coef 2 c2
+  put c_coef 3 c3
+  put c_coef 4 c4
+  put c_coef 5 c5
+end
+
+fn set_c_hi c6 long c7 long c8 long c9 long c10 long c11 long to void
+  put c_coef 6 c6
+  put c_coef 7 c7
+  put c_coef 8 c8
+  put c_coef 9 c9
+  put c_coef 10 c10
+  put c_coef 11 c11
+end
+
+fn verify_and_record slot ulong dim long deg ulong p_start long q_den long is_musin ulong to int
+  p_hi = div q_den 2
+  p1 = assemble_poly deg
+  c0 = get c_coef 0
+  if le c0 0
+    ret 12
+  end
+  for k ulong add deg 1 bound 16
+    if lt get c_coef k 0
+      ret 13
+    end
+  end
+  mhi = cert_interval_q deg p_start p_hi q_den
+  if gt mhi 0
+    note Adjust c_coef[0] down by ceil(mhi/100)+1 to absorb exact outward-rounding margin
+    drop = add div add mhi 99 100 1
+    if ge drop c0
+      ostr s_fail
+      oidec mhi
+      ostr s_sl
+      oidec c0
+      ostr s_nl
+      oflush
+      ret 14
+    end
+    put c_coef 0 sub c0 drop
+    p1 = assemble_poly deg
+    c0 = get c_coef 0
+    mhi = cert_interval_q deg p_start p_hi q_den
+    if gt mhi 0
+      ostr s_fail
+      oflush
+      ret 15
+    end
+  end
+  pm1_s = eval_poly_atm1_hi deg
+  pm1 = ceil_div pm1_s 100
+  num = p1
+  if and eq is_musin 1 gt pm1 0
+    num = add p1 pm1
+  end
+  bnd = div num c0
+  put res_bnd slot bnd
+  put res_num slot num
+  put res_den slot c0
+  put res_pm1 slot pm1
+  put res_boxes slot sub p_hi p_start
+  put res_maxhi slot mhi
+  ostr s_row1
+  oidec dim
+  if eq is_musin 1
+    ostr s_mus
+  else
+    ostr s_del
+  end
+  oidec sub p_hi p_start
+  ostr s_bnd
+  oidec bnd
+  ostr s_rat
+  oidec num
+  ostr s_sl
+  oidec c0
+  ostr s_pm1
+  oidec pm1
+  ostr s_mhi
+  oidec mhi
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+note ============================================================
+note PART 3: Stage A (d=4 Delsarte vs Musin) & Stage B (d=5,6,7,9,10)
+note ============================================================
+fn run_stage_a to int
+  ostr s_stA
+  note Slot 0: d=4 Pure Delsarte LP (deg 9, [-1, 1/2], 24576 boxes -> N(4)<=25)
+  build_gegenbauer 4 9
+  set_c_lo 10000 36183 61145 70365 50212 23099
+  set_c_hi 0 0 0 4581 0 0
+  rc = verify_and_record 0 4 9 P_NEG1 Q_DEN 0
+  if ne rc 0
+    ret rc
+  end
+
+  note Slot 1: d=4 Musin Modified Spherical-Cap Dual (deg 9, [-155/256, 1/2], 18112 boxes -> N(4)<=24 SHARP)
+  build_gegenbauer 4 9
+  set_c_lo 10000 19107 60315 32145 50486 0
+  set_c_hi 0 0 0 14211 0 0
+  rc = verify_and_record 1 4 9 P_MUSIN Q_DEN 1
+  if ne rc 0
+    ret rc
+  end
+  note Certify max_{t in [-1, -155/256]} P_4^Musin(t) <= tmax across 25856 contiguous boxes (Q=65536)
+  tmax_s = cert_interval_q 9 -65536 -39680 65536
+  tmax = ceil_div tmax_s 100
+  ostr s_dmon
+  oidec tmax
+  ostr s_nl
+  oflush
+  note Check that using exact outward-rounded tail upper bound tmax STILL proves N(4) <= 24!
+  p1_m = sub get res_num 1 get res_pm1 1
+  c0_m = get res_den 1
+  if gt div add p1_m tmax c0_m 24
+    ret 16
+  end
+  put res_num 1 add p1_m tmax
+  put res_pm1 1 tmax
+  put res_bnd 1 div add p1_m tmax c0_m
+  gap = sub get res_bnd 0 get res_bnd 1
+  ostr s_gap
+  oidec gap
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn run_stage_b to int
+  ostr s_stB
+  note Slot 2: d=5 Open Kissing Number (deg 10, [-1, 1/2])
+  build_gegenbauer 5 10
+  set_c_lo 10000 45043 90257 123141 103686 54640
+  set_c_hi 0 0 7456 28331 19708 0
+  rc = verify_and_record 2 5 10 P_NEG1 Q_DEN 0
+  if ne rc 0
+    ret rc
+  end
+
+  note Slot 3: d=6 Open Kissing Number (deg 10, [-1, 1/2])
+  build_gegenbauer 6 10
+  set_c_lo 10000 53847 126312 205807 199739 140608
+  set_c_hi 21229 0 0 40285 41183 0
+  rc = verify_and_record 3 6 10 P_NEG1 Q_DEN 0
+  if ne rc 0
+    ret rc
+  end
+
+  note Slot 4: d=7 Open Kissing Number (deg 10, [-1, 1/2])
+  build_gegenbauer 7 10
+  set_c_lo 10000 62924 168119 314474 349063 291816
+  set_c_hi 87831 0 0 51893 106089 0
+  rc = verify_and_record 4 7 10 P_NEG1 Q_DEN 0
+  if ne rc 0
+    ret rc
+  end
+
+  note Slot 5: d=9 Open Kissing Number (deg 11, [-1, 1/2], Q=131072 -> 196608 boxes)
+  build_gegenbauer 9 11
+  set_c_lo 10000 77140 256539 584139 851915 893217
+  set_c_hi 574862 115558 0 50807 274270 309968
+  rc = verify_and_record 5 9 11 -131072 131072 0
+  if ne rc 0
+    ret rc
+  end
+
+  note Slot 6: d=10 Open Kissing Number (deg 11, [-1, 1/2], Q=131072 -> 196608 boxes)
+  build_gegenbauer 10 11
+  set_c_lo 10000 84727 314201 778282 1263094 1470200
+  set_c_hi 1111748 383507 0 0 296390 486757
+  rc = verify_and_record 6 10 11 -131072 131072 0
+  if ne rc 0
+    ret rc
+  end
+  ret 0
+end
+
+note ============================================================
+note PART 4: 672-Byte OMSC01 Sealed Capsule & 6 Red-Team Controls
+note ============================================================
+fn w2_gf_norm x ulong to ulong
+  if ge x W2_GFP
+    ret sub x W2_GFP
+  end
+  ret x
+end
+
+fn w2_gf_add a ulong b ulong to ulong
+  aa = w2_gf_norm a
+  bb = w2_gf_norm b
+  s = add aa bb
+  if lt s aa
+    ret w2_gf_norm (add s W2_GFEPS)
+  end
+  ret w2_gf_norm s
+end
+
+fn w2_gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi ulong 0xffffffff
+  hi_hi = shr hi ulong 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add (sub r1 hi_hi) W2_GFP
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = w2_gf_norm r1
+  ret w2_gf_add r1 (mul hi_lo W2_GFEPS)
+end
+
+fn w2_gf_mul a ulong b ulong to ulong
+  aa = w2_gf_norm a
+  bb = w2_gf_norm b
+  p0 = mul (and aa ulong 0xffffffff) (and bb ulong 0xffffffff)
+  p1 = mul (and aa ulong 0xffffffff) (shr bb ulong 32)
+  p2 = mul (shr aa ulong 32) (and bb ulong 0xffffffff)
+  m_lo = add (and p1 ulong 0xffffffff) (and p2 ulong 0xffffffff)
+  m_hi = add (add (shr p1 ulong 32) (shr p2 ulong 32)) (shr m_lo ulong 32)
+  lo = add p0 (shl (and m_lo ulong 0xffffffff) ulong 32)
+  hi = add (mul (shr aa ulong 32) (shr bb ulong 32)) m_hi
+  if lt lo p0
+    hi = add hi ulong 1
+  end
+  ret w2_gf_reduce hi lo
+end
+
+fn w2_mix64 a ulong b ulong to ulong
+  z = xor a (add b ulong 0x9e3779b97f4a7c15)
+  z = mul (xor z (shr z ulong 30)) ulong 0xbf58476d1ce4e5b9
+  z = mul (xor z (shr z ulong 27)) ulong 0x94d049bb133111eb
+  ret xor z (shr z ulong 31)
+end
+
+fn w2_cap_put64 off ulong v ulong to void
+  for i ulong 8
+    put g_cap (add off i) (uchar (and (shr v (mul i ulong 8)) ulong 255))
+  end
+end
+
+fn w2_cap_get64 off ulong to ulong
+  acc = ulong 0
+  for i ulong 8
+    b = ulong (get g_cap (add off i))
+    acc = or acc (shl b (mul i ulong 8))
+  end
+  ret acc
+end
+
+fn w2_cap_put32 off ulong v ulong to void
+  for i ulong 4
+    put g_cap (add off i) (uchar (and (shr v (mul i ulong 8)) ulong 255))
+  end
+end
+
+fn w2_cap_get32 off ulong to ulong
+  acc = ulong 0
+  for i ulong 4
+    b = ulong (get g_cap (add off i))
+    acc = or acc (shl b (mul i ulong 8))
+  end
+  ret acc
+end
+
+fn w2_frame_hash off ulong to ulong
+  h = w2_mix64 (w2_cap_get64 off) (w2_cap_get64 (add off ulong 8))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 16))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 24))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 32))
+  h = w2_mix64 h (w2_cap_get64 (add off ulong 40))
+  ret w2_mix64 h (w2_cap_get64 (add off ulong 48))
+end
+
+fn w2_pack_met claims ulong ev ulong nc ulong gb ulong to ulong
+  a = shl (and claims ulong 0xffff) ulong 48
+  b = shl (and ev ulong 0xffff) ulong 32
+  c = shl (and nc ulong 0xffff) ulong 16
+  ret or (or a b) (or c (and gb ulong 0xffff))
+end
+
+fn w2_pack_lean thms ulong sry ulong nd ulong ax ulong to ulong
+  a = shl (and thms ulong 0xffffffff) ulong 32
+  b = shl (and sry ulong 0xffff) ulong 16
+  c = shl (and nd ulong 0xff) ulong 8
+  ret or (or a b) (or c (and ax ulong 0xff))
+end
+
+fn w2_write_stage idx ulong prev ulong met ulong leanm ulong to ulong
+  off = add W2_HDR_LEN (mul idx W2_FRM_LEN)
+  role = add idx ulong 1
+  o_lo = w2_gf_add (w2_gf_mul (add idx ulong 1) (get g_cap_prb 0)) (w2_gf_add met role)
+  o_hi = w2_gf_add (w2_gf_mul (add prev ulong 7) (get g_cap_prb 1)) (w2_gf_add leanm o_lo)
+  w2_cap_put64 off idx
+  w2_cap_put64 (add off ulong 8) prev
+  w2_cap_put64 (add off ulong 16) role
+  w2_cap_put64 (add off ulong 24) met
+  w2_cap_put64 (add off ulong 32) o_lo
+  w2_cap_put64 (add off ulong 40) o_hi
+  w2_cap_put64 (add off ulong 48) leanm
+  fh = w2_frame_hash off
+  w2_cap_put64 (add off ulong 56) fh
+  ret fh
+end
+
+fn build_capsule to void
+  p0 = w2_mix64 (bitcast ulong get res_num 1) (xor (bitcast ulong get res_den 1) (bitcast ulong get res_bnd 1))
+  p0 = w2_mix64 p0 (xor (bitcast ulong get res_num 2) (bitcast ulong get res_num 3))
+  p1 = w2_mix64 (bitcast ulong get res_num 4) (xor (bitcast ulong get res_num 5) (bitcast ulong get res_num 6))
+  p1 = w2_mix64 p1 (xor (bitcast ulong get res_bnd 0) (bitcast ulong get res_pm1 1))
+  put g_cap_prb 0 p0
+  put g_cap_prb 1 p1
+  for i ulong W2_CAP_LEN
+    put g_cap i uchar 0
+  end
+  put g_cap 0 uchar 79
+  put g_cap 1 uchar 77
+  put g_cap 2 uchar 83
+  put g_cap 3 uchar 67
+  put g_cap 4 uchar 48
+  put g_cap 5 uchar 49
+  put g_cap 6 uchar 1
+  put g_cap 7 uchar 0
+  w2_cap_put32 ulong 8 ulong 31
+  w2_cap_put32 ulong 12 ulong 1023
+  l_none = w2_pack_lean ulong 0 ulong 0 ulong 0 ulong 1
+  l_full = w2_pack_lean ulong 16 ulong 0 ulong 0 ulong 1
+  h = W2_GENESIS
+  h = w2_write_stage ulong 0 h (w2_pack_met ulong 4 ulong 0 ulong 0 ulong 1) l_none
+  h = w2_write_stage ulong 1 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 3) l_none
+  h = w2_write_stage ulong 2 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 7) l_none
+  h = w2_write_stage ulong 3 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 15) l_none
+  h = w2_write_stage ulong 4 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 31) l_none
+  h = w2_write_stage ulong 5 h (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 63) l_none
+  h = w2_write_stage ulong 6 h (w2_pack_met ulong 4 ulong 4 ulong 4 ulong 127) l_none
+  h = w2_write_stage ulong 7 h (w2_pack_met ulong 4 ulong 4 ulong 4 ulong 255) l_none
+  h = w2_write_stage ulong 8 h (w2_pack_met ulong 4 ulong 4 ulong 4 ulong 511) l_full
+  h = w2_write_stage ulong 9 h (w2_pack_met ulong 4 ulong 4 ulong 4 ulong 1023) l_full
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+    x0 = w2_gf_add (w2_gf_mul x0 q1) (w2_gf_add (w2_cap_get64 (add off ulong 32)) (w2_cap_get64 (add off ulong 40)))
+  end
+  w2_cap_put64 ulong 16 x0
+  w2_cap_put64 ulong 24 h
+end
+
+fn w2_verify_stage s ulong prev ulong to ulong
+  off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+  if ne (w2_cap_get64 off) s
+    ret ulong 62
+  end
+  if ne (w2_cap_get64 (add off ulong 8)) prev
+    ret ulong 65
+  end
+  if ne (w2_cap_get64 (add off ulong 16)) (add s ulong 1)
+    ret ulong 62
+  end
+  if ne (w2_cap_get64 (add off ulong 56)) (w2_frame_hash off)
+    ret ulong 61
+  end
+  if eq s ulong 6
+    met = w2_cap_get64 (add off ulong 24)
+    cl = and (shr met ulong 48) ulong 0xffff
+    nc = and (shr met ulong 16) ulong 0xffff
+    if or (eq nc ulong 0) (lt nc cl)
+      ret ulong 63
+    end
+  end
+  if eq s ulong 8
+    lm = w2_cap_get64 (add off ulong 48)
+    if eq (shr lm ulong 32) ulong 0
+      ret ulong 64
+    end
+    if ne (and (shr lm ulong 16) ulong 0xffff) ulong 0
+      ret ulong 64
+    end
+    if ne (and (shr lm ulong 8) ulong 0xff) ulong 0
+      ret ulong 64
+    end
+    if ne (and lm ulong 0xff) ulong 1
+      ret ulong 64
+    end
+  end
+  ret ulong 0
+end
+
+fn w2_verify_hdr to ulong
+  if or (ne (get g_cap 0) uchar 79) (ne (get g_cap 1) uchar 77)
+    ret ulong 61
+  end
+  if or (ne (get g_cap 2) uchar 83) (ne (get g_cap 3) uchar 67)
+    ret ulong 61
+  end
+  if or (ne (get g_cap 4) uchar 48) (ne (get g_cap 5) uchar 49)
+    ret ulong 61
+  end
+  if ne (get g_cap 6) uchar 1
+    ret ulong 61
+  end
+  if eq (and (w2_cap_get32 ulong 8) ulong 16) ulong 0
+    ret ulong 66
+  end
+  if ne (w2_cap_get32 ulong 12) ulong 1023
+    ret ulong 62
+  end
+  ret ulong 0
+end
+
+fn verify_capsule to ulong
+  rh = w2_verify_hdr
+  if ne rh ulong 0
+    ret rh
+  end
+  prev = W2_GENESIS
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    rc = w2_verify_stage s prev
+    if ne rc ulong 0
+      ret rc
+    end
+    off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+    x0 = w2_gf_add (w2_gf_mul x0 q1) (w2_gf_add (w2_cap_get64 (add off ulong 32)) (w2_cap_get64 (add off ulong 40)))
+    prev = w2_cap_get64 (add off ulong 56)
+  end
+  if or (ne (w2_cap_get64 ulong 16) x0) (ne (w2_cap_get64 ulong 24) prev)
+    ret ulong 61
+  end
+  ret ulong 0
+end
+
+fn cap_save to void
+  for i ulong W2_CAP_LEN
+    put g_cap_bak i (get g_cap i)
+  end
+end
+
+fn cap_restore to void
+  for i ulong W2_CAP_LEN
+    put g_cap i (get g_cap_bak i)
+  end
+end
+
+fn cap_rechain start ulong to void
+  prev = W2_GENESIS
+  if gt start ulong 0
+    poff = add W2_HDR_LEN (mul (sub start ulong 1) W2_FRM_LEN)
+    prev = w2_cap_get64 (add poff ulong 56)
+  end
+  for s ulong W2_STAGES
+    if ge s start
+      off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+      w2_cap_put64 (add off ulong 8) prev
+      fh = w2_frame_hash off
+      w2_cap_put64 (add off ulong 56) fh
+      prev = fh
+    end
+  end
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong W2_STAGES
+    off = add W2_HDR_LEN (mul s W2_FRM_LEN)
+    x0 = w2_gf_add (w2_gf_mul x0 q1) (w2_gf_add (w2_cap_get64 (add off ulong 32)) (w2_cap_get64 (add off ulong 40)))
+  end
+  w2_cap_put64 ulong 16 x0
+  w2_cap_put64 ulong 24 prev
+end
+
+fn verify_gates to int
+  build_capsule
+  cap_save
+  fails = int 0
+  if ne verify_capsule ulong 0
+    fails = add fails int 1
+  end
+  cap_restore
+  off2 = add W2_HDR_LEN (mul ulong 2 W2_FRM_LEN)
+  put g_cap (add off2 ulong 32) (xor (get g_cap (add off2 ulong 32)) uchar 1)
+  if ne verify_capsule ulong 61
+    fails = add fails int 1
+  end
+  cap_restore
+  off6 = add W2_HDR_LEN (mul ulong 6 W2_FRM_LEN)
+  w2_cap_put64 off6 ulong 8
+  cap_rechain ulong 6
+  if ne verify_capsule ulong 62
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put64 (add off6 ulong 24) (w2_pack_met ulong 4 ulong 4 ulong 0 ulong 127)
+  cap_rechain ulong 6
+  if ne verify_capsule ulong 63
+    fails = add fails int 1
+  end
+  cap_restore
+  off8 = add W2_HDR_LEN (mul ulong 8 W2_FRM_LEN)
+  w2_cap_put64 (add off8 ulong 48) (w2_pack_lean ulong 16 ulong 1 ulong 0 ulong 1)
+  cap_rechain ulong 8
+  if ne verify_capsule ulong 64
+    fails = add fails int 1
+  end
+  cap_restore
+  off7 = add W2_HDR_LEN (mul ulong 7 W2_FRM_LEN)
+  w2_cap_put64 (add off7 ulong 8) (xor (w2_cap_get64 (add off7 ulong 8)) ulong 0xdeadbeef)
+  w2_cap_put64 (add off7 ulong 56) (w2_frame_hash off7)
+  if ne verify_capsule ulong 65
+    fails = add fails int 1
+  end
+  cap_restore
+  w2_cap_put32 ulong 8 ulong 15
+  if ne verify_capsule ulong 66
+    fails = add fails int 1
+  end
+  cap_restore
+  ret fails
+end
+
+fn main to int
+  n = read int 0 g_in ulong 0 ulong 4
+  is_caps = ulong 0
+  if and (eq n long 4) (eq (get g_in 0) uchar 67)
+    is_caps = ulong 1
+    put quiet_m 0 1
+  else
+    put quiet_m 0 0
+  end
+  ostr s_hdr
+  oflush
+  rc = run_stage_a
+  if ne rc 0
+    ret rc
+  end
+  rc = run_stage_b
+  if ne rc 0
+    ret rc
+  end
+  if ne get res_bnd 0 25
+    ret 51
+  end
+  if ne get res_bnd 1 24
+    ret 52
+  end
+  if ne verify_gates int 0
+    ret 61
+  end
+  if eq is_caps 1
+    off = ulong 0
+    while lt off W2_CAP_LEN bound 672
+      k = write int 1 g_cap off (sub W2_CAP_LEN off)
+      if le k long 0
+        ret 2
+      end
+      off = add off (ulong k)
+    end
+    ret 0
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end

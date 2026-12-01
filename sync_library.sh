@@ -54,6 +54,7 @@ $ROOT/paper/van_der_waerden_schur_collider.omp
 $ROOT/paper/collatz_2adic_parity_cycle_collider.omp
 $ROOT/paper/abc_frey_szpiro_bsd_collider.omp
 $ROOT/paper/pell_cf_class_number_collider.omp
+$ROOT/paper/mertens_chebyshev_prime_collider.omp
 "
 
 for c in $CAPSULES; do

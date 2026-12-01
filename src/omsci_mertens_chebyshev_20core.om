@@ -1,0 +1,920 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_mertens_chebyshev_20core.om -- 20-Core DGX Spark Grace Segmented Sieve
+note Exact Zero-Float Mertens M(x), Chebyshev Prime-Race Bias (Delta_4, Delta_3),
+note Liouville Polya L(x), & Twin-Prime Collider through x = 100,000,000 (10^8).
+note Two-pass fail-closed parallel prefix scan with waitpid status checks, exact
+note single-core parity at x = 10^6, and exact Mertens-Divisor hyperbola checks at 10^6, 10^7, 10^8.
+note 100% Pure Seeded OM-2 (zero Wolfram, zero C, zero libc, zero Python, zero floats).
+
+const NUM_WORKERS ulong 20
+const CHUNK_SZ    ulong 5000000
+const SEG_SZ      ulong 100000
+const SEGS_PER_W  ulong 50
+const BASE_LIM    ulong 10000
+const PAY1_U64    ulong 20
+const PAY1_BYT    ulong 160
+const PAY2_U64    ulong 16
+const PAY2_BYT    ulong 128
+
+global bp_flag    uchar 10001
+global bp_list    ulong 1400
+global bp_cnt     ulong 1
+
+global rem_val    uint  100000
+global mu_arr     uchar 100000
+global lam_arr    uchar 100000
+global pr_arr     uchar 100000
+
+global pbuf       uchar 8
+global pids       int   20
+global out_rd_fds int   20
+global wstatus    uchar 4
+global w_out_buf  uchar 256
+global rcv_buf    uchar 256
+
+global p1_agg     ulong 400
+global p2_agg     ulong 320
+global off_M      long  20
+global off_L      long  20
+global off_D4     long  20
+global off_D3     long  20
+
+note Worker local state for Pass 1 & Pass 2
+global w_res      ulong 24
+global w_prev2    uchar 1
+global w_prev1    uchar 1
+global w_cur_M    long  1
+global w_cur_L    long  1
+global w_cur_D4   long  1
+global w_cur_D3   long  1
+global w_mzeros   ulong 1
+global w_lzeros   ulong 1
+global w_lpos     ulong 1
+global w_minL     long  1
+global w_minL_n   ulong 1
+global w_d4_neg_p ulong 1
+global w_d4_neg_n ulong 1
+global w_min_d4   long  1
+global w_min_d4_n ulong 1
+global w_d3_neg   ulong 1
+global w_max_d3   long  1
+global w_max_d3_n ulong 1
+global w_e100_m   long  1
+global w_e100_n   ulong 1
+global w_e100_m2  ulong 1
+global w_e10k_m   long  1
+global w_e10k_n   ulong 1
+global w_e10k_m2  ulong 1
+
+global obuf       uchar 8192
+global olen       ulong 1
+global dec_buf    ulong 30
+global p2_tot     ulong 16
+
+text s_hdr   "OMSC01_MERTENS_CHEBYSHEV_20CORE (N=100,000,000, 20-core Grace ARMv9, zero-float pure OM-2)\n"
+text s_p1e6  "  parity_1e6: pi="
+text s_d1e7  "  decade_1e7: pi="
+text s_d1e8  "  decade_1e8: pi="
+text s_p41   " pi41="
+text s_p43   " pi43="
+text s_d4    " D4="
+text s_p31   " pi31="
+text s_p32   " pi32="
+text s_d3    " D3="
+text s_M     " M="
+text s_L     " L="
+text s_tw    " twin="
+text s_mdiv  " mdiv="
+text s_bias  "  chebyshev_1e8: d4_neg_primes="
+text s_d4nn  " d4_neg_ints="
+text s_md4   " min_D4="
+text s_at    "@"
+text s_d3n   " d3_neg_cnt="
+text s_mxd3  " max_D3="
+text s_mert  "  mertens_polya_1e8: M_zeros="
+text s_e100  " ext_M2_over_n(n>=100)="
+text s_e10k  " ext_M2_over_n(n>=10000)="
+text s_sl    "^2/"
+text s_lpos  " polya_pos="
+text s_lz    " polya_zeros="
+text s_minL  " min_L="
+text s_tm    "  wall_ms="
+text s_fail  "OMSC01_MERTENS_CHEBYSHEV_20CORE: FAIL rc="
+text s_ok    "OMSC01_MERTENS_CHEBYSHEV_20CORE: PASS\n"
+text s_nl    "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  for i ulong n bound 24
+    oput get d sub sub n 1 i
+  end
+end
+
+fn oidec v long to void
+  if lt v 0
+    oput uchar 45
+    odec ulong sub 0 v
+  else
+    odec ulong v
+  end
+end
+
+fn flip_mu v uchar to uchar
+  if eq v uchar 1
+    ret uchar 2
+  end
+  if eq v uchar 2
+    ret uchar 1
+  end
+  ret uchar 0
+end
+
+fn flip_lam v uchar to uchar
+  if eq v uchar 1
+    ret uchar 2
+  end
+  ret uchar 1
+end
+
+fn init_base_primes to void
+  for i ulong 10001 bound 10001
+    put bp_flag i uchar 1
+  end
+  put bp_flag 0 uchar 0
+  put bp_flag 1 uchar 0
+  p = ulong 2
+  while le mul p p BASE_LIM bound 120
+    if eq get bp_flag p uchar 1
+      m = mul p p
+      while le m BASE_LIM bound 10001
+        put bp_flag m uchar 0
+        m = add m p
+      end
+    end
+    p = add p 1
+  end
+  cnt = ulong 0
+  for q ulong 10001 bound 10001
+    if eq get bp_flag q uchar 1
+      put bp_list cnt q
+      cnt = add cnt 1
+    end
+  end
+  put bp_cnt 0 cnt
+end
+
+fn is_prime_base n ulong to uchar
+  if lt n 2
+    ret uchar 0
+  end
+  nbp = get bp_cnt 0
+  for i ulong nbp bound 1400
+    p = get bp_list i
+    if gt mul p p n
+      ret uchar 1
+    end
+    if eq rem n p 0
+      if eq n p
+        ret uchar 1
+      end
+      ret uchar 0
+    end
+  end
+  ret uchar 1
+end
+
+fn sieve_mark_prime seg_lo ulong seg_hi ulong p ulong to void
+  first = mul div sub add seg_lo p 1 p p
+  m = first
+  while le m seg_hi bound 100001
+    idx = sub m seg_lo
+    if gt m p
+      put pr_arr idx uchar 0
+    end
+    v = ulong get rem_val idx
+    v = div v p
+    if eq rem v p 0
+      put mu_arr idx uchar 0
+      e = ulong 1
+      while eq rem v p 0 bound 32
+        v = div v p
+        e = add e 1
+      end
+      if eq and e 1 1
+        put lam_arr idx flip_lam get lam_arr idx
+      end
+    else
+      put mu_arr idx flip_mu get mu_arr idx
+      put lam_arr idx flip_lam get lam_arr idx
+    end
+    put rem_val idx uint v
+    m = add m p
+  end
+end
+
+fn sieve_segment seg_lo ulong seg_hi ulong to void
+  for idx ulong SEG_SZ bound 100000
+    put rem_val idx uint add seg_lo idx
+    put mu_arr idx uchar 1
+    put lam_arr idx uchar 1
+    put pr_arr idx uchar 1
+  end
+  if eq seg_lo 1
+    put pr_arr 0 uchar 0
+  end
+  nbp = get bp_cnt 0
+  for bi ulong nbp bound 1400
+    sieve_mark_prime seg_lo seg_hi get bp_list bi
+  end
+end
+
+fn pack_u64_le off ulong v ulong to void
+  for i ulong 8 bound 8
+    put w_out_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn unpack_u64_le off ulong to ulong
+  acc = ulong 0
+  for i ulong 8 bound 8
+    b = ulong get rcv_buf add off i
+    acc = or acc shl b mul i 8
+  end
+  ret acc
+end
+
+fn read_pbuf_i32 off ulong to int
+  v = ulong 0
+  for i ulong 4 bound 4
+    v = or v shl ulong get pbuf add off i mul i 8
+  end
+  ret int v
+end
+
+fn read_wstatus_u32 to ulong
+  v = ulong 0
+  for i ulong 4 bound 4
+    v = or v shl ulong get wstatus i mul i 8
+  end
+  ret v
+end
+
+fn pass1_consume seg_lo ulong to void
+  for idx ulong SEG_SZ bound 100000
+    n = add seg_lo idx
+    mu_c = get mu_arr idx
+    lam_c = get lam_arr idx
+    if gt get rem_val idx uint 1
+      mu_c = flip_mu mu_c
+      lam_c = flip_lam lam_c
+    end
+    mu_v = long 0
+    if eq mu_c uchar 1
+      mu_v = long 1
+    end
+    if eq mu_c uchar 2
+      mu_v = long -1
+    end
+    put w_res 5 bitcast ulong add bitcast long get w_res 5 mu_v
+    if ne mu_v 0
+      if le n 1000000
+        q6 = mul mu_v long div 1000000 n
+        put w_res 8 bitcast ulong add bitcast long get w_res 8 q6
+      end
+      if le n 10000000
+        q7 = mul mu_v long div 10000000 n
+        put w_res 9 bitcast ulong add bitcast long get w_res 9 q7
+      end
+      q8 = mul mu_v long div 100000000 n
+      put w_res 10 bitcast ulong add bitcast long get w_res 10 q8
+    end
+    if eq lam_c uchar 1
+      put w_res 6 bitcast ulong add bitcast long get w_res 6 1
+    else
+      put w_res 6 bitcast ulong sub bitcast long get w_res 6 1
+    end
+    isp = get pr_arr idx
+    if eq isp uchar 1
+      put w_res 0 add get w_res 0 1
+      r4 = and n 3
+      if eq r4 1
+        put w_res 1 add get w_res 1 1
+      end
+      if eq r4 3
+        put w_res 2 add get w_res 2 1
+      end
+      r3 = rem n 3
+      if eq r3 1
+        put w_res 3 add get w_res 3 1
+      end
+      if eq r3 2
+        put w_res 4 add get w_res 4 1
+      end
+      if and ge n 5 eq get w_prev2 0 uchar 1
+        put w_res 7 add get w_res 7 1
+      end
+    end
+    put w_prev2 0 get w_prev1 0
+    put w_prev1 0 isp
+    if eq n 1000000
+      put w_res 11 get w_res 0
+      put w_res 12 get w_res 1
+      put w_res 13 get w_res 2
+      put w_res 14 get w_res 3
+      put w_res 15 get w_res 4
+      put w_res 16 get w_res 5
+      put w_res 17 get w_res 6
+      put w_res 18 get w_res 7
+    end
+  end
+end
+
+fn run_child_p1 w ulong wr_fd int to void
+  for k ulong PAY1_U64 bound 24
+    put w_res k 0
+  end
+  base_lo = add mul w CHUNK_SZ 1
+  if eq w 0
+    put w_prev2 0 uchar 0
+    put w_prev1 0 uchar 0
+  else
+    put w_prev2 0 is_prime_base sub base_lo 2
+    put w_prev1 0 is_prime_base sub base_lo 1
+  end
+  for s ulong SEGS_PER_W bound 50
+    slo = add base_lo mul s SEG_SZ
+    shi = sub add slo SEG_SZ 1
+    sieve_segment slo shi
+    pass1_consume slo
+  end
+  for k2 ulong PAY1_U64 bound 24
+    pack_u64_le mul k2 8 get w_res k2
+  end
+  sent = ulong 0
+  while lt sent PAY1_BYT bound 256
+    kw = write wr_fd w_out_buf sent sub PAY1_BYT sent
+    if le kw 0
+      exit 91
+    end
+    sent = add sent ulong kw
+  end
+  cw = fclose wr_fd
+  exit 0
+end
+
+fn update_p2_ext n ulong cur_M long to void
+  m_abs = cur_M
+  if lt m_abs 0
+    m_abs = sub 0 m_abs
+  end
+  m2 = mul ulong m_abs ulong m_abs
+  if ge n 100
+    if gt mul m2 get w_e100_n 0 mul get w_e100_m2 0 n
+      put w_e100_m 0 cur_M
+      put w_e100_n 0 n
+      put w_e100_m2 0 m2
+    end
+  end
+  if ge n 10000
+    if gt mul m2 get w_e10k_n 0 mul get w_e10k_m2 0 n
+      put w_e10k_m 0 cur_M
+      put w_e10k_n 0 n
+      put w_e10k_m2 0 m2
+    end
+  end
+end
+
+fn pass2_consume seg_lo ulong to void
+  for idx ulong SEG_SZ bound 100000
+    n = add seg_lo idx
+    mu_c = get mu_arr idx
+    lam_c = get lam_arr idx
+    if gt get rem_val idx uint 1
+      mu_c = flip_mu mu_c
+      lam_c = flip_lam lam_c
+    end
+    cur_M = get w_cur_M 0
+    if eq mu_c uchar 1
+      cur_M = add cur_M 1
+    end
+    if eq mu_c uchar 2
+      cur_M = sub cur_M 1
+    end
+    put w_cur_M 0 cur_M
+    if eq cur_M 0
+      put w_mzeros 0 add get w_mzeros 0 1
+    end
+    update_p2_ext n cur_M
+
+    cur_L = get w_cur_L 0
+    if eq lam_c uchar 1
+      cur_L = add cur_L 1
+    else
+      cur_L = sub cur_L 1
+    end
+    put w_cur_L 0 cur_L
+    if ge n 2
+      if gt cur_L 0
+        put w_lpos 0 add get w_lpos 0 1
+      end
+      if eq cur_L 0
+        put w_lzeros 0 add get w_lzeros 0 1
+      end
+      if lt cur_L get w_minL 0
+        put w_minL 0 cur_L
+        put w_minL_n 0 n
+      end
+    end
+
+    isp = get pr_arr idx
+    d4 = get w_cur_D4 0
+    d3 = get w_cur_D3 0
+    if eq isp uchar 1
+      r4 = and n 3
+      if eq r4 1
+        d4 = sub d4 1
+      end
+      if eq r4 3
+        d4 = add d4 1
+      end
+      r3 = rem n 3
+      if eq r3 1
+        d3 = sub d3 1
+      end
+      if eq r3 2
+        d3 = add d3 1
+      end
+      put w_cur_D4 0 d4
+      put w_cur_D3 0 d3
+    end
+    if lt d4 0
+      put w_d4_neg_n 0 add get w_d4_neg_n 0 1
+      if eq isp uchar 1
+        put w_d4_neg_p 0 add get w_d4_neg_p 0 1
+      end
+    end
+    if lt d4 get w_min_d4 0
+      put w_min_d4 0 d4
+      put w_min_d4_n 0 n
+    end
+    if lt d3 0
+      put w_d3_neg 0 add get w_d3_neg 0 1
+    end
+    if gt d3 get w_max_d3 0
+      put w_max_d3 0 d3
+      put w_max_d3_n 0 n
+    end
+  end
+end
+
+fn run_child_p2 w ulong wr_fd int to void
+  put w_cur_M 0 get off_M w
+  put w_cur_L 0 get off_L w
+  put w_cur_D4 0 get off_D4 w
+  put w_cur_D3 0 get off_D3 w
+  put w_mzeros 0 0
+  put w_lzeros 0 0
+  put w_lpos 0 0
+  put w_minL 0 0
+  put w_minL_n 0 0
+  put w_d4_neg_p 0 0
+  put w_d4_neg_n 0 0
+  put w_min_d4 0 1000000
+  put w_min_d4_n 0 0
+  put w_d3_neg 0 0
+  put w_max_d3 0 -1000000
+  put w_max_d3_n 0 0
+  put w_e100_m 0 0
+  put w_e100_n 0 1
+  put w_e100_m2 0 0
+  put w_e10k_m 0 0
+  put w_e10k_n 0 1
+  put w_e10k_m2 0 0
+
+  base_lo = add mul w CHUNK_SZ 1
+  for s ulong SEGS_PER_W bound 50
+    slo = add base_lo mul s SEG_SZ
+    shi = sub add slo SEG_SZ 1
+    sieve_segment slo shi
+    pass2_consume slo
+  end
+
+  put w_res 0 get w_mzeros 0
+  put w_res 1 get w_lzeros 0
+  put w_res 2 get w_lpos 0
+  put w_res 3 bitcast ulong get w_minL 0
+  put w_res 4 get w_minL_n 0
+  put w_res 5 get w_d4_neg_p 0
+  put w_res 6 get w_d4_neg_n 0
+  put w_res 7 bitcast ulong get w_min_d4 0
+  put w_res 8 get w_min_d4_n 0
+  put w_res 9 get w_d3_neg 0
+  put w_res 10 bitcast ulong get w_max_d3 0
+  put w_res 11 get w_max_d3_n 0
+  put w_res 12 bitcast ulong get w_e100_m 0
+  put w_res 13 get w_e100_n 0
+  put w_res 14 bitcast ulong get w_e10k_m 0
+  put w_res 15 get w_e10k_n 0
+
+  for k2 ulong PAY2_U64 bound 16
+    pack_u64_le mul k2 8 get w_res k2
+  end
+  sent = ulong 0
+  while lt sent PAY2_BYT bound 256
+    kw = write wr_fd w_out_buf sent sub PAY2_BYT sent
+    if le kw 0
+      exit 92
+    end
+    sent = add sent ulong kw
+  end
+  cw = fclose wr_fd
+  exit 0
+end
+
+fn spawn_pass pass_id ulong w ulong to long
+  if lt pipefds pbuf 0 8 0 0
+    ret -11
+  end
+  out_rd = read_pbuf_i32 0
+  out_wr = read_pbuf_i32 4
+  pid = fork
+  if lt pid 0
+    ret -12
+  end
+  if eq pid 0
+    c_r = fclose out_rd
+    if eq pass_id 1
+      run_child_p1 w out_wr
+    else
+      run_child_p2 w out_wr
+    end
+  end
+  c_w = fclose out_wr
+  put pids w int pid
+  put out_rd_fds w out_rd
+  ret 0
+end
+
+fn read_pass_worker pass_id ulong w ulong fd int to long
+  nbyt = PAY1_BYT
+  nu64 = PAY1_U64
+  if eq pass_id 2
+    nbyt = PAY2_BYT
+    nu64 = PAY2_U64
+  end
+  tot = ulong 0
+  while lt tot nbyt bound 256
+    k = read fd rcv_buf tot sub nbyt tot
+    if le k 0
+      ret -21
+    end
+    tot = add tot ulong k
+  end
+  base = mul w nu64
+  for k ulong nu64 bound 24
+    if eq pass_id 1
+      put p1_agg add base k unpack_u64_le mul k 8
+    else
+      put p2_agg add base k unpack_u64_le mul k 8
+    end
+  end
+  ret 0
+end
+
+fn run_parallel_pass pass_id ulong to int
+  for w ulong NUM_WORKERS bound 20
+    if lt spawn_pass pass_id w 0
+      ret 201
+    end
+  end
+  for w2 ulong NUM_WORKERS bound 20
+    fd = get out_rd_fds w2
+    rr = read_pass_worker pass_id w2 fd
+    cf = fclose fd
+    if lt rr 0
+      ret 202
+    end
+  end
+  for w3 ulong NUM_WORKERS bound 20
+    wp = waitpid get pids w3 wstatus 0 4 0
+    if or le wp 0 ne read_wstatus_u32 0
+      ret 203
+    end
+  end
+  ret 0
+end
+
+fn compute_prefix_offsets to void
+  rM = long 0
+  rL = long 0
+  rD4 = long 0
+  rD3 = long 0
+  for w ulong NUM_WORKERS bound 20
+    put off_M w rM
+    put off_L w rL
+    put off_D4 w rD4
+    put off_D3 w rD3
+    b = mul w PAY1_U64
+    rM = add rM bitcast long get p1_agg add b 5
+    rL = add rL bitcast long get p1_agg add b 6
+    rD4 = add rD4 sub long get p1_agg add b 2 long get p1_agg add b 1
+    rD3 = add rD3 sub long get p1_agg add b 4 long get p1_agg add b 3
+  end
+end
+
+fn print_dec_slot slot ulong to void
+  b = mul slot 10
+  if eq slot 0
+    ostr s_p1e6
+  end
+  if eq slot 1
+    ostr s_d1e7
+  end
+  if eq slot 2
+    ostr s_d1e8
+  end
+  odec get dec_buf b
+  ostr s_p41
+  odec get dec_buf add b 1
+  ostr s_p43
+  odec get dec_buf add b 2
+  ostr s_d4
+  oidec sub long get dec_buf add b 2 long get dec_buf add b 1
+  ostr s_p31
+  odec get dec_buf add b 3
+  ostr s_p32
+  odec get dec_buf add b 4
+  ostr s_d3
+  oidec sub long get dec_buf add b 4 long get dec_buf add b 3
+  ostr s_M
+  oidec bitcast long get dec_buf add b 5
+  ostr s_L
+  oidec bitcast long get dec_buf add b 6
+  ostr s_tw
+  odec get dec_buf add b 7
+  ostr s_mdiv
+  oidec bitcast long get dec_buf add b 8
+  ostr s_nl
+end
+
+fn fill_decades to void
+  note Slot 0: 1e6 parity from worker 0
+  put dec_buf 0 get p1_agg 11
+  put dec_buf 1 get p1_agg 12
+  put dec_buf 2 get p1_agg 13
+  put dec_buf 3 get p1_agg 14
+  put dec_buf 4 get p1_agg 15
+  put dec_buf 5 get p1_agg 16
+  put dec_buf 6 get p1_agg 17
+  put dec_buf 7 get p1_agg 18
+  put dec_buf 8 get p1_agg 8
+  note Slot 1: 1e7 = sum of workers 0..1
+  b1 = PAY1_U64
+  for j ulong 8 bound 8
+    d1 = add 10 j
+    v1 = add get p1_agg j get p1_agg add b1 j
+    put dec_buf d1 v1
+  end
+  put dec_buf 18 bitcast ulong add bitcast long get p1_agg 9 bitcast long get p1_agg add b1 9
+  note Slot 2: 1e8 = sum of all 20 workers
+  for j2 ulong 9 bound 9
+    put dec_buf add 20 j2 0
+  end
+  for w ulong NUM_WORKERS bound 20
+    b = mul w PAY1_U64
+    for j3 ulong 8 bound 8
+      d2 = add 20 j3
+      v2 = add get dec_buf d2 get p1_agg add b j3
+      put dec_buf d2 v2
+    end
+    m8_d = bitcast long get p1_agg add b 10
+    put dec_buf 28 bitcast ulong add bitcast long get dec_buf 28 m8_d
+  end
+end
+
+fn agg_pass2_totals to void
+  for k ulong 16 bound 16
+    put p2_tot k 0
+  end
+  put p2_tot 7 bitcast ulong long 1000000
+  put p2_tot 10 bitcast ulong long -1000000
+  put p2_tot 13 1
+  put p2_tot 15 1
+  e100_m2 = ulong 0
+  e10k_m2 = ulong 0
+  for w2 ulong NUM_WORKERS bound 20
+    b2 = mul w2 PAY2_U64
+    put p2_tot 0 add get p2_tot 0 get p2_agg b2
+    put p2_tot 1 add get p2_tot 1 get p2_agg add b2 1
+    put p2_tot 2 add get p2_tot 2 get p2_agg add b2 2
+    if lt bitcast long get p2_agg add b2 3 bitcast long get p2_tot 3
+      put p2_tot 3 get p2_agg add b2 3
+      put p2_tot 4 get p2_agg add b2 4
+    end
+    put p2_tot 5 add get p2_tot 5 get p2_agg add b2 5
+    put p2_tot 6 add get p2_tot 6 get p2_agg add b2 6
+    if lt bitcast long get p2_agg add b2 7 bitcast long get p2_tot 7
+      put p2_tot 7 get p2_agg add b2 7
+      put p2_tot 8 get p2_agg add b2 8
+    end
+    put p2_tot 9 add get p2_tot 9 get p2_agg add b2 9
+    if gt bitcast long get p2_agg add b2 10 bitcast long get p2_tot 10
+      put p2_tot 10 get p2_agg add b2 10
+      put p2_tot 11 get p2_agg add b2 11
+    end
+    cm = bitcast long get p2_agg add b2 12
+    cn = get p2_agg add b2 13
+    if lt cm 0
+      cm = sub 0 cm
+    end
+    cm2 = mul ulong cm ulong cm
+    if gt mul cm2 get p2_tot 13 mul e100_m2 cn
+      put p2_tot 12 get p2_agg add b2 12
+      put p2_tot 13 cn
+      e100_m2 = cm2
+    end
+    km = bitcast long get p2_agg add b2 14
+    kn = get p2_agg add b2 15
+    if lt km 0
+      km = sub 0 km
+    end
+    km2 = mul ulong km ulong km
+    if gt mul km2 get p2_tot 15 mul e10k_m2 kn
+      put p2_tot 14 get p2_agg add b2 14
+      put p2_tot 15 kn
+      e10k_m2 = km2
+    end
+  end
+end
+
+fn print_pass2_summary dt_ms ulong to void
+  ostr s_bias
+  odec get p2_tot 5
+  ostr s_d4nn
+  odec get p2_tot 6
+  ostr s_md4
+  oidec bitcast long get p2_tot 7
+  ostr s_at
+  odec get p2_tot 8
+  ostr s_d3n
+  odec get p2_tot 9
+  ostr s_mxd3
+  oidec bitcast long get p2_tot 10
+  ostr s_at
+  odec get p2_tot 11
+  ostr s_nl
+  ostr s_mert
+  odec get p2_tot 0
+  ostr s_e100
+  oidec bitcast long get p2_tot 12
+  ostr s_sl
+  odec get p2_tot 13
+  ostr s_e10k
+  oidec bitcast long get p2_tot 14
+  ostr s_sl
+  odec get p2_tot 15
+  ostr s_lpos
+  odec get p2_tot 2
+  ostr s_lz
+  odec get p2_tot 1
+  ostr s_minL
+  oidec bitcast long get p2_tot 3
+  ostr s_at
+  odec get p2_tot 4
+  ostr s_nl
+  ostr s_tm
+  odec dt_ms
+  ostr s_nl
+  oflush
+end
+
+fn verify_all_invariants to int
+  if or ne get dec_buf 0 78498 ne bitcast long get dec_buf 5 212
+    ret 31
+  end
+  if or ne bitcast long get dec_buf 6 -530 ne get dec_buf 7 8169
+    ret 31
+  end
+  if or ne get dec_buf 1 39175 ne get dec_buf 2 39322
+    ret 32
+  end
+  if or ne get dec_buf 3 39231 ne get dec_buf 4 39266
+    ret 32
+  end
+  if or ne get dec_buf 10 664579 ne bitcast long get dec_buf 15 1037
+    ret 33
+  end
+  if ne get dec_buf 17 58980
+    ret 33
+  end
+  if or ne get dec_buf 20 5761455 ne bitcast long get dec_buf 25 1928
+    ret 34
+  end
+  if ne get dec_buf 27 440312
+    ret 34
+  end
+  if or ne bitcast long get dec_buf 8 1 ne bitcast long get dec_buf 18 1
+    ret 35
+  end
+  if ne bitcast long get dec_buf 28 1
+    ret 35
+  end
+  for sl ulong 3 bound 3
+    b = mul sl 10
+    if ne get dec_buf b add 1 add get dec_buf add b 1 get dec_buf add b 2
+      ret 36
+    end
+    if ne get dec_buf b add 1 add get dec_buf add b 3 get dec_buf add b 4
+      ret 37
+    end
+  end
+  if or ne get p2_tot 9 0 ne get p2_tot 2 0
+    ret 38
+  end
+  ret 0
+end
+
+fn aggregate_and_verify dt_ms ulong to int
+  fill_decades
+  print_dec_slot 0
+  print_dec_slot 1
+  print_dec_slot 2
+  agg_pass2_totals
+  print_pass2_summary dt_ms
+  ret verify_all_invariants
+end
+
+fn main to int
+  ostr s_hdr
+  oflush
+  t0 = ulong monons
+  init_base_primes
+  rc1 = run_parallel_pass 1
+  if ne rc1 int 0
+    ostr s_fail
+    odec ulong rc1
+    ostr s_nl
+    oflush
+    ret rc1
+  end
+  compute_prefix_offsets
+  rc2 = run_parallel_pass 2
+  if ne rc2 int 0
+    ostr s_fail
+    odec ulong rc2
+    ostr s_nl
+    oflush
+    ret rc2
+  end
+  t1 = ulong monons
+  dt_ms = div sub t1 t0 1000000
+  if eq dt_ms 0
+    dt_ms = ulong 1
+  end
+  rc3 = aggregate_and_verify dt_ms
+  if ne rc3 int 0
+    ostr s_fail
+    odec ulong rc3
+    ostr s_nl
+    oflush
+    ret rc3
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end

@@ -48,14 +48,18 @@ global pids        int   18
 global out_rd_fds  int   18
 global pbuf        uchar 16
 global cmask       uchar 16
-global slice_out   uchar 96
-global rcv_buf     uchar 96
+global slice_out   uchar 608
+global rcv_buf     uchar 608
 global wstatus     uchar 16
 global obuf        uchar 4096
 global olen        ulong 1
 
 global w_stats     ulong 12
 global tot_stats   ulong 12
+global w_r48_h     ulong 64
+global w_r48_hc    ulong 1
+global g_all_h     ulong 1024
+global g_all_hc    ulong 1
 
 text s_hdr   "OMSC01_MATMUL4X4_HENSEL_20CORE (Grace cores 2..19, 18 workers x 400 plus-bridges x 1500 flips)\n"
 text s_base  "STRASSEN_R49_SANITY: brent_mod2_err="
@@ -69,6 +73,7 @@ text s_res   "SWEEP_20CORE: r47_new="
 text s_r47l  " r47_lift="
 text s_r47o  " r47_obs="
 text s_r48   " r48_tested="
+text s_r48u  " r48_unique="
 text s_r48l  " r48_lift="
 text s_r48o  " r48_obs="
 text s_jmin  " r48_jrk_min="
@@ -920,8 +925,35 @@ fn eval_and_record_r47 to void
   end
 end
 
+fn record_worker_hash h ulong to void
+  cnt = get w_r48_hc 0
+  for k ulong cnt bound 64
+    if eq get w_r48_h k h
+      ret
+    end
+  end
+  if lt cnt 64
+    put w_r48_h cnt h
+    put w_r48_hc 0 add cnt 1
+  end
+end
+
+fn insert_global_hash h ulong to void
+  cnt = get g_all_hc 0
+  for k ulong cnt bound 1024
+    if eq get g_all_h k h
+      ret
+    end
+  end
+  if lt cnt 1024
+    put g_all_h cnt h
+    put g_all_hc 0 add cnt 1
+  end
+end
+
 fn eval_and_record_r48 to void
   if eq verify_brent_mod2 0
+    record_worker_hash scheme_hash
     lh = hensel_check_mod4 0
     put w_stats 3 add get w_stats 3 1
     if eq lh 1
@@ -980,16 +1012,24 @@ fn run_child w ulong out_wr int to void
   end
   put w_stats 6 9999
   put w_stats 8 9999
+  put w_r48_hc 0 0
+  for k ulong 64
+    put w_r48_h k 0
+  end
   load_at47
   save_best
   prev_h = scheme_hash
   for b ulong BRIDGES_PW bound 500
     prev_h = run_one_bridge prev_h
   end
+  put w_stats 10 get w_r48_hc 0
   for k ulong 12
     pack_u64_le mul k 8 get w_stats k
   end
-  wr = write out_wr slice_out 0 96
+  for k ulong 64
+    pack_u64_le add 96 mul k 8 get w_r48_h k
+  end
+  wr = write out_wr slice_out 0 608
   cf = fclose out_wr
   exit 0
 end
@@ -1051,8 +1091,11 @@ end
 
 fn read_worker_stats fd int to void
   tot = ulong 0
-  while lt tot 96 bound 128
-    k = read fd rcv_buf tot sub 96 tot
+  while lt tot 608 bound 1024
+    k = read fd rcv_buf tot sub 608 tot
+    if le k 0
+      break
+    end
     tot = add tot ulong k
   end
   for k ulong 6
@@ -1066,6 +1109,10 @@ fn read_worker_stats fd int to void
   if gt jmax get tot_stats 7
     put tot_stats 7 jmax
   end
+  hc = unpack_u64_le 80
+  for k ulong hc bound 64
+    insert_global_hash unpack_u64_le add 96 mul k 8
+  end
 end
 
 fn print_sweep_report dt_ms ulong to void
@@ -1077,6 +1124,8 @@ fn print_sweep_report dt_ms ulong to void
   odec get tot_stats 2
   ostr s_r48
   odec get tot_stats 3
+  ostr s_r48u
+  odec get g_all_hc 0
   ostr s_r48l
   odec get tot_stats 4
   ostr s_r48o
@@ -1101,6 +1150,7 @@ fn main to int
     put tot_stats k 0
   end
   put tot_stats 6 9999
+  put g_all_hc 0 0
   t0 = ulong monons
   for w ulong NUM_WORKERS
     if lt spawn_worker w 0

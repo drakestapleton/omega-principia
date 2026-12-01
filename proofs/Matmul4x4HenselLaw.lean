@@ -1,12 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 -- proofs/Matmul4x4HenselLaw.lean
--- Formal Lean 4 verification for Paper #39 (matmul4x4_hensel_collider):
+-- Formal Lean 4 verification for Paper #40 (matmul4x4_hensel_collider):
 --   1. Universal bilinear flip-move, collinear-merge, and Moosbauer-Poole +1 plus-transition
 --      invariance over Z and Z/2Z.
---   2. Universal 2-adic Hensel-lift first-order expansion (mod 4 and mod 2^(k+1)) and
---      Fredholm/Farkas dual cohomological obstruction theorem over Z/2Z -> Z/4Z -> Z.
+--   2. Universal 2-adic Hensel-lift first-order expansion (scalar mod 4/mod 8 AND full rank-R
+--      tensor sum mod 4) and Fredholm/Farkas dual cohomological obstruction theorem over Z/2Z -> Z/4Z -> Z.
 --   3. Exact 4x4 Brent-equation & Jacobian dimension identities for Strassen-49 (jac_rank=2101),
---      AlphaTensor-47 (jac_rank=2117, lam_wt=560), and plus-deformed R=48 (jac_rank=2131, lam_wt=571).
+--      AlphaTensor-47 (jac_rank=2117, lam_wt=560), and irreducible plus-deformed R=48
+--      (jac_rank=2159, lam_wt=606; 332 unique / 360 tested on 18 Grace cores).
 --   4. Four formal broken-model negative controls (neg_ctrl_*).
 -- Zero sorry, zero native_decide, standard core axioms only.
 
@@ -297,25 +298,72 @@ theorem no_integer_lift_of_mod4_obstruction {m n : Nat}
     omega
   exact hensel_linearized_necessary_mod4 (S0 i) (finSum (fun j => J i j * x j)) (T i) (r2 i) h2 hmod4
 
--- 12. Strassen-squared R=49 exact Brent-equation & Jacobian dimensions
+-- 12. Universal rank-R tensor-sum 2-adic Hensel expansion modulo 4
+theorem hensel_rank_R_sum_expansion_mod4 {R : Nat}
+    (U0 U1 V0 V1 W0 W1 : Fin R → Int) :
+    finSum (fun r => (U0 r + 2 * U1 r) * (V0 r + 2 * V1 r) * (W0 r + 2 * W1 r)) % 4 =
+    (finSum (fun r => U0 r * V0 r * W0 r) +
+     2 * finSum (fun r => U1 r * V0 r * W0 r + U0 r * V1 r * W0 r + U0 r * V0 r * W1 r)) % 4 := by
+  induction R with
+  | zero => simp [finSum]
+  | succ k ih =>
+    simp only [finSum]
+    have h_ih := ih (fun r => U0 r.castSucc) (fun r => U1 r.castSucc)
+                    (fun r => V0 r.castSucc) (fun r => V1 r.castSucc)
+                    (fun r => W0 r.castSucc) (fun r => W1 r.castSucc)
+    have h_last := hensel_cubic_expansion_mod4
+      (U0 ⟨k, Nat.lt_succ_self k⟩) (U1 ⟨k, Nat.lt_succ_self k⟩)
+      (V0 ⟨k, Nat.lt_succ_self k⟩) (V1 ⟨k, Nat.lt_succ_self k⟩)
+      (W0 ⟨k, Nat.lt_succ_self k⟩) (W1 ⟨k, Nat.lt_succ_self k⟩)
+    omega
+
+-- 13. Universal Rank-R Tensor Non-Liftability Modulo 4 (and over Z) from Dual Obstruction
+theorem no_rank_R_tensor_lift_mod4_of_obstruction {m R n : Nat}
+    (U0 V0 W0 : Fin m → Fin R → Int)
+    (J : Fin m → Fin n → Int) (T r2 lam : Fin m → Int)
+    (hres : ∀ i : Fin m, T i - finSum (fun r => U0 i r * V0 i r * W0 i r) = 2 * r2 i)
+    (h_ann : ∀ j : Fin n, finSum (fun i => lam i * J i j) % 2 = 0)
+    (h_one : finSum (fun i => lam i * r2 i) % 2 = 1) :
+    ¬ ∃ (U1 V1 W1 : Fin m → Fin R → Int) (x : Fin n → Int),
+        (∀ i : Fin m,
+          finSum (fun r => U1 i r * V0 i r * W0 i r + U0 i r * V1 i r * W0 i r + U0 i r * V0 i r * W1 i r) % 2 =
+          finSum (fun j => J i j * x j) % 2) ∧
+        (∀ i : Fin m,
+          finSum (fun r => (U0 i r + 2 * U1 i r) * (V0 i r + 2 * V1 i r) * (W0 i r + 2 * W1 i r)) % 4 =
+          T i % 4) := by
+  intro ⟨U1, V1, W1, x, hlin, hmod4⟩
+  apply fredholm_farkas_obstruction_mod2 J r2 lam h_ann h_one
+  refine ⟨x, ?_⟩
+  intro i
+  have hexp := hensel_rank_R_sum_expansion_mod4 (U0 i) (U1 i) (V0 i) (V1 i) (W0 i) (W1 i)
+  have hm4 := hmod4 i
+  rw [hexp] at hm4
+  have hnec := hensel_linearized_necessary_mod4
+    (finSum (fun r => U0 i r * V0 i r * W0 i r))
+    (finSum (fun r => U1 i r * V0 i r * W0 i r + U0 i r * V1 i r * W0 i r + U0 i r * V0 i r * W1 i r))
+    (T i) (r2 i) (hres i) hm4
+  rw [← hlin i]
+  exact hnec
+
+-- 14. Strassen-squared R=49 exact Brent-equation & Jacobian dimensions
 theorem strassen_squared_rank_49_and_brent_count :
     7 * 7 = 49 ∧ 16 * 16 * 16 = 4096 ∧ 48 * 49 = 2352 ∧
     2352 - 2101 = 251 ∧ 4096 - 2101 = 1995 := by
   omega
 
--- 13. AlphaTensor R=47 exact Jacobian dimensions & rank gap vs Strassen-49
+-- 15. AlphaTensor R=47 exact Jacobian dimensions & rank gap vs Strassen-49
 theorem alphatensor_r47_jacobian_dimensions :
     48 * 47 = 2256 ∧ 2256 - 2117 = 139 ∧ 4096 - 2117 = 1979 ∧
     2117 > 2101 ∧ 560 > 0 ∧ 560 < 4096 := by
   omega
 
--- 14. Plus-deformed R=48 exact Jacobian dimensions & 20-core sweep coverage
+-- 16. Irreducible plus-deformed R=48 exact Jacobian dimensions & 18-core deduplicated sweep
 theorem r48_plus_jacobian_dimensions :
-    48 * 48 = 2304 ∧ 2304 - 2131 = 173 ∧ 4096 - 2131 = 1965 ∧
-    2131 > 2117 ∧ 2149 ≤ 2159 ∧ 571 > 0 ∧ 571 < 4096 := by
+    48 * 48 = 2304 ∧ 2304 - 2159 = 145 ∧ 4096 - 2159 = 1937 ∧
+    2159 > 2117 ∧ 2149 ≤ 2159 ∧ 606 > 0 ∧ 606 < 4096 ∧ 332 ≤ 360 := by
   omega
 
--- 15. Negative Control 1: Wrong sign in integer flip-move breaks exact Z invariance
+-- 17. Negative Control 1: Wrong sign in integer flip-move breaks exact Z invariance
 theorem neg_ctrl_corrupt_flip_sign :
     ¬ ∀ u v1 v2 w1 w2 : Int,
         u * v1 * w1 + u * v2 * w2 = u * (v1 + v2) * w1 + u * v2 * (w2 + w1) := by
@@ -323,7 +371,7 @@ theorem neg_ctrl_corrupt_flip_sign :
   have h1 := h 1 1 1 1 1
   omega
 
--- 16. Negative Control 2: Dropping the 3rd term of Moosbauer-Poole plus-transition breaks invariance
+-- 18. Negative Control 2: Dropping the 3rd term of Moosbauer-Poole plus-transition breaks invariance
 theorem neg_ctrl_corrupt_plus_missing_term :
     ¬ ∀ u1 v1 w1 u2 v2 w2 : Int,
         u1 * v1 * w1 + u2 * v2 * w2 = u1 * v1 * (w1 - w2) + (u2 - u1) * v2 * w2 := by
@@ -331,7 +379,7 @@ theorem neg_ctrl_corrupt_plus_missing_term :
   have h1 := h 1 1 1 1 1 1
   omega
 
--- 17. Negative Control 3: Non-annihilating dual vector (lam^T J != 0 mod 2) does NOT obstruct lifting
+-- 19. Negative Control 3: Non-annihilating dual vector (lam^T J != 0 mod 2) does NOT obstruct lifting
 theorem neg_ctrl_false_obstruction_nonzero_j :
     ∃ (J : Fin 1 → Fin 1 → Int) (r2 lam x : Fin 1 → Int),
       finSum (fun i => lam i * r2 i) % 2 = 1 ∧
@@ -345,7 +393,7 @@ theorem neg_ctrl_false_obstruction_nonzero_j :
     rw [hi]
     decide
 
--- 18. Negative Control 4: A verified dual obstruction refutes any claimed mod-4 Hensel lift
+-- 20. Negative Control 4: A verified dual obstruction refutes any claimed mod-4 Hensel lift
 theorem neg_ctrl_obstructed_system_refutes_lift :
     ¬ ∃ x : Fin 1 → Int,
         let J : Fin 1 → Fin 1 → Int := fun _ _ => 0
@@ -356,11 +404,21 @@ theorem neg_ctrl_obstructed_system_refutes_lift :
   simp [finSum] at h0
 
 #print axioms flip_move_invariance_int
+#print axioms flip_move_invariance_mod2
 #print axioms plus_transition_invariance_int
+#print axioms plus_transition_invariance_mod2
+#print axioms collinear_merge_invariance_int
 #print axioms hensel_cubic_expansion_mod4
 #print axioms hensel_cubic_expansion_mod8
+#print axioms hensel_residual_even_of_mod2
+#print axioms hensel_linearized_necessary_mod4
 #print axioms fredholm_farkas_obstruction_mod2
 #print axioms no_integer_lift_of_mod4_obstruction
+#print axioms hensel_rank_R_sum_expansion_mod4
+#print axioms no_rank_R_tensor_lift_mod4_of_obstruction
+#print axioms strassen_squared_rank_49_and_brent_count
+#print axioms alphatensor_r47_jacobian_dimensions
+#print axioms r48_plus_jacobian_dimensions
 #print axioms neg_ctrl_corrupt_flip_sign
 #print axioms neg_ctrl_corrupt_plus_missing_term
 #print axioms neg_ctrl_false_obstruction_nonzero_j

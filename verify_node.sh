@@ -114,6 +114,7 @@ compile_native "$ROOT/src/omsci_bsd_rank4_higher_derivatives.om" "$WORK/omsci_bs
 compile_native "$ROOT/src/omsci_discrete_quantum_tur_collider.om" "$WORK/omsci_discrete_quantum_tur_collider"
 compile_native "$ROOT/src/omsci_omega_million_uring.om" "$WORK/omsci_omega_million_uring"
 compile_native "$ROOT/src/omsci_matmul_universal_lb.om" "$WORK/omsci_matmul_universal_lb"
+compile_native "$ROOT/src/omsci_hec_n6_seven_new_facet_orbits.om" "$WORK/omsci_hec_n6_seven_new_facet_orbits"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -159,6 +160,7 @@ $ROOT/paper/bsd_rank4_higher_derivatives.omp
 $ROOT/paper/discrete_quantum_tur_collider.omp
 $ROOT/paper/integer_welch_superposition_collider.omp
 $ROOT/paper/matmul_universal_lb.omp
+$ROOT/paper/hec_n6_seven_new_facet_orbits.omp
 "
 
 CNT=0
@@ -233,11 +235,13 @@ printf 'CAPS' | "$WORK/omsci_omega_million_uring" > "$WORK/regen_om_uring.omp"
 cmp -s "$ROOT/paper/omega_million_uring_collider.omp" "$WORK/regen_om_uring.omp"
 printf 'CAPS' | "$WORK/omsci_matmul_universal_lb" > "$WORK/regen_matmul_lb.omp"
 cmp -s "$ROOT/paper/matmul_universal_lb.omp" "$WORK/regen_matmul_lb.omp"
+printf 'CAPS' | "$WORK/omsci_hec_n6_seven_new_facet_orbits" > "$WORK/regen_hec6.omp"
+cmp -s "$ROOT/paper/hec_n6_seven_new_facet_orbits.omp" "$WORK/regen_hec6.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=22/22 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=23/23 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

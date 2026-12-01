@@ -94,6 +94,10 @@ def isPerfectSquare (n : Nat) : Prop :=
 def selmerRankValid (r_an s4 s2 : Nat) : Prop :=
   r_an ≤ s4 ∧ s4 ≤ s2 ∧ r_an % 2 = s2 % 2
 
+/-- Multiplicative reduction at p=2 (2 | Delta and 2 \nmid c4) requires 2 | N -/
+def multiplicativeP2ConductorValid (a1 a2 a3 a4 a6 : Int) (N : Nat) : Prop :=
+  (weierstrassDelta a1 a2 a3 a4 a6 % 2 = 0 ∧ c4Inv a1 a2 a3 a4 % 2 ≠ 0) → 2 ∣ N
+
 /-- Capsule frame integrity check -/
 def capsuleFrameValid (stored computed : Nat) : Prop :=
   stored = computed
@@ -266,10 +270,16 @@ theorem neg_ctrl_capsule_1bit_tamper (digest : Nat) :
   rw [hb1] at h0
   cases htb : digest.testBit 0 <;> simp [htb] at h0
 
-/-- Theorem 23 (Negative Control 5): Omitting factor 2 from conductor N = 234,446 yields odd 117,223 != 234,446 -/
+/-- Theorem 23 (Negative Control 5): Omitting factor 2 from conductor N = 234,446 violates multiplicative p=2 reduction on 234446a1 -/
 theorem neg_ctrl_wrong_conductor_omits_2 :
-    117223 ≠ 234446 ∧ (117223 : Nat) % 2 ≠ (234446 : Nat) % 2 := by
-  decide
+    ¬ multiplicativeP2ConductorValid 1 (-1) 0 (-79) 289 117223 := by
+  unfold multiplicativeP2ConductorValid
+  intro h
+  have hcond : weierstrassDelta 1 (-1) 0 (-79) 289 % 2 = 0 ∧ c4Inv 1 (-1) 0 (-79) % 2 ≠ 0 := by
+    decide
+  have hdiv : 2 ∣ 117223 := h hcond
+  have hmod : 117223 % 2 = 0 := Nat.mod_eq_zero_of_dvd hdiv
+  omega
 
 /-- Theorem 24 (Negative Control 6): Odd rank r_an = 3 is refuted when s_2 = 4 (even parity w = +1) -/
 theorem neg_ctrl_odd_rank_even_selmer :
@@ -280,7 +290,26 @@ theorem neg_ctrl_odd_rank_even_selmer :
 end BsdRank4HigherDerivatives
 
 #print axioms BsdRank4HigherDerivatives.cremona_234446a1_invariants
+#print axioms BsdRank4HigherDerivatives.cremona_234446a1_syzygy
+#print axioms BsdRank4HigherDerivatives.cremona_234446a1_kodaira_i2_conductor
+#print axioms BsdRank4HigherDerivatives.cremona_rank0_to_4_discriminants
+#print axioms BsdRank4HigherDerivatives.mw_4_generators_on_234446a1
 #print axioms BsdRank4HigherDerivatives.mw_6_pairwise_sums_exact
+#print axioms BsdRank4HigherDerivatives.mw_6_pairwise_sums_on_234446a1
+#print axioms BsdRank4HigherDerivatives.cremona_234446a1_p1_i2_doubling_gcd
+#print axioms BsdRank4HigherDerivatives.g4_pi4_160_constant_identity
+#print axioms BsdRank4HigherDerivatives.sha2_dim_from_r2_s4
+#print axioms BsdRank4HigherDerivatives.sha2_dim_from_r2_s6
 #print axioms BsdRank4HigherDerivatives.rank4_forces_selmer4_and_selmer2
+#print axioms BsdRank4HigherDerivatives.tamagawa_c2_scaling_law
+#print axioms BsdRank4HigherDerivatives.even_rank_forces_even_selmer2
+#print axioms BsdRank4HigherDerivatives.witness_D29274_rank4
+#print axioms BsdRank4HigherDerivatives.witness_D46274_D46754_rank4
+#print axioms BsdRank4HigherDerivatives.witness_D1513_rank2_sha4
+#print axioms BsdRank4HigherDerivatives.sweep_30k_50k_conservation
+#print axioms BsdRank4HigherDerivatives.neg_ctrl_offcurve_point
 #print axioms BsdRank4HigherDerivatives.neg_ctrl_omit_c2_nonsquare_sha
+#print axioms BsdRank4HigherDerivatives.neg_ctrl_impossible_r4_s4_2
 #print axioms BsdRank4HigherDerivatives.neg_ctrl_capsule_1bit_tamper
+#print axioms BsdRank4HigherDerivatives.neg_ctrl_wrong_conductor_omits_2
+#print axioms BsdRank4HigherDerivatives.neg_ctrl_odd_rank_even_selmer

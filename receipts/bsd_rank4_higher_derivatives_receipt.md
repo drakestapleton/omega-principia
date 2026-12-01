@@ -89,24 +89,24 @@ audit_metadata:
 - **Portable Engine (`D <= 30,000`, `src/omsci_bsd_rank4_higher_derivatives.om`):**
   - `18,242` square-free $D$, `1,219` with $w=+1, T(D)=0$, `42` with $s_2 \ge 4$.
   - Separated into **`41` exact rank-2** (all 41 proving $4 \mid |\mathrm{Sha}(E_D)|$, including `D = 1,513 = 17 * 89` with `L''/2! = 35.092947`) and **`1` unique rank-4 congruent number**: `D = 29,274 = 2 * 3 * 7 * 17 * 41` (`L0 = 0.000000`, `L''/2! = 0.000000`, `L^(4)/4! = 338.949397` at both `t = 1.00` and `t = 1.15`). `selmer_err = 0`.
-- **20-Core Grace ARMv9 Deep Sweep (`D <= 50,000`, `src/omsci_bsd_rank4_higher_derivatives_20core.om`, `138 ms`):**
-  - `30,401` square-free $D$, `1,958` with $w=+1, T(D)=0$, `90` with $s_2 \ge 4$ (`N_LIM = 350,000`).
-  - Separated into **`87` exact rank-2** (all 87 proving $4 \mid |\mathrm{Sha}(E_D)|$) and **`3` exact rank-4 congruent numbers**:
-    - `D = 29,274 = 2 * 3 * 7 * 17 * 41`: `L0 = 0.000000`, `L''/2! = 0.000000`, `L^(4)/4! = 338.949397`
-    - `D = 46,274 = 2 * 17 * 1361`: `L0 = -0.000001`, `L''/2! = 0.000000`, `L^(4)/4! = 361.957123`
-    - `D = 46,754 = 2 * 97 * 241`: `L0 = 0.000000`, `L''/2! = 0.000000`, `L^(4)/4! = 351.211142`
+- **20-Core Grace ARMv9 Deep Sweep (`D <= 50,000`, `src/omsci_bsd_rank4_higher_derivatives_20core.om`, `251 ms`):**
+  - `30,401` square-free $D$, `1,958` with $w=+1, T(D)=0$, `90` with $s_2 \ge 4$ (`N_LIM = 550,000`).
+  - Separated into **`87` exact rank-2** (all 87 proving $4 \mid |\mathrm{Sha}(E_D)|$, with fail-closed positivity `L''/2! > 0.005`) and **`3` exact rank-4 congruent numbers** (all 3 certified Dokchitser $t$-invariant at `t = 1.00` vs. `t = 1.15` to 6 decimal places):
+    - `D = 29,274 = 2 * 3 * 7 * 17 * 41`: `L0 = 0.000000`, `L''/2! = 0.000000`, `L^(4)/4! = 338.949397`, `L4_t115 = 338.949397`
+    - `D = 46,274 = 2 * 17 * 1361`: `L0 = 0.000000`, `L''/2! = 0.000000`, `L^(4)/4! = 361.957123`, `L4_t115 = 361.957123`
+    - `D = 46,754 = 2 * 97 * 241`: `L0 = 0.000000`, `L''/2! = 0.000000`, `L^(4)/4! = 351.211142`, `L4_t115 = 351.211142`
   - `selmer_err = 0` (`r_an <= s_2` and `r_an == s_2 (mod 2)` across 90/90 curves).
 
 ## 4. Formal Lean 4.36.0 Verification (`proofs/BsdRank4HigherDerivatives.lean`)
 
 - **Result:** `24/24` theorems PASS (`0` errors, `0` warnings, `0 sorry`, `0 native_decide`).
-- **Axioms:** `#print axioms`: `[propext, Classical.choice, Quot.sound]` (zero custom axioms, `0 sorry`, `0 native_decide`).
+- **Axioms:** `#print axioms` on all `24/24` theorems: `[propext, Classical.choice, Quot.sound]` (zero custom axioms, `0 sorry`, `0 native_decide`).
 - **Broken-Model Negative Controls (`6/6`):**
   - `neg_ctrl_offcurve_point` (`(4, 4)` rejected on `234446a1`)
   - `neg_ctrl_omit_c2_nonsquare_sha` (`¬ isPerfectSquare 2`)
   - `neg_ctrl_impossible_r4_s4_2` (`¬ selmerRankValid 4 2 s2`)
   - `neg_ctrl_capsule_1bit_tamper` (`¬ capsuleFrameValid (digest ^^^ 1) digest`)
-  - `neg_ctrl_wrong_conductor_omits_2` (`117223 ≠ 234446`)
+  - `neg_ctrl_wrong_conductor_omits_2` (`¬ multiplicativeP2ConductorValid 1 (-1) 0 (-79) 289 117223`)
   - `neg_ctrl_odd_rank_even_selmer` (`¬ selmerRankValid 3 4 4`)
 
 ## 5. 3-Node Bit-Identical 672-Byte `OMSC01` Capsule & Runtime Negative Controls

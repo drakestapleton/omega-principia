@@ -48,6 +48,7 @@ $ROOT/paper/navier_stokes_biot_savart_collider.omp
 $ROOT/paper/asymmetric_bipartite_witt_collider.omp
 $ROOT/paper/ramsey_circulant_paley_collider.omp
 $ROOT/paper/bsd_cubic_twist_3selmer.omp
+$ROOT/paper/golomb_sidon_ruler_collider.omp
 "
 
 for c in $CAPSULES; do

@@ -148,7 +148,7 @@ theorem three_cubes_ne_4_or_5_mod9 (a b c : Int) :
    ========================================================================= -/
 
 /-- Theorem 9: Every integer fourth power mod 16 lies in {0, 1}. -/
-theorem fourth_power_mod16_cases (x : Int) :
+theorem fourth_power_mod16 (x : Int) :
     x ^ 4 % 16 = 0 ∨ x ^ 4 % 16 = 1 := by
   have hmod : x ^ 4 % 16 = ((x % 16) ^ 4) % 16 := int_pow_emod x 4 16
   rw [hmod]
@@ -166,7 +166,7 @@ theorem fourth_power_sum_mod16_le_len :
   | x :: xs, hlen => by
     simp only [sumFourthZ, List.length_cons] at *
     have hxs := fourth_power_sum_mod16_le_len xs (by omega)
-    have hx := fourth_power_mod16_cases x
+    have hx := fourth_power_mod16 x
     have hnn : 0 ≤ sumFourthZ xs % 16 := Int.emod_nonneg _ (by decide)
     omega
 
@@ -188,7 +188,7 @@ theorem fourth_powers_div16_all_even :
     have hxs_le : sumFourthZ xs % 16 ≤ (xs.length : Int) :=
       fourth_power_sum_mod16_le_len xs (by omega)
     have hxs_nn : 0 ≤ sumFourthZ xs % 16 := Int.emod_nonneg _ (by decide)
-    have hx16 := fourth_power_mod16_cases x
+    have hx16 := fourth_power_mod16 x
     have hx0 : x ^ 4 % 16 = 0 := by omega
     have hxs0 : sumFourthZ xs % 16 = 0 := by omega
     have hxeven : x % 2 = 0 := by
@@ -270,7 +270,7 @@ private theorem sumFourthZ_all_odd_of_len_eq_mod16 :
     simp only [sumFourthZ, List.length_cons] at hlen hmod
     have hxs_le := fourth_power_sum_mod16_le_len xs (by omega)
     have hxs_nn : 0 ≤ sumFourthZ xs % 16 := Int.emod_nonneg _ (by decide)
-    have hx16 := fourth_power_mod16_cases x
+    have hx16 := fourth_power_mod16 x
     have hx1 : x ^ 4 % 16 = 1 := by omega
     have hxs_eq : sumFourthZ xs % 16 = (xs.length : Int) := by omega
     have hxodd : x % 2 ≠ 0 := by
@@ -526,7 +526,7 @@ theorem neg_ctrl_31_not_fifteen_fourth_powers :
 #print axioms three_squares_ne_4a_8b7
 #print axioms cube_mod9_cases
 #print axioms three_cubes_ne_4_or_5_mod9
-#print axioms fourth_power_mod16_cases
+#print axioms fourth_power_mod16
 #print axioms fourth_power_sum_mod16_le_len
 #print axioms fifteen_mod16_needs_15_fourth_powers
 #print axioms fourth_powers_div16_all_even

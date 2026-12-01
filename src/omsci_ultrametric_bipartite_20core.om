@@ -1,0 +1,486 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_ultrametric_bipartite_20core.om -- Exhaustive Zero-Symmetry 2^32 K_{4,4} Grace ARMv9 Collider
+note Sweeps all 4,294,967,296 directed bipartite graphs of K_{4,4} across Spark Grace cores 2..19 (18 workers)
+note using 64-way u64 Rademacher meet-in-the-middle bit-parallelism, computing:
+note   1. Exact Hamiltonian digraph count ham(K_{4,4})
+note   2. Exact top Mobius coefficient c_{E(K_{4,4})}
+note   3. Direct 1-edge-removal sub-top coefficient c_{E(K_{4,4})\e} (bit 0 of A == 0, 2^31 digraphs)
+note   4. Edge-weighted sub-top coefficient -wgt_sum / 32 (independent cross-check)
+note 100% Pure Seeded OM-2 (zero Wolfram, zero C, zero libc, zero Python).
+
+const PARITY64     ulong 0x6996966996696996
+const NUM_WORKERS  ulong 18
+
+global pop_m64     ulong 7
+global pair_r      ulong 12
+global trip_l      ulong 18
+global act_cnt     ulong 1
+global act_flags   ulong 36
+global act_s       ulong 36
+global act_p       ulong 36
+global b_mask      ulong 16
+global o_acc       long  4
+global w_acc       long  4
+global tot_acc     long  4
+
+global pids        int   18
+global out_rd_fds  int   18
+global pbuf        uchar 16
+global cmask       uchar 16
+global slice_out   uchar 32
+global rcv_buf     uchar 32
+global wstatus     uchar 16
+global obuf        uchar 4096
+global olen        ulong 1
+
+text s_hdr  "OMSC01_ULTRAMETRIC_BIPARTITE_20CORE (Zero-Symmetry Exhaustive 2^32 K_{4,4}, Grace cores 2..19)\n"
+text s_res  "EXHAUSTIVE_K44: graphs=4294967296 ham="
+text s_ctop " c_top="
+text s_csub " c_subtop_direct="
+text s_cwgt " c_subtop_weighted="
+text s_ms   " time_ms="
+text s_ggps " Mgraphs_per_sec="
+text s_ok   "OMSC01_ULTRAMETRIC_BIPARTITE_20CORE: PASS (dual-oracle c_subtop_direct == c_subtop_weighted)\n"
+text s_fail "OMSC01_ULTRAMETRIC_BIPARTITE_20CORE: FAIL code="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 4000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn osig v long to void
+  if lt v 0
+    oput uchar 45
+    odec bitcast ulong neg v
+  else
+    odec bitcast ulong v
+  end
+end
+
+fn popcnt64 x ulong to ulong
+  v = sub x and shr x 1 0x5555555555555555
+  v = add and v 0x3333333333333333 and shr v 2 0x3333333333333333
+  v = and add v shr v 4 0x0f0f0f0f0f0f0f0f
+  ret shr mul v 0x0101010101010101 56
+end
+
+fn init_k44_tables to void
+  for k ulong 7
+    put pop_m64 k 0
+  end
+  for v ulong 64
+    pc = popcnt64 v
+    put pop_m64 pc or get pop_m64 pc shl ulong 1 v
+  end
+  put pair_r 0 0
+  put pair_r 1 1
+  put pair_r 2 0
+  put pair_r 3 2
+  put pair_r 4 0
+  put pair_r 5 3
+  put pair_r 6 1
+  put pair_r 7 2
+  put pair_r 8 1
+  put pair_r 9 3
+  put pair_r 10 2
+  put pair_r 11 3
+  put trip_l 0 1
+  put trip_l 1 2
+  put trip_l 2 3
+  put trip_l 3 1
+  put trip_l 4 3
+  put trip_l 5 2
+  put trip_l 6 2
+  put trip_l 7 1
+  put trip_l 8 3
+  put trip_l 9 2
+  put trip_l 10 3
+  put trip_l 11 1
+  put trip_l 12 3
+  put trip_l 13 1
+  put trip_l 14 2
+  put trip_l 15 3
+  put trip_l 16 2
+  put trip_l 17 1
+end
+
+fn a_has_full_rc a ulong to ulong
+  for u ulong 4
+    if eq and shr a mul u 4 15 0
+      ret 0
+    end
+    if eq and a shl ulong 0x1111 u 0
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn a_bit a ulong u ulong v ulong to ulong
+  ret and shr a add mul u 4 v 1
+end
+
+fn active_h1_flags a ulong s ulong p ulong to ulong
+  ra = get pair_r mul s 2
+  rb = get pair_r add mul s 2 1
+  l1 = get trip_l mul p 3
+  f = ulong 0
+  if and eq a_bit a 0 ra 1 eq a_bit a l1 rb 1
+    f = or f 1
+  end
+  if and eq a_bit a 0 rb 1 eq a_bit a l1 ra 1
+    f = or f 2
+  end
+  ret f
+end
+
+fn active_h2_flags a ulong s ulong p ulong to ulong
+  cs = sub 5 s
+  rc = get pair_r mul cs 2
+  rd = get pair_r add mul cs 2 1
+  l2 = get trip_l add mul p 3 1
+  l3 = get trip_l add mul p 3 2
+  f = ulong 0
+  if and eq a_bit a l2 rc 1 eq a_bit a l3 rd 1
+    f = or f 4
+  end
+  if and eq a_bit a l2 rd 1 eq a_bit a l3 rc 1
+    f = or f 8
+  end
+  ret f
+end
+
+fn prep_active_for_a a ulong to ulong
+  cnt = ulong 0
+  for s ulong 6
+    for p ulong 6
+      f = or active_h1_flags a s p active_h2_flags a s p
+      if and ne and f 3 0 ne and f 12 0
+        put act_s cnt s
+        put act_p cnt p
+        put act_flags cnt f
+        cnt = add cnt 1
+      end
+    end
+  end
+  put act_cnt 0 cnt
+  ret cnt
+end
+
+fn bm_edge r ulong l ulong to ulong
+  ret get b_mask add mul r 4 l
+end
+
+fn eval_h1 s ulong p ulong f ulong to ulong
+  ra = get pair_r mul s 2
+  rb = get pair_r add mul s 2 1
+  l1 = get trip_l mul p 3
+  l2 = get trip_l add mul p 3 1
+  h1 = ulong 0
+  if ne and f 1 0
+    h1 = or h1 and bm_edge ra l1 bm_edge rb l2
+  end
+  if ne and f 2 0
+    h1 = or h1 and bm_edge rb l1 bm_edge ra l2
+  end
+  ret h1
+end
+
+fn eval_h2 s ulong p ulong f ulong to ulong
+  cs = sub 5 s
+  rc = get pair_r mul cs 2
+  rd = get pair_r add mul cs 2 1
+  l3 = get trip_l add mul p 3 2
+  h2 = ulong 0
+  if ne and f 4 0
+    h2 = or h2 and bm_edge rc l3 bm_edge rd 0
+  end
+  if ne and f 8 0
+    h2 = or h2 and bm_edge rd l3 bm_edge rc 0
+  end
+  ret h2
+end
+
+fn eval_one_act i ulong to ulong
+  s = get act_s i
+  p = get act_p i
+  f = get act_flags i
+  h1 = eval_h1 s p f
+  if eq h1 0
+    ret 0
+  end
+  ret and h1 eval_h2 s p f
+end
+
+fn eval_bhi_64 b_hi ulong nact ulong to ulong
+  put b_mask 0  ulong 0xaaaaaaaaaaaaaaaa
+  put b_mask 1  ulong 0xcccccccccccccccc
+  put b_mask 2  ulong 0xf0f0f0f0f0f0f0f0
+  put b_mask 3  ulong 0xff00ff00ff00ff00
+  put b_mask 4  ulong 0xffff0000ffff0000
+  put b_mask 5  ulong 0xffffffff00000000
+  for k ulong 10
+    if ne and shr b_hi k 1 0
+      put b_mask add k 6 ulong 0xffffffffffffffff
+    else
+      put b_mask add k 6 ulong 0
+    end
+  end
+  ham = ulong 0
+  for i ulong nact bound 37
+    ham = or ham eval_one_act i
+  end
+  ret ham
+end
+
+fn accum_bhi_hm hm ulong pca ulong b_hi ulong to void
+  c_all = popcnt64 hm
+  put o_acc 0 add get o_acc 0 long c_all
+  c_odd = popcnt64 and hm PARITY64
+  sd = sub long sub c_all c_odd long c_odd
+  kw = sub long 0 long popcnt64 and hm get pop_m64 1
+  kw = add kw mul long 2 long popcnt64 and hm get pop_m64 2
+  kw = sub kw mul long 3 long popcnt64 and hm get pop_m64 3
+  kw = add kw mul long 4 long popcnt64 and hm get pop_m64 4
+  kw = sub kw mul long 5 long popcnt64 and hm get pop_m64 5
+  kw = add kw mul long 6 long popcnt64 and hm get pop_m64 6
+  pc_ab = add pca popcnt64 b_hi
+  if eq and pc_ab 1 1
+    sd = neg sd
+    kw = neg kw
+  end
+  put o_acc 1 add get o_acc 1 sd
+  rem_e = sub long 32 long pc_ab
+  put o_acc 2 add get o_acc 2 sub mul rem_e sd kw
+end
+
+fn eval_single_a a ulong to void
+  if eq a_has_full_rc a 0
+    ret
+  end
+  nact = prep_active_for_a a
+  if eq nact 0
+    ret
+  end
+  pca = popcnt64 a
+  put o_acc 0 long 0
+  put o_acc 1 long 0
+  put o_acc 2 long 0
+  for b_hi ulong 1024
+    if and ne and shr b_hi 2 15 0 ne and shr b_hi 6 15 0
+      hm = eval_bhi_64 b_hi nact
+      if ne hm 0
+        accum_bhi_hm hm pca b_hi
+      end
+    end
+  end
+  put w_acc 0 add get w_acc 0 get o_acc 0
+  put w_acc 1 add get w_acc 1 get o_acc 1
+  put w_acc 2 add get w_acc 2 get o_acc 2
+  if eq and a 1 0
+    put w_acc 3 sub get w_acc 3 get o_acc 1
+  end
+end
+
+fn read_i32_le off ulong to int
+  u = ulong get pbuf off
+  u = or u shl ulong get pbuf add off 1 8
+  u = or u shl ulong get pbuf add off 2 16
+  u = or u shl ulong get pbuf add off 3 24
+  ret int u
+end
+
+fn pin_cores_2_to_19 to void
+  for i ulong 16
+    put cmask i uchar 0
+  end
+  put cmask 0 uchar 252
+  put cmask 1 uchar 255
+  put cmask 2 uchar 15
+  r = cpuset 0 cmask 0 16
+end
+
+fn pack_u64_le off ulong v ulong to void
+  for b ulong 8
+    put slice_out add off b uchar and shr v mul b 8 255
+  end
+end
+
+fn run_child w ulong out_wr int to void
+  for j ulong w bound 20
+    c_old = fclose get out_rd_fds j
+  end
+  pin_cores_2_to_19
+  put w_acc 0 long 0
+  put w_acc 1 long 0
+  put w_acc 2 long 0
+  put w_acc 3 long 0
+  a = w
+  while lt a 65536 bound 65537
+    eval_single_a a
+    a = add a NUM_WORKERS
+  end
+  pack_u64_le 0  bitcast ulong get w_acc 0
+  pack_u64_le 8  bitcast ulong get w_acc 1
+  pack_u64_le 16 bitcast ulong get w_acc 2
+  pack_u64_le 24 bitcast ulong get w_acc 3
+  wr = write out_wr slice_out 0 32
+  cf = fclose out_wr
+  if ne wr 32
+    exit 2
+  end
+  exit 0
+end
+
+fn spawn_worker w ulong to long
+  if lt pipefds pbuf 0 8 0 0
+    ret -11
+  end
+  out_rd = read_i32_le 0
+  out_wr = read_i32_le 4
+  pid = fork
+  if lt pid 0
+    ret -13
+  end
+  if eq pid 0
+    c_r = fclose out_rd
+    run_child w out_wr
+  end
+  c_w = fclose out_wr
+  put pids w int pid
+  put out_rd_fds w out_rd
+  ret 0
+end
+
+fn unpack_u64_le off ulong to ulong
+  u = ulong 0
+  for b ulong 8
+    u = or u shl ulong get rcv_buf add off b mul b 8
+  end
+  ret u
+end
+
+fn read_worker_32 fd int to long
+  tot = ulong 0
+  while lt tot 32 bound 64
+    k = read fd rcv_buf tot sub 32 tot
+    if le k 0
+      ret -21
+    end
+    tot = add tot ulong k
+  end
+  for k ulong 4
+    v = bitcast long unpack_u64_le mul k 8
+    put tot_acc k add get tot_acc k v
+  end
+  ret 0
+end
+
+fn main to int
+  init_k44_tables
+  ostr s_hdr
+  oflush
+  for k ulong 4
+    put tot_acc k long 0
+  end
+  t0 = ulong monons
+  for w ulong NUM_WORKERS
+    if lt spawn_worker w 0
+      ostr s_fail
+      odec 201
+      ostr s_nl
+      oflush
+      ret 201
+    end
+  end
+  for w ulong NUM_WORKERS
+    fd = get out_rd_fds w
+    rr = read_worker_32 fd
+    cf = fclose fd
+    if lt rr 0
+      ostr s_fail
+      odec 202
+      ostr s_nl
+      oflush
+      ret 202
+    end
+  end
+  for w ulong NUM_WORKERS
+    wp = waitpid get pids w wstatus 0 4 0
+  end
+  t1 = ulong monons
+  dt_ns = sub t1 t0
+  dt_ms = div dt_ns 1000000
+  if eq dt_ms 0
+    dt_ms = ulong 1
+  end
+  ggps = div ulong 4294967 dt_ms
+  tot_ham = bitcast ulong get tot_acc 0
+  tot_ctop = get tot_acc 1
+  tot_wgt = get tot_acc 2
+  csub_dir = get tot_acc 3
+  csub_wgt = div neg tot_wgt long 32
+  ostr s_res
+  odec tot_ham
+  ostr s_ctop
+  osig tot_ctop
+  ostr s_csub
+  osig csub_dir
+  ostr s_cwgt
+  osig csub_wgt
+  ostr s_ms
+  odec dt_ms
+  ostr s_ggps
+  odec ggps
+  ostr s_nl
+  oflush
+  if or ne csub_dir csub_wgt ne rem tot_wgt long 32 0
+    ostr s_fail
+    odec 250
+    ostr s_nl
+    oflush
+    ret 250
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end

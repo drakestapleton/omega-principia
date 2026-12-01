@@ -97,6 +97,8 @@ compile_om "$ROOT/src/omsci_millennium_collider.om" "$ROOT/build/omsci_millenniu
 compile_om "$ROOT/src/omsci_millennium_collider_publish.om" "$ROOT/build/omsci_millennium_collider_publish"
 compile_om "$ROOT/src/omsci_bsd_collider.om" "$ROOT/build/omsci_bsd_collider"
 compile_om "$ROOT/src/omsci_bsd_collider_publish.om" "$ROOT/build/omsci_bsd_collider_publish"
+compile_om "$ROOT/src/omsci_ultrametric_bipartite.om" "$ROOT/build/omsci_ultrametric_bipartite"
+compile_om "$ROOT/src/omsci_ultrametric_bipartite_publish.om" "$ROOT/build/omsci_ultrametric_bipartite_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
 if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ]; then
   compile_om "$ROOT/src/omsci_collider_20core.om" "$ROOT/build/omsci_collider_20core"
@@ -262,6 +264,9 @@ printf 'CAPS' | "$ROOT/build/omsci_millennium_collider" > "$ROOT/paper/millenniu
 { printf 'VERI'; cat "$ROOT/paper/millennium_math_collider.omp"; } | "$ROOT/build/omsci_core"
 "$ROOT/build/omsci_bsd_collider" "$ROOT/paper/bsd_collider.omp"
 { printf 'VERI'; cat "$ROOT/paper/bsd_collider.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_ultrametric_bipartite" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_ultrametric_bipartite" > "$ROOT/paper/ultrametric_bipartite_collider.omp"
+{ printf 'VERI'; cat "$ROOT/paper/ultrametric_bipartite_collider.omp"; } | "$ROOT/build/omsci_core"
 
 echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_publish" > "$ROOT/paper/paper.tex"
@@ -356,6 +361,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/bsd_collider.omp"; } | "$ROOT/build/omsci_bsd_collider_publish" > "$ROOT/paper/bsd_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/bsd_collider.omp"; } | "$ROOT/build/omsci_bsd_collider_publish" > "$ROOT/paper/bsd_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/bsd_collider.omp"; } | "$ROOT/build/omsci_bsd_collider_publish" > "$ROOT/paper/bsd_collider.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/ultrametric_bipartite_collider.omp"; } | "$ROOT/build/omsci_ultrametric_bipartite_publish" > "$ROOT/paper/ultrametric_bipartite_collider.tex"
+{ printf 'ZEN1'; cat "$ROOT/paper/ultrametric_bipartite_collider.omp"; } | "$ROOT/build/omsci_ultrametric_bipartite_publish" > "$ROOT/paper/ultrametric_bipartite_collider.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/ultrametric_bipartite_collider.omp"; } | "$ROOT/build/omsci_ultrametric_bipartite_publish" > "$ROOT/paper/ultrametric_bipartite_collider.cff"
 
 # Negative control on omsci_publish: 1-byte tampered S2 witness (offset 192) must fail with rc=61 and 0 stdout
 cp "$ROOT/paper/inaugural.omp" "$ROOT/build/tampered.omp"
@@ -434,24 +442,25 @@ cat \
   "$ROOT/paper/swap_fiber_asymptotic_quantum_sorting.omp" \
   "$ROOT/paper/sp_cancellation_t3_quantum_sorting.omp" \
   "$ROOT/paper/millennium_math_collider.omp" \
-  "$ROOT/paper/bsd_collider.omp" > "$ROOT/build/all30_tampered.bin"
-if [ "$(wc -c < "$ROOT/build/all30_tampered.bin" | tr -d ' ')" -ne 20160 ]; then
-  echo "FAIL: all30_tampered.bin length mismatch (expected 20160 bytes)" >&2
+  "$ROOT/paper/bsd_collider.omp" \
+  "$ROOT/paper/ultrametric_bipartite_collider.omp" > "$ROOT/build/all31_tampered.bin"
+if [ "$(wc -c < "$ROOT/build/all31_tampered.bin" | tr -d ' ')" -ne 20832 ]; then
+  echo "FAIL: all31_tampered.bin length mismatch (expected 20832 bytes)" >&2
   exit 1
 fi
-# Flip 1 byte inside capsule #30 (bsd_collider.omp, offset 29*672 + 192 = 19680) so length check passes and cryptographic verifier rejects
-printf '\377' | dd of="$ROOT/build/all30_tampered.bin" bs=1 seek=19680 count=1 conv=notrunc 2>/dev/null
+# Flip 1 byte inside capsule #31 (ultrametric_bipartite_collider.omp, offset 30*672 + 192 = 20352) so length check passes and cryptographic verifier rejects
+printf '\377' | dd of="$ROOT/build/all31_tampered.bin" bs=1 seek=20352 count=1 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all30_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all31_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all30_tampered.bin"
+rm -f "$ROOT/build/all31_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 30-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 31-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_30th_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_31st_capsule PASS rc=61 bytes_emitted=0"
 
 echo "[5/6] Testing Zenodo & alphaXiv gatekeepers (dry-run + unconfirmed LIVE0/PUBX0 refusal rc=67)..."
 "$ROOT/publish_zenodo.sh" --sandbox --dry-run
@@ -489,8 +498,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null)
-  echo "  tectonic_pdf PASS (26/26 gate PDFs built: bsd_collider=$(ls -lh "$ROOT/paper/bsd_collider.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null)
+  echo "  tectonic_pdf PASS (27/27 gate PDFs built: ultrametric_bipartite_collider=$(ls -lh "$ROOT/paper/ultrametric_bipartite_collider.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -526,6 +535,7 @@ fi
     src/omsci_subtour_lfp.om src/omsci_subtour_lfp_publish.om \
     src/omsci_millennium_collider.om src/omsci_millennium_collider_publish.om \
     src/omsci_bsd_collider.om src/omsci_bsd_collider_publish.om src/omsci_bsd_20core.om src/omsci_bsd_deep_20core.om src/omsci_bsd_noncm_crevices.om src/omsci_bsd_sm121_gemm.om \
+    src/omsci_ultrametric_bipartite.om src/omsci_ultrametric_bipartite_20core.om src/omsci_ultrametric_bipartite_sm121_gemm.om src/omsci_ultrametric_bipartite_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
     proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean proofs/QuantumCircuitDecoherenceLookahead.lean \
@@ -561,6 +571,8 @@ fi
     paper/millennium_math_collider.omp paper/millennium_math_collider.tex paper/millennium_math_collider.zenodo.json paper/millennium_math_collider.cff \
     proofs/BsdCollider.lean receipts/bsd_collider_receipt.md receipts/bsd_deep_10min.txt \
     paper/bsd_collider.omp paper/bsd_collider.tex paper/bsd_collider.zenodo.json paper/bsd_collider.cff \
+    proofs/UltrametricBipartiteLaw.lean \
+    paper/ultrametric_bipartite_collider.omp paper/ultrametric_bipartite_collider.tex paper/ultrametric_bipartite_collider.zenodo.json paper/ultrametric_bipartite_collider.cff \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

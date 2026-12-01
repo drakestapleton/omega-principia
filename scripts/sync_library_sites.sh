@@ -253,6 +253,23 @@ if 'id="owl-search-form"' not in lib:
 else:
     lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
 
+# Fail-closed HTML nesting & card-count verification on rendered sr_raw sequence
+_texts = {m.group(1): m.group(2).replace('\\"', '"').replace('\\\\', '\\') for m in re.finditer(r'^text (\S+) "(.*)"$', lib, re.M)}
+_rendered = "".join(_texts[k] for k in re.findall(r'^sr_raw (\S+)$', lib, re.M))
+_depth = _max_ch = _ch_cnt = 0
+for _t in re.finditer(r'<section class="owl-chamber">|<section\b|</section>', _rendered):
+    _s = _t.group(0)
+    if _s == '<section class="owl-chamber">':
+        _depth += 1; _ch_cnt += 1; _max_ch = max(_max_ch, _depth)
+    elif _s.startswith('<section'):
+        _depth += 1
+    else:
+        _depth -= 1
+        assert _depth >= 0, "unbalanced </section> in library.om"
+assert _depth == 0 and _ch_cnt == 3 and _max_ch == 1, f"bad chamber nesting in library.om: depth={_depth} ch={_ch_cnt} max={_max_ch}"
+_cards_cnt = len(re.findall(r'<article class="owl-card">', _rendered))
+assert _cards_cnt == int(total_papers), f"expected {total_papers} cards in library.om, got {_cards_cnt}"
+
 open(lib_p, "w").write(lib)
 
 # 4. Append Owl Library search module into public/copy.js (the sole layout-permitted script on interplane.io) and add .owl-search CSS
@@ -269,17 +286,17 @@ style_p = os.path.join(ip_dir, "public/style.css")
 style = open(style_p).read()
 if ".owl-search{" not in style:
     owl_search_css = (
-        "\n.owl-search{margin-top:var(--s5);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s4);display:flex;flex-direction:column;gap:var(--s3)}\n"
+        "\n.owl-search{margin-top:var(--s6);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s5);display:flex;flex-direction:column;gap:var(--s4)}\n"
         ".owl-search-form{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
         ".owl-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}\n"
-        ".owl-search-input{flex:1 1 260px;min-width:0;font:inherit;font-size:0.96rem;padding:var(--s2) var(--s3);border-radius:var(--r2);border:1px solid var(--line-strong);background:var(--paper);color:var(--ink)}\n"
+        ".owl-search-input{flex:1 1 260px;min-width:0;font:inherit;font-size:0.96rem;padding:12px 16px;border-radius:var(--r2);border:1px solid var(--line-strong);background:var(--paper);color:var(--ink)}\n"
         ".owl-search-input::placeholder{color:var(--muted)}\n"
         ".owl-search-input:focus{outline:2px solid var(--strand-b);outline-offset:2px;border-color:var(--strand-b)}\n"
         ".owl-search-pills{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
         ".owl-pill{font:inherit;font-size:0.8rem;font-weight:600;padding:0.34rem 0.78rem;border-radius:999px;border:1px solid var(--line-strong);background:var(--paper);color:var(--muted);cursor:pointer}\n"
         ".owl-pill:hover{border-color:var(--strand-b);color:var(--ink)}\n"
         ".owl-pill[aria-pressed=\"true\"]{border-color:var(--strand-b);background:var(--glow-b);color:var(--ink)}\n"
-        ".owl-search-meta{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s2);font-size:0.84rem;color:var(--muted)}\n"
+        ".owl-search-meta{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s4);font-size:0.84rem;color:var(--muted)}\n"
         ".owl-search-status{margin:0;font-family:var(--mono);font-size:0.82rem;color:var(--strand-b)}\n"
         ".owl-search-empty{margin:var(--s4) 0 0;padding:var(--s4);text-align:center;border:1px dashed var(--line-strong);border-radius:var(--r2);color:var(--muted)}\n"
         ".owl-card[hidden],.owl-chamber[hidden],.owl-search-empty[hidden],.owl-btn[hidden]{display:none}\n"
@@ -350,22 +367,27 @@ if len(chambers) >= 2:
         if pm and f"PAPER {pm.group(1)}" not in lib:
             new_c2_cards.append((pm.group(1), sanitize_ai_card(card)))
 
-if new_c2_cards:
-    lib = re.sub(r"Papers 06 to 07[^&]*&amp; [0-9, ]+", "Papers 06 to 07, 11 to 13, 17, 19 &amp; " + ", ".join(n for n, _ in new_c2_cards), lib)
-    close_c2 = '</div></section>"\n\ntext lbh3 "'
-    if close_c2 not in lib:
-        close_c2 = '</div></section>"\n\ntext lbh2 "'
-    assert close_c2 in lib, "could not find Chamber II closing token"
-    c2_defs = []
-    c2_calls = []
-    for idx_i, (pnum, esc_card) in enumerate(new_c2_cards):
-        ident = f"lbhb{pnum}"[:8]
-        tail = "</div></section>" if idx_i == len(new_c2_cards) - 1 else ""
-        c2_defs.append(f'text {ident} "{esc_card}{tail}"')
-        c2_calls.append(f"sr_raw {ident}")
-    next_tok = close_c2.split("\n\n", 1)[1]
-    lib = lib.replace(close_c2, '"\n\n' + "\n\n".join(c2_defs) + "\n\n" + next_tok, 1)
-    lib = lib.replace("sr_raw lbh3", "\n".join(c2_calls) + "\nsr_raw lbh3", 1)
+def append_chamber_cards(lib_src, next_sr_ident, prefix, new_cards):
+    if not new_cards:
+        return lib_src
+    sr_list = re.findall(r'^sr_raw (\S+)$', lib_src, re.M)
+    idx_next = sr_list.index(next_sr_ident)
+    prev_ident = sr_list[idx_next - 1]
+    pat = re.compile(rf'^(text {re.escape(prev_ident)} ".*?)(</div></section>)(")$', re.M)
+    m = pat.search(lib_src)
+    assert m, f"could not find closing </div></section> on {prev_ident} before {next_sr_ident}"
+    defs = []
+    calls = []
+    for idx_i, (pnum, esc_card) in enumerate(new_cards):
+        ident = f"{prefix}{pnum}"[:8]
+        tail = "</div></section>" if idx_i == len(new_cards) - 1 else ""
+        defs.append(f'text {ident} "{esc_card}{tail}"')
+        calls.append(f"sr_raw {ident}")
+    lib_src = lib_src[:m.start()] + m.group(1) + m.group(3) + "\n\n" + "\n\n".join(defs) + lib_src[m.end():]
+    lib_src = lib_src.replace(f"sr_raw {next_sr_ident}", "\n".join(calls) + f"\nsr_raw {next_sr_ident}", 1)
+    return lib_src
+
+lib = append_chamber_cards(lib, "lbh3", "lbhb", new_c2_cards)
 
 new_c3_cards = []
 if len(chambers) >= 3:
@@ -374,20 +396,7 @@ if len(chambers) >= 3:
         if pm and f"PAPER {pm.group(1)}" not in lib:
             new_c3_cards.append((pm.group(1), sanitize_ai_card(card)))
 
-if new_c3_cards:
-    # Split closing </div></section> off the last Chamber III text literal and append <= 8-byte lbhcNN literals
-    lib = re.sub(r"Papers 08 to 10[^<]*&middot;", "Papers 08 to 10, 14 to 16, 18 &amp; 34 to 56 &middot;", lib)
-    close_tok = '</div></section>"\n\ntext lbh4'
-    assert close_tok in lib, "could not find Chamber III closing token before lbh4"
-    extra_defs = []
-    extra_calls = []
-    for idx_i, (pnum, esc_card) in enumerate(new_c3_cards):
-        ident = f"lbhc{pnum}"[:8]
-        tail = "</div></section>" if idx_i == len(new_c3_cards) - 1 else ""
-        extra_defs.append(f'text {ident} "{esc_card}{tail}"')
-        extra_calls.append(f"sr_raw {ident}")
-    lib = lib.replace(close_tok, '"\n\n' + "\n\n".join(extra_defs) + '\n\ntext lbh4', 1)
-    lib = lib.replace("sr_raw lbh4", "\n".join(extra_calls) + "\nsr_raw lbh4", 1)
+lib = append_chamber_cards(lib, "lbh4", "lbhc", new_c3_cards)
 
 # Insert search bar literal lbh0s right after lbh0 if not already present
 if 'id=\\"owl-search-form\\"' not in lib:
@@ -410,6 +419,23 @@ if 'id=\\"owl-search-form\\"' not in lib:
     lib = lib.replace("sr_raw lbh0\n", "sr_raw lbh0\nsr_raw lbh0s\n", 1)
 else:
     lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
+
+# Fail-closed HTML nesting & card-count verification on rendered sr_raw sequence
+_texts = {m.group(1): m.group(2).replace('\\"', '"').replace('\\\\', '\\') for m in re.finditer(r'^text (\S+) "(.*)"$', lib, re.M)}
+_rendered = "".join(_texts[k] for k in re.findall(r'^sr_raw (\S+)$', lib, re.M))
+_depth = _max_ch = _ch_cnt = 0
+for _t in re.finditer(r'<section class="owl-chamber">|<section\b|</section>', _rendered):
+    _s = _t.group(0)
+    if _s == '<section class="owl-chamber">':
+        _depth += 1; _ch_cnt += 1; _max_ch = max(_max_ch, _depth)
+    elif _s.startswith('<section'):
+        _depth += 1
+    else:
+        _depth -= 1
+        assert _depth >= 0, "unbalanced </section> in library.om"
+assert _depth == 0 and _ch_cnt == 3 and _max_ch == 1, f"bad chamber nesting in library.om: depth={_depth} ch={_ch_cnt} max={_max_ch}"
+_cards_cnt = len(re.findall(r'<article class="owl-card">', _rendered))
+assert _cards_cnt == int(total_papers), f"expected {total_papers} cards in library.om, got {_cards_cnt}"
 
 open(lib_p, "w").write(lib)
 

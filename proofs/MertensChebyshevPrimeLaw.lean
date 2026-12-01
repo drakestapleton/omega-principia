@@ -723,7 +723,7 @@ theorem neg_ctrl_liouville_odd_power_sum_ne_one (k : Nat) :
   rw [hodd]
   decide
 
--- Axiom audit on ALL 26 theorems
+-- Axiom audit on ALL 28 theorems
 #print axioms chi4_mul
 #print axioms chi3_mul
 #print axioms chi4_period_sum_zero

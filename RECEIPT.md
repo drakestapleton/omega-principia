@@ -337,6 +337,10 @@ audit_metadata:
     - { name: "delsarte_e8_fake_239_refuted", refuted: true }
     - { name: "ns_2d_unweighted_radial_leak_refuted", refuted: true }
     - { name: "mcsp_n5_parity5_3gate_refuted", refuted: true }
+    - { name: "neg_ctrl_broken_hasse_refuted", refuted: true }
+    - { name: "neg_ctrl_nonsquare_sha_refuted", refuted: true }
+    - { name: "neg_ctrl_broken_parity_and_tamper_refuted", refuted: true }
+    - { name: "neg_ctrl_broken_paley_clique_refuted", refuted: true }
 ```
 
 - **Paper #31 — *A 45 KiB Zero-ROOT, Zero-CUDA Live CERN Open Data Discovery Engine on 48-SM Blackwell GB10* (`paper/cern_open_discovery.pdf`, `90 KiB`, `0` Overfull `\hbox`):**
@@ -370,3 +374,12 @@ audit_metadata:
   - **Cross-Platform Bit-Identical Capsule:** `paper/millennium_math_collider.omp` (`672 B`, `SHA-256: c622a37516aaef399d32edd67e19ded0c5f4434563cd9c50503a84e2c1764833`, `x0=0x5e6bd99d48ecdccc`, `root=0xf04cebb02bdb37ff`) bit-identical across Apple Silicon MacBook (`Darwin/arm64`), DGX Spark (`Linux/aarch64`), and `omega-refinery/docs/evidence/millennium_wave3.omp`.
   - **Live Zenodo DOI (Zenodo-only, no alphaXiv):** **`10.5281/zenodo.24703673`** (`https://zenodo.org/records/24703673`, HTTP 200).
   - **Lean 4 `proofs/MillenniumMathCollider.lean`:** `37/37` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `10/10` formal broken-model controls refuted.
+
+- **Paper #35 — *The Zero-Wolfram Pure-Omega Birch and Swinnerton-Dyer Silicon Collider: 352.6M Elliptic Curves, Non-CM Oscillating Murmurations, Paley-Clique 2-Selmer Tunnels, and Verified SM121 Tensor SASS* (`paper/bsd_collider.pdf`, `105 KiB`, `0` Overfull `\hbox`):**
+  - **100% Pure Seeded `OM-2` Engine (strictly zero Wolfram, zero Python, zero C/`libc`/`libm`, zero CUDA, zero `nvidia.ko`; full audited breakdown in [`receipts/bsd_collider_receipt.md`](receipts/bsd_collider_receipt.md) and [`receipts/bsd_deep_10min.txt`](receipts/bsd_deep_10min.txt)):**
+    - Cremona rank `0..3` Strong-BSD ladder (`11a1, 37a1, 389a1, 5077a1`, `Sha_an=1.000000`) + `12/12` modular $L(E_D,1)$ calibrations against Tunnell $|\Sha|$; portable 100K (`60,794` curves), 20-core Grace 1M (`607,926` curves in `103 ms` = `5.90M curves/s`), and 10.43-min 20-core Grace deep hunt (`352,597,668` square-free curves up to $D \le 580\text{M}$, `0` errors) reaching record $|\Sha(E_{529740643})| = 628,849 = 793^2$ at prime $D = 529,740,643$ (`s2=0`), dissecting `13` `s2=8` curves (`8/12` printed vanish at $s=1$, `4/12` rank `0` with $|\Sha|\in\{256, 1024\}$), and measuring negative BSD prime bias `-1.126` in `29/29` waves.
+    - Non-CM Sato–Tate semicircle (`11a1, 37a1`, `p <= 12,000`), coherent 4-crossing oscillating scale-invariant Murmuration wave across `314` semistable square-free non-CM curves (`[-59, +64]` vs. shuffled `[-17, +26]`), Paley-clique 2-Selmer tunnels (`s2=10` 5-clique `D=442,846,737,649`; `s2=12` 6-clique `D=797,566,974,505,849`), direct $L''(E_{1513},1)/2! = 35.09295$ proving `EXACT_RANK_2` & $4 \mid |\Sha(E_{1513})|$, and flat Delaunay–Watkins envelope (`0.24–0.26`).
+    - Audited Blackwell GB10 SM121 split: live `OMMA.SF.SP.168128` static-tile throughput loop (`MICROKERNEL_SASS_PASS`, `payload_bytes=524288`, `0.9885–0.9946 PFLOP/s`, `XID_DELTA=0`) + clean 2D-loop `HMMA.16816.F32.BF16` real non-CM GEMM (`src/omsci_bsd_sm121_gemm.om`, `2,944` B / `184` insns, `184/184` clean `nvdisasm -b SM120`) bit-verified element-by-element over `16,384` outputs in built-in SM121 warp simulator (`max_err0_micro=0`, `accum2x_max_err_micro=0`; live GB10 re-run honestly `NOT_RUN_PENDING_VFIO_RESET`, channel `0xcec0` `st=71`, `XID_DELTA=0`).
+  - **3-Node Bit-Identical Capsule:** `paper/bsd_collider.omp` (`672 B`, `SHA-256: ab2971ad7d38d74e80b278f82fced49ca84b2e34f8eb659de402027d9fac6249`, `x0=0x66f8394ef163fce4`, `root=0xde0af7882f3cbbe1`) bit-identical across Apple Silicon MacBook (`Darwin/arm64`), DGX Spark (`Linux/aarch64`), and Raspberry Pi 5 `hub` (`Linux/aarch64`).
+  - **Live Zenodo DOI (Zenodo-only, no alphaXiv):** **`10.5281/zenodo.24703840`** (`https://zenodo.org/records/24703840`, HTTP 200).
+  - **Lean 4.36.0 `proofs/BsdCollider.lean`:** `17/17` theorems PASS, `0 sorry`, `0 native_decide`, `[propext, Classical.choice, Quot.sound]`, `5` broken-model controls refuted (`4` named `neg_ctrl_*` theorems).

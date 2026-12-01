@@ -227,14 +227,14 @@ if len(ip_chambers) == len(src_ch_cards):
     rebuilt.append(lib[pos:])
     lib = "".join(rebuilt)
 
-# Insert search bar and script if not present
+# Insert search bar (zero <form>/<script> tags per interplane.io native/site.om badtag verifier; logic lives in public/copy.js)
 search_html = (
     '\n<section class="owl-search" role="search" aria-label="Search Library of Liberty">\n'
-    '<form class="owl-search-form" id="owl-search-form">\n'
+    '<div class="owl-search-form" id="owl-search-form">\n'
     '<label class="owl-sr" for="owl-q">Search papers by title, topic, number, DOI, or Lean theorem</label>\n'
     '<input class="owl-search-input" id="owl-q" type="search" placeholder="Search papers by title, topic, number, DOI, or hash (press / to focus)..." autocomplete="off">\n'
     '<button class="owl-btn" id="owl-clear" type="button" hidden>Clear</button>\n'
-    '</form>\n'
+    '</div>\n'
     '<div class="owl-search-meta">\n'
     '<div class="owl-search-pills" role="group" aria-label="Filter by chamber">\n'
     '<button class="owl-pill" type="button" data-chamber="0" aria-pressed="true">Full Library</button>\n'
@@ -252,17 +252,18 @@ if 'id="owl-search-form"' not in lib:
     lib = lib.replace("</header>", "</header>" + search_html, 1)
 else:
     lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
-if "/public/owl-search.js" not in lib:
-    lib = lib.rstrip() + '\n<script defer src="/public/owl-search.js"></script>\n'
 
 open(lib_p, "w").write(lib)
 
-# 4. Ensure /public/owl-search.js is registered in content/routes.txt and .owl-search CSS is in public/style.css
-routes_p = os.path.join(ip_dir, "content/routes.txt")
-routes = open(routes_p).read()
-if "/public/owl-search.js" not in routes:
-    routes = routes.rstrip() + "\nraw main /public/owl-search.js public/owl-search.js\n"
-    open(routes_p, "w").write(routes)
+# 4. Append Owl Library search module into public/copy.js (the sole layout-permitted script on interplane.io) and add .owl-search CSS
+copy_p = os.path.join(ip_dir, "public/copy.js")
+copy_js = open(copy_p).read()
+owl_js = open(os.path.join(os.path.dirname(sys.argv[1]), "owl-search.js")).read().strip()
+marker_s = "\n/* owl-library-search-start */\n"
+marker_e = "\n/* owl-library-search-end */\n"
+if marker_s.strip() in copy_js:
+    copy_js = re.sub(r"\n/\* owl-library-search-start \*/.*?/\* owl-library-search-end \*/\n?", "", copy_js, flags=re.S)
+open(copy_p, "w").write(copy_js.rstrip() + marker_s + owl_js + marker_e)
 
 style_p = os.path.join(ip_dir, "public/style.css")
 style = open(style_p).read()
@@ -286,7 +287,6 @@ if ".owl-search{" not in style:
     open(style_p, "w").write(style.rstrip() + owl_search_css)
 PYEOF
 
-cp "$WORK/owl-search.js" "$WORK/interplane.io/public/owl-search.js"
 cd "$WORK/interplane.io"
 if [ -n "$(git status --porcelain)" ]; then
   SHA="$(head -n1 native/omc.sha256 | awk '{print $1}')"
@@ -298,7 +298,7 @@ if [ -n "$(git status --porcelain)" ]; then
   ./target/site verify dist dist-hop
   sh scripts/tests/check-claims.sh --hop content/hop.release.txt dist dist-hop
   OMEGA_GIT=/nonexistent OMC="$OMC" sh scripts/tests/check-site.sh
-  git add content/library/index.html content/index.html content/papers.snapshot content/routes.txt public/style.css public/owl-search.js tests/fixtures/zenodo/ docs/CLAIMS.md
+  git add content/library/index.html content/index.html content/papers.snapshot public/style.css public/copy.js tests/fixtures/zenodo/ docs/CLAIMS.md
   git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
   git push origin HEAD:main
   "$HOME/.local/lib/bazinga-git/sync.sh" interplane.io || true

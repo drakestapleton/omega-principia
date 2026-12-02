@@ -96,7 +96,7 @@ global g_mat       long 16
 global nc_pass     ulong 1
 
 note Capsule, I/O and CLI buffers
-global g_in        uchar 16
+global g_in        uchar 704
 global g_path      uchar 256
 global g_cap       uchar 672
 global g_cap_bak   uchar 672
@@ -135,6 +135,8 @@ text s_gf2   " qform(1,1,1,1)="
 text s_nc    "  runtime_neg_ctrls_pass="
 text s_cap   "  omsc01_capsule: x0=0x"
 text s_rt    " root=0x"
+text s_veri  "OMSC01_VERIFY: PASS omh08_x0=0x"
+text s_vbad  "OMSC01_VERIFY: FAIL rc="
 text s_ok    "OMSC01_INTEGER_WELCH_SUPERPOSITION_COLLIDER: PASS\n"
 text s_com   ","
 text s_rbr   "]"
@@ -1501,8 +1503,14 @@ fn w2_verify_hdr to ulong
   if ne get g_cap 6 uchar 1
     ret ERR_TAMPER
   end
+  if ne get g_cap 7 uchar 0
+    ret ERR_TAMPER
+  end
   if eq and w2_cap_get32 8 16 0
     ret ERR_UNSEALED_PUB
+  end
+  if ne w2_cap_get32 8 31
+    ret ERR_TAMPER
   end
   if ne w2_cap_get32 12 1023
     ret ERR_STAGE_ORDER
@@ -1708,18 +1716,151 @@ fn print_report to void
   oflush
 end
 
-fn main to int
-  init_debruijn
-  is_caps = ulong 0
-  if lt argcnt 2
-    n = read int 0 g_in ulong 0 ulong 4
-    if eq n long 4
-      if and eq get g_in 0 uchar 67 eq get g_in 1 uchar 65
-        if and eq get g_in 2 uchar 80 eq get g_in 3 uchar 83
-          is_caps = ulong 1
-        end
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 g_in tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
       end
     end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get g_in 0 c0
+    ret false
+  end
+  if ne get g_in 1 c1
+    ret false
+  end
+  if ne get g_in 2 c2
+    ret false
+  end
+  if ne get g_in 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn main to int
+  init_debruijn
+  if ge argcnt 2
+    rc1 = run_welch_sweep
+    if ne rc1 int 0
+      ret rc1
+    end
+    rc2 = run_z3_nonpos_and_frames
+    if ne rc2 int 0
+      ret rc2
+    end
+    rc3 = run_trigger_witnesses
+    if ne rc3 int 0
+      ret rc3
+    end
+    rc4 = run_crt_and_prime_p7
+    if ne rc4 int 0
+      ret rc4
+    end
+    rc5 = run_bareiss_and_neg_ctrls
+    if ne rc5 int 0
+      ret rc5
+    end
+    if ne verify_gates int 0
+      ret 61
+    end
+    plen = argread 1 g_path 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen g_path 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd g_cap 0 W2_CAP_LEN
+    cf = fclose fd
+    if ne w long W2_CAP_LEN
+      ret 2
+    end
+    ret 0
+  end
+
+  n = read_all_stdin
+  if gt n 0
+    if ge n 4
+      if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+        if lt n add 4 W2_CAP_LEN
+          ostr s_vbad
+          odec ERR_TAMPER
+          ostr s_nl
+          oflush
+          ret int ERR_TAMPER
+        end
+        for i ulong W2_CAP_LEN bound 672
+          put g_cap i get g_in add 4 i
+        end
+        rc = verify_capsule
+        if ne rc ERR_OK
+          ostr s_vbad
+          odec rc
+          ostr s_nl
+          oflush
+          ret int rc
+        end
+        ostr s_veri
+        ohex64 w2_cap_get64 16
+        ostr s_nl
+        oflush
+        ret 0
+      end
+      if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+        rc1 = run_welch_sweep
+        if ne rc1 int 0
+          ret rc1
+        end
+        rc2 = run_z3_nonpos_and_frames
+        if ne rc2 int 0
+          ret rc2
+        end
+        rc3 = run_trigger_witnesses
+        if ne rc3 int 0
+          ret rc3
+        end
+        rc4 = run_crt_and_prime_p7
+        if ne rc4 int 0
+          ret rc4
+        end
+        rc5 = run_bareiss_and_neg_ctrls
+        if ne rc5 int 0
+          ret rc5
+        end
+        if ne verify_gates int 0
+          ret 61
+        end
+        off = ulong 0
+        while lt off W2_CAP_LEN bound 672
+          k = write int 1 g_cap off sub W2_CAP_LEN off
+          if le k long 0
+            ret 2
+          end
+          off = add off ulong k
+        end
+        ret 0
+      end
+    end
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
   end
 
   rc1 = run_welch_sweep
@@ -1745,29 +1886,6 @@ fn main to int
   if ne verify_gates int 0
     ret 61
   end
-
-  if eq is_caps 1
-    off = ulong 0
-    while lt off W2_CAP_LEN bound 672
-      k = write int 1 g_cap off sub W2_CAP_LEN off
-      if le k long 0
-        ret 2
-      end
-      off = add off ulong k
-    end
-    ret 0
-  end
-
   print_report
-  if ge argcnt 2
-    plen = argread 1 g_path 0 255
-    if gt plen 0
-      fd = int fopen g_path 0 ulong plen 577 420
-      if ge fd 0
-        w = write fd g_cap 0 W2_CAP_LEN
-        cf = fclose fd
-      end
-    end
-  end
   ret 0
 end

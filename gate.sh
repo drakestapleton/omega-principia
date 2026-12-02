@@ -750,7 +750,7 @@ fi
 rm -f "$ROOT/build/tampered_p35.tex"
 echo "  publish_p35_neg_ctrl_tampered_capsule PASS rc=61 bytes_emitted=0"
 
-# Generate Cosmic Nocturnal Owl Library of Liberty from all 59 verified capsules + exact-length 1-byte tamper negative control
+# Generate Cosmic Nocturnal Owl Library of Liberty from all 72 verified capsules + positive baseline + exact-length 1-byte tamper negative control
 sh "$ROOT/sync_library.sh"
 cat \
   "$ROOT/paper/inaugural.omp" \
@@ -811,24 +811,46 @@ cat \
   "$ROOT/paper/timeless_constraint_relaxation_ai_collider.omp" \
   "$ROOT/paper/holographic_cone_n5_n6_gb10_collider.omp" \
   "$ROOT/paper/discrete_quantum_tur_collider.omp" \
-  "$ROOT/paper/integer_welch_superposition_collider.omp" > "$ROOT/build/all59_tampered.bin"
-if [ "$(wc -c < "$ROOT/build/all59_tampered.bin" | tr -d ' ')" -ne 39648 ]; then
-  echo "FAIL: all59_tampered.bin length mismatch (expected 39648 bytes)" >&2
+  "$ROOT/paper/integer_welch_superposition_collider.omp" \
+  "$ROOT/paper/timeless_block_ai_real_decoder.omp" \
+  "$ROOT/paper/complete_n5_open_n6_holographic_cone_collider.omp" \
+  "$ROOT/paper/omega_million_uring_collider.omp" \
+  "$ROOT/paper/matmul_universal_lb.omp" \
+  "$ROOT/paper/hec_n6_seven_new_facet_orbits.omp" \
+  "$ROOT/paper/qec_stabilizer_world_records.omp" \
+  "$ROOT/paper/matmul_dyadic_world_records.omp" \
+  "$ROOT/paper/vpvnp_1pflop_collider.omp" \
+  "$ROOT/paper/vpvnp_frontier_extensions.omp" \
+  "$ROOT/paper/hec_n7_nine_new_facet_orbits.omp" \
+  "$ROOT/paper/omega_hyper_circuit.omp" \
+  "$ROOT/paper/substrate_intelligence_empirical_collider.omp" \
+  "$ROOT/paper/vpvnp_borda_hilbert_frontier.omp" > "$ROOT/build/all72_valid.bin"
+if [ "$(wc -c < "$ROOT/build/all72_valid.bin" | tr -d ' ')" -ne 48384 ]; then
+  echo "FAIL: all72_valid.bin length mismatch (expected 48384 bytes)" >&2
   exit 1
 fi
-# Flip 1 byte inside capsule #59 (integer_welch_superposition_collider.omp, offset 58*672 + 192 = 39168) so length check passes and cryptographic verifier rejects
-printf '\377' | dd of="$ROOT/build/all59_tampered.bin" bs=1 seek=39168 count=1 conv=notrunc 2>/dev/null
+{ printf 'HTML'; cat "$ROOT/build/all72_valid.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/valid_lib.html"
+if [ ! -s "$ROOT/build/valid_lib.html" ]; then
+  echo "FAIL: untampered 72-capsule library emitted 0 bytes" >&2
+  exit 1
+fi
+VALID_LIB_BYTES="$(wc -c < "$ROOT/build/valid_lib.html" | tr -d ' ')"
+rm -f "$ROOT/build/valid_lib.html"
+echo "  library_pos_ctrl_72_capsules PASS rc=0 bytes_emitted=$VALID_LIB_BYTES"
+# Flip 1 byte inside capsule #72 (vpvnp_borda_hilbert_frontier.omp, offset 71*672 + 192 = 47904) so length check passes and cryptographic verifier rejects
+cp "$ROOT/build/all72_valid.bin" "$ROOT/build/all72_tampered.bin"
+dd if="$ROOT/build/all72_tampered.bin" bs=1 count=1 skip=47904 2>/dev/null | od -An -tu1 | awk '{printf "%c", ($1 + 1) % 256}' | dd of="$ROOT/build/all72_tampered.bin" bs=1 count=1 seek=47904 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all59_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all72_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all59_tampered.bin"
+rm -f "$ROOT/build/all72_valid.bin" "$ROOT/build/all72_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 59-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 72-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_59th_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_72nd_capsule PASS rc=61 bytes_emitted=0"
 
 cp "$ROOT/paper/partition_ramanujan_congruence_collider.omp" "$ROOT/build/partition_ram_tampered.omp"
 printf '\377' | dd of="$ROOT/build/partition_ram_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
@@ -1584,7 +1606,7 @@ fi
     src/omsci_bsd_rank4_higher_derivatives.om src/omsci_bsd_rank4_higher_derivatives_20core.om src/omsci_bsd_rank4_higher_derivatives_publish.om \
     src/omsci_library_gen.om sync_library.sh \
     docs/index.html docs/owl-library.css docs/library.json \
-    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean proofs/QuantumCircuitDecoherenceLookahead.lean proofs/OpenKissingDuality.lean \
+    proofs/OmsciSoundness.lean proofs/VpVnpAuditControls.lean proofs/SiliconCollider.lean proofs/PnpWittBarrier.lean proofs/PnpCumulantObstr.lean proofs/OmegaPrincipia.lean proofs/ContinuationCollider.lean proofs/ZeroCEdgeTls.lean proofs/DriverlessVfioGb10.lean proofs/NonEnglishDroids.lean proofs/WaveParticleLoop.lean proofs/BellCompression.lean proofs/ClockFreeLayers.lean proofs/OmegaTraceDebugger.lean proofs/ClockFreeSorting.lean proofs/OmegaPnpDebugger.lean proofs/PhotonPairCollider.lean proofs/CausalLightconeEntropy.lean proofs/LhcCollider.lean proofs/PointOfFailureCollider.lean proofs/SuperShannonQuantumSorting.lean proofs/QuantumCircuitDecoherenceLookahead.lean \
     receipts/wolfram_collider_checks.md receipts/wolfram_pnp_frontier_checks.md receipts/wolfram_pnp_m8_cumulant_checks.md receipts/wolfram_omega_principia_checks.md receipts/wolfram_continuation_collider_checks.md receipts/wolfram_retrospective_inventions_checks.md receipts/wolfram_wave_particle_loop_checks.md receipts/wolfram_bell_compression_checks.md receipts/wolfram_clockfree_layers_checks.md receipts/wolfram_omega_trace_checks.md receipts/wolfram_clockfree_sorting_checks.md receipts/wolfram_omega_pnp_checks.md receipts/wolfram_photon_pair_collider_checks.md receipts/wolfram_lightcone_entropy_checks.md receipts/wolfram_lhc_collider_checks.md receipts/wolfram_failure_collider_checks.md receipts/wolfram_quantum_sorting_checks.md receipts/wolfram_qcircuit_lookahead_checks.md \
     gate.sh publish_zenodo.sh publish_bundle.sh alphaxiv_bridge.sh \
     paper/inaugural.omp paper/paper.tex paper/.zenodo.json paper/CITATION.cff \

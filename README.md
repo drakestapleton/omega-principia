@@ -6,7 +6,7 @@
 
 ---
 
-## 1. Live Published Research Portfolio (133/133 Listed, 131 Owl Library Capsules, HTTP 200)
+## 1. Live Published Research Portfolio (134/134 Listed, 132 Owl Library Capsules, HTTP 200)
 
 > **The Library of Liberty (Cosmic Nocturnal Owl Dark Universe):** Browse and search all verified manuscripts (115 sealed `.omp` capsules in the Library generator), Lean 4 theorem counts, and live `omh08` capsule digests in [`docs/index.html`](docs/index.html), live on [`www.aienos.com/library/`](https://www.aienos.com/library/), and on [`interplane.io/library/`](https://interplane.io/library/) (full Zenodo feed at [`interplane.io/papers/`](https://interplane.io/papers/)). Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2`, `conjectured_soundness_bits=128`, `proven_johnson_bits=104`).
 
@@ -145,6 +145,7 @@
 | **134** | `butson_hadamard_bh110_bh146_6` | **Open `BH(110, 6)` & Independent Zero-Axiom Certification of `BH(146, 6)` Over $\mathbb{Z}[\zeta_6]$** — non-symmetric 2-circulants (`BH(110,6)` absent from `arXiv:2511.11230`; `BH(146,6)` independent cert), GB10 HMMA 0-diff + 876.3 TFLOP/s OMMA | `QuantumWorldRecordsW3.lean` (`24` thms, `0` axioms, `8` NC) | [10.5281/zenodo.24749959](https://zenodo.org/records/24749959) |
 | **135** | `can_ca270_t4_k18_v3_world_record` | **World-Record Covering Array `CA(270; 4, 18, 3) < 271` (`-1` Row)** — exhaustively covers `247,860/247,860` 4-way tuples (`0` missing, live-checked in pure OM-2), 951.3 TFLOP/s 512x-unrolled GB10 | `CanWorldRecordsW2a.lean` (`29` thms, `6` NC) | [10.5281/zenodo.24749963](https://zenodo.org/records/24749963) |
 | **136** | `omzk07_labs586_fp2_stark` | **OMZK07: Cross-Frontier 128-Bit Goldilocks $\mathbb{F}_{p^2}$ FRI ZK-STARK for LABS `N=586`** — scaled 1024-row/32768-LDE STARK proving Paper #129 `E=27181 < 27197` (`conj=128b`, `Johnson=104b`, 3-node 370,752 B proof), 926.2 TFLOP/s GB10 | `OmzkLabs586StarkLaw.lean` (`15` thms, `7` NC) | [10.5281/zenodo.24749974](https://zenodo.org/records/24749974) |
+| **137** | `wormhole_world_network` | **Trillion-Droid Wormhole World Network (Rung 10)** — native `W^X` ARM64 gene synth over `2,800` real unseen genes (`0xdb8e60de94fbb2de`, `10.21x` Spark / `3.41x` Pi 5, `rwx=0`, `strace` `openat=execve=0`), dual-slot `2 MiB` HugeTLB L2 (`5,600/5,600` E1->E2, `7/7` bloat `rc=74`), `18.48M fr/s` `OMGW01` 3-tier super-cells (`1.099T` addr space), 5-continent `7`-region GCP Wormhole federation + `6/6` persistent exits, `996.557 TFLOP/s` (`486.60B r/s`, `3` chips/$10^{12}$, `32/32` Byz, `0` FP, `524,288 B`, `XID_DELTA=0`) GB10 sentinel; 4-node `.omp` | `OmegaWormholeWorldLaw.lean` (`54` thms, `17` NC) | [10.5281/zenodo.24753486](https://zenodo.org/records/24753486) |
 
 ---
 

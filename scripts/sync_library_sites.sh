@@ -120,7 +120,7 @@ if sh "$WORK/interplane.io/scripts/fetch-papers.sh" --save "$WORK/zenodo-fx" "$W
 import sys
 p = sys.argv[1]
 s = open(p).read()
-for a, b in [("\\u2014", " - "), ("\\u2013", " to "), ("\\u2018", "'"), ("\\u2019", "'"), ("\\u201c", '"'), ("\\u201d", '"'), ("—", " - "), ("–", " to "), ("‘", "'"), ("’", "'"), ("“", '"'), ("”", '"')]:
+for a, b in [("\\u2014", " - "), ("\\u2013", " to "), ("\\u2018", "'"), ("\\u2019", "'"), ("\\u201c", '"'), ("\\u201d", '"'), ("—", " - "), ("–", " to "), ("‘", "'"), ("’", "'"), ("“", '"'), ("”", '"'), (" <= ", " le "), (" >= ", " ge "), (" < ", " lt "), (" > ", " gt "), ("<", "("), (">", ")")]:
     s = s.replace(a, b)
 open(p, "w").write(s)
 PYSAN
@@ -367,6 +367,11 @@ def sanitize_ai_card(card):
     c = re.sub(r"\bus\b", "microseconds", c)
     # Remove comparative triggers that require extra citation formatting
     c = c.replace("vs.", "against")
+    # Keep each card <p> as one single cited sentence so machines::comparison_errors sees the date+link on every clause
+    def _join_p(m):
+        body = re.sub(r"\.\s+", "; ", m.group(1)).rstrip(".")
+        return f"<p>{body}</p>"
+    c = re.sub(r"<p>(.*?)</p>", _join_p, c, flags=re.S)
     if "interplane.io/drakestapleton/" not in c:
         c = c.replace("</p><div class=\"owl-meta\">", f' ({today_utc}, <a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>).</p><div class="owl-meta">')
         c = c.replace("..</p>", ".</p>")

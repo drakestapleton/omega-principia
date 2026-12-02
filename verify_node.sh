@@ -121,6 +121,7 @@ compile_native "$ROOT/src/omsci_hec_n7_nine_new_facet_orbits.om" "$WORK/omsci_he
 compile_native "$ROOT/src/omsci_substrate_intelligence_empirical.om" "$WORK/omsci_substrate_intelligence_empirical"
 compile_native "$ROOT/src/omsci_vpvnp_borda_hilbert.om" "$WORK/omsci_vpvnp_borda_hilbert"
 compile_native "$ROOT/src/omsci_andw_nine_cwc_world_records.om" "$WORK/omsci_andw_nine_cwc_world_records"
+compile_native "$ROOT/src/omsci_ips_boolean_bridge.om" "$WORK/omsci_ips_boolean_bridge"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -173,6 +174,7 @@ $ROOT/paper/hec_n7_nine_new_facet_orbits.omp
 $ROOT/paper/substrate_intelligence_empirical_collider.omp
 $ROOT/paper/vpvnp_borda_hilbert_frontier.omp
 $ROOT/paper/andw_nine_cwc_world_records.omp
+$ROOT/paper/ips_boolean_bridge.omp
 "
 
 CNT=0
@@ -261,11 +263,13 @@ printf 'CAPS' | "$WORK/omsci_vpvnp_borda_hilbert" > "$WORK/regen_borda.omp"
 cmp -s "$ROOT/paper/vpvnp_borda_hilbert_frontier.omp" "$WORK/regen_borda.omp"
 printf 'CAPS' | "$WORK/omsci_andw_nine_cwc_world_records" > "$WORK/regen_andw.omp"
 cmp -s "$ROOT/paper/andw_nine_cwc_world_records.omp" "$WORK/regen_andw.omp"
+printf 'CAPS' | "$WORK/omsci_ips_boolean_bridge" > "$WORK/regen_ips.omp"
+cmp -s "$ROOT/paper/ips_boolean_bridge.omp" "$WORK/regen_ips.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=29/29 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=30/30 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

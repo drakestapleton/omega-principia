@@ -189,6 +189,8 @@ compile_om "$ROOT/src/omsci_vpvnp_borda_hilbert.om" "$ROOT/build/omsci_vpvnp_bor
 compile_om "$ROOT/src/omsci_vpvnp_borda_hilbert_publish.om" "$ROOT/build/omsci_vpvnp_borda_hilbert_publish"
 compile_om "$ROOT/src/omsci_andw_nine_cwc_world_records.om" "$ROOT/build/omsci_andw_nine_cwc_world_records"
 compile_om "$ROOT/src/omsci_andw_nine_cwc_world_records_publish.om" "$ROOT/build/omsci_andw_nine_cwc_world_records_publish"
+compile_om "$ROOT/src/omsci_ips_boolean_bridge.om" "$ROOT/build/omsci_ips_boolean_bridge"
+compile_om "$ROOT/src/omsci_ips_boolean_bridge_publish.om" "$ROOT/build/omsci_ips_boolean_bridge_publish"
 compile_om "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$ROOT/build/omsci_integer_welch_superposition_collider"
 compile_om "$ROOT/src/omsci_integer_welch_superposition_collider_publish.om" "$ROOT/build/omsci_integer_welch_superposition_collider_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
@@ -513,6 +515,9 @@ printf 'CAPS' | "$ROOT/build/omsci_vpvnp_borda_hilbert" > "$ROOT/paper/vpvnp_bor
 "$ROOT/build/omsci_andw_nine_cwc_world_records" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_andw_nine_cwc_world_records" > "$ROOT/paper/andw_nine_cwc_world_records.omp"
 { printf 'VERI'; cat "$ROOT/paper/andw_nine_cwc_world_records.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_ips_boolean_bridge" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_ips_boolean_bridge" > "$ROOT/paper/ips_boolean_bridge.omp"
+{ printf 'VERI'; cat "$ROOT/paper/ips_boolean_bridge.omp"; } | "$ROOT/build/omsci_core"
 "$ROOT/build/omsci_integer_welch_superposition_collider" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_integer_welch_superposition_collider" > "$ROOT/paper/integer_welch_superposition_collider.omp"
 { printf 'VERI'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_core"
@@ -709,6 +714,9 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/andw_nine_cwc_world_records.omp"; } | "$ROOT/build/omsci_andw_nine_cwc_world_records_publish" > "$ROOT/paper/andw_nine_cwc_world_records.tex"
 { printf 'ZND1'; cat "$ROOT/paper/andw_nine_cwc_world_records.omp"; } | "$ROOT/build/omsci_andw_nine_cwc_world_records_publish" > "$ROOT/paper/andw_nine_cwc_world_records.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/andw_nine_cwc_world_records.omp"; } | "$ROOT/build/omsci_andw_nine_cwc_world_records_publish" > "$ROOT/paper/andw_nine_cwc_world_records.CITATION.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/ips_boolean_bridge.omp"; } | "$ROOT/build/omsci_ips_boolean_bridge_publish" > "$ROOT/paper/ips_boolean_bridge.tex"
+{ printf 'ZND1'; cat "$ROOT/paper/ips_boolean_bridge.omp"; } | "$ROOT/build/omsci_ips_boolean_bridge_publish" > "$ROOT/paper/ips_boolean_bridge.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/ips_boolean_bridge.omp"; } | "$ROOT/build/omsci_ips_boolean_bridge_publish" > "$ROOT/paper/ips_boolean_bridge.cff"
 { printf 'TEX1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.cff"
@@ -833,33 +841,34 @@ cat \
   "$ROOT/paper/omega_hyper_circuit.omp" \
   "$ROOT/paper/substrate_intelligence_empirical_collider.omp" \
   "$ROOT/paper/vpvnp_borda_hilbert_frontier.omp" \
-  "$ROOT/paper/andw_nine_cwc_world_records.omp" > "$ROOT/build/all73_valid.bin"
-if [ "$(wc -c < "$ROOT/build/all73_valid.bin" | tr -d ' ')" -ne 49056 ]; then
-  echo "FAIL: all73_valid.bin length mismatch (expected 49056 bytes)" >&2
+  "$ROOT/paper/andw_nine_cwc_world_records.omp" \
+  "$ROOT/paper/ips_boolean_bridge.omp" > "$ROOT/build/all74_valid.bin"
+if [ "$(wc -c < "$ROOT/build/all74_valid.bin" | tr -d ' ')" -ne 49728 ]; then
+  echo "FAIL: all74_valid.bin length mismatch (expected 49728 bytes)" >&2
   exit 1
 fi
-{ printf 'HTML'; cat "$ROOT/build/all73_valid.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/valid_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all74_valid.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/valid_lib.html"
 if [ ! -s "$ROOT/build/valid_lib.html" ]; then
-  echo "FAIL: untampered 73-capsule library emitted 0 bytes" >&2
+  echo "FAIL: untampered 74-capsule library emitted 0 bytes" >&2
   exit 1
 fi
 VALID_LIB_BYTES="$(wc -c < "$ROOT/build/valid_lib.html" | tr -d ' ')"
 rm -f "$ROOT/build/valid_lib.html"
-echo "  library_pos_ctrl_73_capsules PASS rc=0 bytes_emitted=$VALID_LIB_BYTES"
-# Flip 1 byte inside capsule #73 (andw_nine_cwc_world_records.omp, offset 72*672 + 192 = 48576) so length check passes and cryptographic verifier rejects
-cp "$ROOT/build/all73_valid.bin" "$ROOT/build/all73_tampered.bin"
-dd if="$ROOT/build/all73_tampered.bin" bs=1 count=1 skip=48576 2>/dev/null | od -An -tu1 | awk '{printf "%c", ($1 + 1) % 256}' | dd of="$ROOT/build/all73_tampered.bin" bs=1 count=1 seek=48576 conv=notrunc 2>/dev/null
+echo "  library_pos_ctrl_74_capsules PASS rc=0 bytes_emitted=$VALID_LIB_BYTES"
+# Flip 1 byte inside capsule #74 (ips_boolean_bridge.omp, offset 73*672 + 192 = 49248) so length check passes and cryptographic verifier rejects
+cp "$ROOT/build/all74_valid.bin" "$ROOT/build/all74_tampered.bin"
+dd if="$ROOT/build/all74_tampered.bin" bs=1 count=1 skip=49248 2>/dev/null | od -An -tu1 | awk '{printf "%c", ($1 + 1) % 256}' | dd of="$ROOT/build/all74_tampered.bin" bs=1 count=1 seek=49248 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all73_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all74_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all73_valid.bin" "$ROOT/build/all73_tampered.bin"
+rm -f "$ROOT/build/all74_valid.bin" "$ROOT/build/all74_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 73-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 74-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_73rd_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_74th_capsule PASS rc=61 bytes_emitted=0"
 
 cp "$ROOT/paper/partition_ramanujan_congruence_collider.omp" "$ROOT/build/partition_ram_tampered.omp"
 printf '\377' | dd of="$ROOT/build/partition_ram_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
@@ -1555,8 +1564,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null && tectonic omega_million_uring_collider.tex >/dev/null && tectonic matmul_universal_lb.tex >/dev/null && tectonic hec_n6_seven_new_facet_orbits.tex >/dev/null && tectonic qec_stabilizer_world_records.tex >/dev/null && tectonic matmul_dyadic_world_records.tex >/dev/null && tectonic vpvnp_1pflop_collider.tex >/dev/null && tectonic vpvnp_frontier_extensions.tex >/dev/null && tectonic hec_n7_nine_new_facet_orbits.tex >/dev/null && tectonic substrate_intelligence_empirical_collider.tex >/dev/null && tectonic vpvnp_borda_hilbert_frontier.tex >/dev/null && tectonic andw_nine_cwc_world_records.tex >/dev/null)
-  echo "  tectonic_pdf PASS (58/58 gate PDFs built: andw_nine_cwc_world_records=$(ls -lh "$ROOT/paper/andw_nine_cwc_world_records.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null && tectonic omega_million_uring_collider.tex >/dev/null && tectonic matmul_universal_lb.tex >/dev/null && tectonic hec_n6_seven_new_facet_orbits.tex >/dev/null && tectonic qec_stabilizer_world_records.tex >/dev/null && tectonic matmul_dyadic_world_records.tex >/dev/null && tectonic vpvnp_1pflop_collider.tex >/dev/null && tectonic vpvnp_frontier_extensions.tex >/dev/null && tectonic hec_n7_nine_new_facet_orbits.tex >/dev/null && tectonic substrate_intelligence_empirical_collider.tex >/dev/null && tectonic vpvnp_borda_hilbert_frontier.tex >/dev/null && tectonic andw_nine_cwc_world_records.tex >/dev/null && tectonic ips_boolean_bridge.tex >/dev/null)
+  echo "  tectonic_pdf PASS (59/59 gate PDFs built: ips_boolean_bridge=$(ls -lh "$ROOT/paper/ips_boolean_bridge.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -1789,6 +1798,10 @@ fi
     proofs/AndwNineCwcRecords/AndwWorldRecords.lean proofs/AndwNineCwcRecords/REPRODUCE.md \
     receipts/exact_algebra_andw_nine_cwc_world_records_checks.md \
     paper/andw_nine_cwc_world_records.omp paper/andw_nine_cwc_world_records.tex paper/andw_nine_cwc_world_records.pdf paper/andw_nine_cwc_world_records.zenodo.json paper/andw_nine_cwc_world_records.CITATION.cff paper/andw_nine_cwc_world_records.publication.json \
+    src/omsci_ips_boolean_bridge.om src/omsci_ips_boolean_bridge_sm121_1pflop.om src/omsci_ips_boolean_bridge_publish.om \
+    proofs/IpsBooleanBridgeLaw.lean \
+    receipts/ips_boolean_bridge_receipt.md receipts/wolfram_ips_boolean_bridge.md \
+    paper/ips_boolean_bridge.omp paper/ips_boolean_bridge.tex paper/ips_boolean_bridge.pdf paper/ips_boolean_bridge.zenodo.json paper/ips_boolean_bridge.cff paper/ips_boolean_bridge.publication.json \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

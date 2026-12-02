@@ -32,3 +32,9 @@ python3 verify.py
 - `SHA256SUMS.txt` — SHA-256 manifest for all kit files
 
 - **Lean 4 Audit Details:** `#print axioms` (`axioms: [propext, Classical.choice, Quot.sound]`) (`0 sorry`, `0 native_decide`); `5/5` broken-model negative controls (`negative_controls`) formally refuted.
+
+## Consolidated Companion Record: Nine New d=4 Lower Bounds (Paper #78)
+To avoid sending two separate submissions, please also note my companion archive of nine Lean-certified `A(n, 4, w)` lower bounds (Zenodo DOI `10.5281/zenodo.24735862`, `https://zenodo.org/records/24735862`):
+- `A(25,4,12) >= 231,654` (+100), `A(26,4,12) >= 402,372` (+231), `A(27,4,10) >= 334,992` (+124)
+- `A(27,4,12) >= 686,332` (+105), `A(27,4,13) >= 791,677` (+141), `A(28,4,9) >= 263,089` (+81)
+- `A(28,4,10) >= 509,014` (+16), `A(28,4,12) >= 1,167,971` (+16), `A(28,4,13) >= 1,421,001` (+81)

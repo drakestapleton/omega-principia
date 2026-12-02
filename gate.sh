@@ -235,6 +235,12 @@ compile_om "$ROOT/src/omsci_collatz_syracuse_steiner.om" "$ROOT/build/omsci_coll
 compile_om "$ROOT/src/omsci_collatz_syracuse_steiner_publish.om" "$ROOT/build/omsci_collatz_syracuse_steiner_publish"
 compile_om "$ROOT/src/omsci_yang_mills_bpst.om" "$ROOT/build/omsci_yang_mills_bpst"
 compile_om "$ROOT/src/omsci_yang_mills_bpst_publish.om" "$ROOT/build/omsci_yang_mills_bpst_publish"
+compile_om "$ROOT/src/omsci_matmul_tensor_rank_lb.om" "$ROOT/build/omsci_matmul_tensor_rank_lb"
+compile_om "$ROOT/src/omsci_matmul_tensor_rank_lb_publish.om" "$ROOT/build/omsci_matmul_tensor_rank_lb_publish"
+compile_om "$ROOT/src/omsci_yang_mills_closed_surface.om" "$ROOT/build/omsci_yang_mills_closed_surface"
+compile_om "$ROOT/src/omsci_yang_mills_closed_surface_publish.om" "$ROOT/build/omsci_yang_mills_closed_surface_publish"
+compile_om "$ROOT/src/omsci_riemann_jensen_d456.om" "$ROOT/build/omsci_riemann_jensen_d456"
+compile_om "$ROOT/src/omsci_riemann_jensen_d456_publish.om" "$ROOT/build/omsci_riemann_jensen_d456_publish"
 compile_om "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$ROOT/build/omsci_integer_welch_superposition_collider"
 compile_om "$ROOT/src/omsci_integer_welch_superposition_collider_publish.om" "$ROOT/build/omsci_integer_welch_superposition_collider_publish"
 compile_om "$ROOT/src/omsci_library_gen.om"      "$ROOT/build/omsci_library_gen"
@@ -627,6 +633,15 @@ printf 'CAPS' | "$ROOT/build/omsci_collatz_syracuse_steiner" > "$ROOT/paper/coll
 "$ROOT/build/omsci_yang_mills_bpst" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_yang_mills_bpst" > "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp"
 { printf 'VERI'; cat "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_matmul_tensor_rank_lb" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_matmul_tensor_rank_lb" > "$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.omp"
+{ printf 'VERI'; cat "$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_yang_mills_closed_surface" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_yang_mills_closed_surface" > "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp"
+{ printf 'VERI'; cat "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp"; } | "$ROOT/build/omsci_core"
+"$ROOT/build/omsci_riemann_jensen_d456" < /dev/null
+printf 'CAPS' | "$ROOT/build/omsci_riemann_jensen_d456" > "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp"
+{ printf 'VERI'; cat "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp"; } | "$ROOT/build/omsci_core"
 "$ROOT/build/omsci_integer_welch_superposition_collider" < /dev/null
 printf 'CAPS' | "$ROOT/build/omsci_integer_welch_superposition_collider" > "$ROOT/paper/integer_welch_superposition_collider.omp"
 { printf 'VERI'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_core"
@@ -892,6 +907,15 @@ echo "[4/6] Translating verified .omp capsules at S9 PUBLISH boundary..."
 { printf 'TEX1'; cat "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp"; } | "$ROOT/build/omsci_yang_mills_bpst_publish" > "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.tex"
 { printf 'ZND1'; cat "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp"; } | "$ROOT/build/omsci_yang_mills_bpst_publish" > "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp"; } | "$ROOT/build/omsci_yang_mills_bpst_publish" > "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.cff"
+{ printf 'T'; cat "$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.omp"; } | "$ROOT/build/omsci_matmul_tensor_rank_lb_publish" > "$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.tex"
+{ printf 'Z'; cat "$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.omp"; } | "$ROOT/build/omsci_matmul_tensor_rank_lb_publish" > "$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.zenodo.json"
+{ printf 'C'; cat "$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.omp"; } | "$ROOT/build/omsci_matmul_tensor_rank_lb_publish" > "$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp"; } | "$ROOT/build/omsci_yang_mills_closed_surface_publish" > "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.tex"
+{ printf 'ZND1'; cat "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp"; } | "$ROOT/build/omsci_yang_mills_closed_surface_publish" > "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp"; } | "$ROOT/build/omsci_yang_mills_closed_surface_publish" > "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.cff"
+{ printf 'TEX1'; cat "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp"; } | "$ROOT/build/omsci_riemann_jensen_d456_publish" > "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.tex"
+{ printf 'ZND1'; cat "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp"; } | "$ROOT/build/omsci_riemann_jensen_d456_publish" > "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.zenodo.json"
+{ printf 'CFF1'; cat "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp"; } | "$ROOT/build/omsci_riemann_jensen_d456_publish" > "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.cff"
 { printf 'TEX1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.tex"
 { printf 'ZEN1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.zenodo.json"
 { printf 'CFF1'; cat "$ROOT/paper/integer_welch_superposition_collider.omp"; } | "$ROOT/build/omsci_integer_welch_superposition_collider_publish" > "$ROOT/paper/integer_welch_superposition_collider.cff"
@@ -1039,33 +1063,36 @@ cat \
   "$ROOT/paper/abc_szpiro_ramanujan_satotate_collider.omp" \
   "$ROOT/paper/pvsnp_proof_complexity_tfnp_collider.omp" \
   "$ROOT/paper/collatz_syracuse_steiner_cycle_collider.omp" \
-  "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp" > "$ROOT/build/all96_valid.bin"
-if [ "$(wc -c < "$ROOT/build/all96_valid.bin" | tr -d ' ')" -ne 64512 ]; then
-  echo "FAIL: all96_valid.bin length mismatch (expected 64512 bytes)" >&2
+  "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp" \
+  "$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.omp" \
+  "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp" \
+  "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp" > "$ROOT/build/all99_valid.bin"
+if [ "$(wc -c < "$ROOT/build/all99_valid.bin" | tr -d ' ')" -ne 66528 ]; then
+  echo "FAIL: all99_valid.bin length mismatch (expected 66528 bytes)" >&2
   exit 1
 fi
-{ printf 'HTML'; cat "$ROOT/build/all96_valid.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/valid_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all99_valid.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/valid_lib.html"
 if [ ! -s "$ROOT/build/valid_lib.html" ]; then
-  echo "FAIL: untampered 96-capsule library emitted 0 bytes" >&2
+  echo "FAIL: untampered 99-capsule library emitted 0 bytes" >&2
   exit 1
 fi
 VALID_LIB_BYTES="$(wc -c < "$ROOT/build/valid_lib.html" | tr -d ' ')"
 rm -f "$ROOT/build/valid_lib.html"
-echo "  library_pos_ctrl_96_capsules PASS rc=0 bytes_emitted=$VALID_LIB_BYTES"
-# Flip 1 byte inside capsule #96 (yang_mills_bpst_instanton_bogomolny_collider.omp, offset 95*672 + 192 = 64032) so length check passes and cryptographic verifier rejects
-cp "$ROOT/build/all96_valid.bin" "$ROOT/build/all96_tampered.bin"
-dd if="$ROOT/build/all96_tampered.bin" bs=1 count=1 skip=64032 2>/dev/null | od -An -tu1 | awk '{printf "%c", ($1 + 1) % 256}' | dd of="$ROOT/build/all96_tampered.bin" bs=1 count=1 seek=64032 conv=notrunc 2>/dev/null
+echo "  library_pos_ctrl_99_capsules PASS rc=0 bytes_emitted=$VALID_LIB_BYTES"
+# Flip 1 byte inside capsule #99 (riemann_jensen_d4_d5_d6_high_shift_cert.omp, offset 98*672 + 192 = 66048) so length check passes and cryptographic verifier rejects
+cp "$ROOT/build/all99_valid.bin" "$ROOT/build/all99_tampered.bin"
+dd if="$ROOT/build/all99_tampered.bin" bs=1 count=1 skip=66048 2>/dev/null | od -An -tu1 | awk '{printf "%c", ($1 + 1) % 256}' | dd of="$ROOT/build/all99_tampered.bin" bs=1 count=1 seek=66048 conv=notrunc 2>/dev/null
 set +e
-{ printf 'HTML'; cat "$ROOT/build/all96_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
+{ printf 'HTML'; cat "$ROOT/build/all99_tampered.bin"; } | "$ROOT/build/omsci_library_gen" > "$ROOT/build/tampered_lib.html"
 LBRC="$?"
 set -e
-rm -f "$ROOT/build/all96_valid.bin" "$ROOT/build/all96_tampered.bin"
+rm -f "$ROOT/build/all99_valid.bin" "$ROOT/build/all99_tampered.bin"
 if [ "$LBRC" -ne 61 ] || [ -s "$ROOT/build/tampered_lib.html" ]; then
-  echo "FAIL: tampered 96-capsule library was not refused cleanly (rc=$LBRC)" >&2
+  echo "FAIL: tampered 99-capsule library was not refused cleanly (rc=$LBRC)" >&2
   exit 1
 fi
 rm -f "$ROOT/build/tampered_lib.html"
-echo "  library_neg_ctrl_tampered_96th_capsule PASS rc=61 bytes_emitted=0"
+echo "  library_neg_ctrl_tampered_99th_capsule PASS rc=61 bytes_emitted=0"
 
 cp "$ROOT/paper/partition_ramanujan_congruence_collider.omp" "$ROOT/build/partition_ram_tampered.omp"
 printf '\377' | dd of="$ROOT/build/partition_ram_tampered.omp" bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
@@ -1761,8 +1788,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & sealing SHA256SUMS.txt..."
 if command -v tectonic >/dev/null 2>&1; then
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null && tectonic omega_million_uring_collider.tex >/dev/null && tectonic matmul_universal_lb.tex >/dev/null && tectonic hec_n6_seven_new_facet_orbits.tex >/dev/null && tectonic qec_stabilizer_world_records.tex >/dev/null && tectonic matmul_dyadic_world_records.tex >/dev/null && tectonic vpvnp_1pflop_collider.tex >/dev/null && tectonic vpvnp_frontier_extensions.tex >/dev/null && tectonic hec_n7_nine_new_facet_orbits.tex >/dev/null && tectonic substrate_intelligence_empirical_collider.tex >/dev/null && tectonic vpvnp_borda_hilbert_frontier.tex >/dev/null && tectonic andw_nine_cwc_world_records.tex >/dev/null && tectonic ips_boolean_bridge.tex >/dev/null && tectonic neural_timeless_om2_code_decoder.tex >/dev/null && tectonic valiant_rigidity_barriers.tex >/dev/null && tectonic cat0_metric_frontier.tex >/dev/null && tectonic riemann_jensen_debruijn_newman_collider.tex >/dev/null && tectonic smolensky_williams_ac0p.tex >/dev/null && tectonic yang_mills_crossover_canyon_collider.tex >/dev/null && tectonic hec_n8_five_new_facet_orbits.tex >/dev/null && tectonic flag_k7_matrix_lifting.tex >/dev/null && tectonic navier_stokes_dyadic_bkm_collider.tex >/dev/null && tectonic yang_mills_su3_mass_gap_collider.tex >/dev/null && tectonic gct_kronecker_spd_collider.tex >/dev/null && tectonic bsd_higher_rank_regulator_collider.tex >/dev/null && tectonic yang_mills_multi_scale_rg_transfer_collider.tex >/dev/null && tectonic monotone_kw_razborov_tardos_collider.tex >/dev/null && tectonic autocorr_sidon_sector_sdp.tex >/dev/null && tectonic hodge_algebraic_cycles_collider.tex >/dev/null && tectonic yang_mills_uv_asymptotic_freedom_collider.tex >/dev/null && tectonic pvsnp_algebrization_mcsp_barriers_collider.tex >/dev/null && tectonic abc_szpiro_ramanujan_satotate_collider.tex >/dev/null && tectonic pvsnp_proof_complexity_tfnp_collider.tex >/dev/null && tectonic collatz_syracuse_steiner_cycle_collider.tex >/dev/null && tectonic yang_mills_bpst_instanton_bogomolny_collider.tex >/dev/null)
-  echo "  tectonic_pdf PASS (81/81 gate PDFs built: yang_mills_bpst_instanton_bogomolny_collider=$(ls -lh "$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.pdf" | awk '{print $5}'))"
+  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null && tectonic omega_million_uring_collider.tex >/dev/null && tectonic matmul_universal_lb.tex >/dev/null && tectonic hec_n6_seven_new_facet_orbits.tex >/dev/null && tectonic qec_stabilizer_world_records.tex >/dev/null && tectonic matmul_dyadic_world_records.tex >/dev/null && tectonic vpvnp_1pflop_collider.tex >/dev/null && tectonic vpvnp_frontier_extensions.tex >/dev/null && tectonic hec_n7_nine_new_facet_orbits.tex >/dev/null && tectonic substrate_intelligence_empirical_collider.tex >/dev/null && tectonic vpvnp_borda_hilbert_frontier.tex >/dev/null && tectonic andw_nine_cwc_world_records.tex >/dev/null && tectonic ips_boolean_bridge.tex >/dev/null && tectonic neural_timeless_om2_code_decoder.tex >/dev/null && tectonic valiant_rigidity_barriers.tex >/dev/null && tectonic cat0_metric_frontier.tex >/dev/null && tectonic riemann_jensen_debruijn_newman_collider.tex >/dev/null && tectonic smolensky_williams_ac0p.tex >/dev/null && tectonic yang_mills_crossover_canyon_collider.tex >/dev/null && tectonic hec_n8_five_new_facet_orbits.tex >/dev/null && tectonic flag_k7_matrix_lifting.tex >/dev/null && tectonic navier_stokes_dyadic_bkm_collider.tex >/dev/null && tectonic yang_mills_su3_mass_gap_collider.tex >/dev/null && tectonic gct_kronecker_spd_collider.tex >/dev/null && tectonic bsd_higher_rank_regulator_collider.tex >/dev/null && tectonic yang_mills_multi_scale_rg_transfer_collider.tex >/dev/null && tectonic monotone_kw_razborov_tardos_collider.tex >/dev/null && tectonic autocorr_sidon_sector_sdp.tex >/dev/null && tectonic hodge_algebraic_cycles_collider.tex >/dev/null && tectonic yang_mills_uv_asymptotic_freedom_collider.tex >/dev/null && tectonic pvsnp_algebrization_mcsp_barriers_collider.tex >/dev/null && tectonic abc_szpiro_ramanujan_satotate_collider.tex >/dev/null && tectonic pvsnp_proof_complexity_tfnp_collider.tex >/dev/null && tectonic collatz_syracuse_steiner_cycle_collider.tex >/dev/null && tectonic yang_mills_bpst_instanton_bogomolny_collider.tex >/dev/null && tectonic matmul_tensor_rank_and_lower_bound_breakthrough.tex >/dev/null && tectonic yang_mills_4d_closed_surface_canyon_breakthrough.tex >/dev/null && tectonic riemann_jensen_d4_d5_d6_high_shift_cert.tex >/dev/null)
+  echo "  tectonic_pdf PASS (84/84 gate PDFs built: riemann_jensen_d4_d5_d6_high_shift_cert=$(ls -lh "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.pdf" | awk '{print $5}'))"
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -2067,6 +2094,15 @@ fi
     src/omsci_yang_mills_bpst.om src/omsci_yang_mills_bpst_sm121_1pflop.om src/omsci_yang_mills_bpst_publish.om \
     proofs/YangMillsBpstInstantonLaw.lean receipts/yang_mills_bpst_instanton_bogomolny_receipt.md receipts/exact_algebra_yang_mills_bpst_instanton_bogomolny_checks.md \
     paper/yang_mills_bpst_instanton_bogomolny_collider.omp paper/yang_mills_bpst_instanton_bogomolny_collider.tex paper/yang_mills_bpst_instanton_bogomolny_collider.pdf paper/yang_mills_bpst_instanton_bogomolny_collider.zenodo.json paper/yang_mills_bpst_instanton_bogomolny_collider.cff paper/yang_mills_bpst_instanton_bogomolny_collider.publication.json \
+    src/omsci_matmul_tensor_rank_lb.om src/omsci_matmul_flip_collider.om src/omsci_matmul_tensor_rank_lb_publish.om \
+    proofs/MatmulTensorRankBreakthroughLaw.lean receipts/matmul_tensor_rank_and_lower_bound_breakthrough_receipt.md receipts/exact_algebra_matmul_tensor_rank_and_lower_bound_breakthrough_checks.md \
+    paper/matmul_tensor_rank_and_lower_bound_breakthrough.omp paper/matmul_tensor_rank_and_lower_bound_breakthrough.tex paper/matmul_tensor_rank_and_lower_bound_breakthrough.pdf paper/matmul_tensor_rank_and_lower_bound_breakthrough.zenodo.json paper/matmul_tensor_rank_and_lower_bound_breakthrough.cff paper/matmul_tensor_rank_and_lower_bound_breakthrough.publication.json \
+    src/omsci_yang_mills_closed_surface.om src/omsci_yang_mills_closed_surface_publish.om \
+    proofs/YangMillsClosedSurfaceCanyonLaw.lean receipts/yang_mills_4d_closed_surface_canyon_receipt.md receipts/exact_algebra_yang_mills_closed_surface_checks.md \
+    paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp paper/yang_mills_4d_closed_surface_canyon_breakthrough.tex paper/yang_mills_4d_closed_surface_canyon_breakthrough.pdf paper/yang_mills_4d_closed_surface_canyon_breakthrough.zenodo.json paper/yang_mills_4d_closed_surface_canyon_breakthrough.cff paper/yang_mills_4d_closed_surface_canyon_breakthrough.publication.json \
+    src/omsci_riemann_jensen_d456.om src/omsci_riemann_jensen_d456_sweep.om src/omsci_riemann_jensen_d456_publish.om \
+    proofs/RiemannJensenHighDegreeLaw.lean receipts/riemann_jensen_d4_d5_d6_high_shift_cert_receipt.md receipts/exact_algebra_riemann_jensen_d4_d5_d6_checks.md \
+    paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp paper/riemann_jensen_d4_d5_d6_high_shift_cert.tex paper/riemann_jensen_d4_d5_d6_high_shift_cert.pdf paper/riemann_jensen_d4_d5_d6_high_shift_cert.zenodo.json paper/riemann_jensen_d4_d5_d6_high_shift_cert.cff paper/riemann_jensen_d4_d5_d6_high_shift_cert.publication.json \
     > SHA256SUMS.txt
 )
 (cd "$ROOT" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)

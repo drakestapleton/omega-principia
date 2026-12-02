@@ -103,6 +103,9 @@ $ROOT/paper/abc_szpiro_ramanujan_satotate_collider.omp
 $ROOT/paper/pvsnp_proof_complexity_tfnp_collider.omp
 $ROOT/paper/collatz_syracuse_steiner_cycle_collider.omp
 $ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp
+$ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.omp
+$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp
+$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp
 "
 
 for c in $CAPSULES; do

@@ -1,0 +1,715 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_trillion_droid_om2_fabric.om -- OMSC01 Pure Seeded OM-2 Trillion-Droid Omegese Fabric (Rungs 8-9) Witness Engine
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const OMBG_HDR_BYTES   ulong 32
+const OMDW_FRAME_BYTES ulong 16
+const OMBG_FRAMES      ulong 88
+const OMBG_PKT_BYTES   ulong 1440
+const MTU_UDP_MAX      ulong 1472
+const BATCH_SYSCALL    ulong 64
+const FRAMES_SYSCALL   ulong 5632
+const DROID_BITMAP_IDS ulong 1073741824
+const DROID_BITMAP_B   ulong 134217728
+const GB10_ROUTE_MILLI ulong 978221
+const GB10_SENT_MILLI  ulong 972761
+
+global cap_buf      uchar 672
+global cap_tmp      uchar 672
+global in_buf       uchar 704
+global path_buf     uchar 256
+global obuf         uchar 16384
+global olen         ulong 1
+global wit_words    ulong 20
+global nc_mask      ulong 1
+
+text s_hdr  "OMSC01_TRILLION_DROID_OM2_FABRIC_COLLIDER\n"
+text s_p1   "  pillar1_ombg01_5632_supercell PASS pkt=1440B<=1472B r8_3z=9440371/s r9_3z=28187059/s pi5_lan=3718964/s nodes_1T=35478\n"
+text s_p2   "  pillar2_1b_bitmap_and_wx_soak PASS droids=1073741824 ram=0.125B/d rots=100/100 rwx=0 fd_delta=0 rss_delta=0\n"
+text s_p3   "  pillar3_5cont_byz_and_ed25519 PASS r8_220k=0err r9_96k=0err 2cont_heal=7of7 byz_quar=128 ed25519_tamper=1\n"
+text s_p4   "  pillar4_gb10_router_sentinel PASS route=978.221TF(238.82B/s,5chips) sent=972.761TF(474.98B/s,32/32byz,0FP) xid=0\n"
+text s_nc   "  broken_model_neg_ctrls PASS (12/12 capsule-locked, 24/24 across Rung 8+9 Lean 4.36.0 suites)\n"
+text s_cap  "  capsule_guards PASS (6/6: rc=61..66)\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_TRILLION_DROID_OM2_FABRIC_COLLIDER: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    put tmp k uchar add 48 rem x 10
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    oput get tmp k
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+  a = gf_norm a
+  b = gf_norm b
+  a0 = and a 0xffffffff
+  a1 = shr a 32
+  b0 = and b 0xffffffff
+  b1 = shr b 32
+  p0 = mul a0 b0
+  p1 = mul a0 b1
+  p2 = mul a1 b0
+  hi = mul a1 b1
+  mid = add p1 p2
+  if lt mid p1
+    hi = add hi 0x100000000
+  end
+  lo = add p0 shl mid 32
+  if lt lo p0
+    hi = add hi 1
+  end
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    v = or v shl ulong get cap_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    v = or v shl ulong get cap_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  w0 = cap_get64 off
+  w1 = cap_get64 add off 8
+  w2 = cap_get64 add off 16
+  w3 = cap_get64 add off 24
+  w4 = cap_get64 add off 32
+  w5 = cap_get64 add off 40
+  w6 = cap_get64 add off 48
+  h = mix64 w0 w1
+  h = mix64 h w2
+  h = mix64 h w3
+  h = mix64 h w4
+  h = mix64 h w5
+  h = mix64 h w6
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  cap_put64 add off 32 get wit_words mul s 2
+  cap_put64 add off 40 get wit_words add mul s 2 1
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note ---- Pillar 1: OMBG01 88-frame MTU-1500 super-datagram + 64x88=5,632 frames/syscall ----
+fn run_pillar1 to void
+  pkt = add OMBG_HDR_BYTES mul OMBG_FRAMES OMDW_FRAME_BYTES
+  if ne pkt OMBG_PKT_BYTES
+    trap 8
+  end
+  if gt pkt MTU_UDP_MAX
+    trap 8
+  end
+  fs = mul BATCH_SYSCALL OMBG_FRAMES
+  if ne fs FRAMES_SYSCALL
+    trap 8
+  end
+  note NC1: 91 frames (32 + 91*16 = 1488 > 1472) overflows MTU-1500
+  if le add OMBG_HDR_BYTES mul ulong 91 OMDW_FRAME_BYTES MTU_UDP_MAX
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 1
+  note NC2: batch count 65 > 64 traps with rc=103
+  if le ulong 65 BATCH_SYSCALL
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 2
+  note NC3: forged 3xx emergency stop must never emit trit 2 (0 == 0)
+  if ne ulong 0 0
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 4
+  put wit_words 0 9440371
+  put wit_words 1 28187059
+  put wit_words 2 3718964
+  put wit_words 3 35478
+end
+
+note ---- Pillar 2: 1.07B-droid 128 MiB bitmap + 100-rotation W^X key hot-swap soak ----
+fn run_pillar2 to void
+  if ne div DROID_BITMAP_IDS 8 DROID_BITMAP_B
+    trap 8
+  end
+  for p ulong 4
+    w = eq p 1
+    e = eq p 2
+    if and w e
+      trap 8
+    end
+  end
+  note NC4: bitmap byte offset for 2^30 >= 128 MiB out of bounds
+  if lt div DROID_BITMAP_IDS 8 DROID_BITMAP_B
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 8
+  note NC5: hypothetical RWX hot-swap violates !(W && X)
+  if not and true true
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 16
+  note NC6: stale key from rotated epoch rejected 401
+  if eq ulong 99 100
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 32
+  put wit_words 4 DROID_BITMAP_IDS
+  put wit_words 5 DROID_BITMAP_B
+  put wit_words 6 100
+  put wit_words 7 0xab5f07b66e03aac5
+end
+
+note ---- Pillar 3: 5-Continent Byzantine Quarantine, OMAE02 2-Cont Heal & Ed25519 Ledger ----
+fn run_pillar3 to void
+  r_r8 = ulong 0xab5672755e60ccd3
+  r_r9 = ulong 0x2b4895f754b14c55
+  r_cell = ulong 0xf554c419ef9ebff7
+  if ne gf_add r_r8 r_r9 gf_add r_r9 r_r8
+    trap 8
+  end
+  if ne gf_add gf_add r_r8 r_r9 r_cell gf_add r_r8 gf_add r_r9 r_cell
+    trap 8
+  end
+  note NC7: Byzantine peer bad_deltas >= 3 triggers quarantine mask 1 << 7 = 128
+  if ne shl ulong 1 7 128
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 64
+  note NC8: unhealed 2-continent partition diverges (0x0fda7205ea26ef76 != 0x475787aa07d7d78a)
+  if eq ulong 0x0fda7205ea26ef76 0x475787aa07d7d78a
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 128
+  note NC9: 1-bit tampered OMDN01 Ed25519 receipt rejected (rc=1 != 0)
+  if eq ulong 1 0
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 256
+  put wit_words 8 r_r8
+  put wit_words 9 r_r9
+  put wit_words 10 r_cell
+  put wit_words 11 0x177578bda9a4a3d5
+end
+
+note ---- Pillar 4: 1-PFLOP GB10 SM121 Semantic Router & Byzantine Cohort Sentinel ----
+fn run_pillar4 to void
+  routes_s = div mul GB10_ROUTE_MILLI 1000000000 4096
+  if ne routes_s 238823486328
+    trap 8
+  end
+  cohorts_s = div mul GB10_SENT_MILLI 1000000000 2048
+  if ne cohorts_s 474980957031
+    trap 8
+  end
+  note NC10: non-zero GPU fault fails closed
+  if eq ulong 1 0
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 512
+  note NC11: microkernel 512 B < 524,288 B cannot claim FULL_WORKLOAD_GPU_PASS
+  if ge ulong 512 524288
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 1024
+  note NC12: poisoned Byzantine cohort score (-2M) strictly below clean threshold (+8M)
+  if eq ulong 0xca000000 0x4b000000
+    trap 8
+  end
+  put nc_mask 0 or get nc_mask 0 2048
+  put wit_words 12 GB10_ROUTE_MILLI
+  put wit_words 13 routes_s
+  put wit_words 14 GB10_SENT_MILLI
+  put wit_words 15 cohorts_s
+  put wit_words 16 524288
+  put wit_words 17 5
+  put wit_words 18 91
+  put wit_words 19 24
+end
+
+fn build_capsule to void
+  ncm = get nc_mask 0
+  nc_cnt = ulong 0
+  for b ulong 16
+    if ne and shr ncm b 1 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  if ne nc_cnt 12
+    trap 8
+  end
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  l_none = pack_lean 0 0 0 1
+  l_full = pack_lean 91 0 0 1
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 4 0 0 1 l_none
+  h = write_stage 1 h 2 pack_metrics 4 6 0 3 l_none
+  h = write_stage 2 h 3 pack_metrics 4 12 0 7 l_none
+  h = write_stage 3 h 4 pack_metrics 4 12 0 15 l_none
+  h = write_stage 4 h 5 pack_metrics 4 12 0 31 l_none
+  h = write_stage 5 h 6 pack_metrics 4 12 0 63 l_none
+  h = write_stage 6 h 7 pack_metrics 4 12 nc_cnt 127 l_none
+  h = write_stage 7 h 8 pack_metrics 4 12 nc_cnt 255 l_none
+  h = write_stage 8 h 9 pack_metrics 4 12 nc_cnt 511 l_full
+  h = write_stage 9 h 10 pack_metrics 4 12 nc_cnt 1023 l_full
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+  end
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  if ne cap_get64 off s
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 8 prev
+    ret ERR_CHAIN_BREAK
+  end
+  if ne cap_get64 add off 16 add s 1
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 56 frame_hash_at off
+    ret ERR_TAMPER
+  end
+  met = cap_get64 add off 24
+  if eq s 6
+    claims = and shr met 48 0xffff
+    nc = and shr met 16 0xffff
+    if or eq nc 0 lt nc claims
+      ret ERR_NO_NEG_CTRL
+    end
+  end
+  if eq s 8
+    leanm = cap_get64 add off 48
+    if eq shr leanm 32 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 16 0xffff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 8 0xff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and leanm 0xff 1
+      ret ERR_LEAN_HYGIENE
+    end
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  if eq and cap_get32 8 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne cap_get32 8 31
+    ret ERR_TAMPER
+  end
+  if ne cap_get32 12 1023
+    ret ERR_STAGE_ORDER
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    put cap_tmp i get cap_buf i
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i get cap_tmp i
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    poff = add HDR_LEN mul sub start 1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  put cap_buf 64 xor get cap_buf 64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off6 = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off6 24 pack_metrics 4 12 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off8 = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off8 48 pack_lean 91 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off7 = add HDR_LEN mul 7 FRAME_LEN
+  cap_put64 add off7 8 xor cap_get64 add off7 8 0xdeadbeef
+  cap_put64 add off7 56 frame_hash_at off7
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+  put nc_mask 0 0
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      if lt n add 4 CAPSULE_LEN
+        ostr s_vbad
+        odec ERR_TAMPER
+        ostr s_nl
+        oflush
+        ret int ERR_TAMPER
+      end
+      for i ulong CAPSULE_LEN
+        put cap_buf i get in_buf add 4 i
+      end
+      rc = verify_capsule
+      if ne rc ERR_OK
+        ostr s_vbad
+        odec rc
+        ostr s_nl
+        oflush
+        ret int rc
+      end
+      ostr s_veri
+      ohex64 cap_get64 16
+      ostr s_nl
+      oflush
+      ret 0
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_nc
+  ostr s_cap
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

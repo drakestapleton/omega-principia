@@ -110,6 +110,7 @@ $ROOT/paper/yang_mills_4d_su3_closed_surface_canyon_breakthrough.omp
 $ROOT/paper/navier_stokes_high_shell_blowup_cert.omp
 $ROOT/paper/boolean_multiplicative_complexity_exact_cert.omp
 $ROOT/paper/omega_singularity_fabric.omp
+$ROOT/paper/trillion_droid_om2_fabric.omp
 "
 
 for c in $CAPSULES; do

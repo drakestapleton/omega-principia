@@ -77,6 +77,7 @@ $ROOT/paper/vpvnp_1pflop_collider.omp
 $ROOT/paper/vpvnp_frontier_extensions.omp
 $ROOT/paper/hec_n7_nine_new_facet_orbits.omp
 $ROOT/paper/omega_hyper_circuit.omp
+$ROOT/paper/substrate_intelligence_empirical_collider.omp
 "
 
 for c in $CAPSULES; do

@@ -1,0 +1,677 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Pure Seeded OM-2 Exact-Penalty Per-Color Barrier Simulated Annealing (om_phi_sa)
+note Maximizes Phi(col) = sum_c (wt[c] * |C_c| - pen[c] * E(C_c)) with pen[c] = wt[c] + margin!
+note Exact penalty theorem: every global max has 0 conflicts, while 1-conflict barriers are ONLY -margin!
+
+const MAX_V   ulong 8192
+const MAX_D   ulong 64
+const MAX_K   ulong 16
+const MASK_SZ ulong 65536
+const ADJ_SZ  ulong 524288
+const ACNT_SZ ulong 131072
+
+global g_n      ulong 1
+global g_k      ulong 1
+global g_K      ulong 1
+global g_freeze ulong 1
+global g_V      ulong 1
+global g_deg    ulong 1
+global g_nact   ulong 1
+global g_mode   ulong 1
+global g_rng    ulong 1
+global g_steps  ulong 1
+global g_t0     ulong 1
+global g_t1     ulong 1
+global g_marg   ulong 1
+
+global wt       ulong 16
+global pen      ulong 16
+global csz      ulong 16
+global bcsz     ulong 16
+
+global mask2id  uint  65536
+global vmask    uint  8192
+global adj      uint  524288
+global act_v    uint  8192
+global col      uchar 8192
+global best_col uchar 8192
+global acnt     uchar 131072
+
+global g_conf   ulong 1
+global g_obj    ulong 1
+global g_best   ulong 1
+global g_acc    ulong 1
+
+global obuf     uchar 8192
+global olen     ulong 1
+global dbuf     uchar 24
+
+text s_init_pk "158207469080313742543016705802630991687351674020358491004825410242730255868096159314239086641387251810930703140625431590000058020730208406518376001975780200324256451965800312629001478657133066097631109700354728908520462130367931085300504172315469752649881028090170436214574500037065701309942128024567198145066276312308900002390173045672054701708062314289500709650316220878261723058050843987214973032146705000329812392466511758410507684070930375470040100293208691753942304601020698310410807301509245260585693100419742300423898041206016052573190207439845731060007504655233678918874619270200185932060004187594732186543075800626832275410148079832679354619402013704756120043510624035009613078018409584231086990041420056203010619457803910008570474654013265708632196923054018736140320750852910937605605823100842034256420369180240002931417965560183305414667209523079106083210430817954109675093326100528648271983500040769354126135287067438203910905583160041053517690024685421069004123934274507600818029757160438024654382096010327692389267404136300450807112805519470872350259300976504219647302489483802706264910178302832141357506962100245834390340601582765139020197050607351408052974863137625294149030863002445741271067022049071943708305206190517853000634805276903913601630584246839715690053483016002550487681240430620010562059004360712049603385015370826940431758469727089404067817290931241293865968544103205706057614227336082400708260023367052408081943901205849705623009874127182575093895048061501362670985124083010206034062843902158734561002140305809092133011549008063246057281438797056026083072450920071748551800983107296050539803961258341965314752647037246010096242438405911020073507629962713837410482479506208019356100384"
+text s_hdr  "OM_PHI_SA n="
+text s_k    " k="
+text s_K    " K="
+text s_fr   " frz="
+text s_sd   " seed="
+text s_V    " V="
+text s_init " init_obj="
+text s_imp  "  IMPROVED step="
+text s_bo   " best="
+text s_prog "  step="
+text s_co   " cur="
+text s_cf   " conf="
+text s_t    " T="
+text s_ac   " acc="
+text s_fin  "PHI_DONE best="
+text s_ver  " exact_ver="
+text s_sz   " sizes="
+text s_pk   "PK "
+text s_sp   " "
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    wr = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    put dbuf k uchar add 48 rem x 10
+    k = add k 1
+    x = div x 10
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    oput get dbuf k
+  end
+end
+
+fn rng_next to ulong
+  x = get g_rng 0
+  x = xor x shl x 13
+  x = xor x shr x 7
+  x = xor x shl x 17
+  put g_rng 0 x
+  ret x
+end
+
+fn popcnt_u64 x ulong to ulong
+  v = x
+  c = ulong 0
+  while gt v 0 bound 64
+    v = and v sub v 1
+    c = add c 1
+  end
+  ret c
+end
+
+fn add_adj_row base ulong pos ulong mv ulong m1 ulong n ulong to ulong
+  p = pos
+  for j ulong n bound 17
+    bj = shl ulong 1 j
+    if eq and mv bj 0
+      nb = ulong get mask2id xor m1 bj
+      put adj add base p uint nb
+      p = add p 1
+    end
+  end
+  ret p
+end
+
+fn build_adj_v v ulong n ulong to void
+  mv = ulong get vmask v
+  base = mul v MAX_D
+  pos = ulong 0
+  for i ulong n bound 17
+    bi = shl ulong 1 i
+    if gt and mv bi 0
+      m1 = xor mv bi
+      pos = add_adj_row base pos mv m1 n
+    end
+  end
+end
+
+fn build_graph to void
+  n = get g_n 0
+  k = get g_k 0
+  lim = shl ulong 1 n
+  for m ulong MASK_SZ bound 65537
+    put mask2id m uint 65535
+  end
+  cnt = ulong 0
+  for m ulong lim bound 65537
+    if eq popcnt_u64 m k
+      put mask2id m uint cnt
+      put vmask cnt uint m
+      cnt = add cnt 1
+    end
+  end
+  put g_V 0 cnt
+  put g_deg 0 mul k sub n k
+  for v ulong cnt bound 8193
+    build_adj_v v n
+  end
+end
+
+fn inc_nbr_acnt v ulong cv ulong to void
+  deg = get g_deg 0
+  base = mul v MAX_D
+  for d ulong deg bound 65
+    u = ulong get adj add base d
+    idx = add mul u MAX_K cv
+    put acnt idx uchar add ulong get acnt idx 1
+  end
+end
+
+fn dec_nbr_acnt v ulong cv ulong to void
+  deg = get g_deg 0
+  base = mul v MAX_D
+  for d ulong deg bound 65
+    u = ulong get adj add base d
+    idx = add mul u MAX_K cv
+    put acnt idx uchar sub ulong get acnt idx 1
+  end
+end
+
+fn col_add_val c ulong to ulong
+  if eq c 0
+    ret 0
+  end
+  if eq get g_mode 0 0
+    ret get wt c
+  end
+  sz = get csz c
+  ret add add sz sz 1
+end
+
+fn col_rem_val c ulong to ulong
+  if eq c 0
+    ret 0
+  end
+  if eq get g_mode 0 0
+    ret get wt c
+  end
+  sz = get csz c
+  ret sub add sz sz 1
+end
+
+fn col_pen_val c ulong to ulong
+  if eq c 0
+    ret 0
+  end
+  if eq get g_mode 0 0
+    ret get pen c
+  end
+  sz = get csz c
+  ret add add add sz sz 1 get g_marg 0
+end
+
+fn recompute_state to void
+  V = get g_V 0
+  K = get g_K 0
+  mode = get g_mode 0
+  for c ulong MAX_K bound 17
+    put csz c 0
+  end
+  for i ulong mul V MAX_K bound 131073
+    put acnt i uchar 0
+  end
+  for v ulong V bound 8193
+    cv = ulong get col v
+    if gt cv 0
+      put csz cv add get csz cv 1
+      inc_nbr_acnt v cv
+    end
+  end
+  conf2 = ulong 0
+  for v ulong V bound 8193
+    cv = ulong get col v
+    if gt cv 0
+      conf2 = add conf2 ulong get acnt add mul v MAX_K cv
+    end
+  end
+  put g_conf 0 div conf2 2
+  obj = ulong 0
+  for ci ulong K bound 17
+    c = add ci 1
+    sz = get csz c
+    if eq mode 0
+      obj = add obj mul get wt c sz
+    else
+      obj = add obj mul sz sz
+    end
+  end
+  put g_obj 0 obj
+end
+
+fn save_best to void
+  V = get g_V 0
+  put g_best 0 get g_obj 0
+  for v ulong V bound 8193
+    put best_col v get col v
+  end
+  for c ulong MAX_K bound 17
+    put bcsz c get csz c
+  end
+end
+
+fn restore_best to void
+  V = get g_V 0
+  for v ulong V bound 8193
+    put col v get best_col v
+  end
+  recompute_state
+end
+
+fn apply_move v ulong nc ulong to void
+  oc = ulong get col v
+  if eq oc nc
+    ret
+  end
+  conf = get g_conf 0
+  obj = get g_obj 0
+  if gt oc 0
+    conf = sub conf ulong get acnt add mul v MAX_K oc
+    obj = sub obj col_rem_val oc
+    put csz oc sub get csz oc 1
+    dec_nbr_acnt v oc
+  end
+  if gt nc 0
+    conf = add conf ulong get acnt add mul v MAX_K nc
+    obj = add obj col_add_val nc
+    put csz nc add get csz nc 1
+    inc_nbr_acnt v nc
+  end
+  put col v uchar nc
+  put g_conf 0 conf
+  put g_obj 0 obj
+end
+
+fn accept_metropolis loss ulong T100 ulong to ulong
+  if eq loss 0
+    ret 1
+  end
+  if eq T100 0
+    ret 0
+  end
+  x1024 = div mul loss 102400 T100
+  if ge x1024 8192
+    ret 0
+  end
+  y = sub 1024 div x1024 8
+  p = ulong 65536
+  for i ulong 8 bound 9
+    p = div mul p y 1024
+  end
+  if lt and rng_next 65535 p
+    ret 1
+  end
+  ret 0
+end
+
+fn pick_nc oc ulong to ulong
+  frz = get g_freeze 0
+  kact = sub get g_K 0 frz
+  r = rem rng_next add kact 1
+  nc = ulong 0
+  if gt r 0
+    nc = add frz r
+  end
+  if eq nc oc
+    if eq oc 0
+      nc = add add frz 1 rem rng_next kact
+    else
+      nc = ulong 0
+    end
+  end
+  ret nc
+end
+
+fn do_phi_step T100 ulong st ulong to void
+  na = get g_nact 0
+  if eq na 0
+    ret
+  end
+  v = ulong get act_v rem rng_next na
+  oc = ulong get col v
+  nc = pick_nc oc
+  vbase = mul v MAX_K
+
+  rem_c = ulong 0
+  if gt oc 0
+    rem_c = ulong get acnt add vbase oc
+  end
+  add_c = ulong 0
+  if gt nc 0
+    add_c = ulong get acnt add vbase nc
+  end
+
+  gain = add col_add_val nc mul rem_c col_pen_val oc
+  cost = add col_rem_val oc mul add_c col_pen_val nc
+
+  if ge gain cost
+    apply_move v nc
+    put g_acc 0 add get g_acc 0 1
+    if eq get g_conf 0 0
+      if gt get g_obj 0 get g_best 0
+        save_best
+        ostr s_imp
+        odec st
+        ostr s_bo
+        odec get g_best 0
+        ostr s_nl
+        oflush
+      end
+    end
+  else
+    if gt accept_metropolis sub cost gain T100 0
+      apply_move v nc
+      put g_acc 0 add get g_acc 0 1
+      if eq get g_conf 0 0
+        if gt get g_obj 0 get g_best 0
+          save_best
+          ostr s_imp
+          odec st
+          ostr s_bo
+          odec get g_best 0
+          ostr s_nl
+          oflush
+        end
+      end
+    end
+  end
+end
+
+fn promote_act_v v ulong to void
+  K = get g_K 0
+  frz = get g_freeze 0
+  oc = ulong get col v
+  bc = oc
+  bv = col_rem_val oc
+  vbase = mul v MAX_K
+  for ci ulong K bound 17
+    c = add ci 1
+    if and gt c frz ne c oc
+      if eq ulong get acnt add vbase c 0
+        av = col_add_val c
+        if gt av bv
+          bv = av
+          bc = c
+        end
+      end
+    end
+  end
+  if ne bc oc
+    apply_move v bc
+  end
+end
+
+fn greedy_clean st ulong to void
+  na = get g_nact 0
+  for ai ulong na bound 8193
+    v = ulong get act_v ai
+    oc = ulong get col v
+    if gt oc 0
+      if gt ulong get acnt add mul v MAX_K oc 0
+        apply_move v 0
+      end
+    end
+  end
+  if eq get g_conf 0 0
+    for ai ulong na bound 8193
+      v = ulong get act_v ai
+      promote_act_v v
+    end
+    if gt get g_obj 0 get g_best 0
+      save_best
+      ostr s_imp
+      odec st
+      ostr s_bo
+      odec get g_best 0
+      ostr s_nl
+      oflush
+    end
+  end
+end
+
+fn calc_temp pos ulong wave ulong to ulong
+  t0 = get g_t0 0
+  t1 = get g_t1 0
+  remp = sub wave pos
+  q1 = div mul remp 1024 wave
+  q2 = div mul q1 q1 1024
+  ret add t1 div mul sub t0 t1 q2 1024
+end
+
+fn init_act_and_pen to void
+  V0 = get g_V 0
+  frz0 = get g_freeze 0
+  na0 = ulong 0
+  for vi ulong V0 bound 8193
+    cv0 = ulong get col vi
+    if or eq cv0 0 gt cv0 frz0
+      put act_v na0 uint vi
+      na0 = add na0 1
+    end
+  end
+  put g_nact 0 na0
+  K = get g_K 0
+  mg = get g_marg 0
+  put pen 0 0
+  for ci ulong K bound 17
+    c = add ci 1
+    put pen c add get wt c mg
+  end
+end
+
+fn verify_exact to ulong
+  V = get g_V 0
+  K = get g_K 0
+  mode = get g_mode 0
+  for v ulong V bound 8193
+    cv = ulong get best_col v
+    if gt cv K
+      ret 0
+    end
+    if gt cv 0
+      base = mul v MAX_D
+      deg = get g_deg 0
+      for d ulong deg bound 65
+        u = ulong get adj add base d
+        if eq ulong get best_col u cv
+          ret 0
+        end
+      end
+    end
+  end
+  obj = ulong 0
+  for ci ulong K bound 17
+    c = add ci 1
+    cnt = ulong 0
+    for v ulong V bound 8193
+      if eq ulong get best_col v c
+        cnt = add cnt 1
+      end
+    end
+    if eq mode 0
+      obj = add obj mul get wt c cnt
+    else
+      obj = add obj mul cnt cnt
+    end
+  end
+  if ne obj get g_best 0
+    ret 0
+  end
+  ret 1
+end
+
+fn print_pk to void
+  V = get g_V 0
+  ostr s_pk
+  for v ulong V bound 8193
+    c = ulong get best_col v
+    if eq c 0
+      oput uchar 48
+    else
+      if le c 9
+        oput uchar add 48 c
+      else
+        oput uchar add 55 c
+      end
+    end
+  end
+  ostr s_nl
+  oflush
+end
+
+fn load_init to void
+  V = get g_V 0
+  K = get g_K 0
+  sl = len s_init_pk
+  if eq sl V
+    for v ulong V bound 8193
+      ch = ulong get s_init_pk v
+      c = ulong 0
+      if and ge ch 49 le ch 57
+        c = sub ch 48
+      else
+        if and ge ch 65 le ch 90
+          c = sub ch 55
+        end
+      end
+      if gt c K
+        c = ulong 0
+      end
+      put col v uchar c
+    end
+  else
+    for v ulong V bound 8193
+      put col v uchar 0
+    end
+  end
+end
+
+fn setup_problem to void
+  put g_n 0 13
+  put g_k 0 6
+  put g_K 0 9
+  put g_freeze 0 3
+  put g_mode 0 0
+  put g_rng 0 91007
+  put g_steps 0 96000000
+  put g_t0 0 2200
+  put g_t1 0 10
+  put g_marg 0 1
+  put wt 0 0
+  put wt 1 132
+  put wt 2 132
+  put wt 3 120
+  put wt 4 110
+  put wt 5 110
+  put wt 6 110
+  put wt 7 108
+  put wt 8 78
+  put wt 9 24
+end
+
+fn main to int
+  setup_problem
+  build_graph
+  load_init
+  recompute_state
+  init_act_and_pen
+  save_best
+  put g_acc 0 0
+
+  ostr s_hdr
+  odec get g_n 0
+  ostr s_k
+  odec get g_k 0
+  ostr s_K
+  odec get g_K 0
+  ostr s_fr
+  odec get g_freeze 0
+  ostr s_sd
+  odec get g_rng 0
+  ostr s_V
+  odec get g_V 0
+  ostr s_init
+  odec get g_best 0
+  ostr s_nl
+  oflush
+
+  steps = get g_steps 0
+  wave = div steps 16
+  if lt wave 1000
+    wave = steps
+  end
+
+  for st ulong steps bound 120000001
+    s1 = add st 1
+    pos = rem st wave
+    if and gt st 0 eq pos 0
+      greedy_clean s1
+      restore_best
+    end
+    T100 = calc_temp pos wave
+    do_phi_step T100 s1
+    if eq rem s1 6000000 0
+      ostr s_prog
+      odec s1
+      ostr s_bo
+      odec get g_best 0
+      ostr s_co
+      odec get g_obj 0
+      ostr s_cf
+      odec get g_conf 0
+      ostr s_t
+      odec T100
+      ostr s_ac
+      odec get g_acc 0
+      ostr s_nl
+      oflush
+    end
+  end
+
+  greedy_clean add steps 1
+  ok = verify_exact
+  ostr s_fin
+  odec get g_best 0
+  ostr s_ver
+  odec ok
+  ostr s_sz
+  K = get g_K 0
+  for ci ulong K bound 17
+    odec get bcsz add ci 1
+    ostr s_sp
+  end
+  ostr s_nl
+  oflush
+  print_pk
+  ret 0
+end

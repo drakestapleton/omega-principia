@@ -118,6 +118,10 @@ $ROOT/paper/signed_difference_sets_29_world_records.omp
 $ROOT/paper/fmm_zt_additions_wave2_collider.omp
 $ROOT/paper/omzk01_goldilocks_fp2_stark.omp
 $ROOT/paper/labs_17_world_records_n228_268.omp
+$ROOT/paper/labs_16_world_records_n270_300.omp
+$ROOT/paper/omfhe01_rlwe_bfv_n4096_depth2.omp
+$ROOT/paper/butson_hadamard_bh46_bh74_6.omp
+$ROOT/paper/labs_14_world_records_n318_391.omp
 "
 
 for c in $CAPSULES; do

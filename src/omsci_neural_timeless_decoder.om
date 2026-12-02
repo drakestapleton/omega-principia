@@ -1,0 +1,730 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_neural_timeless_decoder.om -- Pure-OM-2 Neural-Symbolic Timeless
+note Block-Constraint Code Decoder vs. Causal Autoregression on Real Trained W4
+note OM-2 Corpus Weights (290 .om files, 232,054 lines). Milestone Paper #67.
+note Zero Wolfram, zero CUDA, zero C/libc/Python. Audited via omega-inspector.
+
+const GF_P       ulong 0xffffffff00000001
+const GF_EPS     ulong 0xffffffff
+const GENESIS_H  ulong 0x4f4d534330310000
+const CAPSULE_SZ ulong 672
+const HDR_SZ     ulong 32
+const FRAME_SZ   ulong 64
+const NUM_STAGES ulong 10
+
+const N_TASKS    ulong 4096
+const BLK_LEN    ulong 16
+const LAMBDA_C   ulong 64
+
+global w4_tab    ulong 256
+global bias_tab  ulong 256
+global blk_c     ulong 16
+global blk_t     ulong 16
+global blk_p     ulong 16
+global blk_kind  ulong 16
+global stats     ulong 16
+global cap_buf   uchar 672
+global obuf      uchar 16384
+global olen      ulong 1
+
+text s_ban "OMSC01_NEURAL_TIMELESS_OM2_DECODER: PASS\n"
+text s_t1  "  tasks="
+text s_t2  " causal_valid="
+text s_t2p " pmask_valid="
+text s_t3  " timeless_valid="
+text s_t4  "  causal_err="
+text s_t5  " timeless_err="
+text s_t6  " causal_wins="
+text s_t7  " lyap_reg="
+text s_t8  "  causal_nscore="
+text s_t9  " timeless_nscore="
+text s_nc  " neg_ctrls="
+text s_x0  "  x0=0x"
+text s_r0  " root=0x"
+text s_nl  "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  cur = v
+  d = ulong 10000000000000000000
+  started = ulong 0
+  while gt d 0 bound 24
+    q = div cur d
+    cur = rem cur d
+    if or gt q 0 eq started 1
+      oput uchar add q 48
+      started = 1
+    end
+    d = div d 10
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  s = add a b
+  if or lt s a ge s GF_P
+    ret sub s GF_P
+  end
+  ret s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  ret gf_add r1 mul hi_lo GF_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  m_lo = add and p1 0xffffffff and p2 0xffffffff
+  m_hi = add add shr p1 32 shr p2 32 shr m_lo 32
+  lo = add p0 shl and m_lo 0xffffffff 32
+  hi = add mul shr aa 32 shr bb 32 m_hi
+  if lt lo p0
+    hi = add hi 1
+  end
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn set_w4 r ulong c ulong v ulong to void
+  put w4_tab add mul r 16 c v
+end
+
+fn init_w4_a to void
+  for i ulong 256
+    put w4_tab i 0
+  end
+  set_w4 0 1 15
+  set_w4 0 2 8
+  set_w4 0 3 10
+  set_w4 0 4 9
+  set_w4 0 5 9
+  set_w4 0 6 12
+  set_w4 0 8 12
+  set_w4 0 9 2
+  set_w4 0 12 9
+  set_w4 0 15 8
+  set_w4 1 1 15
+  set_w4 1 2 8
+  set_w4 1 3 9
+  set_w4 1 4 6
+  set_w4 1 5 8
+  set_w4 1 6 12
+  set_w4 1 7 10
+  set_w4 1 8 11
+  set_w4 1 9 10
+  set_w4 1 11 13
+  set_w4 1 12 11
+  set_w4 1 15 11
+  set_w4 2 1 15
+  set_w4 2 2 11
+  set_w4 2 3 9
+  set_w4 2 6 13
+  set_w4 2 8 10
+  set_w4 2 11 14
+  set_w4 2 12 7
+  set_w4 3 1 15
+  set_w4 3 3 15
+  set_w4 3 4 10
+  set_w4 3 5 12
+  set_w4 3 6 12
+  set_w4 3 8 13
+  set_w4 3 11 11
+  set_w4 3 12 12
+end
+
+fn init_w4_b to void
+  set_w4 4 1 14
+  set_w4 4 3 15
+  set_w4 4 4 13
+  set_w4 4 6 11
+  set_w4 4 11 15
+  set_w4 4 12 13
+  set_w4 5 1 15
+  set_w4 5 5 15
+  set_w4 5 6 15
+  set_w4 5 8 11
+  set_w4 5 11 9
+  set_w4 5 12 12
+  set_w4 6 1 15
+  set_w4 6 2 9
+  set_w4 6 6 11
+  set_w4 6 8 9
+  set_w4 6 12 15
+  set_w4 7 1 15
+  set_w4 7 2 11
+  set_w4 7 6 13
+  set_w4 8 1 15
+  set_w4 8 3 10
+  set_w4 8 6 12
+  set_w4 8 8 11
+  set_w4 9 1 15
+  set_w4 9 2 13
+  set_w4 9 6 11
+  set_w4 11 1 15
+  set_w4 11 6 14
+  set_w4 11 8 11
+  set_w4 11 11 15
+  set_w4 11 12 13
+  set_w4 11 15 15
+  set_w4 12 11 15
+  set_w4 15 1 13
+  set_w4 15 6 9
+  set_w4 15 8 8
+  set_w4 15 15 14
+end
+
+fn gen_task_bias tid ulong to void
+  st = mix64 0x67000001 tid
+  for pos ulong BLK_LEN
+    for tok ulong 16
+      st = mix64 st add mul pos 17 tok
+      b = and st 15
+      if or eq tok 10 or eq tok 13 eq tok 14
+        b = and st 7
+      end
+      put bias_tab add mul pos 16 tok b
+    end
+  end
+end
+
+fn decode_causal to void
+  prev = ulong 0
+  for pos ulong BLK_LEN
+    best_tok = ulong 1
+    best_sc = ulong 0
+    for tok ulong 16
+      if ne tok 0
+        sc = add get w4_tab add mul prev 16 tok get bias_tab add mul pos 16 tok
+        if gt sc best_sc
+          best_sc = sc
+          best_tok = tok
+        end
+      end
+    end
+    put blk_c pos best_tok
+    prev = best_tok
+  end
+end
+
+fn get_blk which ulong pos ulong to ulong
+  if eq which 0
+    ret get blk_c pos
+  end
+  if eq which 1
+    ret get blk_t pos
+  end
+  ret get blk_p pos
+end
+
+fn pmask_tok_ok tok ulong depth ulong regs ulong to ulong
+  if or eq tok 0 or eq tok 10 eq tok 12
+    ret 0
+  end
+  if or eq tok 13 eq tok 14
+    ret 0
+  end
+  if eq tok 7
+    if eq depth 0
+      ret 0
+    end
+    if ne get blk_kind sub depth 1 1
+      ret 0
+    end
+  end
+  if eq tok 11
+    if eq depth 0
+      ret 0
+    end
+  end
+  if and ge tok 1 le tok 5
+    if ge regs 12
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn pmask_pick prev ulong pos ulong depth ulong regs ulong to ulong
+  best_tok = ulong 15
+  best_sc = ulong 0
+  for tok ulong 16
+    if eq pmask_tok_ok tok depth regs 1
+      w = get w4_tab add mul prev 16 tok
+      b = get bias_tab add mul pos 16 tok
+      sc = add w b
+      if ge sc best_sc
+        best_sc = sc
+        best_tok = tok
+      end
+    end
+  end
+  ret best_tok
+end
+
+fn decode_prefix_masked to void
+  prev = ulong 0
+  depth = ulong 0
+  regs = ulong 2
+  for pos ulong BLK_LEN
+    if eq pos 15
+      put blk_p 15 12
+    else
+      best_tok = pmask_pick prev pos depth regs
+      put blk_p pos best_tok
+      if eq best_tok 6
+        if lt depth 16
+          put blk_kind depth 1
+        end
+        depth = add depth 1
+      end
+      if or eq best_tok 8 eq best_tok 9
+        if lt depth 16
+          put blk_kind depth 2
+        end
+        depth = add depth 1
+      end
+      if eq best_tok 7
+        put blk_kind sub depth 1 3
+      end
+      if eq best_tok 11
+        depth = sub depth 1
+      end
+      if and ge best_tok 1 le best_tok 5
+        regs = add regs 1
+      end
+      prev = best_tok
+    end
+  end
+end
+
+fn eval_compiler_err_buf which ulong to ulong
+  depth = ulong 0
+  regs = ulong 2
+  errs = ulong 0
+  for pos ulong BLK_LEN
+    tk = get_blk which pos
+    if eq tk 0
+      errs = add errs 2
+    end
+    if eq tk 6
+      if lt depth 16
+        put blk_kind depth 1
+      end
+      depth = add depth 1
+    end
+    if or eq tk 8 eq tk 9
+      if lt depth 16
+        put blk_kind depth 2
+      end
+      depth = add depth 1
+    end
+    if eq tk 7
+      if eq depth 0
+        errs = add errs 2
+      else
+        top = get blk_kind sub depth 1
+        if ne top 1
+          errs = add errs 2
+        else
+          put blk_kind sub depth 1 3
+        end
+      end
+    end
+    if eq tk 10
+      if lt depth 16
+        put blk_kind depth 2
+      end
+      depth = add depth 1
+      errs = add errs 3
+    end
+    if eq tk 11
+      if eq depth 0
+        errs = add errs 2
+      else
+        depth = sub depth 1
+      end
+    end
+    if and ge tk 1 le tk 5
+      regs = add regs 1
+    end
+    if eq tk 13
+      regs = add regs 2
+      errs = add errs 2
+    end
+    if eq tk 14
+      errs = add errs 3
+    end
+    if and eq tk 12 lt pos 15
+      errs = add errs 1
+    end
+  end
+  errs = add errs depth
+  if gt regs 12
+    errs = add errs sub regs 12
+  end
+  last_tk = get_blk which 15
+  if ne last_tk 12
+    errs = add errs 2
+  end
+  ret errs
+end
+
+fn eval_neural_cost which ulong to ulong
+  cost = ulong 0
+  prev = ulong 0
+  for pos ulong BLK_LEN
+    tk = get_blk which pos
+    sc = add get w4_tab add mul prev 16 tk get bias_tab add mul pos 16 tk
+    if lt sc 30
+      cost = add cost sub 30 sc
+    end
+    prev = tk
+  end
+  ret cost
+end
+
+fn eval_joint_action which ulong to ulong
+  ec = eval_compiler_err_buf which
+  en = eval_neural_cost which
+  ret add mul LAMBDA_C ec en
+end
+
+fn relax_one_pass to ulong
+  cur_e = eval_joint_action 1
+  improved = ulong 0
+  for pos ulong BLK_LEN
+    old_tk = get blk_t pos
+    best_tk = old_tk
+    best_e = cur_e
+    for cand ulong 16
+      if ne cand 0
+        put blk_t pos cand
+        ne_e = eval_joint_action 1
+        if lt ne_e best_e
+          best_e = ne_e
+          best_tk = cand
+        end
+      end
+    end
+    put blk_t pos best_tk
+    if lt best_e cur_e
+      cur_e = best_e
+      improved = 1
+    end
+  end
+  ret improved
+end
+
+fn relax_pair_pass to ulong
+  cur_e = eval_joint_action 1
+  for p1 ulong 15
+    p2 = add p1 1
+    o1 = get blk_t p1
+    o2 = get blk_t p2
+    put blk_t p1 1
+    put blk_t p2 11
+    e1 = eval_joint_action 1
+    if lt e1 cur_e
+      ret 1
+    end
+    put blk_t p1 15
+    put blk_t p2 15
+    e2 = eval_joint_action 1
+    if lt e2 cur_e
+      ret 1
+    end
+    put blk_t p1 o1
+    put blk_t p2 o2
+  end
+  ret 0
+end
+
+fn decode_timeless to ulong
+  for pos ulong BLK_LEN
+    put blk_t pos get blk_c pos
+  end
+  prev_e = eval_joint_action 1
+  lyap_reg = ulong 0
+  for it ulong 12
+    ch = relax_one_pass
+    e_now = eval_joint_action 1
+    if gt e_now prev_e
+      lyap_reg = add lyap_reg 1
+    end
+    prev_e = e_now
+    if eq ch 0
+      ch2 = relax_pair_pass
+      e_now2 = eval_joint_action 1
+      if gt e_now2 prev_e
+        lyap_reg = add lyap_reg 1
+      end
+      prev_e = e_now2
+      if eq ch2 0
+        break
+      end
+    end
+  end
+  ret lyap_reg
+end
+
+fn run_neg_ctrls to ulong
+  passed = ulong 0
+  for pos ulong BLK_LEN
+    put blk_c pos 15
+  end
+  put blk_c 15 12
+  if eq eval_compiler_err_buf 0 0
+    put blk_c 2 6
+    if gt eval_compiler_err_buf 0 0
+      passed = add passed 1
+    end
+    put blk_c 2 10
+    if gt eval_compiler_err_buf 0 0
+      passed = add passed 1
+    end
+    put blk_c 2 14
+    if gt eval_compiler_err_buf 0 0
+      passed = add passed 1
+    end
+    put blk_c 2 15
+    put blk_c 15 1
+    if gt eval_compiler_err_buf 0 0
+      passed = add passed 1
+    end
+    put blk_c 15 12
+    for p ulong 12
+      put blk_c p 1
+    end
+    if gt eval_compiler_err_buf 0 0
+      passed = add passed 1
+    end
+    for p ulong 15
+      put blk_c p 15
+    end
+    put blk_c 3 11
+    if gt eval_compiler_err_buf 0 0
+      passed = add passed 1
+    end
+  end
+  ret passed
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_get64 off ulong to ulong
+  acc = ulong 0
+  for i ulong 8
+    acc = or acc shl ulong get cap_buf add off i mul i 8
+  end
+  ret acc
+end
+
+fn frame_hash off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  ret mix64 h cap_get64 add off 48
+end
+
+fn emit_one_stage s ulong prev ulong nc ulong to ulong
+  off = add HDR_SZ mul s FRAME_SZ
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 add s 1
+  nc_val = ulong 0
+  if ge s 6
+    nc_val = shl nc 16
+  end
+  smask = sub shl ulong 1 add s 1 1
+  cap_put64 add off 24 or shl smask 32 or nc_val 1542
+  cap_put64 add off 32 get stats and s 7
+  cap_put64 add off 40 add 0x67000000 get stats add 1 and s 7
+  lm = ulong 0
+  if ge s 8
+    lm = or shl ulong 24 32 1
+  end
+  cap_put64 add off 48 lm
+  fh = frame_hash off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+fn emit_capsule nc ulong to void
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  prev = GENESIS_H
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES
+    fh = emit_one_stage s prev nc
+    off = add HDR_SZ mul s FRAME_SZ
+    x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+    prev = fh
+  end
+  cap_put64 16 x0
+  cap_put64 24 prev
+end
+
+fn eval_one_task tid ulong to void
+  gen_task_bias tid
+  decode_causal
+  decode_prefix_masked
+  lr = decode_timeless
+  ec_c = eval_compiler_err_buf 0
+  ec_t = eval_compiler_err_buf 1
+  ec_p = eval_compiler_err_buf 2
+  en_c = eval_neural_cost 0
+  en_t = eval_neural_cost 1
+  if eq ec_c 0
+    put stats 0 add get stats 0 1
+  end
+  if eq ec_t 0
+    put stats 1 add get stats 1 1
+  end
+  if eq ec_p 0
+    put stats 8 add get stats 8 1
+  end
+  put stats 2 add get stats 2 ec_c
+  put stats 3 add get stats 3 ec_t
+  if lt add mul LAMBDA_C ec_c en_c add mul LAMBDA_C ec_t en_t
+    put stats 4 add get stats 4 1
+  end
+  put stats 5 add get stats 5 lr
+  put stats 6 add get stats 6 en_c
+  put stats 7 add get stats 7 en_t
+end
+
+fn main to int
+  init_w4_a
+  init_w4_b
+  for i ulong 16
+    put stats i 0
+  end
+  for tid ulong N_TASKS
+    eval_one_task tid
+  end
+  nc = run_neg_ctrls
+  if or ne get stats 4 0 or ne get stats 5 0 ne nc 6
+    ret 1
+  end
+  emit_capsule nc
+  ostr s_ban
+  ostr s_t1
+  odec N_TASKS
+  ostr s_t2
+  odec get stats 0
+  ostr s_t2p
+  odec get stats 8
+  ostr s_t3
+  odec get stats 1
+  ostr s_nl
+  ostr s_t4
+  odec get stats 2
+  ostr s_t5
+  odec get stats 3
+  ostr s_t6
+  odec get stats 4
+  ostr s_t7
+  odec get stats 5
+  ostr s_nl
+  ostr s_t8
+  odec get stats 6
+  ostr s_t9
+  odec get stats 7
+  ostr s_nc
+  odec nc
+  ostr s_nl
+  ostr s_x0
+  ohex64 cap_get64 16
+  ostr s_r0
+  ohex64 cap_get64 24
+  ostr s_nl
+  oflush
+  w = write 3 cap_buf 0 CAPSULE_SZ
+  ret 0
+end

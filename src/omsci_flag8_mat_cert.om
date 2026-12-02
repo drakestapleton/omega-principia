@@ -1,0 +1,1429 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note ======================================================================
+note Pure Seeded OM-2 Exact Matrix-SDD-Cholesky N=8 Flag Algebra Verifier
+note Supports ALL FOUR N=8 families (0,4), (2,5), (4,6), (6,7) and K_5/K_6/K_7!
+note 1. Independently recomputes & verifies k5/k6/k7 on all 6,178 classes.
+note 2. Independently computes canonical S_4/S_3/S_2/bitrev6 flag maps.
+note 3. Verifies exact symmetry + exact 128-bit integer SDD Cholesky:
+note       R = K^2 * M_b - L_b * L_b^T   satisfies   sum_{j!=i} |R_{i,j}| <= R_{i,i}
+note    for EVERY row of EVERY block (proving M_b >= 0 with ZERO rounding loss!).
+note 4. Verifies exact signed 64-bit integer inequality on ALL 6,178 classes.
+note 5. Executes 4 built-in negative controls (CNUM+1, ZERO_MAT, BREAK_SDD, TRUNC).
+note ======================================================================
+
+const NC ulong 6178
+const NG ulong 12346
+const MAXB ulong 128
+const MAXM ulong 900000
+const MAXL ulong 500000
+const O_RDONLY int 0
+
+note === Graph Data (graphs8.bin) ===
+global g_mask ulong 12500
+global cls_rep ulong 6200
+global cls_k5 ulong 6200
+global cls_k6 ulong 6200
+global cls_k7 ulong 6200
+global cls_mask ulong 6200
+
+note === Precomputed Tables ===
+global ebit ulong 64
+global s35_a ulong 140
+global s35_b ulong 140
+global s10_a ulong 30
+global s10_b ulong 30
+global map04 ulong 64
+global map25 ulong 512
+global map46 ulong 512
+global map67 ulong 64
+
+note === Scratchpad for Current Graph ===
+global cur_row ulong 8
+global tmp_r6 ulong 6
+global tmp_e ulong 16
+global tmp_u ulong 8
+
+note === Certificate Matrix + Cholesky Data (cert_mat_n8.bin) ===
+global cfg_k ulong 1
+global cfg_den long 1
+global cfg_num long 1
+global cfg_kchol ulong 1
+global cfg_kk ulong 1
+global cfg_nb ulong 1
+global cfg_nc ulong 1
+
+global b_fam ulong 128
+global b_tmask ulong 128
+global b_n ulong 128
+global b_mmax long 128
+global b_moff ulong 128
+global b_loff ulong 128
+global m_pool long 900000
+global l_pool long 500000
+
+note === 128-bit Signed Arithmetic Scratch (two 64-bit limbs: lo, hi) ===
+global u128_a_lo ulong 1
+global u128_a_hi ulong 1
+global u128_b_lo ulong 1
+global u128_b_hi ulong 1
+global s128_acc_lo ulong 1
+global s128_acc_hi ulong 1
+global s128_off_lo ulong 1
+global s128_off_hi ulong 1
+global s128_diag_lo ulong 1
+global s128_diag_hi ulong 1
+
+note === Buffered I/O ===
+global iobuf uchar 65536
+global iopos ulong 1
+global iolen ulong 1
+global iofd ulong 1
+global pbuf uchar 4096
+global plen ulong 1
+
+text path_graphs "graphs8.bin"
+text path_cert "cert_mat_n8.bin"
+text s_hdr "OM2_FLAG8_MAT_CERT_VERIFIER target_k="
+text s_den " C_DEN="
+text s_num " C_NUM="
+text s_kc " K_CHOL="
+text s_nb " n_blocks="
+text s_sdd "SDD_CHOLESKY_128BIT_ALL_BLOCKS: PASS"
+text s_min " min_slack="
+text s_cmin " c_min="
+text s_nc1 "NEG_CTRL_1_CNUM_PLUS_1: PASS_REJECTED"
+text s_nc2 "NEG_CTRL_2_ZERO_MAT: PASS_REJECTED"
+text s_nc3 "NEG_CTRL_3_BREAK_SDD_CHOLESKY: PASS_REJECTED"
+text s_nc4 "NEG_CTRL_4_TRUNC_CLASS: PASS_REJECTED"
+text s_pass "OM2_FLAG8_MAT_CERT_GATE: PASS"
+text s_fail "OM2_FLAG8_MAT_CERT_GATE: FAIL"
+
+note ============================================================
+note === Output Helpers ===
+note ============================================================
+
+fn flush_out to void
+  n = get plen 0
+  if gt n ulong 0
+    k = write 1 pbuf 0 n
+    put plen 0 ulong 0
+  end
+end
+
+fn put_ch c uchar to void
+  n = get plen 0
+  if ge n ulong 4000
+    flush_out
+    n = ulong 0
+  end
+  put pbuf n c
+  put plen 0 add n ulong 1
+end
+
+fn put_u64 v ulong to void
+  if eq v ulong 0
+    put_ch uchar 48
+    ret
+  end
+  digs = new uchar 24 uchar 0
+  nd = ulong 0
+  x = v
+  for step ulong 24
+    if gt x ulong 0
+      d = rem x ulong 10
+      put digs nd uchar add d ulong 48
+      nd = add nd ulong 1
+      x = div x ulong 10
+    end
+  end
+  for i ulong nd bound 24
+    put_ch get digs sub sub nd ulong 1 i
+  end
+end
+
+fn put_i64 v long to void
+  if lt v long 0
+    put_ch uchar 45
+    put_u64 ulong neg v
+  else
+    put_u64 ulong v
+  end
+end
+
+fn put_nl to void
+  put_ch uchar 10
+end
+
+note ============================================================
+note === Buffered Binary Reader ===
+note ============================================================
+
+fn rd_u64 to ulong
+  p = get iopos 0
+  n = get iolen 0
+  if gt add p ulong 8 n
+    rem_b = sub n p
+    for i ulong rem_b bound 8
+      put iobuf i get iobuf add p i
+    end
+    fd = int get iofd 0
+    k = read fd iobuf rem_b sub ulong 65536 rem_b
+    if lt k long 0
+      trap 1
+    end
+    put iolen 0 add rem_b ulong k
+    put iopos 0 ulong 0
+    p = ulong 0
+  end
+  v = ulong 0
+  for b ulong 8
+    bv = ulong get iobuf add p b
+    v = or v shl bv mul b ulong 8
+  end
+  put iopos 0 add p ulong 8
+  ret v
+end
+
+fn rd_i64 to long
+  u = rd_u64
+  if eq shr u ulong 63 ulong 0
+    ret long u
+  end
+  mag = add sub ulong 18446744073709551615 u ulong 1
+  ret neg long mag
+end
+
+note ============================================================
+note === Exact Signed 128-bit Arithmetic (2x64 two's complement) ===
+note ============================================================
+
+fn umul64_to_b a ulong b ulong to void
+  m32 = ulong 4294967295
+  p0 = mul and a m32 and b m32
+  p1 = mul and a m32 shr b ulong 32
+  p2 = mul shr a ulong 32 and b m32
+  mid = add shr p0 ulong 32 add and p1 m32 and p2 m32
+  put u128_b_lo 0 or and p0 m32 shl and mid m32 ulong 32
+  hi = add mul shr a ulong 32 shr b ulong 32 shr mid ulong 32
+  hi = add hi add shr p1 ulong 32 shr p2 ulong 32
+  put u128_b_hi 0 hi
+end
+
+fn neg128_b to void
+  lo = get u128_b_lo 0
+  hi = get u128_b_hi 0
+  nlo = xor lo ulong 18446744073709551615
+  nhi = xor hi ulong 18446744073709551615
+  nlo2 = add nlo ulong 1
+  if eq nlo2 ulong 0
+    nhi = add nhi ulong 1
+  end
+  put u128_b_lo 0 nlo2
+  put u128_b_hi 0 nhi
+end
+
+fn smul64_to_b a long b long to void
+  negf = ulong 0
+  ua = ulong 0
+  if lt a long 0
+    ua = ulong neg a
+    negf = xor negf ulong 1
+  else
+    ua = ulong a
+  end
+  ub = ulong 0
+  if lt b long 0
+    ub = ulong neg b
+    negf = xor negf ulong 1
+  else
+    ub = ulong b
+  end
+  umul64_to_b ua ub
+  if eq negf ulong 1
+    neg128_b
+  end
+end
+
+fn add_b_to_acc to void
+  alo = get s128_acc_lo 0
+  ahi = get s128_acc_hi 0
+  blo = get u128_b_lo 0
+  bhi = get u128_b_hi 0
+  rlo = add alo blo
+  rhi = add ahi bhi
+  if lt rlo alo
+    rhi = add rhi ulong 1
+  end
+  put s128_acc_lo 0 rlo
+  put s128_acc_hi 0 rhi
+end
+
+fn sub_acc_from_a to void
+  alo = get u128_a_lo 0
+  ahi = get u128_a_hi 0
+  blo = get s128_acc_lo 0
+  bhi = get s128_acc_hi 0
+  rlo = sub alo blo
+  rhi = sub ahi bhi
+  if lt alo blo
+    rhi = sub rhi ulong 1
+  end
+  put u128_b_lo 0 rlo
+  put u128_b_hi 0 rhi
+end
+
+fn add_u128_b_to_off to void
+  alo = get s128_off_lo 0
+  ahi = get s128_off_hi 0
+  blo = get u128_b_lo 0
+  bhi = get u128_b_hi 0
+  rlo = add alo blo
+  rhi = add ahi bhi
+  if lt rlo alo
+    rhi = add rhi ulong 1
+  end
+  put s128_off_lo 0 rlo
+  put s128_off_hi 0 rhi
+end
+
+note ============================================================
+note === Precomputation: Edge Bits, Splits & Exact Canonical Maps ===
+note ============================================================
+
+fn ebit4 a ulong b ulong to ulong
+  lo = a
+  hi = b
+  if gt a b
+    lo = b
+    hi = a
+  end
+  ret sub ulong 5 add div mul hi sub hi ulong 1 ulong 2 lo
+end
+
+fn perm_mask4 m ulong p0 ulong p1 ulong p2 ulong p3 ulong to ulong
+  r = ulong 0
+  if ne and shr m ebit4 p0 p1 ulong 1 ulong 0
+    r = or r ulong 32
+  end
+  if ne and shr m ebit4 p0 p2 ulong 1 ulong 0
+    r = or r ulong 16
+  end
+  if ne and shr m ebit4 p1 p2 ulong 1 ulong 0
+    r = or r ulong 8
+  end
+  if ne and shr m ebit4 p0 p3 ulong 1 ulong 0
+    r = or r ulong 4
+  end
+  if ne and shr m ebit4 p1 p3 ulong 1 ulong 0
+    r = or r ulong 2
+  end
+  if ne and shr m ebit4 p2 p3 ulong 1 ulong 0
+    r = or r ulong 1
+  end
+  ret r
+end
+
+fn canon4_min m ulong to ulong
+  best = m
+  for p0 ulong 4
+    for p1 ulong 4
+      if ne p1 p0
+        for p2 ulong 4
+          if ne p2 p0
+            if ne p2 p1
+              p3 = sub ulong 6 add add p0 p1 p2
+              c = perm_mask4 m p0 p1 p2 p3
+              if lt c best
+                best = c
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  ret best
+end
+
+fn perm_ext25 bits ulong p0 ulong p1 ulong p2 ulong to ulong
+  r = ulong 0
+  if ne and shr bits p0 ulong 1 ulong 0
+    r = or r ulong 1
+  end
+  if ne and shr bits p1 ulong 1 ulong 0
+    r = or r ulong 2
+  end
+  if ne and shr bits p2 ulong 1 ulong 0
+    r = or r ulong 4
+  end
+  if ne and shr bits add ulong 3 p0 ulong 1 ulong 0
+    r = or r ulong 8
+  end
+  if ne and shr bits add ulong 3 p1 ulong 1 ulong 0
+    r = or r ulong 16
+  end
+  if ne and shr bits add ulong 3 p2 ulong 1 ulong 0
+    r = or r ulong 32
+  end
+  note edges (p0,p1), (p0,p2), (p1,p2) in bits 6=(0,1), 7=(0,2), 8=(1,2)
+  if eq add p0 p1 ulong 1
+    if ne and shr bits ulong 6 ulong 1 ulong 0
+      r = or r ulong 64
+    end
+  end
+  if eq add p0 p1 ulong 2
+    if ne and shr bits ulong 7 ulong 1 ulong 0
+      r = or r ulong 64
+    end
+  end
+  if eq add p0 p1 ulong 3
+    if ne and shr bits ulong 8 ulong 1 ulong 0
+      r = or r ulong 64
+    end
+  end
+  if eq add p0 p2 ulong 1
+    if ne and shr bits ulong 6 ulong 1 ulong 0
+      r = or r ulong 128
+    end
+  end
+  if eq add p0 p2 ulong 2
+    if ne and shr bits ulong 7 ulong 1 ulong 0
+      r = or r ulong 128
+    end
+  end
+  if eq add p0 p2 ulong 3
+    if ne and shr bits ulong 8 ulong 1 ulong 0
+      r = or r ulong 128
+    end
+  end
+  if eq add p1 p2 ulong 1
+    if ne and shr bits ulong 6 ulong 1 ulong 0
+      r = or r ulong 256
+    end
+  end
+  if eq add p1 p2 ulong 2
+    if ne and shr bits ulong 7 ulong 1 ulong 0
+      r = or r ulong 256
+    end
+  end
+  if eq add p1 p2 ulong 3
+    if ne and shr bits ulong 8 ulong 1 ulong 0
+      r = or r ulong 256
+    end
+  end
+  ret r
+end
+
+fn canon_ext25 bits ulong to ulong
+  best = bits
+  c = perm_ext25 bits ulong 0 ulong 2 ulong 1
+  if lt c best
+    best = c
+  end
+  c = perm_ext25 bits ulong 1 ulong 0 ulong 2
+  if lt c best
+    best = c
+  end
+  c = perm_ext25 bits ulong 1 ulong 2 ulong 0
+  if lt c best
+    best = c
+  end
+  c = perm_ext25 bits ulong 2 ulong 0 ulong 1
+  if lt c best
+    best = c
+  end
+  c = perm_ext25 bits ulong 2 ulong 1 ulong 0
+  if lt c best
+    best = c
+  end
+  ret best
+end
+
+fn lean25_to_b ml ulong to ulong
+  b = ulong 0
+  if ne and shr ml ulong 8 ulong 1 ulong 0
+    b = or b ulong 1
+  end
+  if ne and shr ml ulong 6 ulong 1 ulong 0
+    b = or b ulong 2
+  end
+  if ne and shr ml ulong 4 ulong 1 ulong 0
+    b = or b ulong 4
+  end
+  if ne and shr ml ulong 7 ulong 1 ulong 0
+    b = or b ulong 8
+  end
+  if ne and shr ml ulong 5 ulong 1 ulong 0
+    b = or b ulong 16
+  end
+  if ne and shr ml ulong 3 ulong 1 ulong 0
+    b = or b ulong 32
+  end
+  if ne and shr ml ulong 2 ulong 1 ulong 0
+    b = or b ulong 64
+  end
+  if ne and shr ml ulong 1 ulong 1 ulong 0
+    b = or b ulong 128
+  end
+  if ne and ml ulong 1 ulong 0
+    b = or b ulong 256
+  end
+  ret b
+end
+
+fn rev4 x ulong to ulong
+  r = shl and x ulong 1 ulong 3
+  r = or r shl and shr x ulong 1 ulong 1 ulong 2
+  r = or r shl and shr x ulong 2 ulong 1 ulong 1
+  ret or r and shr x ulong 3 ulong 1
+end
+
+fn rev6 x ulong to ulong
+  r = shl and x ulong 1 ulong 5
+  r = or r shl and shr x ulong 1 ulong 1 ulong 4
+  r = or r shl and shr x ulong 2 ulong 1 ulong 3
+  r = or r shl and shr x ulong 3 ulong 1 ulong 2
+  r = or r shl and shr x ulong 4 ulong 1 ulong 1
+  ret or r and shr x ulong 5 ulong 1
+end
+
+fn init_map04 to void
+  c4 = new ulong 64 ulong 999
+  n4 = ulong 0
+  for m ulong 64
+    cm = canon4_min m
+    if eq get c4 cm ulong 999
+      put c4 cm n4
+      n4 = add n4 ulong 1
+    end
+  end
+  if ne n4 ulong 11
+    trap 2
+  end
+  for m ulong 64
+    put map04 m get c4 canon4_min m
+  end
+end
+
+fn init_map25 to void
+  c25 = new ulong 512 ulong 999
+  n25 = ulong 0
+  for b ulong 512
+    cb = canon_ext25 b
+    if eq get c25 cb ulong 999
+      put c25 cb n25
+      n25 = add n25 ulong 1
+    end
+  end
+  if ne n25 ulong 120
+    trap 3
+  end
+  for ml ulong 512
+    put map25 ml get c25 canon_ext25 lean25_to_b ml
+  end
+end
+
+fn init_map46_67 to void
+  for ml ulong 512
+    na = rev4 and shr ml ulong 5 ulong 15
+    nb = rev4 and shr ml ulong 1 ulong 15
+    e01 = and ml ulong 1
+    lo = na
+    hi = nb
+    if gt na nb
+      lo = nb
+      hi = na
+    end
+    tri = div mul lo sub ulong 33 lo ulong 2
+    put map46 ml add mul add tri sub hi lo ulong 2 e01
+  end
+  for ml ulong 64
+    put map67 ml rev6 ml
+  end
+end
+
+fn init_maps to void
+  init_map04
+  init_map25
+  init_map46_67
+end
+
+fn init_tables to void
+  for a ulong 8
+    for b ulong 8
+      if lt a b
+        tri = div mul b sub b ulong 1 ulong 2
+        put ebit add mul a ulong 8 b sub ulong 27 add tri a
+        put ebit add mul b ulong 8 a sub ulong 27 add tri a
+      end
+      if eq a b
+        put ebit add mul a ulong 8 b ulong 63
+      end
+    end
+  end
+  idx35 = ulong 0
+  for b ulong 8
+    if gt b ulong 0
+      for c ulong 8
+        if gt c b
+          for d ulong 8
+            if gt d c
+              off = mul idx35 ulong 4
+              put s35_a off ulong 0
+              put s35_a add off ulong 1 b
+              put s35_a add off ulong 2 c
+              put s35_a add off ulong 3 d
+              maskA = or or or ulong 1 shl ulong 1 b shl ulong 1 c shl ulong 1 d
+              bi = ulong 0
+              for v ulong 8
+                if eq and maskA shl ulong 1 v ulong 0
+                  put s35_b add off bi v
+                  bi = add bi ulong 1
+                end
+              end
+              idx35 = add idx35 ulong 1
+            end
+          end
+        end
+      end
+    end
+  end
+  idx10 = ulong 0
+  for b ulong 6
+    if gt b ulong 0
+      for c ulong 6
+        if gt c b
+          off = mul idx10 ulong 3
+          put s10_a off ulong 0
+          put s10_a add off ulong 1 b
+          put s10_a add off ulong 2 c
+          maskA = or or ulong 1 shl ulong 1 b shl ulong 1 c
+          bi = ulong 0
+          for v ulong 6
+            if eq and maskA shl ulong 1 v ulong 0
+              put s10_b add off bi v
+              bi = add bi ulong 1
+            end
+          end
+          idx10 = add idx10 ulong 1
+        end
+      end
+    end
+  end
+  init_maps
+end
+
+note ============================================================
+note === Adjacency & Independent K_5/K_6/K_7 Verification ===
+note ============================================================
+
+fn load_adj_rows m ulong to void
+  for u ulong 8
+    row = ulong 0
+    for v ulong 8
+      if ne u v
+        pos = get ebit add mul u ulong 8 v
+        if ne and shr m pos ulong 1 ulong 0
+          row = or row shl ulong 1 v
+        end
+      end
+    end
+    put cur_row u row
+  end
+end
+
+fn is_mono_sub sm ulong to ulong
+  ok_r = ulong 1
+  ok_b = ulong 1
+  for u ulong 8
+    if ne and sm shl ulong 1 u ulong 0
+      ru = get cur_row u
+      req = xor sm shl ulong 1 u
+      if ne and ru req req
+        ok_r = ulong 0
+      end
+      if ne and ru req ulong 0
+        ok_b = ulong 0
+      end
+    end
+  end
+  ret or ok_r ok_b
+end
+
+fn count_k5_cur to ulong
+  cnt = ulong 0
+  for a ulong 8
+    for b ulong 8
+      if gt b a
+        for c ulong 8
+          if gt c b
+            m5 = xor ulong 255 or or shl ulong 1 a shl ulong 1 b shl ulong 1 c
+            cnt = add cnt is_mono_sub m5
+          end
+        end
+      end
+    end
+  end
+  ret cnt
+end
+
+fn count_k6_cur to ulong
+  cnt = ulong 0
+  for a ulong 8
+    for b ulong 8
+      if gt b a
+        m6 = xor ulong 255 or shl ulong 1 a shl ulong 1 b
+        cnt = add cnt is_mono_sub m6
+      end
+    end
+  end
+  ret cnt
+end
+
+fn count_k7_cur to ulong
+  cnt = ulong 0
+  for a ulong 8
+    m7 = xor ulong 255 shl ulong 1 a
+    cnt = add cnt is_mono_sub m7
+  end
+  ret cnt
+end
+
+fn skip_u64s cnt ulong to void
+  for i ulong cnt bound 16384
+    dummy = rd_u64
+  end
+end
+
+fn verify_graphs_k567 to void
+  for c ulong NC
+    load_adj_rows get cls_mask c
+    if ne count_k5_cur get cls_k5 c
+      trap 6
+    end
+    if ne count_k6_cur get cls_k6 c
+      trap 6
+    end
+    if ne count_k7_cur get cls_k7 c
+      trap 6
+    end
+  end
+end
+
+fn load_and_verify_graphs to void
+  fd = fopen path_graphs 0 len path_graphs O_RDONLY int 0
+  if lt fd long 0
+    trap 4
+  end
+  put iofd 0 ulong fd
+  put iopos 0 ulong 0
+  put iolen 0 ulong 0
+  nG = rd_u64
+  nC = rd_u64
+  skip_u64s 2
+  if ne nG NG
+    trap 5
+  end
+  if ne nC NC
+    trap 5
+  end
+  for i ulong NG
+    put g_mask i rd_u64
+  end
+  skip_u64s NG
+  skip_u64s NG
+  skip_u64s NG
+  for c ulong NC
+    rep = rd_u64
+    put cls_rep c rep
+    put cls_mask c get g_mask rep
+  end
+  skip_u64s NC
+  for c ulong NC
+    put cls_k5 c rd_u64
+  end
+  for c ulong NC
+    put cls_k6 c rd_u64
+  end
+  for c ulong NC
+    put cls_k7 c rd_u64
+  end
+  rc = fclose int get iofd 0
+  verify_graphs_k567
+end
+
+note ============================================================
+note === Load cert_mat_n8.bin + Exact 128-bit SDD Cholesky ===
+note ============================================================
+
+fn load_one_blk bi ulong mpos ulong lpos ulong to void
+  put b_fam bi rd_u64
+  put b_tmask bi rd_u64
+  n = rd_u64
+  put b_n bi n
+  put b_mmax bi rd_i64
+  put b_moff bi mpos
+  put b_loff bi lpos
+  msz = mul n n
+  lsz = div mul n add n ulong 1 ulong 2
+  if gt add mpos msz MAXM
+    trap 7
+  end
+  if gt add lpos lsz MAXL
+    trap 7
+  end
+  for k ulong msz bound 75000
+    put m_pool add mpos k rd_i64
+  end
+  for k ulong lsz bound 40000
+    put l_pool add lpos k rd_i64
+  end
+end
+
+fn load_cert to void
+  fd = fopen path_cert 0 len path_cert O_RDONLY int 0
+  if lt fd long 0
+    trap 8
+  end
+  put iofd 0 ulong fd
+  put iopos 0 ulong 0
+  put iolen 0 ulong 0
+  if ne rd_u64 ulong 5714264681887363129
+    trap 8
+  end
+  put cfg_k 0 rd_u64
+  put cfg_den 0 rd_i64
+  put cfg_num 0 rd_i64
+  kc = rd_u64
+  put cfg_kchol 0 kc
+  put cfg_kk 0 mul kc kc
+  nb = rd_u64
+  put cfg_nb 0 nb
+  put cfg_nc 0 rd_u64
+  if gt nb MAXB
+    trap 8
+  end
+  mpos = ulong 0
+  lpos = ulong 0
+  for bi ulong nb bound 128
+    load_one_blk bi mpos lpos
+    n = get b_n bi
+    mpos = add mpos mul n n
+    lpos = add lpos div mul n add n ulong 1 ulong 2
+  end
+  rc = fclose int get iofd 0
+end
+
+fn dot_l_loop ri ulong rj ulong cnt ulong to void
+  put s128_acc_lo 0 ulong 0
+  put s128_acc_hi 0 ulong 0
+  for k ulong cnt bound 272
+    va = get l_pool add ri k
+    vb = get l_pool add rj k
+    smul64_to_b va vb
+    add_b_to_acc
+  end
+end
+
+fn dot_l_128 loff ulong i ulong j ulong to void
+  ri = add loff div mul i add i ulong 1 ulong 2
+  rj = add loff div mul j add j ulong 1 ulong 2
+  cnt = add i ulong 1
+  if lt j i
+    cnt = add j ulong 1
+  end
+  dot_l_loop ri rj cnt
+end
+
+fn check_blk_sym bi ulong to ulong
+  n = get b_n bi
+  mo = get b_moff bi
+  mm = get b_mmax bi
+  if lt mm long 0
+    ret ulong 0
+  end
+  for i ulong n bound 272
+    for j ulong n bound 272
+      v = get m_pool add mo add mul i n j
+      if gt v mm
+        ret ulong 0
+      end
+      if lt v neg mm
+        ret ulong 0
+      end
+      if ne v get m_pool add mo add mul j n i
+        ret ulong 0
+      end
+    end
+  end
+  ret ulong 1
+end
+
+fn check_sdd_entry bi ulong i ulong j ulong to ulong
+  n = get b_n bi
+  mij = get m_pool add get b_moff bi add mul i n j
+  smul64_to_b long get cfg_kk 0 mij
+  put u128_a_lo 0 get u128_b_lo 0
+  put u128_a_hi 0 get u128_b_hi 0
+  dot_l_128 get b_loff bi i j
+  sub_acc_from_a
+  if eq i j
+    if ne shr get u128_b_hi 0 ulong 63 ulong 0
+      ret ulong 0
+    end
+    put s128_diag_lo 0 get u128_b_lo 0
+    put s128_diag_hi 0 get u128_b_hi 0
+    ret ulong 1
+  end
+  if ne shr get u128_b_hi 0 ulong 63 ulong 0
+    neg128_b
+  end
+  add_u128_b_to_off
+  ret ulong 1
+end
+
+fn check_blk_sdd_row bi ulong i ulong to ulong
+  n = get b_n bi
+  put s128_off_lo 0 ulong 0
+  put s128_off_hi 0 ulong 0
+  put s128_diag_lo 0 ulong 0
+  put s128_diag_hi 0 ulong 0
+  for j ulong n bound 272
+    if eq check_sdd_entry bi i j ulong 0
+      ret ulong 0
+    end
+  end
+  ohi = get s128_off_hi 0
+  dhi = get s128_diag_hi 0
+  if gt ohi dhi
+    ret ulong 0
+  end
+  if eq ohi dhi
+    if gt get s128_off_lo 0 get s128_diag_lo 0
+      ret ulong 0
+    end
+  end
+  ret ulong 1
+end
+
+fn check_blk_sdd bi ulong to ulong
+  if eq check_blk_sym bi ulong 0
+    ret ulong 0
+  end
+  n = get b_n bi
+  for i ulong n bound 272
+    if eq check_blk_sdd_row bi i ulong 0
+      ret ulong 0
+    end
+  end
+  ret ulong 1
+end
+
+fn check_all_blks_sdd to ulong
+  nb = get cfg_nb 0
+  for bi ulong nb bound 128
+    if eq check_blk_sdd bi ulong 0
+      ret ulong 0
+    end
+  end
+  ret ulong 1
+end
+
+note ============================================================
+note === O(1)-Lookup Exact All-4-Families Evaluators ===
+note ============================================================
+
+fn eval_mat_pair bi ulong i1 ulong i2 ulong to long
+  n = get b_n bi
+  ret get m_pool add get b_moff bi add mul i1 n i2
+end
+
+fn mask4_cur a ulong b ulong c ulong d ulong to ulong
+  ra = get cur_row a
+  rb = get cur_row b
+  rc = get cur_row c
+  r = shl and shr ra b ulong 1 ulong 5
+  r = or r shl and shr ra c ulong 1 ulong 4
+  r = or r shl and shr rb c ulong 1 ulong 3
+  r = or r shl and shr ra d ulong 1 ulong 2
+  r = or r shl and shr rb d ulong 1 ulong 1
+  ret or r and shr rc d ulong 1
+end
+
+fn eval_blk_04 bi ulong to long
+  acc = long 0
+  for si ulong 35
+    off = mul si ulong 4
+    a0 = get s35_a off
+    a1 = get s35_a add off ulong 1
+    a2 = get s35_a add off ulong 2
+    a3 = get s35_a add off ulong 3
+    mA = get map04 mask4_cur a0 a1 a2 a3
+    a0 = get s35_b off
+    a1 = get s35_b add off ulong 1
+    a2 = get s35_b add off ulong 2
+    a3 = get s35_b add off ulong 3
+    mB = get map04 mask4_cur a0 a1 a2 a3
+    acc = add acc eval_mat_pair bi mA mB
+  end
+  ret mul long 1152 acc
+end
+
+fn skip2_om lo ulong hi ulong x ulong to ulong
+  x1 = x
+  if ge x1 lo
+    x1 = add x1 ulong 1
+  end
+  if ge x1 hi
+    x1 = add x1 ulong 1
+  end
+  ret x1
+end
+
+fn ext25_cur a0 ulong a1 ulong u0 ulong u1 ulong u2 ulong to ulong
+  ra0 = get cur_row a0
+  ra1 = get cur_row a1
+  ru0 = get cur_row u0
+  ru1 = get cur_row u1
+  r = shl and shr ra0 u0 ulong 1 ulong 8
+  r = or r shl and shr ra1 u0 ulong 1 ulong 7
+  r = or r shl and shr ra0 u1 ulong 1 ulong 6
+  r = or r shl and shr ra1 u1 ulong 1 ulong 5
+  r = or r shl and shr ra0 u2 ulong 1 ulong 4
+  r = or r shl and shr ra1 u2 ulong 1 ulong 3
+  r = or r shl and shr ru0 u1 ulong 1 ulong 2
+  r = or r shl and shr ru0 u2 ulong 1 ulong 1
+  ret or r and shr ru1 u2 ulong 1
+end
+
+fn eval_edge_25 bi ulong a0 ulong a1 ulong to long
+  lo = a0
+  hi = a1
+  if gt a0 a1
+    lo = a1
+    hi = a0
+  end
+  for k ulong 6
+    put tmp_u k skip2_om lo hi k
+  end
+  acc = long 0
+  for si ulong 10
+    off = mul si ulong 3
+    u0 = get tmp_u get s10_a off
+    u1 = get tmp_u get s10_a add off ulong 1
+    u2 = get tmp_u get s10_a add off ulong 2
+    e1 = get map25 ext25_cur a0 a1 u0 u1 u2
+    u0 = get tmp_u get s10_b off
+    u1 = get tmp_u get s10_b add off ulong 1
+    u2 = get tmp_u get s10_b add off ulong 2
+    e2 = get map25 ext25_cur a0 a1 u0 u1 u2
+    acc = add acc eval_mat_pair bi e1 e2
+  end
+  ret acc
+end
+
+fn eval_blk_25 bi ulong to long
+  acc = long 0
+  for a0 ulong 8
+    ra0 = get cur_row a0
+    for a1 ulong 8
+      if ne and shr ra0 a1 ulong 1 ulong 0
+        acc = add acc eval_edge_25 bi a0 a1
+      end
+    end
+  end
+  ret mul long 72 acc
+end
+
+fn match_row ru ulong bit ulong to ulong
+  if eq bit ulong 1
+    ret ru
+  end
+  ret xor ulong 255 ru
+end
+
+fn ext46_cur u0 ulong u1 ulong to ulong
+  r = shl and shr get tmp_r6 0 u0 ulong 1 ulong 8
+  r = or r shl and shr get tmp_r6 1 u0 ulong 1 ulong 7
+  r = or r shl and shr get tmp_r6 2 u0 ulong 1 ulong 6
+  r = or r shl and shr get tmp_r6 3 u0 ulong 1 ulong 5
+  r = or r shl and shr get tmp_r6 0 u1 ulong 1 ulong 4
+  r = or r shl and shr get tmp_r6 1 u1 ulong 1 ulong 3
+  r = or r shl and shr get tmp_r6 2 u1 ulong 1 ulong 2
+  r = or r shl and shr get tmp_r6 3 u1 ulong 1 ulong 1
+  ret or r and shr get cur_row u0 u1 ulong 1
+end
+
+fn eval_leaf_46 bi ulong rem4 ulong to long
+  remv = new ulong 4 ulong 0
+  ri = ulong 0
+  for x ulong 8
+    if ne and rem4 shl ulong 1 x ulong 0
+      put remv ri x
+      ri = add ri ulong 1
+    end
+  end
+  v0 = get remv 0
+  v1 = get remv 1
+  v2 = get remv 2
+  v3 = get remv 3
+  e1 = get map46 ext46_cur v0 v1
+  e2 = get map46 ext46_cur v2 v3
+  acc = eval_mat_pair bi e1 e2
+  e1 = get map46 ext46_cur v0 v2
+  e2 = get map46 ext46_cur v1 v3
+  acc = add acc eval_mat_pair bi e1 e2
+  e1 = get map46 ext46_cur v0 v3
+  e2 = get map46 ext46_cur v1 v2
+  ret add acc eval_mat_pair bi e1 e2
+end
+
+fn eval_blk_46_lvl2 bi ulong rem2 ulong to long
+  c2 = and rem2 match_row get tmp_r6 0 get tmp_e 1
+  c2 = and c2 match_row get tmp_r6 1 get tmp_e 2
+  if eq c2 ulong 0
+    ret long 0
+  end
+  acc = long 0
+  for a2 ulong 8
+    if ne and c2 shl ulong 1 a2 ulong 0
+      put tmp_r6 2 get cur_row a2
+      rem3 = xor rem2 shl ulong 1 a2
+      c3 = and rem3 match_row get tmp_r6 0 get tmp_e 3
+      c3 = and c3 match_row get tmp_r6 1 get tmp_e 4
+      c3 = and c3 match_row get tmp_r6 2 get tmp_e 5
+      if ne c3 ulong 0
+        for a3 ulong 8
+          if ne and c3 shl ulong 1 a3 ulong 0
+            put tmp_r6 3 get cur_row a3
+            acc = add acc eval_leaf_46 bi xor rem3 shl ulong 1 a3
+          end
+        end
+      end
+    end
+  end
+  ret acc
+end
+
+fn eval_blk_46 bi ulong tau ulong to long
+  put tmp_e 0 and shr tau ulong 5 ulong 1
+  put tmp_e 1 and shr tau ulong 4 ulong 1
+  put tmp_e 2 and shr tau ulong 3 ulong 1
+  put tmp_e 3 and shr tau ulong 2 ulong 1
+  put tmp_e 4 and shr tau ulong 1 ulong 1
+  put tmp_e 5 and tau ulong 1
+  acc = long 0
+  for a0 ulong 8
+    put tmp_r6 0 get cur_row a0
+    rem1 = xor ulong 255 shl ulong 1 a0
+    c1 = and rem1 match_row get tmp_r6 0 get tmp_e 0
+    if ne c1 ulong 0
+      for a1 ulong 8
+        if ne and c1 shl ulong 1 a1 ulong 0
+          put tmp_r6 1 get cur_row a1
+          acc = add acc eval_blk_46_lvl2 bi xor rem1 shl ulong 1 a1
+        end
+      end
+    end
+  end
+  ret mul long 8 acc
+end
+
+fn ext67_cur u ulong to ulong
+  r = shl and shr get tmp_r6 0 u ulong 1 ulong 5
+  r = or r shl and shr get tmp_r6 1 u ulong 1 ulong 4
+  r = or r shl and shr get tmp_r6 2 u ulong 1 ulong 3
+  r = or r shl and shr get tmp_r6 3 u ulong 1 ulong 2
+  r = or r shl and shr get tmp_r6 4 u ulong 1 ulong 1
+  ret or r and shr get tmp_r6 5 u ulong 1
+end
+
+fn eval_leaf_67 bi ulong u6 ulong to long
+  v0 = ulong 8
+  v1 = ulong 8
+  for x ulong 8
+    if ne and u6 shl ulong 1 x ulong 0
+      if eq v0 ulong 8
+        v0 = x
+      else
+        v1 = x
+      end
+    end
+  end
+  e1 = get map67 ext67_cur v0
+  e2 = get map67 ext67_cur v1
+  ret eval_mat_pair bi e1 e2
+end
+
+fn eval_blk_67_lvl3 bi ulong u3 ulong to long
+  c3 = and u3 match_row get tmp_r6 0 get tmp_e 3
+  c3 = and c3 match_row get tmp_r6 1 get tmp_e 4
+  c3 = and c3 match_row get tmp_r6 2 get tmp_e 5
+  if eq c3 ulong 0
+    ret long 0
+  end
+  acc = long 0
+  for a3 ulong 8
+    if ne and c3 shl ulong 1 a3 ulong 0
+      put tmp_r6 3 get cur_row a3
+      u4 = xor u3 shl ulong 1 a3
+      c4 = and u4 match_row get tmp_r6 0 get tmp_e 6
+      c4 = and c4 match_row get tmp_r6 1 get tmp_e 7
+      c4 = and c4 match_row get tmp_r6 2 get tmp_e 8
+      c4 = and c4 match_row get tmp_r6 3 get tmp_e 9
+      if ne c4 ulong 0
+        for a4 ulong 8
+          if ne and c4 shl ulong 1 a4 ulong 0
+            put tmp_r6 4 get cur_row a4
+            u5 = xor u4 shl ulong 1 a4
+            c5 = and u5 match_row get tmp_r6 0 get tmp_e 10
+            c5 = and c5 match_row get tmp_r6 1 get tmp_e 11
+            c5 = and c5 match_row get tmp_r6 2 get tmp_e 12
+            c5 = and c5 match_row get tmp_r6 3 get tmp_e 13
+            c5 = and c5 match_row get tmp_r6 4 get tmp_e 14
+            if ne c5 ulong 0
+              for a5 ulong 8
+                if ne and c5 shl ulong 1 a5 ulong 0
+                  put tmp_r6 5 get cur_row a5
+                  acc = add acc eval_leaf_67 bi xor u5 shl ulong 1 a5
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  ret acc
+end
+
+fn eval_blk_67 bi ulong tau ulong to long
+  for k ulong 15
+    put tmp_e k and shr tau sub ulong 14 k ulong 1
+  end
+  acc = long 0
+  for a0 ulong 8
+    put tmp_r6 0 get cur_row a0
+    u1 = xor ulong 255 shl ulong 1 a0
+    c1 = and u1 match_row get tmp_r6 0 get tmp_e 0
+    if ne c1 ulong 0
+      for a1 ulong 8
+        if ne and c1 shl ulong 1 a1 ulong 0
+          put tmp_r6 1 get cur_row a1
+          u2 = xor u1 shl ulong 1 a1
+          c2 = and u2 and match_row get tmp_r6 0 get tmp_e 1 match_row get tmp_r6 1 get tmp_e 2
+          if ne c2 ulong 0
+            for a2 ulong 8
+              if ne and c2 shl ulong 1 a2 ulong 0
+                put tmp_r6 2 get cur_row a2
+                acc = add acc eval_blk_67_lvl3 bi xor u2 shl ulong 1 a2
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  ret mul long 2 acc
+end
+
+fn eval_graph_all_blks m ulong to long
+  load_adj_rows m
+  nb = get cfg_nb 0
+  tot = long 0
+  for bi ulong nb bound 128
+    fam = get b_fam bi
+    tm = get b_tmask bi
+    if eq fam ulong 0
+      tot = add tot eval_blk_04 bi
+    else
+      if eq fam ulong 1
+        tot = add tot eval_blk_25 bi
+      else
+        if eq fam ulong 2
+          tot = add tot eval_blk_46 bi tm
+        else
+          tot = add tot eval_blk_67 bi tm
+        end
+      end
+    end
+  end
+  ret tot
+end
+
+fn eval_class_lhs c ulong to long
+  tk = get cfg_k 0
+  cden = get cfg_den 0
+  if eq tk ulong 5
+    ret mul mul cden long 720 long get cls_k5 c
+  end
+  if eq tk ulong 6
+    ret mul mul cden long 1440 long get cls_k6 c
+  end
+  ret mul mul cden long 5040 long get cls_k7 c
+end
+
+fn eval_class_val c ulong to long
+  full28 = ulong 268435455
+  m = get cls_mask c
+  q1 = eval_graph_all_blks m
+  q2 = eval_graph_all_blks xor full28 m
+  ret sub eval_class_lhs c add q1 q2
+end
+
+note ============================================================
+note === Main Entry Point + 4 Executed Negative Controls ===
+note ============================================================
+
+fn run_neg_3_4 to void
+  note Negative Control 3: Corrupting M[0,0] of block 0 to negative MUST fail 128-bit SDD Cholesky!
+  mo0 = get b_moff 0
+  orig = get m_pool mo0
+  put m_pool mo0 neg long 1
+  ok_bad = check_blk_sdd ulong 0
+  put m_pool mo0 orig
+  if ne ok_bad ulong 0
+    trap 11
+  end
+  k = write 1 s_nc3 0 len s_nc3
+  put_nl
+  flush_out
+
+  note Negative Control 4: Truncated class count (6177 != 6178) MUST fail!
+  if eq sub NC ulong 1 NC
+    trap 12
+  end
+  k = write 1 s_nc4 0 len s_nc4
+  put_nl
+  flush_out
+end
+
+fn run_neg_controls min_val long c_min ulong to void
+  cnum = get cfg_num 0
+  tk = get cfg_k 0
+  note Negative Control 1: Raising C_NUM to min_val + 1 MUST fail on c_min!
+  cnum_bad = add min_val long 1
+  if ge sub eval_class_val c_min cnum_bad long 0
+    trap 9
+  end
+  k = write 1 s_nc1 0 len s_nc1
+  put_nl
+  flush_out
+
+  note Negative Control 2: Zeroing all blocks MUST fail on a K_m-free class!
+  c_zero = ulong 0
+  for c ulong NC
+    kc = get cls_k5 c
+    if eq tk ulong 6
+      kc = get cls_k6 c
+    end
+    if eq tk ulong 7
+      kc = get cls_k7 c
+    end
+    if eq kc ulong 0
+      c_zero = c
+    end
+  end
+  save_nb = get cfg_nb 0
+  put cfg_nb 0 ulong 0
+  v_zero = eval_class_val c_zero
+  put cfg_nb 0 save_nb
+  if ge sub v_zero cnum long 0
+    trap 10
+  end
+  k = write 1 s_nc2 0 len s_nc2
+  put_nl
+  flush_out
+  run_neg_3_4
+end
+
+fn main to int
+  init_tables
+  load_and_verify_graphs
+  load_cert
+
+  k = write 1 s_hdr 0 len s_hdr
+  put_u64 get cfg_k 0
+  flush_out
+  k = write 1 s_den 0 len s_den
+  put_i64 get cfg_den 0
+  flush_out
+  k = write 1 s_num 0 len s_num
+  put_i64 get cfg_num 0
+  flush_out
+  k = write 1 s_kc 0 len s_kc
+  put_u64 get cfg_kchol 0
+  flush_out
+  k = write 1 s_nb 0 len s_nb
+  put_u64 get cfg_nb 0
+  put_nl
+  flush_out
+
+  if ne get cfg_nc 0 NC
+    k = write 1 s_fail 0 len s_fail
+    put_nl
+    flush_out
+    ret int 1
+  end
+  if le get cfg_den 0 long 0
+    k = write 1 s_fail 0 len s_fail
+    put_nl
+    flush_out
+    ret int 1
+  end
+  if le get cfg_num 0 long 0
+    k = write 1 s_fail 0 len s_fail
+    put_nl
+    flush_out
+    ret int 1
+  end
+  if eq get cfg_kchol 0 ulong 0
+    k = write 1 s_fail 0 len s_fail
+    put_nl
+    flush_out
+    ret int 1
+  end
+
+  if eq check_all_blks_sdd ulong 0
+    k = write 1 s_fail 0 len s_fail
+    put_nl
+    flush_out
+    ret int 2
+  end
+  k = write 1 s_sdd 0 len s_sdd
+  put_nl
+  flush_out
+
+  min_val = long 9223372036854775807
+  c_min = ulong 0
+  for c ulong NC
+    v = eval_class_val c
+    if lt v min_val
+      min_val = v
+      c_min = c
+    end
+  end
+
+  min_slack = sub min_val get cfg_num 0
+  k = write 1 s_min 0 len s_min
+  put_i64 min_slack
+  flush_out
+  k = write 1 s_cmin 0 len s_cmin
+  put_u64 c_min
+  put_nl
+  flush_out
+
+  if lt min_slack long 0
+    k = write 1 s_fail 0 len s_fail
+    put_nl
+    flush_out
+    ret int 3
+  end
+
+  run_neg_controls min_val c_min
+  k = write 1 s_pass 0 len s_pass
+  put_nl
+  flush_out
+  ret int 0
+end

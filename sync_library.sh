@@ -81,6 +81,17 @@ $ROOT/paper/substrate_intelligence_empirical_collider.omp
 $ROOT/paper/vpvnp_borda_hilbert_frontier.omp
 $ROOT/paper/andw_nine_cwc_world_records.omp
 $ROOT/paper/ips_boolean_bridge.omp
+$ROOT/paper/neural_timeless_om2_code_decoder.omp
+$ROOT/paper/valiant_rigidity_barriers.omp
+$ROOT/paper/cat0_metric_frontier.omp
+$ROOT/paper/riemann_jensen_debruijn_newman_collider.omp
+$ROOT/paper/smolensky_williams_ac0p.omp
+$ROOT/paper/yang_mills_crossover_canyon_collider.omp
+$ROOT/paper/hec_n8_five_new_facet_orbits.omp
+$ROOT/paper/flag_k7_matrix_lifting.omp
+$ROOT/paper/navier_stokes_dyadic_bkm_collider.omp
+$ROOT/paper/yang_mills_su3_mass_gap_collider.omp
+$ROOT/paper/gct_kronecker_spd_collider.omp
 "
 
 for c in $CAPSULES; do

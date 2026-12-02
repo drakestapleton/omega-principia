@@ -122,6 +122,17 @@ compile_native "$ROOT/src/omsci_substrate_intelligence_empirical.om" "$WORK/omsc
 compile_native "$ROOT/src/omsci_vpvnp_borda_hilbert.om" "$WORK/omsci_vpvnp_borda_hilbert"
 compile_native "$ROOT/src/omsci_andw_nine_cwc_world_records.om" "$WORK/omsci_andw_nine_cwc_world_records"
 compile_native "$ROOT/src/omsci_ips_boolean_bridge.om" "$WORK/omsci_ips_boolean_bridge"
+compile_native "$ROOT/src/omsci_neural_timeless_decoder.om" "$WORK/omsci_neural_timeless_decoder"
+compile_native "$ROOT/src/omsci_valiant_rigidity.om" "$WORK/omsci_valiant_rigidity"
+compile_native "$ROOT/src/omsci_cat0_mat_contraction.om" "$WORK/omsci_cat0_mat_contraction"
+compile_native "$ROOT/src/omsci_riemann_jensen_dbn.om" "$WORK/omsci_riemann_jensen_dbn"
+compile_native "$ROOT/src/omsci_smolensky_williams.om" "$WORK/omsci_smolensky_williams"
+compile_native "$ROOT/src/omsci_yang_mills_canyon.om" "$WORK/omsci_yang_mills_canyon"
+compile_native "$ROOT/src/omsci_hec_n8_five_new_facet_orbits.om" "$WORK/omsci_hec_n8_five_new_facet_orbits"
+compile_native "$ROOT/src/omsci_flag_k7_matrix_lifting.om" "$WORK/omsci_flag_k7_matrix_lifting"
+compile_native "$ROOT/src/omsci_navier_stokes_dyadic_bkm.om" "$WORK/omsci_navier_stokes_dyadic_bkm"
+compile_native "$ROOT/src/omsci_yang_mills_su3.om" "$WORK/omsci_yang_mills_su3"
+compile_native "$ROOT/src/omsci_gct_kronecker_spd.om" "$WORK/omsci_gct_kronecker_spd"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -175,6 +186,17 @@ $ROOT/paper/substrate_intelligence_empirical_collider.omp
 $ROOT/paper/vpvnp_borda_hilbert_frontier.omp
 $ROOT/paper/andw_nine_cwc_world_records.omp
 $ROOT/paper/ips_boolean_bridge.omp
+$ROOT/paper/neural_timeless_om2_code_decoder.omp
+$ROOT/paper/valiant_rigidity_barriers.omp
+$ROOT/paper/cat0_metric_frontier.omp
+$ROOT/paper/riemann_jensen_debruijn_newman_collider.omp
+$ROOT/paper/smolensky_williams_ac0p.omp
+$ROOT/paper/yang_mills_crossover_canyon_collider.omp
+$ROOT/paper/hec_n8_five_new_facet_orbits.omp
+$ROOT/paper/flag_k7_matrix_lifting.omp
+$ROOT/paper/navier_stokes_dyadic_bkm_collider.omp
+$ROOT/paper/yang_mills_su3_mass_gap_collider.omp
+$ROOT/paper/gct_kronecker_spd_collider.omp
 "
 
 CNT=0
@@ -265,11 +287,33 @@ printf 'CAPS' | "$WORK/omsci_andw_nine_cwc_world_records" > "$WORK/regen_andw.om
 cmp -s "$ROOT/paper/andw_nine_cwc_world_records.omp" "$WORK/regen_andw.omp"
 printf 'CAPS' | "$WORK/omsci_ips_boolean_bridge" > "$WORK/regen_ips.omp"
 cmp -s "$ROOT/paper/ips_boolean_bridge.omp" "$WORK/regen_ips.omp"
+"$WORK/omsci_neural_timeless_decoder" </dev/null >/dev/null 3>"$WORK/regen_neural80.omp"
+cmp -s "$ROOT/paper/neural_timeless_om2_code_decoder.omp" "$WORK/regen_neural80.omp"
+printf 'CAPS' | "$WORK/omsci_valiant_rigidity" > "$WORK/regen_valiant.omp"
+cmp -s "$ROOT/paper/valiant_rigidity_barriers.omp" "$WORK/regen_valiant.omp"
+printf 'CAPS' | "$WORK/omsci_cat0_mat_contraction" > "$WORK/regen_cat0.omp"
+cmp -s "$ROOT/paper/cat0_metric_frontier.omp" "$WORK/regen_cat0.omp"
+printf 'CAPS' | "$WORK/omsci_riemann_jensen_dbn" > "$WORK/regen_riemann.omp"
+cmp -s "$ROOT/paper/riemann_jensen_debruijn_newman_collider.omp" "$WORK/regen_riemann.omp"
+printf 'CAPS' | "$WORK/omsci_smolensky_williams" > "$WORK/regen_smol.omp"
+cmp -s "$ROOT/paper/smolensky_williams_ac0p.omp" "$WORK/regen_smol.omp"
+printf 'CAPS' | "$WORK/omsci_yang_mills_canyon" > "$WORK/regen_ymc.omp"
+cmp -s "$ROOT/paper/yang_mills_crossover_canyon_collider.omp" "$WORK/regen_ymc.omp"
+printf 'CAPS' | "$WORK/omsci_hec_n8_five_new_facet_orbits" > "$WORK/regen_hec8.omp"
+cmp -s "$ROOT/paper/hec_n8_five_new_facet_orbits.omp" "$WORK/regen_hec8.omp"
+printf 'CAPS' | "$WORK/omsci_flag_k7_matrix_lifting" > "$WORK/regen_flag7.omp"
+cmp -s "$ROOT/paper/flag_k7_matrix_lifting.omp" "$WORK/regen_flag7.omp"
+printf 'CAPS' | "$WORK/omsci_navier_stokes_dyadic_bkm" > "$WORK/regen_nsbkm.omp"
+cmp -s "$ROOT/paper/navier_stokes_dyadic_bkm_collider.omp" "$WORK/regen_nsbkm.omp"
+printf 'CAPS' | "$WORK/omsci_yang_mills_su3" > "$WORK/regen_ymsu3.omp"
+cmp -s "$ROOT/paper/yang_mills_su3_mass_gap_collider.omp" "$WORK/regen_ymsu3.omp"
+printf 'CAPS' | "$WORK/omsci_gct_kronecker_spd" > "$WORK/regen_gct.omp"
+cmp -s "$ROOT/paper/gct_kronecker_spd_collider.omp" "$WORK/regen_gct.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=30/30 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=41/41 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

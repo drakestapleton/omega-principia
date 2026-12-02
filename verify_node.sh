@@ -133,6 +133,11 @@ compile_native "$ROOT/src/omsci_flag_k7_matrix_lifting.om" "$WORK/omsci_flag_k7_
 compile_native "$ROOT/src/omsci_navier_stokes_dyadic_bkm.om" "$WORK/omsci_navier_stokes_dyadic_bkm"
 compile_native "$ROOT/src/omsci_yang_mills_su3.om" "$WORK/omsci_yang_mills_su3"
 compile_native "$ROOT/src/omsci_gct_kronecker_spd.om" "$WORK/omsci_gct_kronecker_spd"
+compile_native "$ROOT/src/omsci_bsd_higher_rank.om" "$WORK/omsci_bsd_higher_rank"
+compile_native "$ROOT/src/omsci_yang_mills_rg_transfer.om" "$WORK/omsci_yang_mills_rg_transfer"
+compile_native "$ROOT/src/omsci_monotone_kw_razborov_tardos.om" "$WORK/omsci_monotone_kw_razborov_tardos"
+compile_native "$ROOT/src/omsci_autocorr_sidon_sdp.om" "$WORK/omsci_autocorr_sidon_sdp"
+compile_native "$ROOT/src/omsci_hodge_algebraic_cycles.om" "$WORK/omsci_hodge_algebraic_cycles"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -197,6 +202,11 @@ $ROOT/paper/flag_k7_matrix_lifting.omp
 $ROOT/paper/navier_stokes_dyadic_bkm_collider.omp
 $ROOT/paper/yang_mills_su3_mass_gap_collider.omp
 $ROOT/paper/gct_kronecker_spd_collider.omp
+$ROOT/paper/bsd_higher_rank_regulator_collider.omp
+$ROOT/paper/yang_mills_multi_scale_rg_transfer_collider.omp
+$ROOT/paper/monotone_kw_razborov_tardos_collider.omp
+$ROOT/paper/autocorr_sidon_sector_sdp.omp
+$ROOT/paper/hodge_algebraic_cycles_collider.omp
 "
 
 CNT=0
@@ -309,11 +319,21 @@ printf 'CAPS' | "$WORK/omsci_yang_mills_su3" > "$WORK/regen_ymsu3.omp"
 cmp -s "$ROOT/paper/yang_mills_su3_mass_gap_collider.omp" "$WORK/regen_ymsu3.omp"
 printf 'CAPS' | "$WORK/omsci_gct_kronecker_spd" > "$WORK/regen_gct.omp"
 cmp -s "$ROOT/paper/gct_kronecker_spd_collider.omp" "$WORK/regen_gct.omp"
+printf 'CAPS' | "$WORK/omsci_bsd_higher_rank" > "$WORK/regen_bsd5.omp"
+cmp -s "$ROOT/paper/bsd_higher_rank_regulator_collider.omp" "$WORK/regen_bsd5.omp"
+printf 'CAPS' | "$WORK/omsci_yang_mills_rg_transfer" > "$WORK/regen_ymrg.omp"
+cmp -s "$ROOT/paper/yang_mills_multi_scale_rg_transfer_collider.omp" "$WORK/regen_ymrg.omp"
+printf 'CAPS' | "$WORK/omsci_monotone_kw_razborov_tardos" > "$WORK/regen_mkw.omp"
+cmp -s "$ROOT/paper/monotone_kw_razborov_tardos_collider.omp" "$WORK/regen_mkw.omp"
+printf 'CAPS' | "$WORK/omsci_autocorr_sidon_sdp" > "$WORK/regen_autocorr.omp"
+cmp -s "$ROOT/paper/autocorr_sidon_sector_sdp.omp" "$WORK/regen_autocorr.omp"
+printf 'CAPS' | "$WORK/omsci_hodge_algebraic_cycles" > "$WORK/regen_hodge.omp"
+cmp -s "$ROOT/paper/hodge_algebraic_cycles_collider.omp" "$WORK/regen_hodge.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=41/41 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=46/46 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

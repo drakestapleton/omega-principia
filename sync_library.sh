@@ -92,6 +92,11 @@ $ROOT/paper/flag_k7_matrix_lifting.omp
 $ROOT/paper/navier_stokes_dyadic_bkm_collider.omp
 $ROOT/paper/yang_mills_su3_mass_gap_collider.omp
 $ROOT/paper/gct_kronecker_spd_collider.omp
+$ROOT/paper/bsd_higher_rank_regulator_collider.omp
+$ROOT/paper/yang_mills_multi_scale_rg_transfer_collider.omp
+$ROOT/paper/monotone_kw_razborov_tardos_collider.omp
+$ROOT/paper/autocorr_sidon_sector_sdp.omp
+$ROOT/paper/hodge_algebraic_cycles_collider.omp
 "
 
 for c in $CAPSULES; do

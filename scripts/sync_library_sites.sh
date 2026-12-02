@@ -283,6 +283,18 @@ if 'id="owl-search-form"' not in lib:
 else:
     lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
 
+# Sync Public-Trust UX block (View Toggle, Honesty Cards, Zero-Install Capsule & Collider Explorer)
+_tm = re.search(r'(<section class="owl-view-bar".*?<section class="owl-lab".*?</section>)', src_html, re.S)
+if _tm:
+    _ip_trust = sanitize_ip_card(_tm.group(1))
+    _ip_trust = _ip_trust.replace(' (<a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>).</p><div class="owl-meta">', '.</p><div class="owl-meta">')
+    _ms, _me = "<!-- owl-public-trust-start -->", "<!-- owl-public-trust-end -->"
+    _block = f"\n{_ms}\n{_ip_trust}\n{_me}\n"
+    if _ms in lib:
+        lib = re.sub(r"\n?<!-- owl-public-trust-start -->.*?<!-- owl-public-trust-end -->\n?", _block, lib, flags=re.S)
+    elif 'id="owl-empty"' in lib:
+        lib = re.sub(r'(<p class="owl-search-empty"[^>]*>.*?</p>)', r'\1' + _block, lib, count=1, flags=re.S)
+
 open(lib_p, "w").write(lib)
 
 # 4. Append Owl Library search module into public/copy.js (the sole layout-permitted script on interplane.io) and add .owl-search CSS
@@ -315,6 +327,57 @@ if ".owl-search{" not in style:
         ".owl-card[hidden],.owl-chamber[hidden],.owl-search-empty[hidden],.owl-btn[hidden]{display:none}\n"
     )
     open(style_p, "w").write(style.rstrip() + owl_search_css)
+    style = open(style_p).read()
+
+trust_css_s = "\n/* owl-public-trust-css-start */\n"
+trust_css_e = "\n/* owl-public-trust-css-end */\n"
+ip_trust_css = (
+    ".owl-view-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s2);margin-top:var(--s5);padding:var(--s4);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3)}\n"
+    ".owl-view-group{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
+    ".owl-view-label{font-size:0.8rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--strand-b)}\n"
+    ".owl-view-btn,.owl-fail-toggle,.owl-lab-tab,.owl-preset-btn,.owl-qbtn{font:inherit;font-size:0.82rem;font-weight:600;padding:0.38rem 0.82rem;border-radius:var(--r2);border:1px solid var(--line-strong);background:var(--paper);color:var(--muted);cursor:pointer}\n"
+    ".owl-view-btn{border-radius:var(--rp)}\n"
+    ".owl-view-btn:hover,.owl-fail-toggle:hover,.owl-lab-tab:hover,.owl-preset-btn:hover,.owl-qbtn:hover{border-color:var(--strand-b);color:var(--ink)}\n"
+    ".owl-view-btn[aria-pressed=\"true\"],.owl-lab-tab[aria-selected=\"true\"],.owl-preset-btn[aria-pressed=\"true\"],.owl-qbtn[aria-pressed=\"true\"]{border-color:var(--strand-b);background:var(--glow-b);color:var(--ink)}\n"
+    ".owl-pledge{margin:0;font-size:0.84rem;color:var(--muted)}\n"
+    ".owl-pledge strong{color:var(--ok)}\n"
+    "[data-owl-view=\"scientist\"] .owl-plain-only{display:none}\n"
+    "[data-owl-view=\"plain\"] .owl-sci-only{display:none}\n"
+    ".owl-plain-banner{margin-top:var(--s4);padding:var(--s4);border-radius:var(--r3);border:1px solid var(--strand-a);background:var(--panel);color:var(--ink);font-size:0.9rem}\n"
+    ".owl-plain-banner strong{color:var(--strand-a)}\n"
+    ".owl-trust,.owl-lab{margin-top:var(--s6);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s5)}\n"
+    ".owl-sec-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:var(--s2);margin-bottom:var(--s4);border-bottom:1px solid var(--line-strong);padding-bottom:var(--s2)}\n"
+    ".owl-sec-head h2{margin:0;font-size:1.22rem;color:var(--strand-b)}\n"
+    ".owl-sec-head p{margin:0;font-size:0.88rem;color:var(--muted)}\n"
+    ".owl-honesty-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}\n"
+    ".owl-hcard{background:var(--paper);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s4);display:flex;flex-direction:column;gap:var(--s2);min-width:0}\n"
+    ".owl-hcard-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s2)}\n"
+    ".owl-badge-series{font-family:var(--mono);font-size:0.74rem;color:var(--strand-a);background:var(--glow-a);padding:2px 8px;border-radius:var(--rp)}\n"
+    ".owl-badge-open{font-family:var(--mono);font-size:0.74rem;color:var(--strand-b);background:var(--glow-b);padding:2px 8px;border-radius:var(--rp)}\n"
+    ".owl-hcard h3{margin:0;font-size:1.02rem;line-height:1.3;color:var(--ink)}\n"
+    ".owl-hcard p{margin:0;font-size:0.88rem;color:var(--muted)}\n"
+    ".owl-fail-toggle{align-self:flex-start;border-color:var(--strand-b);color:var(--strand-b)}\n"
+    ".owl-fail-panel{background:var(--white);border:1px solid var(--line-strong);border-left:3px solid var(--strand-b);border-radius:var(--r2);padding:var(--s2);font-size:0.84rem;color:var(--ink);display:flex;flex-direction:column;gap:var(--s2);overflow-wrap:anywhere}\n"
+    ".owl-fail-panel[hidden],.owl-lab-panel[hidden]{display:none}\n"
+    ".owl-fail-panel strong{color:var(--strand-b)}\n"
+    ".owl-lab-tabs,.owl-preset-row,.owl-ctrl-row{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin-bottom:var(--s4)}\n"
+    ".owl-preset-danger{border-color:var(--bad);color:var(--bad)}\n"
+    ".owl-file-label{display:inline-block;font-size:0.8rem;font-weight:600;padding:0.36rem 0.78rem;border-radius:var(--r2);border:1px dashed var(--strand-a);background:var(--paper);color:var(--strand-a);cursor:pointer}\n"
+    ".owl-file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}\n"
+    ".owl-lab-out{background:var(--paper);border:1px solid var(--line-strong);border-radius:var(--r2);padding:var(--s4);font-family:var(--mono);font-size:0.8rem;line-height:1.55;color:var(--ink);overflow-wrap:anywhere}\n"
+    ".owl-verdict{display:inline-block;font-weight:700;padding:2px 8px;border-radius:var(--r1);margin-bottom:var(--s2)}\n"
+    ".owl-verdict-pass{background:var(--glow-d);color:var(--ok);border:1px solid var(--ok)}\n"
+    ".owl-verdict-fail{background:var(--panel);color:var(--bad);border:1px solid var(--bad)}\n"
+    ".owl-stage-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--s2);margin-top:var(--s2)}\n"
+    ".owl-stage-cell{background:var(--white);border:1px solid var(--line-strong);border-radius:var(--r1);padding:4px 6px;font-size:0.73rem}\n"
+    ".owl-stage-ok{border-color:var(--ok);color:var(--ok)}\n"
+    ".owl-stage-bad{border-color:var(--bad);color:var(--bad)}\n"
+    ".owl-explainer{margin:0 0 var(--s2);font-size:0.88rem;color:var(--muted)}\n"
+    "@media(max-width:780px){.owl-honesty-grid{grid-template-columns:1fr}.owl-stage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\n"
+)
+if trust_css_s.strip() in style:
+    style = re.sub(r"\n/\* owl-public-trust-css-start \*/.*?/\* owl-public-trust-css-end \*/\n?", "", style, flags=re.S)
+open(style_p, "w").write(style.rstrip() + trust_css_s + ip_trust_css + trust_css_e)
 PYEOF
 
 cd "$WORK/interplane.io"
@@ -468,6 +531,27 @@ if 'id=\\"owl-search-form\\"' not in lib:
 else:
     lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
 
+# Sync Public-Trust UX block into aienos.com om/site/library.om (lbh0u1..lbh0uN, <= 8-byte identifiers)
+_tm_ai = re.search(r'(<section class="owl-view-bar".*?<section class="owl-lab".*?</section>)', src_html, re.S)
+if _tm_ai:
+    _ai_trust = _tm_ai.group(1)
+    _ai_trust = _ai_trust.replace("&mdash;", ":").replace("&ndash;", " to ").replace("—", " - ").replace("–", " to ")
+    _ai_trust = re.sub(r"\bus\b", "microseconds", _ai_trust)
+    _ai_trust = _ai_trust.replace("vs.", "against")
+    _ai_trust = re.sub(r"\n+", "", _ai_trust)
+    lib = re.sub(r'^text lbh0u\d+ ".*"\n\n?', "", lib, flags=re.M)
+    lib = re.sub(r'^sr_raw lbh0u\d+\n', "", lib, flags=re.M)
+    _chunks = [_ai_trust[i:i+3500] for i in range(0, len(_ai_trust), 3500)]
+    _u_defs = []
+    _u_calls = []
+    for _ci, _ch in enumerate(_chunks, 1):
+        _id = f"lbh0u{_ci}"
+        _esc = _ch.replace("\\", "\\\\").replace('"', '\\"')
+        _u_defs.append(f'text {_id} "{_esc}"')
+        _u_calls.append(f"sr_raw {_id}")
+    lib = lib.replace('text lbh1 "', "\n\n".join(_u_defs) + '\n\ntext lbh1 "', 1)
+    lib = lib.replace("sr_raw lbh0s\n", "sr_raw lbh0s\n" + "\n".join(_u_calls) + "\n", 1)
+
 # Fail-closed HTML nesting & card-count verification on rendered sr_raw sequence
 _texts = {m.group(1): m.group(2).replace('\\"', '"').replace('\\\\', '\\') for m in re.finditer(r'^text (\S+) "(.*)"$', lib, re.M)}
 _rendered = "".join(_texts[k] for k in re.findall(r'^sr_raw (\S+)$', lib, re.M))
@@ -518,6 +602,57 @@ if ".owl-search {" not in lcss:
         ".owl-card[hidden], .owl-chamber[hidden], .owl-search-empty[hidden], .owl-btn[hidden] { display: none; }\n"
     )
     open(lcss_p, "w").write(lcss.rstrip() + lcss_add)
+    lcss = open(lcss_p).read()
+
+ai_trust_s = "\n/* owl-public-trust-css-start */\n"
+ai_trust_e = "\n/* owl-public-trust-css-end */\n"
+ai_trust_css = (
+    ".owl-view-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-top: 1.4rem; padding: 0.85rem 1.1rem; background: var(--owl-wing); border: 1px solid var(--owl-border); border-radius: 14px; }\n"
+    ".owl-view-group { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }\n"
+    ".owl-view-label { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--owl-gold-soft); margin-right: 0.25rem; }\n"
+    ".owl-view-btn, .owl-fail-toggle, .owl-lab-tab, .owl-preset-btn, .owl-qbtn { font: inherit; font-size: 0.82rem; font-weight: 600; padding: 0.36rem 0.8rem; border-radius: 8px; border: 1px solid var(--owl-border); background: var(--owl-abyss); color: var(--owl-muted); cursor: pointer; }\n"
+    ".owl-view-btn { border-radius: 999px; }\n"
+    ".owl-view-btn:hover, .owl-fail-toggle:hover, .owl-lab-tab:hover, .owl-preset-btn:hover, .owl-qbtn:hover { border-color: var(--owl-gold); color: var(--owl-text); }\n"
+    ".owl-view-btn[aria-pressed=\"true\"], .owl-lab-tab[aria-selected=\"true\"], .owl-preset-btn[aria-pressed=\"true\"], .owl-qbtn[aria-pressed=\"true\"] { border-color: var(--owl-gold); background: rgba(224,170,62,0.18); color: var(--owl-gold-soft); }\n"
+    ".owl-pledge { margin: 0; font-size: 0.84rem; color: var(--owl-muted); }\n"
+    ".owl-pledge strong { color: var(--owl-ok); }\n"
+    "[data-owl-view=\"scientist\"] .owl-plain-only { display: none; }\n"
+    "[data-owl-view=\"plain\"] .owl-sci-only { display: none; }\n"
+    ".owl-plain-banner { margin-top: 1rem; padding: 0.9rem 1.1rem; border-radius: 12px; border: 1px solid rgba(125,211,252,0.35); background: rgba(125,211,252,0.07); color: var(--owl-text); font-size: 0.9rem; }\n"
+    ".owl-plain-banner strong { color: var(--owl-cyan); }\n"
+    ".owl-trust, .owl-lab { margin-top: 1.8rem; background: var(--owl-wing); border: 1px solid var(--owl-border); border-radius: 16px; padding: 1.25rem 1.35rem; }\n"
+    ".owl-sec-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; margin-bottom: 0.95rem; border-bottom: 1px solid var(--owl-border); padding-bottom: 0.65rem; }\n"
+    ".owl-sec-head h2 { margin: 0; font-size: 1.22rem; color: var(--owl-gold-soft); }\n"
+    ".owl-sec-head p { margin: 0; font-size: 0.88rem; color: var(--owl-muted); }\n"
+    ".owl-honesty-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }\n"
+    ".owl-hcard { background: var(--owl-abyss); border: 1px solid var(--owl-border); border-radius: 12px; padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }\n"
+    ".owl-hcard-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem; }\n"
+    ".owl-badge-series { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; color: var(--owl-cyan); background: rgba(125,211,252,0.12); padding: 0.16rem 0.55rem; border-radius: 999px; }\n"
+    ".owl-badge-open { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; color: var(--owl-gold-soft); background: rgba(224,170,62,0.14); padding: 0.16rem 0.55rem; border-radius: 999px; }\n"
+    ".owl-hcard h3 { margin: 0; font-size: 1rem; line-height: 1.32; color: #fff; }\n"
+    ".owl-hcard p { margin: 0; font-size: 0.88rem; color: var(--owl-muted); }\n"
+    ".owl-fail-toggle { align-self: flex-start; border-color: rgba(224,170,62,0.45); background: var(--owl-wing-hi); color: var(--owl-gold-soft); }\n"
+    ".owl-fail-panel { background: var(--owl-void); border: 1px solid var(--owl-border); border-left: 3px solid var(--owl-gold); border-radius: 8px; padding: 0.7rem 0.85rem; font-size: 0.84rem; color: var(--owl-text); display: flex; flex-direction: column; gap: 0.35rem; overflow-wrap: anywhere; }\n"
+    ".owl-fail-panel[hidden], .owl-lab-panel[hidden] { display: none; }\n"
+    ".owl-fail-panel strong { color: var(--owl-gold-soft); }\n"
+    ".owl-lab-tabs, .owl-preset-row, .owl-ctrl-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.85rem; }\n"
+    ".owl-preset-danger { border-color: rgba(248,113,113,0.55); color: #fca5a5; }\n"
+    ".owl-file-label { display: inline-block; font-size: 0.8rem; font-weight: 600; padding: 0.36rem 0.78rem; border-radius: 8px; border: 1px dashed var(--owl-cyan); background: var(--owl-abyss); color: var(--owl-cyan); cursor: pointer; }\n"
+    ".owl-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }\n"
+    ".owl-lab-out { background: var(--owl-void); border: 1px solid var(--owl-border); border-radius: 10px; padding: 0.9rem 1rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; line-height: 1.55; color: var(--owl-text); overflow-wrap: anywhere; }\n"
+    ".owl-verdict { display: inline-block; font-weight: 700; padding: 0.18rem 0.6rem; border-radius: 6px; margin-bottom: 0.5rem; }\n"
+    ".owl-verdict-pass { background: rgba(74,222,128,0.16); color: var(--owl-ok); border: 1px solid rgba(74,222,128,0.45); }\n"
+    ".owl-verdict-fail { background: rgba(248,113,113,0.16); color: #fca5a5; border: 1px solid rgba(248,113,113,0.5); }\n"
+    ".owl-stage-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.45rem; margin-top: 0.6rem; }\n"
+    ".owl-stage-cell { background: var(--owl-abyss); border: 1px solid var(--owl-border); border-radius: 7px; padding: 0.36rem 0.46rem; font-size: 0.73rem; }\n"
+    ".owl-stage-ok { border-color: rgba(74,222,128,0.45); color: var(--owl-ok); }\n"
+    ".owl-stage-bad { border-color: rgba(248,113,113,0.65); color: #fca5a5; }\n"
+    ".owl-explainer { margin: 0 0 0.7rem; font-size: 0.88rem; color: var(--owl-muted); }\n"
+    "@media (max-width: 780px) { .owl-honesty-grid { grid-template-columns: 1fr; } .owl-stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }\n"
+)
+if ai_trust_s.strip() in lcss:
+    lcss = re.sub(r"\n/\* owl-public-trust-css-start \*/.*?/\* owl-public-trust-css-end \*/\n?", "", lcss, flags=re.S)
+open(lcss_p, "w").write(lcss.rstrip() + ai_trust_s + ai_trust_css + ai_trust_e)
 
 # 2. Update om/site/floor.om live Zenodo paper count (replacing stale 24 Papers)
 fl_p = os.path.join(ai_dir, "om/site/floor.om")

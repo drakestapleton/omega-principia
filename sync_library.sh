@@ -117,6 +117,7 @@ $ROOT/paper/brouwer_cwc_d12_world_records.omp
 $ROOT/paper/signed_difference_sets_29_world_records.omp
 $ROOT/paper/fmm_zt_additions_wave2_collider.omp
 $ROOT/paper/omzk01_goldilocks_fp2_stark.omp
+$ROOT/paper/labs_17_world_records_n228_268.omp
 "
 
 for c in $CAPSULES; do

@@ -143,6 +143,7 @@ $ROOT/paper/holon_stabfid6b.omp
 $ROOT/paper/holon_external_audit.omp
 $ROOT/paper/holon_lorentz_gauge.omp
 $ROOT/paper/holon_omega_bench.omp
+$ROOT/paper/wormhole_cross_isa_dag.omp
 "
 
 for c in $CAPSULES; do

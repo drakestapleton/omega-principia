@@ -129,6 +129,11 @@ $ROOT/paper/butson_hadamard_bh122_6.omp
 $ROOT/paper/labs_8_world_records_n235_442.omp
 $ROOT/paper/omzk04_bh46_fp2_stark.omp
 $ROOT/paper/omfhe03_labs235_depth2_bfv.omp
+$ROOT/paper/can_ca333_t4_k24_v3_world_record.omp
+$ROOT/paper/labs_7_world_records_n528_586.omp
+$ROOT/paper/omzk05_bh122_fp2_stark.omp
+$ROOT/paper/omzk06_can333_fp2_stark.omp
+$ROOT/paper/omfhe04_rlwe_bfv_n16384_depth6.omp
 "
 
 for c in $CAPSULES; do

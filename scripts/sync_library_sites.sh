@@ -435,6 +435,17 @@ def _sync_ai_card_doi(m):
 
 lib = re.sub(r'<article class=\\"owl-card\\">.*?</article>', _sync_ai_card_doi, lib, flags=re.S)
 
+def _fix_existing_ai_card_sentences(m):
+    card = m.group(0)
+    def _jp(pm):
+        body = re.sub(r"\.\s+", "; ", pm.group(1)).rstrip(".")
+        if "interplane.io/drakestapleton/" not in body:
+            body += f' ({today_utc}, <a href=\\"https://interplane.io/drakestapleton/omega-principia\\">omega-principia</a>)'
+        return f"<p>{body}.</p>"
+    return re.sub(r"<p>(.*?)</p>", _jp, card, flags=re.S)
+
+lib = re.sub(r'<article class=\\"owl-card\\">.*?</article>', _fix_existing_ai_card_sentences, lib, flags=re.S)
+
 # Insert search bar literal lbh0s right after lbh0 if not already present
 if 'id=\\"owl-search-form\\"' not in lib:
     search_om = (

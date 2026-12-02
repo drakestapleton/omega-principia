@@ -134,6 +134,10 @@ $ROOT/paper/labs_7_world_records_n528_586.omp
 $ROOT/paper/omzk05_bh122_fp2_stark.omp
 $ROOT/paper/omzk06_can333_fp2_stark.omp
 $ROOT/paper/omfhe04_rlwe_bfv_n16384_depth6.omp
+$ROOT/paper/butson_hadamard_bh202_6.omp
+$ROOT/paper/butson_hadamard_bh110_bh146_6.omp
+$ROOT/paper/can_ca270_t4_k18_v3_world_record.omp
+$ROOT/paper/omzk07_labs586_fp2_stark.omp
 "
 
 for c in $CAPSULES; do
@@ -149,3 +153,15 @@ done
 { printf 'JSON'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/library.json"
 
 echo "OWL_LIBRARY_SYNC: PASS (docs/index.html, docs/owl-library.css, docs/owl-search.js, docs/library.json)"
+
+python3 - "$ROOT/docs/index.html" "$ROOT/docs/library.json" <<'PYCHK'
+import json, re, sys
+html = open(sys.argv[1]).read()
+meta = json.load(open(sys.argv[2]))
+chambers = re.findall(r'<section class="owl-chamber">(.*?)</section>', html, re.S)
+cards = [c for ch in chambers for c in re.findall(r'<article class="owl-card">.*?</article>', ch, re.S)]
+assert len(cards) == meta["total_papers"], f"CHAMBER CARD MISMATCH: {len(cards)} vs {meta['total_papers']}"
+for i, c in enumerate(cards):
+    assert re.search(r'<span class="owl-num">PAPER \d+</span>', c), f"Card {i} missing PAPER NNN owl-num span!"
+print(f"OWL_CHAMBER_CARD_ASSERT: PASS ({len(cards)}/{meta['total_papers']} cards inside chambers, all PAPER NNN)")
+PYCHK

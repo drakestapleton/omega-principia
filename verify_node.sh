@@ -175,6 +175,10 @@ compile_native "$ROOT/src/omsci_labs_7_world_records_n528_586.om" "$WORK/omsci_l
 compile_native "$ROOT/src/omsci_omzk05_bh122_fp2_stark.om" "$WORK/omsci_omzk05_bh122_fp2_stark"
 compile_native "$ROOT/src/omsci_omzk06_can333_fp2_stark.om" "$WORK/omsci_omzk06_can333_fp2_stark"
 compile_native "$ROOT/src/omsci_omfhe04_rlwe_bfv_n16384_depth6.om" "$WORK/omsci_omfhe04_rlwe_bfv_n16384_depth6"
+compile_native "$ROOT/src/omsci_butson_hadamard_bh202_6.om" "$WORK/omsci_butson_hadamard_bh202_6"
+compile_native "$ROOT/src/omsci_butson_hadamard_bh110_bh146_6.om" "$WORK/omsci_butson_hadamard_bh110_bh146_6"
+compile_native "$ROOT/src/omsci_can_ca270_t4_k18_v3_world_record.om" "$WORK/omsci_can_ca270_t4_k18_v3_world_record"
+compile_native "$ROOT/src/omsci_omzk07_labs586_fp2_stark.om" "$WORK/omsci_omzk07_labs586_fp2_stark"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -281,6 +285,10 @@ $ROOT/paper/labs_7_world_records_n528_586.omp
 $ROOT/paper/omzk05_bh122_fp2_stark.omp
 $ROOT/paper/omzk06_can333_fp2_stark.omp
 $ROOT/paper/omfhe04_rlwe_bfv_n16384_depth6.omp
+$ROOT/paper/butson_hadamard_bh202_6.omp
+$ROOT/paper/butson_hadamard_bh110_bh146_6.omp
+$ROOT/paper/can_ca270_t4_k18_v3_world_record.omp
+$ROOT/paper/omzk07_labs586_fp2_stark.omp
 "
 
 CNT=0
@@ -477,11 +485,19 @@ printf 'CAPS' | "$WORK/omsci_omzk06_can333_fp2_stark" > "$WORK/regen_omzk06.omp"
 cmp -s "$ROOT/paper/omzk06_can333_fp2_stark.omp" "$WORK/regen_omzk06.omp"
 printf 'CAPS' | "$WORK/omsci_omfhe04_rlwe_bfv_n16384_depth6" > "$WORK/regen_omfhe04.omp"
 cmp -s "$ROOT/paper/omfhe04_rlwe_bfv_n16384_depth6.omp" "$WORK/regen_omfhe04.omp"
+printf 'CAPS' | "$WORK/omsci_butson_hadamard_bh202_6" > "$WORK/regen_bh202.omp"
+cmp -s "$ROOT/paper/butson_hadamard_bh202_6.omp" "$WORK/regen_bh202.omp"
+printf 'CAPS' | "$WORK/omsci_butson_hadamard_bh110_bh146_6" > "$WORK/regen_bh110.omp"
+cmp -s "$ROOT/paper/butson_hadamard_bh110_bh146_6.omp" "$WORK/regen_bh110.omp"
+printf 'CAPS' | "$WORK/omsci_can_ca270_t4_k18_v3_world_record" > "$WORK/regen_ca270.omp"
+cmp -s "$ROOT/paper/can_ca270_t4_k18_v3_world_record.omp" "$WORK/regen_ca270.omp"
+printf 'CAPS' | "$WORK/omsci_omzk07_labs586_fp2_stark" > "$WORK/regen_omzk07.omp"
+cmp -s "$ROOT/paper/omzk07_labs586_fp2_stark.omp" "$WORK/regen_omzk07.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=83/83 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=87/87 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

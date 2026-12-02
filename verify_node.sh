@@ -157,6 +157,7 @@ compile_native "$ROOT/src/omsci_fmm_zt_additions_collider.om" "$WORK/omsci_fmm_z
 compile_native "$ROOT/src/omsci_brouwer_cwc_d12_world_records.om" "$WORK/omsci_brouwer_cwc_d12_world_records"
 compile_native "$ROOT/src/omsci_signed_difference_sets_29_world_records.om" "$WORK/omsci_signed_difference_sets_29_world_records"
 compile_native "$ROOT/src/omsci_fmm_zt_additions_wave2_collider.om" "$WORK/omsci_fmm_zt_additions_wave2_collider"
+compile_native "$ROOT/src/omsci_omzk01_goldilocks_fp2_stark.om" "$WORK/omsci_omzk01_goldilocks_fp2_stark"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -245,6 +246,7 @@ $ROOT/paper/fmm_zt_additions_collider.omp
 $ROOT/paper/brouwer_cwc_d12_world_records.omp
 $ROOT/paper/signed_difference_sets_29_world_records.omp
 $ROOT/paper/fmm_zt_additions_wave2_collider.omp
+$ROOT/paper/omzk01_goldilocks_fp2_stark.omp
 "
 
 CNT=0
@@ -405,11 +407,13 @@ printf 'CAPS' | "$WORK/omsci_signed_difference_sets_29_world_records" > "$WORK/r
 cmp -s "$ROOT/paper/signed_difference_sets_29_world_records.omp" "$WORK/regen_sds29.omp"
 printf 'CAPS' | "$WORK/omsci_fmm_zt_additions_wave2_collider" > "$WORK/regen_fmm2.omp"
 cmp -s "$ROOT/paper/fmm_zt_additions_wave2_collider.omp" "$WORK/regen_fmm2.omp"
+printf 'CAPS' | "$WORK/omsci_omzk01_goldilocks_fp2_stark" > "$WORK/regen_omzk01.omp"
+cmp -s "$ROOT/paper/omzk01_goldilocks_fp2_stark.omp" "$WORK/regen_omzk01.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=65/65 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=66/66 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

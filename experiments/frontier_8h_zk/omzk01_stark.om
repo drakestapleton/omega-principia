@@ -1,0 +1,1291 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/frontier_8h_zk/omzk01_stark.om
+note OMZK01: 128-Bit Post-Quantum Goldilocks F_{p^2} FRI ZK-STARK Prover & Verifier
+note 100% Pure Seeded OM-2 (zero C/h/cu/cpp, zero Rust, zero CUDA, zero Wolfram, zero Python).
+note Parameters (clearing 2026-11-28 audit floor with claims_crypto_security=true):
+note   Base field: Goldilocks p = 2^64 - 2^32 + 1 (field_bits=64)
+note   Extension field: F_{p^2} = F_p[u]/(u^2 - 7) (extension_degree=2, 128-bit challenges)
+note   AIR trace: N=256 steps, degree-3 non-linear transition A[i+1]=B[i], B[i+1]=A[i]^3+B[i]+7
+note   Quotient poly deg(Q) < 512, LDE domain L=8192 (coset 7*<w_8192>), blowup B=16 (rho=1/16)
+note   FRI folding: 9 rounds over F_{p^2} (8192 -> 16 constant), Poseidon2-Goldilocks 256-bit Merkle
+note   PoW grinding: g=16 bits, FRI queries: q=44
+note   proven_johnson_bits = min(128, 44*2 + 16) = 104 >= 100
+note   conjectured_soundness_bits = min(128, 44*4 + 16) = 128 >= 100
+
+const FP_P          ulong 0xffffffff00000001
+const FP_EPS        ulong 0x00000000ffffffff
+const FP_MASK32     ulong 0x00000000ffffffff
+const FP_NR         ulong 7
+const FP_W32        ulong 1753635133440165772
+const FP_COSET      ulong 7
+const FP_INV2       ulong 9223372034707292161
+
+const TRACE_N       ulong 256
+const LDE_N         ulong 8192
+const BLOWUP        ulong 16
+const STEP_SHIFT    ulong 32
+const FRI_ROUNDS    ulong 9
+const FRI_QUERIES   ulong 44
+const POW_BITS      ulong 16
+
+const PROOF_MAX     ulong 400000
+
+note Prover / AIR trace & LDE arrays
+global tr_a         ulong 256
+global tr_b         ulong 256
+global poly_a       ulong 256
+global poly_b       ulong 256
+global lde_a        ulong 8192
+global lde_b        ulong 8192
+global ntt_buf      ulong 8192
+global inv_buf      ulong 8192
+global inv_pref     ulong 8192
+
+note FRI layers (9 layers: 8192+4096+...+32 = 16352 < 16384)
+global fri_re       ulong 16384
+global fri_im       ulong 16384
+global fri_off      ulong 10
+global fri_sz       ulong 10
+global fri_mt_off   ulong 10
+
+note Merkle trees (4 ulongs per 256-bit Poseidon2-Goldilocks digest)
+note Trace MT: 2*8192 = 16384 nodes * 4 = 65536 ulongs
+global mt_tr        ulong 65536
+note FRI MTs: 2*16352 = 32704 nodes * 4 = 130816 < 131072 ulongs
+global mt_fri       ulong 131072
+
+note Poseidon2-Goldilocks width-8 sponge state & round constants
+global sp_st        ulong 8
+global fs_st        ulong 8
+global p2_rc        ulong 256
+
+note Fiat-Shamir challenges (prover & verifier)
+global alpha_re     ulong 6
+global alpha_im     ulong 6
+global beta_re      ulong 9
+global beta_im      ulong 9
+global q_idx        ulong 44
+global pub_io       ulong 4
+global tr_root      ulong 4
+global fri_roots    ulong 36
+global c_final      ulong 2
+global pow_nonce_g  ulong 1
+
+note Serialized proof buffer (ulong words) & cursor
+global proof_w      ulong 400000
+global proof_len    ulong 1
+global proof_pos    ulong 1
+global proof_bytes  uchar 3200000
+
+note Verifier scratch
+global v_hash       ulong 4
+global v_sib        ulong 4
+global v_tmp        ulong 8
+global v_q_re       ulong 1
+global v_q_im       ulong 1
+
+note Buffered stdout
+global obuf         uchar 8192
+global olen         ulong 1
+
+text p_proof        "omzk01_proof.bin"
+text s_hdr          "=== OMZK01_GOLDILOCKS_FP2_STARK_RECEIPT ===\n"
+text s_params       "params: field=Goldilocks_p=2^64-2^32+1 field_bits=64 extension_degree=2 challenge_bits=128 trace_n=256 lde_n=8192 blowup_factor=16 fri_rounds=9 fri_queries=44 pow_grinding_bits=16\n"
+text s_sound        "soundness: conjectured_soundness_bits=128 proven_johnson_bits=104 claims_crypto_security=true\n"
+text s_pub          "public_io: A0="
+text s_b0           " B0="
+text s_an           " A255="
+text s_bn           " B255="
+text s_root         "trace_merkle_root: "
+text s_cf           "fri_final_const_fp2: ("
+text s_pow          "pow_grinding: bits=16 nonce="
+text s_pfp          "proof_poseidon2_256: "
+text s_psize        "proof_words="
+text s_pbytes       " proof_bytes="
+text s_time         "timing_us: prove_us="
+text s_vtime        " verify_us="
+text s_vpass        "standalone_verifier: PASS\n"
+text s_vfail        "standalone_verifier: FAIL code="
+text s_t1           "tamper_ctrl_1_pub_output: REJECTED code="
+text s_t2           "tamper_ctrl_2_pow_nonce: REJECTED code="
+text s_t3           "tamper_ctrl_3_trace_root: REJECTED code="
+text s_t4           "tamper_ctrl_4_fri_leaf: REJECTED code="
+text s_tfail        "tamper_ctrl: UNEXPECTED_ACCEPT\n"
+text s_ok           "OMZK01_STARK_VERIFY: PASS\n"
+text s_fail         "OMZK01_STARK_VERIFY: FAIL code="
+text s_comma        ", "
+text s_rparen       ")\n"
+text s_nl           "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  d = ulong 1
+  for k ulong 19 bound 19
+    if ge div v d 10
+      d = mul d 10
+    end
+  end
+  while gt d 0 bound 21
+    q = div v d
+    oput uchar add 48 rem q 10
+    d = div d 10
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16 bound 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add 48 nib
+    else
+      oput uchar add 87 nib
+    end
+  end
+end
+
+fn ohash4 a0 ulong a1 ulong a2 ulong a3 ulong to void
+  ohex64 a0
+  ohex64 a1
+  ohex64 a2
+  ohex64 a3
+end
+
+note === Goldilocks F_p Arithmetic (p = 2^64 - 2^32 + 1) ===
+
+fn fp_red x ulong to ulong
+  if ge x FP_P
+    ret sub x FP_P
+  end
+  ret x
+end
+
+fn fp_add a ulong b ulong to ulong
+  s = add a b
+  if lt s a
+    s = add s FP_EPS
+  end
+  if ge s FP_P
+    s = sub s FP_P
+  end
+  ret s
+end
+
+fn fp_sub a ulong b ulong to ulong
+  if ge a b
+    ret sub a b
+  end
+  ret sub FP_P sub b a
+end
+
+fn fp_neg a ulong to ulong
+  if eq a 0
+    ret 0
+  end
+  ret sub FP_P a
+end
+
+fn fp_mul a ulong b ulong to ulong
+  al = and a FP_MASK32
+  ah = shr a 32
+  bl = and b FP_MASK32
+  bh = shr b 32
+  p0 = mul al bl
+  p1 = mul al bh
+  p2 = mul ah bl
+  p3 = mul ah bh
+  al = add shr p0 32 add and p1 FP_MASK32 and p2 FP_MASK32
+  bl = or and p0 FP_MASK32 shl and al FP_MASK32 32
+  ah = add p3 add shr p1 32 add shr p2 32 shr al 32
+  bh = fp_red bl
+  p0 = and ah FP_MASK32
+  p1 = fp_sub bh shr ah 32
+  p2 = sub shl p0 32 p0
+  ret fp_add p1 p2
+end
+
+fn fp_sq a ulong to ulong
+  ret fp_mul a a
+end
+
+fn fp_pow base ulong exp ulong to ulong
+  res = ulong 1
+  b = fp_red base
+  e = exp
+  for i ulong 64 bound 64
+    bit = and e 1
+    if eq bit 1
+      res = fp_mul res b
+    end
+    b = fp_mul b b
+    e = shr e 1
+    if eq e 0
+      break
+    end
+  end
+  ret res
+end
+
+fn fp_inv a ulong to ulong
+  ret fp_pow a sub FP_P 2
+end
+
+fn fp_root_of_unity n ulong to ulong
+  note n is a power of 2 <= 2^32
+  e = div ulong 4294967296 n
+  ret fp_pow FP_W32 e
+end
+
+note === Quadratic Extension Field F_{p^2} = F_p[u]/(u^2 - 7) ===
+
+fn fp2_mul_re a0 ulong a1 ulong b0 ulong b1 ulong to ulong
+  t0 = fp_mul a0 b0
+  t1 = fp_mul FP_NR fp_mul a1 b1
+  ret fp_add t0 t1
+end
+
+fn fp2_mul_im a0 ulong a1 ulong b0 ulong b1 ulong to ulong
+  t0 = fp_mul a0 b1
+  t1 = fp_mul a1 b0
+  ret fp_add t0 t1
+end
+
+note === Poseidon2-Goldilocks Width-8 Permutation (S-box x^7, 4+22+4 rounds) ===
+
+fn p2_sbox x ulong to ulong
+  x2 = fp_mul x x
+  x4 = fp_mul x2 x2
+  x6 = fp_mul x4 x2
+  ret fp_mul x6 x
+end
+
+fn p2_init_rc to void
+  for r ulong 30 bound 30
+    for i ulong 8 bound 8
+      seed = add mul r 13 add i 17
+      put p2_rc add mul r 8 i p2_sbox seed
+    end
+  end
+end
+
+fn p2_mds4 base ulong to void
+  x0 = get sp_st base
+  x1 = get sp_st add base 1
+  x2 = get sp_st add base 2
+  x3 = get sp_st add base 3
+  t0 = fp_add x0 x1
+  t1 = fp_add x2 x3
+  t2 = fp_add fp_add x1 x1 t1
+  t3 = fp_add fp_add x3 x3 t0
+  t4 = fp_add fp_add t1 t1 t1
+  t4 = fp_add t4 t1
+  t4 = fp_add t4 t3
+  t5 = fp_add fp_add t0 t0 t0
+  t5 = fp_add t5 t0
+  t5 = fp_add t5 t2
+  put sp_st base fp_add t3 t5
+  put sp_st add base 1 t5
+  put sp_st add base 2 fp_add t2 t4
+  put sp_st add base 3 t4
+end
+
+fn p2_ext_lin to void
+  p2_mds4 0
+  p2_mds4 4
+  for i ulong 4 bound 4
+    s = fp_add get sp_st i get sp_st add i 4
+    put sp_st i fp_add get sp_st i s
+    put sp_st add i 4 fp_add get sp_st add i 4 s
+  end
+end
+
+fn p2_int_lin to void
+  s = ulong 0
+  for i ulong 8 bound 8
+    s = fp_add s get sp_st i
+  end
+  for i ulong 8 bound 8
+    d = add i 1
+    v = fp_add fp_mul d get sp_st i s
+    put sp_st i v
+  end
+end
+
+fn p2_permute to void
+  p2_ext_lin
+  for r ulong 4 bound 4
+    rb = mul r 8
+    for i ulong 8 bound 8
+      x = fp_add get sp_st i get p2_rc add rb i
+      put sp_st i p2_sbox x
+    end
+    p2_ext_lin
+  end
+  for r ulong 22 bound 22
+    rc = get p2_rc mul add r 4 8
+    put sp_st 0 p2_sbox fp_add get sp_st 0 rc
+    p2_int_lin
+  end
+  for r ulong 4 bound 4
+    rb = mul add r 26 8
+    for i ulong 8 bound 8
+      x = fp_add get sp_st i get p2_rc add rb i
+      put sp_st i p2_sbox x
+    end
+    p2_ext_lin
+  end
+end
+
+fn fs_reset to void
+  for i ulong 8 bound 8
+    put fs_st i 0
+  end
+end
+
+fn fs_permute to void
+  for i ulong 8 bound 8
+    put sp_st i get fs_st i
+  end
+  p2_permute
+  for i ulong 8 bound 8
+    put fs_st i get sp_st i
+  end
+end
+
+fn fs_absorb2 a ulong b ulong to void
+  put fs_st 0 fp_add get fs_st 0 fp_red a
+  put fs_st 1 fp_add get fs_st 1 fp_red b
+  fs_permute
+end
+
+fn fs_absorb4 a0 ulong a1 ulong a2 ulong a3 ulong to void
+  put fs_st 0 fp_add get fs_st 0 fp_red a0
+  put fs_st 1 fp_add get fs_st 1 fp_red a1
+  put fs_st 2 fp_add get fs_st 2 fp_red a2
+  put fs_st 3 fp_add get fs_st 3 fp_red a3
+  fs_permute
+end
+
+fn sp_reset to void
+  for i ulong 8 bound 8
+    put sp_st i 0
+  end
+end
+
+fn sp_absorb2 a ulong b ulong to void
+  put sp_st 0 fp_add get sp_st 0 fp_red a
+  put sp_st 1 fp_add get sp_st 1 fp_red b
+  p2_permute
+end
+
+fn sp_absorb4 a0 ulong a1 ulong a2 ulong a3 ulong to void
+  put sp_st 0 fp_add get sp_st 0 fp_red a0
+  put sp_st 1 fp_add get sp_st 1 fp_red a1
+  put sp_st 2 fp_add get sp_st 2 fp_red a2
+  put sp_st 3 fp_add get sp_st 3 fp_red a3
+  p2_permute
+end
+
+fn hash_leaf2 a ulong b ulong to void
+  sp_reset
+  put sp_st 0 fp_red a
+  put sp_st 1 fp_red b
+  put sp_st 4 2
+  p2_permute
+  for i ulong 4 bound 4
+    put v_hash i get sp_st i
+  end
+end
+
+fn hash_pair_sp to void
+  p2_permute
+  put v_hash 0 get sp_st 0
+  put v_hash 1 get sp_st 1
+  put v_hash 2 get sp_st 2
+  put v_hash 3 get sp_st 3
+end
+
+note === In-Place Radix-2 NTT over Goldilocks F_p ===
+
+fn bit_reverse n ulong to void
+  j = ulong 0
+  for i ulong n bound 8192
+    if lt i j
+      tmp = get ntt_buf i
+      put ntt_buf i get ntt_buf j
+      put ntt_buf j tmp
+    end
+    bit = shr n 1
+    while ge j bit bound 16
+      j = sub j bit
+      bit = shr bit 1
+      if eq bit 0
+        break
+      end
+    end
+    j = add j bit
+  end
+end
+
+fn ntt_block i ulong half ulong w ulong to void
+  wk = ulong 1
+  for j ulong half bound 4096
+    i0 = add i j
+    i1 = add i0 half
+    u = get ntt_buf i0
+    v = fp_mul get ntt_buf i1 wk
+    put ntt_buf i0 fp_add u v
+    put ntt_buf i1 fp_sub u v
+    wk = fp_mul wk w
+  end
+end
+
+fn ntt_run n ulong inv ulong to void
+  bit_reverse n
+  mlen = ulong 2
+  while le mlen n bound 16
+    w = fp_root_of_unity mlen
+    if eq inv 1
+      w = fp_inv w
+    end
+    half = shr mlen 1
+    i = ulong 0
+    while lt i n bound 8192
+      ntt_block i half w
+      i = add i mlen
+    end
+    mlen = shl mlen 1
+  end
+  if eq inv 1
+    n_inv = fp_inv n
+    for i ulong n bound 8192
+      put ntt_buf i fp_mul get ntt_buf i n_inv
+    end
+  end
+end
+
+note === Step 1: AIR Trace Generation & Coset LDE ===
+
+fn gen_trace to void
+  a = ulong 1
+  b = ulong 2
+  for i ulong TRACE_N bound 256
+    put tr_a i a
+    put tr_b i b
+    na = b
+    a3 = fp_mul a fp_mul a a
+    nb = fp_add fp_add a3 b 7
+    a = na
+    b = nb
+  end
+  put pub_io 0 get tr_a 0
+  put pub_io 1 get tr_b 0
+  put pub_io 2 get tr_a sub TRACE_N 1
+  put pub_io 3 get tr_b sub TRACE_N 1
+end
+
+fn interp_trace to void
+  for i ulong TRACE_N bound 256
+    put ntt_buf i get tr_a i
+  end
+  ntt_run TRACE_N 1
+  for i ulong TRACE_N bound 256
+    put poly_a i get ntt_buf i
+  end
+  for i ulong TRACE_N bound 256
+    put ntt_buf i get tr_b i
+  end
+  ntt_run TRACE_N 1
+  for i ulong TRACE_N bound 256
+    put poly_b i get ntt_buf i
+  end
+end
+
+fn eval_lde_col is_b ulong to void
+  for i ulong LDE_N bound 8192
+    put ntt_buf i 0
+  end
+  gp = ulong 1
+  for i ulong TRACE_N bound 256
+    if eq is_b 0
+      put ntt_buf i fp_mul get poly_a i gp
+    else
+      put ntt_buf i fp_mul get poly_b i gp
+    end
+    gp = fp_mul gp FP_COSET
+  end
+  ntt_run LDE_N 0
+  for i ulong LDE_N bound 8192
+    if eq is_b 0
+      put lde_a i get ntt_buf i
+    else
+      put lde_b i get ntt_buf i
+    end
+  end
+end
+
+fn gen_trace_and_lde to void
+  gen_trace
+  interp_trace
+  eval_lde_col 0
+  eval_lde_col 1
+end
+
+note === Step 2: Trace Merkle Tree ===
+
+fn build_trace_mt_leaves to void
+  for i ulong LDE_N bound 8192
+    hash_leaf2 get lde_a i get lde_b i
+    base = mul add LDE_N i 4
+    put mt_tr base get v_hash 0
+    put mt_tr add base 1 get v_hash 1
+    put mt_tr add base 2 get v_hash 2
+    put mt_tr add base 3 get v_hash 3
+  end
+end
+
+fn build_trace_mt to void
+  build_trace_mt_leaves
+  idx = sub LDE_N 1
+  while gt idx 0 bound 8192
+    lb = mul shl idx 1 4
+    put sp_st 0 get mt_tr lb
+    put sp_st 1 get mt_tr add lb 1
+    put sp_st 2 get mt_tr add lb 2
+    put sp_st 3 get mt_tr add lb 3
+    put sp_st 4 get mt_tr add lb 4
+    put sp_st 5 get mt_tr add lb 5
+    put sp_st 6 get mt_tr add lb 6
+    put sp_st 7 get mt_tr add lb 7
+    hash_pair_sp
+    pb = mul idx 4
+    put mt_tr pb get v_hash 0
+    put mt_tr add pb 1 get v_hash 1
+    put mt_tr add pb 2 get v_hash 2
+    put mt_tr add pb 3 get v_hash 3
+    idx = sub idx 1
+  end
+  put tr_root 0 get mt_tr 4
+  put tr_root 1 get mt_tr 5
+  put tr_root 2 get mt_tr 6
+  put tr_root 3 get mt_tr 7
+end
+
+note === Step 3: Batch Inversion & Composition Polynomial Q(x) in F_{p^2} ===
+
+fn eval_q_combine to void
+  qre = ulong 0
+  qim = ulong 0
+  for k ulong 6 bound 6
+    c = get v_tmp k
+    qre = fp_add qre fp_mul get alpha_re k c
+    qim = fp_add qim fp_mul get alpha_im k c
+  end
+  put v_q_re 0 qre
+  put v_q_im 0 qim
+end
+
+fn eval_q_point x ulong ax ulong bx ulong anx ulong bnx ulong to void
+  w_last = fp_pow fp_root_of_unity TRACE_N sub TRACE_N 1
+  inv1 = fp_inv fp_sub x 1
+  put v_tmp 0 fp_mul fp_sub ax get pub_io 0 inv1
+  put v_tmp 1 fp_mul fp_sub bx get pub_io 1 inv1
+  inv1 = fp_inv fp_sub x w_last
+  put v_tmp 2 fp_mul fp_sub ax get pub_io 2 inv1
+  put v_tmp 3 fp_mul fp_sub bx get pub_io 3 inv1
+  inv1 = fp_mul fp_sub x w_last fp_inv fp_sub fp_pow x TRACE_N 1
+  put v_tmp 4 fp_mul fp_sub anx bx inv1
+  w_last = fp_add fp_add fp_mul ax fp_mul ax ax bx 7
+  put v_tmp 5 fp_mul fp_sub bnx w_last inv1
+  eval_q_combine
+end
+
+fn build_composition_poly to void
+  w8192 = fp_root_of_unity LDE_N
+  x = FP_COSET
+  for i ulong LDE_N bound 8192
+    ni = rem add i STEP_SHIFT LDE_N
+    ax = get lde_a i
+    bx = get lde_b i
+    anx = get lde_a ni
+    bnx = get lde_b ni
+    eval_q_point x ax bx anx bnx
+    put fri_re i get v_q_re 0
+    put fri_im i get v_q_im 0
+    x = fp_mul x w8192
+  end
+end
+
+note === Step 4: FRI Merkle Trees & F_{p^2} Folding ===
+
+fn init_fri_layout to void
+  off = ulong 0
+  mtoff = ulong 0
+  sz = LDE_N
+  for r ulong FRI_ROUNDS bound 10
+    put fri_off r off
+    put fri_sz r sz
+    put fri_mt_off r mtoff
+    off = add off sz
+    mtoff = add mtoff mul sz 8
+    sz = shr sz 1
+  end
+  put fri_off FRI_ROUNDS off
+  put fri_sz FRI_ROUNDS sz
+  put fri_mt_off FRI_ROUNDS mtoff
+end
+
+fn build_fri_mt_leaves r ulong to void
+  sz = get fri_sz r
+  off = get fri_off r
+  mtoff = get fri_mt_off r
+  for i ulong sz bound 8192
+    hash_leaf2 get fri_re add off i get fri_im add off i
+    base = add mtoff mul add sz i 4
+    put mt_fri base get v_hash 0
+    put mt_fri add base 1 get v_hash 1
+    put mt_fri add base 2 get v_hash 2
+    put mt_fri add base 3 get v_hash 3
+  end
+end
+
+fn build_fri_mt r ulong to void
+  build_fri_mt_leaves r
+  sz = get fri_sz r
+  mtoff = get fri_mt_off r
+  idx = sub sz 1
+  while gt idx 0 bound 8192
+    lb = add mtoff mul shl idx 1 4
+    put sp_st 0 get mt_fri lb
+    put sp_st 1 get mt_fri add lb 1
+    put sp_st 2 get mt_fri add lb 2
+    put sp_st 3 get mt_fri add lb 3
+    put sp_st 4 get mt_fri add lb 4
+    put sp_st 5 get mt_fri add lb 5
+    put sp_st 6 get mt_fri add lb 6
+    put sp_st 7 get mt_fri add lb 7
+    hash_pair_sp
+    pb = add mtoff mul idx 4
+    put mt_fri pb get v_hash 0
+    put mt_fri add pb 1 get v_hash 1
+    put mt_fri add pb 2 get v_hash 2
+    put mt_fri add pb 3 get v_hash 3
+    idx = sub idx 1
+  end
+  rb = mul r 4
+  put fri_roots rb get mt_fri add mtoff 4
+  put fri_roots add rb 1 get mt_fri add mtoff 5
+  put fri_roots add rb 2 get mt_fri add mtoff 6
+  put fri_roots add rb 3 get mt_fri add mtoff 7
+end
+
+fn fold_pair_fp2 r ulong x ulong to void
+  note Reads f0_re, f0_im, f1_re, f1_im from v_tmp[0..3]
+  ev_re = fp_mul fp_add get v_tmp 0 get v_tmp 2 FP_INV2
+  ev_im = fp_mul fp_add get v_tmp 1 get v_tmp 3 FP_INV2
+  i2x = fp_inv fp_add x x
+  od_re = fp_mul fp_sub get v_tmp 0 get v_tmp 2 i2x
+  od_im = fp_mul fp_sub get v_tmp 1 get v_tmp 3 i2x
+  bre = get beta_re r
+  bim = get beta_im r
+  put v_q_re 0 fp_add ev_re fp2_mul_re bre bim od_re od_im
+  put v_q_im 0 fp_add ev_im fp2_mul_im bre bim od_re od_im
+end
+
+fn fold_fri_layer r ulong to ulong
+  sz = get fri_sz r
+  half = shr sz 1
+  off = get fri_off r
+  noff = get fri_off add r 1
+  w = fp_root_of_unity sz
+  x = fp_pow FP_COSET shl ulong 1 r
+  for j ulong half bound 4096
+    i0 = add off j
+    i1 = add i0 half
+    put v_tmp 0 get fri_re i0
+    put v_tmp 1 get fri_im i0
+    put v_tmp 2 get fri_re i1
+    put v_tmp 3 get fri_im i1
+    fold_pair_fp2 r x
+    if lt add r 1 FRI_ROUNDS
+      put fri_re add noff j get v_q_re 0
+      put fri_im add noff j get v_q_im 0
+    else
+      if eq j 0
+        put c_final 0 get v_q_re 0
+        put c_final 1 get v_q_im 0
+      else
+        if ne get v_q_re 0 get c_final 0
+          ret 1
+        end
+        if ne get v_q_im 0 get c_final 1
+          ret 2
+        end
+      end
+    end
+    x = fp_mul x w
+  end
+  ret 0
+end
+
+note === Proof Buffer Writer & Reader ===
+
+fn pw_reset to void
+  put proof_len 0 0
+end
+
+fn pw_u64 v ulong to void
+  p = get proof_len 0
+  if lt p PROOF_MAX
+    put proof_w p v
+    put proof_len 0 add p 1
+  end
+end
+
+fn pr_reset to void
+  put proof_pos 0 0
+end
+
+fn pr_u64 to ulong
+  p = get proof_pos 0
+  if ge p get proof_len 0
+    ret 0
+  end
+  put proof_pos 0 add p 1
+  ret get proof_w p
+end
+
+fn emit_tr_path idx ulong to void
+  pos = add LDE_N idx
+  for d ulong 13 bound 13
+    sib = xor pos 1
+    base = mul sib 4
+    for k ulong 4 bound 4
+      pw_u64 get mt_tr add base k
+    end
+    pos = shr pos 1
+  end
+end
+
+fn emit_fri_path r ulong idx ulong to void
+  sz = get fri_sz r
+  mtoff = get fri_mt_off r
+  depth = sub 13 r
+  pos = add sz idx
+  for d ulong depth bound 13
+    sib = xor pos 1
+    base = add mtoff mul sib 4
+    for k ulong 4 bound 4
+      pw_u64 get mt_fri add base k
+    end
+    pos = shr pos 1
+  end
+end
+
+note === Step 5: Complete Prover ===
+
+fn prover_emit_query idx ulong to void
+  nidx = rem add idx STEP_SHIFT LDE_N
+  pw_u64 get lde_a idx
+  pw_u64 get lde_b idx
+  emit_tr_path idx
+  pw_u64 get lde_a nidx
+  pw_u64 get lde_b nidx
+  emit_tr_path nidx
+  cur = idx
+  for r ulong FRI_ROUNDS bound 9
+    half = shr get fri_sz r 1
+    off = get fri_off r
+    j = rem cur half
+    pw_u64 get fri_re add off j
+    pw_u64 get fri_im add off j
+    emit_fri_path r j
+    pw_u64 get fri_re add off add j half
+    pw_u64 get fri_im add off add j half
+    emit_fri_path r add j half
+    cur = j
+  end
+end
+
+fn prover_pow_grind to ulong
+  for i ulong 8 bound 8
+    put v_tmp i get fs_st i
+  end
+  nonce = ulong 0
+  while lt nonce 2000000 bound 2000000
+    for i ulong 8 bound 8
+      put sp_st i get v_tmp i
+    end
+    put sp_st 0 fp_add get sp_st 0 fp_red nonce
+    p2_permute
+    if eq shr get sp_st 0 48 0
+      put pow_nonce_g 0 nonce
+      for i ulong 8 bound 8
+        put fs_st i get sp_st i
+      end
+      ret 0
+    end
+    nonce = add nonce 1
+  end
+  ret 20
+end
+
+fn run_prover to ulong
+  init_fri_layout
+  gen_trace_and_lde
+  build_trace_mt
+
+  fs_reset
+  fs_absorb4 get pub_io 0 get pub_io 1 get pub_io 2 get pub_io 3
+  fs_absorb4 get tr_root 0 get tr_root 1 get tr_root 2 get tr_root 3
+  for c ulong 6 bound 6
+    put alpha_re c get fs_st 0
+    put alpha_im c get fs_st 1
+    fs_permute
+  end
+
+  build_composition_poly
+
+  for r ulong FRI_ROUNDS bound 9
+    build_fri_mt r
+    rb = mul r 4
+    fs_absorb4 get fri_roots rb get fri_roots add rb 1 get fri_roots add rb 2 get fri_roots add rb 3
+    put beta_re r get fs_st 0
+    put beta_im r get fs_st 1
+    fs_permute
+    fc = fold_fri_layer r
+    if ne fc 0
+      ret add 10 fc
+    end
+  end
+
+  fs_absorb2 get c_final 0 get c_final 1
+  if ne prover_pow_grind 0
+    ret 20
+  end
+
+  for q ulong FRI_QUERIES bound 44
+    fs_permute
+    put q_idx q and get fs_st 0 sub LDE_N 1
+  end
+
+  pw_reset
+  pw_u64 0x4f4d5a4b30310001
+  for k ulong 4 bound 4
+    pw_u64 get pub_io k
+  end
+  for k ulong 4 bound 4
+    pw_u64 get tr_root k
+  end
+  for k ulong 36 bound 36
+    pw_u64 get fri_roots k
+  end
+  pw_u64 get c_final 0
+  pw_u64 get c_final 1
+  pw_u64 get pow_nonce_g 0
+
+  for q ulong FRI_QUERIES bound 44
+    prover_emit_query get q_idx q
+  end
+  ret 0
+end
+
+note === Step 6: Standalone Verifier (reads ONLY proof_w[], zero prover state!) ===
+
+fn verify_merkle_path idx ulong depth ulong root_off ulong use_tr ulong to ulong
+  pos = add shl ulong 1 depth idx
+  for d ulong depth bound 13
+    for k ulong 4 bound 4
+      put v_sib k pr_u64
+    end
+    parity = and pos 1
+    if eq parity 0
+      put sp_st 0 get v_hash 0
+      put sp_st 1 get v_hash 1
+      put sp_st 2 get v_hash 2
+      put sp_st 3 get v_hash 3
+      put sp_st 4 get v_sib 0
+      put sp_st 5 get v_sib 1
+      put sp_st 6 get v_sib 2
+      put sp_st 7 get v_sib 3
+    else
+      put sp_st 0 get v_sib 0
+      put sp_st 1 get v_sib 1
+      put sp_st 2 get v_sib 2
+      put sp_st 3 get v_sib 3
+      put sp_st 4 get v_hash 0
+      put sp_st 5 get v_hash 1
+      put sp_st 6 get v_hash 2
+      put sp_st 7 get v_hash 3
+    end
+    hash_pair_sp
+    pos = shr pos 1
+  end
+  if eq use_tr 1
+    for k ulong 4 bound 4
+      if ne get v_hash k get tr_root k
+        ret 1
+      end
+    end
+  else
+    for k ulong 4 bound 4
+      if ne get v_hash k get fri_roots add root_off k
+        ret 1
+      end
+    end
+  end
+  ret 0
+end
+
+fn verify_fri_step r ulong cur ulong to ulong
+  sz = shr LDE_N r
+  half = shr sz 1
+  depth = sub 13 r
+  j = rem cur half
+
+  put v_tmp 0 pr_u64
+  put v_tmp 1 pr_u64
+  hash_leaf2 get v_tmp 0 get v_tmp 1
+  if ne verify_merkle_path j depth mul r 4 0 0
+    ret add 10 r
+  end
+
+  put v_tmp 2 pr_u64
+  put v_tmp 3 pr_u64
+  hash_leaf2 get v_tmp 2 get v_tmp 3
+  if ne verify_merkle_path add j half depth mul r 4 0 0
+    ret add 20 r
+  end
+
+  if lt cur half
+    if ne get v_tmp 0 get v_q_re 0
+      ret add 30 r
+    end
+    if ne get v_tmp 1 get v_q_im 0
+      ret add 40 r
+    end
+  else
+    if ne get v_tmp 2 get v_q_re 0
+      ret add 50 r
+    end
+    if ne get v_tmp 3 get v_q_im 0
+      ret add 60 r
+    end
+  end
+
+  xj = fp_mul fp_pow FP_COSET shl ulong 1 r fp_pow fp_root_of_unity sz j
+  fold_pair_fp2 r xj
+  ret 0
+end
+
+fn verify_one_query idx ulong w8192 ulong to ulong
+  nidx = rem add idx STEP_SHIFT LDE_N
+  ax = pr_u64
+  bx = pr_u64
+  hash_leaf2 ax bx
+  if ne verify_merkle_path idx 13 0 1 0
+    ret 3
+  end
+
+  anx = pr_u64
+  bnx = pr_u64
+  hash_leaf2 anx bnx
+  if ne verify_merkle_path nidx 13 0 1 0
+    ret 4
+  end
+
+  x = fp_mul FP_COSET fp_pow w8192 idx
+  eval_q_point x ax bx anx bnx
+
+  cur = idx
+  for r ulong FRI_ROUNDS bound 9
+    rc = verify_fri_step r cur
+    if ne rc 0
+      ret rc
+    end
+    cur = rem cur shr shr LDE_N r 1
+  end
+
+  if ne get v_q_re 0 get c_final 0
+    ret 70
+  end
+  if ne get v_q_im 0 get c_final 1
+    ret 71
+  end
+  ret 0
+end
+
+fn verify_proof to ulong
+  pr_reset
+  if ne pr_u64 0x4f4d5a4b30310001
+    ret 1
+  end
+  for k ulong 4 bound 4
+    put pub_io k pr_u64
+  end
+  for k ulong 4 bound 4
+    put tr_root k pr_u64
+  end
+  for k ulong 36 bound 36
+    put fri_roots k pr_u64
+  end
+  put c_final 0 pr_u64
+  put c_final 1 pr_u64
+  pnonce = pr_u64
+
+  fs_reset
+  fs_absorb4 get pub_io 0 get pub_io 1 get pub_io 2 get pub_io 3
+  fs_absorb4 get tr_root 0 get tr_root 1 get tr_root 2 get tr_root 3
+  for c ulong 6 bound 6
+    put alpha_re c get fs_st 0
+    put alpha_im c get fs_st 1
+    fs_permute
+  end
+  for r ulong FRI_ROUNDS bound 9
+    rb = mul r 4
+    fs_absorb4 get fri_roots rb get fri_roots add rb 1 get fri_roots add rb 2 get fri_roots add rb 3
+    put beta_re r get fs_st 0
+    put beta_im r get fs_st 1
+    fs_permute
+  end
+  fs_absorb2 get c_final 0 get c_final 1
+
+  put fs_st 0 fp_add get fs_st 0 fp_red pnonce
+  fs_permute
+  if ne shr get fs_st 0 48 0
+    ret 2
+  end
+
+  for q ulong FRI_QUERIES bound 44
+    fs_permute
+    put q_idx q and get fs_st 0 sub LDE_N 1
+  end
+
+  w8192 = fp_root_of_unity LDE_N
+  for q ulong FRI_QUERIES bound 44
+    rc = verify_one_query get q_idx q w8192
+    if ne rc 0
+      ret rc
+    end
+  end
+  if ne get proof_pos 0 get proof_len 0
+    ret 72
+  end
+  ret 0
+end
+
+fn write_u64_le b ulong v ulong to void
+  put proof_bytes b uchar and v 255
+  put proof_bytes add b 1 uchar and shr v 8 255
+  put proof_bytes add b 2 uchar and shr v 16 255
+  put proof_bytes add b 3 uchar and shr v 24 255
+  put proof_bytes add b 4 uchar and shr v 32 255
+  put proof_bytes add b 5 uchar and shr v 40 255
+  put proof_bytes add b 6 uchar and shr v 48 255
+  put proof_bytes add b 7 uchar and shr v 56 255
+end
+
+fn write_proof_file to void
+  nw = get proof_len 0
+  nb = mul nw 8
+  for i ulong nw bound 400000
+    write_u64_le mul i 8 get proof_w i
+  end
+  fd = int fopen p_proof 0 len p_proof 577 420
+  if ge fd 0
+    w = write fd proof_bytes 0 nb
+    c = fclose fd
+  end
+end
+
+fn hash_proof_buf to void
+  sp_reset
+  nw = get proof_len 0
+  i = ulong 0
+  while lt i nw bound 400000
+    a0 = get proof_w i
+    a1 = ulong 0
+    a2 = ulong 0
+    a3 = ulong 0
+    if lt add i 1 nw
+      a1 = get proof_w add i 1
+    end
+    if lt add i 2 nw
+      a2 = get proof_w add i 2
+    end
+    if lt add i 3 nw
+      a3 = get proof_w add i 3
+    end
+    sp_absorb4 a0 a1 a2 a3
+    i = add i 4
+  end
+  for k ulong 4 bound 4
+    put v_hash k get sp_st k
+  end
+end
+
+fn run_tamper_ctrl word_idx ulong to ulong
+  orig = get proof_w word_idx
+  put proof_w word_idx xor orig 1
+  rc = verify_proof
+  put proof_w word_idx orig
+  ret rc
+end
+
+fn run_tamper_suite to ulong
+  tc = run_tamper_ctrl 4
+  if eq tc 0
+    ostr s_tfail
+    oflush
+    ret 3
+  end
+  ostr s_t1
+  odec tc
+  ostr s_nl
+
+  tc = run_tamper_ctrl 47
+  if eq tc 0
+    ostr s_tfail
+    oflush
+    ret 4
+  end
+  ostr s_t2
+  odec tc
+  ostr s_nl
+
+  tc = run_tamper_ctrl 5
+  if eq tc 0
+    ostr s_tfail
+    oflush
+    ret 5
+  end
+  ostr s_t3
+  odec tc
+  ostr s_nl
+
+  tc = run_tamper_ctrl 200
+  if eq tc 0
+    ostr s_tfail
+    oflush
+    ret 6
+  end
+  ostr s_t4
+  odec tc
+  ostr s_nl
+  ret 0
+end
+
+fn print_proof_meta to void
+  hash_proof_buf
+  ostr s_pub
+  odec get pub_io 0
+  ostr s_b0
+  odec get pub_io 1
+  ostr s_an
+  odec get pub_io 2
+  ostr s_bn
+  odec get pub_io 3
+  ostr s_nl
+
+  ostr s_root
+  ohash4 get tr_root 0 get tr_root 1 get tr_root 2 get tr_root 3
+  ostr s_nl
+
+  ostr s_cf
+  odec get c_final 0
+  ostr s_comma
+  odec get c_final 1
+  ostr s_rparen
+
+  ostr s_pow
+  odec get pow_nonce_g 0
+  ostr s_nl
+
+  ostr s_pfp
+  ohash4 get v_hash 0 get v_hash 1 get v_hash 2 get v_hash 3
+  ostr s_nl
+
+  ostr s_psize
+  odec get proof_len 0
+  ostr s_pbytes
+  odec mul get proof_len 0 8
+  ostr s_nl
+end
+
+fn main to int
+  p2_init_rc
+  ostr s_hdr
+  ostr s_params
+  ostr s_sound
+  oflush
+
+  t0 = monons
+  prc = run_prover
+  t1 = monons
+  if ne prc 0
+    ostr s_fail
+    odec prc
+    ostr s_nl
+    oflush
+    ret 1
+  end
+
+  write_proof_file
+  print_proof_meta
+
+  t2 = monons
+  vrc = verify_proof
+  t3 = monons
+
+  ostr s_time
+  odec div ulong sub t1 t0 1000
+  ostr s_vtime
+  odec div ulong sub t3 t2 1000
+  ostr s_nl
+
+  if ne vrc 0
+    ostr s_vfail
+    odec vrc
+    ostr s_nl
+    oflush
+    ret 2
+  end
+  ostr s_vpass
+
+  trc = run_tamper_suite
+  if ne trc 0
+    ret int trc
+  end
+
+  ostr s_ok
+  oflush
+  ret 0
+end

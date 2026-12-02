@@ -100,6 +100,9 @@ $ROOT/paper/hodge_algebraic_cycles_collider.omp
 $ROOT/paper/yang_mills_uv_asymptotic_freedom_collider.omp
 $ROOT/paper/pvsnp_algebrization_mcsp_barriers_collider.omp
 $ROOT/paper/abc_szpiro_ramanujan_satotate_collider.omp
+$ROOT/paper/pvsnp_proof_complexity_tfnp_collider.omp
+$ROOT/paper/collatz_syracuse_steiner_cycle_collider.omp
+$ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp
 "
 
 for c in $CAPSULES; do

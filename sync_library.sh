@@ -128,6 +128,7 @@ $ROOT/paper/omzk03_labs234_fp2_stark.omp
 $ROOT/paper/butson_hadamard_bh122_6.omp
 $ROOT/paper/labs_8_world_records_n235_442.omp
 $ROOT/paper/omzk04_bh46_fp2_stark.omp
+$ROOT/paper/omfhe03_labs235_depth2_bfv.omp
 "
 
 for c in $CAPSULES; do

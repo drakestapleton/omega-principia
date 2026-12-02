@@ -147,6 +147,9 @@ compile_native "$ROOT/src/omsci_yang_mills_bpst.om" "$WORK/omsci_yang_mills_bpst
 compile_native "$ROOT/src/omsci_matmul_tensor_rank_lb.om" "$WORK/omsci_matmul_tensor_rank_lb"
 compile_native "$ROOT/src/omsci_yang_mills_closed_surface.om" "$WORK/omsci_yang_mills_closed_surface"
 compile_native "$ROOT/src/omsci_riemann_jensen_d456.om" "$WORK/omsci_riemann_jensen_d456"
+compile_native "$ROOT/src/omsci_yang_mills_su3_closed_surface.om" "$WORK/omsci_yang_mills_su3_closed_surface"
+compile_native "$ROOT/src/omsci_ns_high_shell.om" "$WORK/omsci_ns_high_shell"
+compile_native "$ROOT/src/omsci_bmc_exact_cert.om" "$WORK/omsci_bmc_exact_cert"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -225,6 +228,9 @@ $ROOT/paper/yang_mills_bpst_instanton_bogomolny_collider.omp
 $ROOT/paper/matmul_tensor_rank_and_lower_bound_breakthrough.omp
 $ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp
 $ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp
+$ROOT/paper/yang_mills_4d_su3_closed_surface_canyon_breakthrough.omp
+$ROOT/paper/navier_stokes_high_shell_blowup_cert.omp
+$ROOT/paper/boolean_multiplicative_complexity_exact_cert.omp
 "
 
 CNT=0
@@ -365,11 +371,17 @@ printf 'CAPS' | "$WORK/omsci_yang_mills_closed_surface" > "$WORK/regen_ymcs.omp"
 cmp -s "$ROOT/paper/yang_mills_4d_closed_surface_canyon_breakthrough.omp" "$WORK/regen_ymcs.omp"
 printf 'CAPS' | "$WORK/omsci_riemann_jensen_d456" > "$WORK/regen_rj456.omp"
 cmp -s "$ROOT/paper/riemann_jensen_d4_d5_d6_high_shift_cert.omp" "$WORK/regen_rj456.omp"
+printf 'CAPS' | "$WORK/omsci_yang_mills_su3_closed_surface" > "$WORK/regen_ym_su3_cs.omp"
+cmp -s "$ROOT/paper/yang_mills_4d_su3_closed_surface_canyon_breakthrough.omp" "$WORK/regen_ym_su3_cs.omp"
+printf 'CAPS' | "$WORK/omsci_ns_high_shell" > "$WORK/regen_ns_hs.omp"
+cmp -s "$ROOT/paper/navier_stokes_high_shell_blowup_cert.omp" "$WORK/regen_ns_hs.omp"
+printf 'CAPS' | "$WORK/omsci_bmc_exact_cert" > "$WORK/regen_bmc.omp"
+cmp -s "$ROOT/paper/boolean_multiplicative_complexity_exact_cert.omp" "$WORK/regen_bmc.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=55/55 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=58/58 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

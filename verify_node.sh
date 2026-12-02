@@ -138,6 +138,9 @@ compile_native "$ROOT/src/omsci_yang_mills_rg_transfer.om" "$WORK/omsci_yang_mil
 compile_native "$ROOT/src/omsci_monotone_kw_razborov_tardos.om" "$WORK/omsci_monotone_kw_razborov_tardos"
 compile_native "$ROOT/src/omsci_autocorr_sidon_sdp.om" "$WORK/omsci_autocorr_sidon_sdp"
 compile_native "$ROOT/src/omsci_hodge_algebraic_cycles.om" "$WORK/omsci_hodge_algebraic_cycles"
+compile_native "$ROOT/src/omsci_yang_mills_uv_af.om" "$WORK/omsci_yang_mills_uv_af"
+compile_native "$ROOT/src/omsci_pvsnp_algebrization_mcsp.om" "$WORK/omsci_pvsnp_algebrization_mcsp"
+compile_native "$ROOT/src/omsci_abc_szpiro_ramanujan.om" "$WORK/omsci_abc_szpiro_ramanujan"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -207,6 +210,9 @@ $ROOT/paper/yang_mills_multi_scale_rg_transfer_collider.omp
 $ROOT/paper/monotone_kw_razborov_tardos_collider.omp
 $ROOT/paper/autocorr_sidon_sector_sdp.omp
 $ROOT/paper/hodge_algebraic_cycles_collider.omp
+$ROOT/paper/yang_mills_uv_asymptotic_freedom_collider.omp
+$ROOT/paper/pvsnp_algebrization_mcsp_barriers_collider.omp
+$ROOT/paper/abc_szpiro_ramanujan_satotate_collider.omp
 "
 
 CNT=0
@@ -329,11 +335,17 @@ printf 'CAPS' | "$WORK/omsci_autocorr_sidon_sdp" > "$WORK/regen_autocorr.omp"
 cmp -s "$ROOT/paper/autocorr_sidon_sector_sdp.omp" "$WORK/regen_autocorr.omp"
 printf 'CAPS' | "$WORK/omsci_hodge_algebraic_cycles" > "$WORK/regen_hodge.omp"
 cmp -s "$ROOT/paper/hodge_algebraic_cycles_collider.omp" "$WORK/regen_hodge.omp"
+printf 'CAPS' | "$WORK/omsci_yang_mills_uv_af" > "$WORK/regen_ymuv.omp"
+cmp -s "$ROOT/paper/yang_mills_uv_asymptotic_freedom_collider.omp" "$WORK/regen_ymuv.omp"
+printf 'CAPS' | "$WORK/omsci_pvsnp_algebrization_mcsp" > "$WORK/regen_alg.omp"
+cmp -s "$ROOT/paper/pvsnp_algebrization_mcsp_barriers_collider.omp" "$WORK/regen_alg.omp"
+printf 'CAPS' | "$WORK/omsci_abc_szpiro_ramanujan" > "$WORK/regen_abc.omp"
+cmp -s "$ROOT/paper/abc_szpiro_ramanujan_satotate_collider.omp" "$WORK/regen_abc.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=46/46 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=49/49 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

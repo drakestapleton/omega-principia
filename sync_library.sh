@@ -112,6 +112,10 @@ $ROOT/paper/boolean_multiplicative_complexity_exact_cert.omp
 $ROOT/paper/omega_singularity_fabric.omp
 $ROOT/paper/trillion_droid_om2_fabric.omp
 $ROOT/paper/hec_n8_deep_frontier_and_n9_first_orbit.omp
+$ROOT/paper/fmm_zt_additions_collider.omp
+$ROOT/paper/brouwer_cwc_d12_world_records.omp
+$ROOT/paper/signed_difference_sets_29_world_records.omp
+$ROOT/paper/fmm_zt_additions_wave2_collider.omp
 "
 
 for c in $CAPSULES; do

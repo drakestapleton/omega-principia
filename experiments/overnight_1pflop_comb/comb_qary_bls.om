@@ -1,0 +1,673 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/overnight_1pflop_comb/comb_qary_bls.om
+note Pure Seeded OM-2 Zero-Data-RAM Conflict-Directed Breakout Local Search (GLS + Tabu)
+note for Unrestricted q-ary Error-Correcting Codes A_q(n, d) (q in {2,3,4}, n <= 32, M <= 512).
+note Zero C, zero gcc, zero CUDA, zero Python, zero Wolfram.
+note Usage: comb_qary_bls <q> <n> <d> <M> <seed> <max_steps> <restarts>
+
+const MAX_M   ulong 512
+const MAX_N   ulong 32
+const STRIDE  ulong 512
+const BASE_W  ulong 16
+
+global g_q       ulong 1
+global g_n       ulong 1
+global g_d       ulong 1
+global g_m       ulong 1
+global g_rng     ulong 1
+global g_steps   ulong 1
+global g_rest    ulong 1
+global g_e_true  ulong 1
+global g_e_w     ulong 1
+global g_viol    ulong 1
+global g_best_e  ulong 1
+global g_best_v  ulong 1
+global g_step_no ulong 1
+global g_found   ulong 1
+
+note Codewords: cw[i*32 + p], transposed column view cw_col[p*512 + i] for L1 speed
+global cw        uchar 16384
+global cw_col    uchar 16384
+global best_cw   uchar 16384
+
+note Pairwise Hamming distance dist[i*512 + j] and GLS adaptive weight wt[i*512 + j]
+global dist_m    uint  262144
+global wt_m      uint  262144
+global cdeg      uint  512
+global tabu_t    ulong 65536
+
+note Best-move scratch slots: 0=bi, 1=bp, 2=bs, 3=b_dw_valid, 4=b_dw(long), 5=b_dt(long), 6=ties
+global mv_s      ulong 8
+global mv_l      long  4
+
+global argbuf    uchar 64
+global decbuf    ulong 32
+global obuf      uchar 8192
+global olen      ulong 1
+
+text s_hdr   "COMB_QARY_BLS q="
+text s_n     " n="
+text s_d     " d="
+text s_m     " M="
+text s_seed  " seed="
+text s_rest  " restart="
+text s_step  " step="
+text s_be    " best_E="
+text s_bv    " best_viol="
+text s_win   "RECORD_WITNESS_FOUND q="
+text s_verok "SELF_VERIFY=PASS\n"
+text s_verfl "SELF_VERIFY=FAIL\n"
+text s_done  "COMB_QARY_BLS_DONE found="
+text s_nl    "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  d = ulong 0
+  x = v
+  while gt x 0 bound 32
+    put decbuf d rem x 10
+    x = div x 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get decbuf d
+  end
+end
+
+fn parse_u64 idx ulong defv ulong to ulong
+  ac = ulong argcnt
+  if le ac idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  ln = ulong nr
+  v = ulong 0
+  for i ulong ln bound 64
+    c = ulong get argbuf i
+    if ge c 48
+      if le c 57
+        v = add mul v 10 sub c 48
+      end
+    end
+  end
+  ret v
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = s
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn pen_sq dd ulong d ulong to ulong
+  if ge dd d
+    ret 0
+  end
+  df = sub d dd
+  ret mul df df
+end
+
+fn set_cw i ulong p ulong s ulong to void
+  put cw add mul i MAX_N p uchar s
+  put cw_col add mul p STRIDE i uchar s
+end
+
+fn pair_dist i ulong j ulong to ulong
+  n = get g_n 0
+  bi = mul i MAX_N
+  bj = mul j MAX_N
+  dd = ulong 0
+  for p ulong n bound 32
+    if ne get cw add bi p get cw add bj p
+      dd = add dd 1
+    end
+  end
+  ret dd
+end
+
+fn save_best_cw to void
+  m = get g_m 0
+  n = get g_n 0
+  for i ulong m bound 512
+    bi = mul i MAX_N
+    for p ulong n bound 32
+      put best_cw add bi p get cw add bi p
+    end
+  end
+end
+
+fn init_clear_tables to void
+  m = get g_m 0
+  for i ulong m bound 512
+    put cdeg i uint 0
+  end
+  tlim = mul m mul MAX_N 4
+  for t ulong tlim bound 65536
+    put tabu_t t 0
+  end
+end
+
+fn init_pair_entry i ulong j ulong to void
+  dd = pair_dist i j
+  ri = mul i STRIDE
+  rj = mul j STRIDE
+  put dist_m add ri j uint dd
+  put dist_m add rj i uint dd
+  put wt_m add ri j uint BASE_W
+  put wt_m add rj i uint BASE_W
+  d = get g_d 0
+  if lt dd d
+    ps = pen_sq dd d
+    put g_e_true 0 add get g_e_true 0 ps
+    put g_e_w 0 add get g_e_w 0 mul BASE_W ps
+    put g_viol 0 add get g_viol 0 1
+    put cdeg i uint add ulong get cdeg i 1
+    put cdeg j uint add ulong get cdeg j 1
+  end
+end
+
+fn init_random_code to void
+  q = get g_q 0
+  n = get g_n 0
+  m = get g_m 0
+  for i ulong m bound 512
+    for p ulong n bound 32
+      set_cw i p rem rng_next q
+    end
+  end
+  init_clear_tables
+  put g_e_true 0 0
+  put g_e_w 0 0
+  put g_viol 0 0
+  for i ulong m bound 512
+    ri = mul i STRIDE
+    put dist_m add ri i uint 0
+    put wt_m add ri i uint 0
+    j = add i 1
+    while lt j m bound 512
+      init_pair_entry i j
+      j = add j 1
+    end
+  end
+  et = get g_e_true 0
+  if lt et get g_best_e 0
+    put g_best_e 0 et
+    put g_best_v 0 get g_viol 0
+    save_best_cw
+  end
+end
+
+fn eval_inc_pair ri ulong j ulong to void
+  dd = ulong get dist_m add ri j
+  d = get g_d 0
+  if lt dd d
+    dr = sub mul 2 sub d dd 1
+    w = ulong get wt_m add ri j
+    put mv_l 3 sub get mv_l 3 long dr
+    put mv_l 2 sub get mv_l 2 long mul w dr
+  end
+end
+
+fn eval_dec_pair ri ulong j ulong to void
+  dd = ulong get dist_m add ri j
+  d = get g_d 0
+  if le dd d
+    dr = add mul 2 sub d dd 1
+    w = ulong get wt_m add ri j
+    put mv_l 3 add get mv_l 3 long dr
+    put mv_l 2 add get mv_l 2 long mul w dr
+  end
+end
+
+fn eval_one_move i ulong p ulong old_s ulong new_s ulong to void
+  ri = mul i STRIDE
+  cp = mul p STRIDE
+  put mv_l 2 long 0
+  put mv_l 3 long 0
+  for j ulong get g_m 0 bound 512
+    if ne j i
+      cj = ulong get cw_col add cp j
+      if eq cj old_s
+        eval_inc_pair ri j
+      else
+        if eq cj new_s
+          eval_dec_pair ri j
+        end
+      end
+    end
+  end
+end
+
+fn record_best_move i ulong p ulong s ulong dw long dt long to void
+  put mv_s 0 i
+  put mv_s 1 p
+  put mv_s 2 s
+  put mv_s 3 1
+  put mv_l 0 dw
+  put mv_l 1 dt
+end
+
+fn consider_move i ulong p ulong s ulong step ulong to void
+  if eq s ulong get cw add mul i MAX_N p
+    ret
+  end
+  eval_one_move i p ulong get cw add mul i MAX_N p s
+  dw = get mv_l 2
+  dt = get mv_l 3
+  new_et = add long get g_e_true 0 dt
+  if ge new_et long get g_best_e 0
+    tidx = add mul add mul i MAX_N p 4 s
+    if gt get tabu_t tidx step
+      ret
+    end
+  end
+  if eq get mv_s 3 0
+    record_best_move i p s dw dt
+    put mv_s 6 1
+    ret
+  end
+  bdw = get mv_l 0
+  if lt dw bdw
+    record_best_move i p s dw dt
+    put mv_s 6 1
+  else
+    if eq dw bdw
+      ties = add get mv_s 6 1
+      put mv_s 6 ties
+      if eq rem rng_next ties 0
+        record_best_move i p s dw dt
+      end
+    end
+  end
+end
+
+fn scan_codeword_moves i ulong step ulong to void
+  for p ulong get g_n 0 bound 32
+    for s ulong get g_q 0 bound 4
+      consider_move i p s step
+    end
+  end
+end
+
+fn upd_inc_dist i ulong j ulong to void
+  ri = mul i STRIDE
+  dd = ulong get dist_m add ri j
+  nd = add dd 1
+  put dist_m add ri j uint nd
+  put dist_m add mul j STRIDE i uint nd
+  d = get g_d 0
+  if lt dd d
+    dr = sub mul 2 sub d dd 1
+    put g_e_true 0 sub get g_e_true 0 dr
+    put g_e_w 0 sub get g_e_w 0 mul ulong get wt_m add ri j dr
+    if eq nd d
+      put g_viol 0 sub get g_viol 0 1
+      put cdeg i uint sub ulong get cdeg i 1
+      put cdeg j uint sub ulong get cdeg j 1
+    end
+  end
+end
+
+fn upd_dec_dist i ulong j ulong to void
+  ri = mul i STRIDE
+  dd = ulong get dist_m add ri j
+  nd = sub dd 1
+  put dist_m add ri j uint nd
+  put dist_m add mul j STRIDE i uint nd
+  d = get g_d 0
+  if le dd d
+    dr = add mul 2 sub d dd 1
+    put g_e_true 0 add get g_e_true 0 dr
+    put g_e_w 0 add get g_e_w 0 mul ulong get wt_m add ri j dr
+    if eq dd d
+      put g_viol 0 add get g_viol 0 1
+      put cdeg i uint add ulong get cdeg i 1
+      put cdeg j uint add ulong get cdeg j 1
+    end
+  end
+end
+
+fn apply_move i ulong p ulong new_s ulong step ulong to void
+  old_s = ulong get cw add mul i MAX_N p
+  if eq old_s new_s
+    ret
+  end
+  cp = mul p STRIDE
+  for j ulong get g_m 0 bound 512
+    if ne j i
+      cj = ulong get cw_col add cp j
+      if eq cj old_s
+        upd_inc_dist i j
+      else
+        if eq cj new_s
+          upd_dec_dist i j
+        end
+      end
+    end
+  end
+  set_cw i p new_s
+  ten = add 7 rem rng_next 17
+  tidx = add mul add mul i MAX_N p 4 old_s
+  put tabu_t tidx add step ten
+  et = get g_e_true 0
+  if lt et get g_best_e 0
+    put g_best_e 0 et
+    put g_best_v 0 get g_viol 0
+    save_best_cw
+  end
+end
+
+fn bump_pair_weight i ulong j ulong to void
+  ri = mul i STRIDE
+  dd = ulong get dist_m add ri j
+  d = get g_d 0
+  if lt dd d
+    w = ulong get wt_m add ri j
+    nw = add w 4
+    if gt nw 2048
+      nw = ulong 2048
+    end
+    put wt_m add ri j uint nw
+    put wt_m add mul j STRIDE i uint nw
+    put g_e_w 0 add get g_e_w 0 mul sub nw w pen_sq dd d
+  end
+end
+
+fn bump_conflict_weights to void
+  m = get g_m 0
+  for i ulong m bound 512
+    if gt ulong get cdeg i 0
+      j = add i 1
+      while lt j m bound 512
+        bump_pair_weight i j
+        j = add j 1
+      end
+    end
+  end
+end
+
+fn decay_pair_weight i ulong j ulong to void
+  ri = mul i STRIDE
+  w = ulong get wt_m add ri j
+  if gt w BASE_W
+    nw = div mul w 7 8
+    if lt nw BASE_W
+      nw = BASE_W
+    end
+    put wt_m add ri j uint nw
+    put wt_m add mul j STRIDE i uint nw
+    w = nw
+  end
+  dd = ulong get dist_m add ri j
+  if lt dd get g_d 0
+    put g_e_w 0 add get g_e_w 0 mul w pen_sq dd get g_d 0
+  end
+end
+
+fn decay_weights to void
+  m = get g_m 0
+  put g_e_w 0 0
+  for i ulong m bound 512
+    j = add i 1
+    while lt j m bound 512
+      decay_pair_weight i j
+      j = add j 1
+    end
+  end
+end
+
+fn pick_conflict_idx to ulong
+  m = get g_m 0
+  st = rem rng_next m
+  for t ulong m bound 512
+    i = rem add st t m
+    if gt ulong get cdeg i 0
+      ret i
+    end
+  end
+  ret m
+end
+
+fn perturb_conflict step ulong to void
+  pick = pick_conflict_idx
+  if ge pick get g_m 0
+    ret
+  end
+  for k ulong 2 bound 2
+    p = rem rng_next get g_n 0
+    old_s = ulong get cw add mul pick MAX_N p
+    qm1 = sub get g_q 0 1
+    ns = rem add old_s add 1 rem rng_next qm1 get g_q 0
+    apply_move pick p ns step
+  end
+end
+
+fn best_pair_dist i ulong j ulong to ulong
+  n = get g_n 0
+  bi = mul i MAX_N
+  bj = mul j MAX_N
+  dd = ulong 0
+  for p ulong n bound 32
+    if ne get best_cw add bi p get best_cw add bj p
+      dd = add dd 1
+    end
+  end
+  ret dd
+end
+
+fn verify_best_code to ulong
+  m = get g_m 0
+  n = get g_n 0
+  q = get g_q 0
+  for i ulong m bound 512
+    bi = mul i MAX_N
+    for p ulong n bound 32
+      if ge ulong get best_cw add bi p q
+        ret 0
+      end
+    end
+  end
+  d = get g_d 0
+  for i ulong m bound 512
+    j = add i 1
+    while lt j m bound 512
+      if lt best_pair_dist i j d
+        ret 0
+      end
+      j = add j 1
+    end
+  end
+  ret 1
+end
+
+fn print_best_code to void
+  m = get g_m 0
+  n = get g_n 0
+  for i ulong m bound 512
+    bi = mul i MAX_N
+    for p ulong n bound 32
+      oput uchar add 48 ulong get best_cw add bi p
+    end
+    ostr s_nl
+  end
+  oflush
+end
+
+fn run_one_restart ridx ulong to ulong
+  init_random_code
+  if eq get g_e_true 0 0
+    put g_found 0 1
+    ret 1
+  end
+  max_st = get g_steps 0
+  m = get g_m 0
+  stag = ulong 0
+  loc_best = get g_e_true 0
+  for st ulong max_st bound 50000000
+    step = add st 1
+    put g_step_no 0 step
+    put mv_s 3 0
+    put mv_s 6 0
+    note Scan all conflicting codewords (conflict-directed steepest Tabu)
+    for i ulong m bound 512
+      if gt ulong get cdeg i 0
+        scan_codeword_moves i step
+      end
+    end
+    if eq get mv_s 3 0
+      note All conflicting moves tabu: perturb to escape
+      perturb_conflict step
+      stag = ulong 0
+    else
+      if ge get mv_l 0 0
+        bump_conflict_weights
+      end
+      apply_move get mv_s 0 get mv_s 1 get mv_s 2 step
+    end
+    cur_e = get g_e_true 0
+    if eq cur_e 0
+      put g_found 0 1
+      ret 1
+    end
+    if lt cur_e loc_best
+      loc_best = cur_e
+      stag = ulong 0
+    else
+      stag = add stag 1
+      if ge stag 600
+        perturb_conflict step
+        stag = ulong 0
+      end
+    end
+    if eq rem step 4096 0
+      decay_weights
+    end
+  end
+  ostr s_rest
+  odec ridx
+  ostr s_be
+  odec get g_best_e 0
+  ostr s_bv
+  odec get g_best_v 0
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  q = parse_u64 1 3
+  n = parse_u64 2 16
+  d = parse_u64 3 10
+  m = parse_u64 4 55
+  seed = parse_u64 5 42
+  steps = parse_u64 6 50000
+  restarts = parse_u64 7 4
+  if lt q 2
+    ret 2
+  end
+  if gt q 4
+    ret 2
+  end
+  if gt n MAX_N
+    ret 2
+  end
+  if gt m MAX_M
+    ret 2
+  end
+  put g_q 0 q
+  put g_n 0 n
+  put g_d 0 d
+  put g_m 0 m
+  put g_rng 0 xor seed 0x517cc1b727220a95
+  put g_steps 0 steps
+  put g_rest 0 restarts
+  put g_best_e 0 1000000000
+  put g_best_v 0 1000000000
+  put g_found 0 0
+
+  ostr s_hdr
+  odec q
+  ostr s_n
+  odec n
+  ostr s_d
+  odec d
+  ostr s_m
+  odec m
+  ostr s_seed
+  odec seed
+  ostr s_nl
+  oflush
+
+  for r ulong restarts bound 10000
+    ok = run_one_restart r
+    if eq ok 1
+      break
+    end
+  end
+
+  if eq get g_found 0 1
+    ostr s_win
+    odec q
+    ostr s_n
+    odec n
+    ostr s_d
+    odec d
+    ostr s_m
+    odec m
+    ostr s_nl
+    if eq verify_best_code 1
+      ostr s_verok
+      print_best_code
+      ret 0
+    else
+      ostr s_verfl
+      oflush
+      ret 99
+    end
+  end
+
+  ostr s_done
+  odec get g_found 0
+  ostr s_be
+  odec get g_best_e 0
+  ostr s_bv
+  odec get g_best_v 0
+  ostr s_nl
+  oflush
+  ret 0
+end

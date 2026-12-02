@@ -1,0 +1,645 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/overnight_1pflop_comb/comb_qary_orbit.om
+note Pure Seeded OM-2 Zero-Data-RAM Quasi-Cyclic Multi-Block Group-Orbit Collider
+note Supports B simultaneous cyclic blocks of length L (B*L <= n), optional Z_q translation,
+note and optional +q constant-codeword augmentation ({0^n, ..., (q-1)^n}).
+note Zero C, zero gcc, zero CUDA, zero Python, zero Wolfram.
+note Usage: comb_qary_orbit <q> <n> <d> <K> <B> <L> <zs> <add_c> <seed> <max_steps> <restarts>
+
+const MAX_K   ulong 128
+const MAX_N   ulong 32
+
+global g_q       ulong 1
+global g_n       ulong 1
+global g_d       ulong 1
+global g_k       ulong 1
+global g_b       ulong 1
+global g_l       ulong 1
+global g_bl      ulong 1
+global g_zs      ulong 1
+global g_qsz     ulong 1
+global g_addc    ulong 1
+global g_rng     ulong 1
+global g_steps   ulong 1
+global g_rest    ulong 1
+global g_cur_e   ulong 1
+global g_best_e  ulong 1
+global g_found   ulong 1
+
+global gen       uchar 4096
+global best_gen  uchar 4096
+global tabu_t    ulong 16384
+global exp_cw    uchar 32768
+global sym_cnt   ulong 4
+
+note Best-move scratch: 0=bk, 1=bp, 2=bs, 3=valid, 4=ties, 5=best_new_e
+global mv_s      ulong 8
+global od_ctx    ulong 4
+
+global argbuf    uchar 64
+global decbuf    ulong 32
+global obuf      uchar 8192
+global olen      ulong 1
+
+text s_hdr   "COMB_QC_ORBIT q="
+text s_n     " n="
+text s_d     " d="
+text s_k     " K="
+text s_b     " B="
+text s_l     " L="
+text s_zs    " zs="
+text s_ac    " addc="
+text s_m     " M="
+text s_seed  " seed="
+text s_rest  " restart="
+text s_be    " best_E="
+text s_win   "ORBIT_RECORD_FOUND q="
+text s_verok "SELF_VERIFY=PASS\n"
+text s_verfl "SELF_VERIFY=FAIL\n"
+text s_done  "COMB_QC_ORBIT_DONE found="
+text s_nl    "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  d = ulong 0
+  x = v
+  while gt x 0 bound 32
+    put decbuf d rem x 10
+    x = div x 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get decbuf d
+  end
+end
+
+fn parse_u64 idx ulong defv ulong to ulong
+  ac = ulong argcnt
+  if le ac idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  ln = ulong nr
+  v = ulong 0
+  for i ulong ln bound 64
+    c = ulong get argbuf i
+    if ge c 48
+      if le c 57
+        v = add mul v 10 sub c 48
+      end
+    end
+  end
+  ret v
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = s
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn pen_sq dd ulong d ulong to ulong
+  if ge dd d
+    ret 0
+  end
+  df = sub d dd
+  ret mul df df
+end
+
+fn rot_idx p ulong rot ulong to ulong
+  bl = get g_bl 0
+  if lt p bl
+    l = get g_l 0
+    blk = div p l
+    off = rem p l
+    ret add mul blk l rem add off rot l
+  end
+  ret p
+end
+
+fn orb_sym v ulong pv ulong add_a ulong to ulong
+  idx = add mul v MAX_N pv
+  sv = add ulong get gen idx add_a
+  ret rem sv get g_q 0
+end
+
+fn orb_coord_diff p ulong to ulong
+  pv = rot_idx p get od_ctx 2
+  sv = orb_sym get od_ctx 1 pv get od_ctx 3
+  su = ulong get gen add mul get od_ctx 0 MAX_N p
+  if ne su sv
+    ret 1
+  end
+  ret 0
+end
+
+fn orb_dist u ulong v ulong rot ulong add_a ulong to ulong
+  put od_ctx 0 u
+  put od_ctx 1 v
+  put od_ctx 2 rot
+  put od_ctx 3 add_a
+  dd = ulong 0
+  for p ulong get g_n 0 bound 32
+    dd = add dd orb_coord_diff p
+  end
+  ret dd
+end
+
+fn const_energy u ulong to ulong
+  if eq get g_addc 0 0
+    ret 0
+  end
+  for a ulong 4 bound 4
+    put sym_cnt a 0
+  end
+  bu = mul u MAX_N
+  n = get g_n 0
+  for p ulong n bound 32
+    s = ulong get gen add bu p
+    put sym_cnt s add get sym_cnt s 1
+  end
+  e = ulong 0
+  d = get g_d 0
+  for a ulong get g_q 0 bound 4
+    dd = sub n get sym_cnt a
+    if lt dd d
+      e = add e mul 2 pen_sq dd d
+    end
+  end
+  ret e
+end
+
+fn pair_orb_energy u ulong v ulong to ulong
+  l = get g_l 0
+  qsz = get g_qsz 0
+  d = get g_d 0
+  e = ulong 0
+  for r ulong l bound 32
+    for a ulong qsz bound 4
+      skip = ulong 0
+      if eq u v
+        if eq r 0
+          if eq a 0
+            skip = ulong 1
+          end
+        end
+      end
+      if eq skip 0
+        dd = orb_dist u v r a
+        if lt dd d
+          e = add e pen_sq dd d
+        end
+      end
+    end
+  end
+  ret e
+end
+
+fn gen_energy u ulong to ulong
+  k = get g_k 0
+  e = add pair_orb_energy u u const_energy u
+  for v ulong k bound 128
+    if ne v u
+      e = add e mul 2 pair_orb_energy u v
+    end
+  end
+  ret e
+end
+
+fn full_energy to ulong
+  k = get g_k 0
+  e = ulong 0
+  for u ulong k bound 128
+    e = add e add pair_orb_energy u u const_energy u
+    v = add u 1
+    while lt v k bound 128
+      e = add e mul 2 pair_orb_energy u v
+      v = add v 1
+    end
+  end
+  ret e
+end
+
+fn save_best_gen to void
+  k = get g_k 0
+  n = get g_n 0
+  for u ulong k bound 128
+    bu = mul u MAX_N
+    for p ulong n bound 32
+      put best_gen add bu p get gen add bu p
+    end
+  end
+end
+
+fn init_gens to void
+  k = get g_k 0
+  n = get g_n 0
+  q = get g_q 0
+  for u ulong k bound 128
+    bu = mul u MAX_N
+    for p ulong n bound 32
+      put gen add bu p uchar rem rng_next q
+    end
+  end
+  tlim = mul k mul MAX_N 4
+  for t ulong tlim bound 16384
+    put tabu_t t 0
+  end
+  e = full_energy
+  put g_cur_e 0 e
+  if lt e get g_best_e 0
+    put g_best_e 0 e
+    save_best_gen
+  end
+end
+
+fn consider_gen_move u ulong p ulong s ulong step ulong base_eu ulong to void
+  idx = add mul u MAX_N p
+  old_s = ulong get gen idx
+  if eq s old_s
+    ret
+  end
+  put gen idx uchar s
+  new_eu = gen_energy u
+  put gen idx uchar old_s
+  new_tot = sub add get g_cur_e 0 new_eu base_eu
+  if ge new_tot get g_best_e 0
+    tidx = add mul idx 4 s
+    if gt get tabu_t tidx step
+      ret
+    end
+  end
+  if eq get mv_s 3 0
+    put mv_s 0 u
+    put mv_s 1 p
+    put mv_s 2 s
+    put mv_s 3 1
+    put mv_s 4 1
+    put mv_s 5 new_tot
+    ret
+  end
+  bne = get mv_s 5
+  if lt new_tot bne
+    put mv_s 0 u
+    put mv_s 1 p
+    put mv_s 2 s
+    put mv_s 4 1
+    put mv_s 5 new_tot
+  else
+    if eq new_tot bne
+      ties = add get mv_s 4 1
+      put mv_s 4 ties
+      if eq rem rng_next ties 0
+        put mv_s 0 u
+        put mv_s 1 p
+        put mv_s 2 s
+      end
+    end
+  end
+end
+
+fn scan_gen u ulong step ulong to void
+  base_eu = gen_energy u
+  if eq base_eu 0
+    ret
+  end
+  n = get g_n 0
+  q = get g_q 0
+  for p ulong n bound 32
+    for s ulong q bound 4
+      consider_gen_move u p s step base_eu
+    end
+  end
+end
+
+fn apply_gen_move u ulong p ulong ns ulong step ulong to void
+  idx = add mul u MAX_N p
+  old_s = ulong get gen idx
+  base_eu = gen_energy u
+  put gen idx uchar ns
+  new_eu = gen_energy u
+  ntot = sub add get g_cur_e 0 new_eu base_eu
+  put g_cur_e 0 ntot
+  ten = add 6 rem rng_next 13
+  tidx = add mul idx 4 old_s
+  put tabu_t tidx add step ten
+  if lt ntot get g_best_e 0
+    put g_best_e 0 ntot
+    save_best_gen
+  end
+end
+
+fn perturb_one_coord u ulong step ulong to void
+  p = rem rng_next get g_n 0
+  old_s = ulong get gen add mul u MAX_N p
+  delta = add 1 rem rng_next sub get g_q 0 1
+  ns = rem add old_s delta get g_q 0
+  apply_gen_move u p ns step
+end
+
+fn perturb_gen step ulong to void
+  u = rem rng_next get g_k 0
+  perturb_one_coord u step
+  perturb_one_coord u step
+end
+
+fn best_orb_sym u ulong pv ulong a ulong to ulong
+  idx = add mul u MAX_N pv
+  sv = add ulong get best_gen idx a
+  ret rem sv get g_q 0
+end
+
+fn expand_one_coord p ulong to void
+  pv = rot_idx p get od_ctx 2
+  sv = best_orb_sym get od_ctx 1 pv get od_ctx 3
+  put exp_cw add mul get od_ctx 0 MAX_N p uchar sv
+end
+
+fn expand_one_cw m ulong u ulong r ulong a ulong to void
+  put od_ctx 0 m
+  put od_ctx 1 u
+  put od_ctx 2 r
+  put od_ctx 3 a
+  for p ulong get g_n 0 bound 32
+    expand_one_coord p
+  end
+end
+
+fn append_const_cws m ulong to ulong
+  if eq get g_addc 0 0
+    ret m
+  end
+  cur = m
+  for a ulong get g_q 0 bound 4
+    if ge cur 1024
+      ret 0
+    end
+    bm = mul cur MAX_N
+    for p ulong get g_n 0 bound 32
+      put exp_cw add bm p uchar a
+    end
+    cur = add cur 1
+  end
+  ret cur
+end
+
+fn exp_pair_dist i ulong j ulong to ulong
+  bi = mul i MAX_N
+  bj = mul j MAX_N
+  dd = ulong 0
+  for p ulong get g_n 0 bound 32
+    ca = get exp_cw add bi p
+    cb = get exp_cw add bj p
+    if ne ca cb
+      dd = add dd 1
+    end
+  end
+  ret dd
+end
+
+fn expand_and_verify to ulong
+  m = ulong 0
+  for u ulong get g_k 0 bound 128
+    for r ulong get g_l 0 bound 32
+      for a ulong get g_qsz 0 bound 4
+        if ge m 1024
+          ret 0
+        end
+        expand_one_cw m u r a
+        m = add m 1
+      end
+    end
+  end
+  m = append_const_cws m
+  if eq m 0
+    ret 0
+  end
+  d = get g_d 0
+  for i ulong m bound 1024
+    j = add i 1
+    while lt j m bound 1024
+      if lt exp_pair_dist i j d
+        ret 0
+      end
+      j = add j 1
+    end
+  end
+  ret m
+end
+
+fn print_expanded m ulong to void
+  n = get g_n 0
+  for i ulong m bound 1024
+    bi = mul i MAX_N
+    for p ulong n bound 32
+      oput uchar add 48 ulong get exp_cw add bi p
+    end
+    ostr s_nl
+  end
+  oflush
+end
+
+fn run_restart ridx ulong to ulong
+  init_gens
+  if eq get g_cur_e 0 0
+    put g_found 0 1
+    ret 1
+  end
+  max_st = get g_steps 0
+  k = get g_k 0
+  stag = ulong 0
+  loc_best = get g_cur_e 0
+  for st ulong max_st bound 50000000
+    step = add st 1
+    put mv_s 3 0
+    put mv_s 4 0
+    for u ulong k bound 128
+      scan_gen u step
+    end
+    if eq get mv_s 3 0
+      perturb_gen step
+      stag = ulong 0
+    else
+      apply_gen_move get mv_s 0 get mv_s 1 get mv_s 2 step
+    end
+    ce = get g_cur_e 0
+    if eq ce 0
+      put g_found 0 1
+      ret 1
+    end
+    if lt ce loc_best
+      loc_best = ce
+      stag = ulong 0
+    else
+      stag = add stag 1
+      if ge stag 250
+        perturb_gen step
+        stag = ulong 0
+      end
+    end
+  end
+  ostr s_rest
+  odec ridx
+  ostr s_be
+  odec get g_best_e 0
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn parse_all_args to int
+  q = parse_u64 1 3
+  n = parse_u64 2 14
+  d = parse_u64 3 9
+  k = parse_u64 4 2
+  b = parse_u64 5 2
+  l = parse_u64 6 7
+  zs = parse_u64 7 1
+  ac = parse_u64 8 0
+  if lt q 2
+    ret 2
+  end
+  if gt q 4
+    ret 2
+  end
+  if gt n MAX_N
+    ret 2
+  end
+  if gt k MAX_K
+    ret 2
+  end
+  if eq l 0
+    ret 2
+  end
+  if gt mul b l n
+    ret 2
+  end
+  put g_q 0 q
+  put g_n 0 n
+  put g_d 0 d
+  put g_k 0 k
+  put g_b 0 b
+  put g_l 0 l
+  put g_bl 0 mul b l
+  put g_zs 0 zs
+  put g_addc 0 ac
+  if ne zs 0
+    put g_qsz 0 q
+  else
+    put g_qsz 0 1
+  end
+  ret 0
+end
+
+fn main to int
+  if ne parse_all_args 0
+    ret 2
+  end
+  seed = parse_u64 9 42
+  steps = parse_u64 10 20000
+  restarts = parse_u64 11 4
+  put g_rng 0 xor seed 0x517cc1b727220a95
+  put g_steps 0 steps
+  put g_rest 0 restarts
+  put g_best_e 0 1000000000
+  put g_found 0 0
+
+  m_tot = mul get g_k 0 mul get g_l 0 get g_qsz 0
+  if ne get g_addc 0 0
+    m_tot = add m_tot get g_q 0
+  end
+  ostr s_hdr
+  odec get g_q 0
+  ostr s_n
+  odec get g_n 0
+  ostr s_d
+  odec get g_d 0
+  ostr s_k
+  odec get g_k 0
+  ostr s_b
+  odec get g_b 0
+  ostr s_l
+  odec get g_l 0
+  ostr s_zs
+  odec get g_zs 0
+  ostr s_ac
+  odec get g_addc 0
+  ostr s_m
+  odec m_tot
+  ostr s_seed
+  odec seed
+  ostr s_nl
+  oflush
+
+  for r ulong restarts bound 10000
+    ok = run_restart r
+    if eq ok 1
+      break
+    end
+  end
+
+  if eq get g_found 0 1
+    m_ver = expand_and_verify
+    ostr s_win
+    odec get g_q 0
+    ostr s_n
+    odec get g_n 0
+    ostr s_d
+    odec get g_d 0
+    ostr s_m
+    odec m_ver
+    ostr s_nl
+    if eq m_ver m_tot
+      ostr s_verok
+      print_expanded m_ver
+      ret 0
+    else
+      ostr s_verfl
+      oflush
+      ret 99
+    end
+  end
+
+  ostr s_done
+  odec get g_found 0
+  ostr s_be
+  odec get g_best_e 0
+  ostr s_nl
+  oflush
+  ret 0
+end

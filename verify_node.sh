@@ -167,6 +167,8 @@ compile_native "$ROOT/src/omsci_omfhe02_rlwe_bfv_n8192_depth4.om" "$WORK/omsci_o
 compile_native "$ROOT/src/omsci_labs_10_world_records_n204_537.om" "$WORK/omsci_labs_10_world_records_n204_537"
 compile_native "$ROOT/src/omsci_omzk03_labs234_fp2_stark.om" "$WORK/omsci_omzk03_labs234_fp2_stark"
 compile_native "$ROOT/src/omsci_butson_hadamard_bh122_6.om" "$WORK/omsci_butson_hadamard_bh122_6"
+compile_native "$ROOT/src/omsci_labs_8_world_records_n235_442.om" "$WORK/omsci_labs_8_world_records_n235_442"
+compile_native "$ROOT/src/omsci_omzk04_bh46_fp2_stark.om" "$WORK/omsci_omzk04_bh46_fp2_stark"
 compile_native "$ROOT/src/omsci_integer_welch_superposition_collider.om" "$WORK/omsci_integer_welch_superposition_collider"
 
 "$WORK/omsci_core" < /dev/null >/dev/null
@@ -265,6 +267,8 @@ $ROOT/paper/omfhe02_rlwe_bfv_n8192_depth4.omp
 $ROOT/paper/labs_10_world_records_n204_537.omp
 $ROOT/paper/omzk03_labs234_fp2_stark.omp
 $ROOT/paper/butson_hadamard_bh122_6.omp
+$ROOT/paper/labs_8_world_records_n235_442.omp
+$ROOT/paper/omzk04_bh46_fp2_stark.omp
 "
 
 CNT=0
@@ -445,11 +449,15 @@ printf 'CAPS' | "$WORK/omsci_omzk03_labs234_fp2_stark" > "$WORK/regen_omzk03.omp
 cmp -s "$ROOT/paper/omzk03_labs234_fp2_stark.omp" "$WORK/regen_omzk03.omp"
 printf 'CAPS' | "$WORK/omsci_butson_hadamard_bh122_6" > "$WORK/regen_bh122.omp"
 cmp -s "$ROOT/paper/butson_hadamard_bh122_6.omp" "$WORK/regen_bh122.omp"
+printf 'CAPS' | "$WORK/omsci_labs_8_world_records_n235_442" > "$WORK/regen_labs8.omp"
+cmp -s "$ROOT/paper/labs_8_world_records_n235_442.omp" "$WORK/regen_labs8.omp"
+printf 'CAPS' | "$WORK/omsci_omzk04_bh46_fp2_stark" > "$WORK/regen_omzk04.omp"
+cmp -s "$ROOT/paper/omzk04_bh46_fp2_stark.omp" "$WORK/regen_omzk04.omp"
 printf 'CAPS' | "$WORK/omsci_integer_welch_superposition_collider" > "$WORK/regen_welch.omp"
 cmp -s "$ROOT/paper/integer_welch_superposition_collider.omp" "$WORK/regen_welch.omp"
 
 AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
-echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=75/75 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
+echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=77/77 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
   WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"

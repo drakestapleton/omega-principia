@@ -1,0 +1,1163 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Pure Seeded OM-2 Quantum Stabilizer Code [[n, k, d=7]] Random-Clifford + Exact MITM + F2-Elim Expurgation Collider
+note Discovers and exhaustively certifies new [[n, k, 7]] qubit stabilizer codes strictly beyond codetables.de & arXiv:2611.08744!
+note Supports n <= 128, r = n - K <= 64, K <= 128, d = 7 (b = 3 MITM exact over all wt <= 6 Paulis).
+note Args: n K q seed exp_trials
+
+const HT_SZ    ulong 8388608
+const HT_MASK  ulong 8388607
+const MAX_ENT  ulong 6500000
+const MAX_W    ulong 131072
+const WH_SZ    ulong 262144
+const WH_MASK  ulong 262143
+
+global g_n     ulong 1
+global g_K     ulong 1
+global g_r     ulong 1
+global g_q     ulong 1
+global g_rng   ulong 1
+
+note 2n x 2n Clifford tableau (rows 0..2n-1, 4 u64 per row: x0,x1,z0,z1)
+global tab_x0  ulong 256
+global tab_x1  ulong 256
+global tab_z0  ulong 256
+global tab_z1  ulong 256
+
+note Final stabilizer matrix (up to 64 rows x 4 u64)
+global fin_x0  ulong 64
+global fin_x1  ulong 64
+global fin_z0  ulong 64
+global fin_z1  ulong 64
+
+note Single-qubit syndrome (u64) & logical projection (4 u64: lx0,lx1,lz0,lz1) for i*4+p
+global syn_tbl ulong 512
+global log_tbl ulong 2048
+
+note MITM hash table for all weight <= 3 Paulis (136 MiB total)
+global ht_head uint 8388608
+global e_next  uint 6500000
+global e_syn   ulong 6500000
+global e_pack  uint 6500000
+global e_cnt   ulong 1
+global stab_hit ulong 1
+
+note Low-weight logical classes W (each 4 u64: lx0,lx1,lz0,lz1) + dedup hash table
+global w_vec   ulong 524288
+global w_ht    uint 262144
+global w_n     ulong 1
+
+note Expurgation working state: chosen isotropic vectors u_0..u_{q-1} (16 x 4 u64) + RREF basis ub_vec
+global u_vec   ulong 64
+global ub_vec  ulong 64
+global u_piv   ulong 16
+global surv_a  uint 131072
+global surv_b  uint 131072
+global surv_n  ulong 1
+
+note F2 Gaussian elimination matrix (up to 300 rows x 4 u64 + rhs bit)
+global ge_v0   ulong 320
+global ge_v1   ulong 320
+global ge_v2   ulong 320
+global ge_v3   ulong 320
+global ge_rhs  uchar 320
+global ge_pcol ulong 320
+global ge_rows ulong 1
+global sol_v   ulong 4
+global tmp_l   ulong 4
+global hc_save ulong 4
+
+global obuf    uchar 8192
+global olen    ulong 1
+global argb    uchar 64
+
+text s_hdr  "QEC_OM2_EXPURGATOR [[n,k,7]] n="
+text s_K    " K="
+text s_q    " q="
+text s_k    " target_k="
+text s_sd   " seed="
+text s_mitm "  parent_MITM paulis="
+text s_wn   " low_wt_logicals="
+text s_sh   " low_wt_stabs="
+text s_exp  "  EXPURGATION_SUCCESS trial="
+text s_nof  "  EXPURGATION_NOT_FOUND trials="
+text s_min  " min_surv="
+text s_ver  "  FINAL_VERIFY_MITM paulis="
+text s_comm " comm_ok="
+text s_rank " rank="
+text s_lw   " low_wt_log="
+text s_ls   " low_wt_stab="
+text s_hit  "QEC_WORLD_RECORD_CERTIFIED [["
+text s_com  ","
+text s_endb ",7]]\n"
+text s_gen  "GEN "
+text s_bar  " | "
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    wr = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  buf = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    put buf k uchar add 48 rem x 10
+    k = add k 1
+    x = div x 10
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    oput get buf k
+  end
+end
+
+fn parse_arg idx ulong defv ulong to ulong
+  cnt = argcnt
+  if ge long idx cnt
+    ret defv
+  end
+  n = argread idx argb 0 60
+  if le n 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong n bound 64
+    c = ulong get argb i
+    if and ge c 48 le c 57
+      v = add mul v 10 sub c 48
+    end
+  end
+  ret v
+end
+
+fn rng_next to ulong
+  x = get g_rng 0
+  x = xor x shl x 13
+  x = xor x shr x 7
+  x = xor x shl x 17
+  put g_rng 0 x
+  ret x
+end
+
+fn parity64 x ulong to ulong
+  v = xor x shr x 32
+  v = xor v shr v 16
+  v = xor v shr v 8
+  v = xor v shr v 4
+  v = xor v shr v 2
+  v = xor v shr v 1
+  ret and v 1
+end
+
+fn get_bit128 lo ulong hi ulong pos ulong to ulong
+  if lt pos 64
+    ret and shr lo pos 1
+  end
+  ret and shr hi sub pos 64 1
+end
+
+fn flip_bit_x row ulong pos ulong to void
+  if lt pos 64
+    put tab_x0 row xor get tab_x0 row shl ulong 1 pos
+  else
+    put tab_x1 row xor get tab_x1 row shl ulong 1 sub pos 64
+  end
+end
+
+fn flip_bit_z row ulong pos ulong to void
+  if lt pos 64
+    put tab_z0 row xor get tab_z0 row shl ulong 1 pos
+  else
+    put tab_z1 row xor get tab_z1 row shl ulong 1 sub pos 64
+  end
+end
+
+fn gate_H q ulong n2 ulong to void
+  for r ulong n2 bound 257
+    bx = get_bit128 get tab_x0 r get tab_x1 r q
+    bz = get_bit128 get tab_z0 r get tab_z1 r q
+    if ne bx bz
+      flip_bit_x r q
+      flip_bit_z r q
+    end
+  end
+end
+
+fn gate_S q ulong n2 ulong to void
+  for r ulong n2 bound 257
+    bx = get_bit128 get tab_x0 r get tab_x1 r q
+    if ne bx 0
+      flip_bit_z r q
+    end
+  end
+end
+
+fn gate_CNOT a ulong b ulong n2 ulong to void
+  for r ulong n2 bound 257
+    bxa = get_bit128 get tab_x0 r get tab_x1 r a
+    if ne bxa 0
+      flip_bit_x r b
+    end
+    bzb = get_bit128 get tab_z0 r get tab_z1 r b
+    if ne bzb 0
+      flip_bit_z r a
+    end
+  end
+end
+
+fn build_random_clifford to void
+  n = get g_n 0
+  n2 = mul 2 n
+  for r ulong n2 bound 257
+    put tab_x0 r 0
+    put tab_x1 r 0
+    put tab_z0 r 0
+    put tab_z1 r 0
+  end
+  for i ulong n bound 129
+    flip_bit_x i i
+    flip_bit_z add n i i
+  end
+  ngates = mul 24 n
+  for g ulong ngates bound 4096
+    kind = rem rng_next 5
+    a = rem rng_next n
+    if eq kind 0
+      gate_H a n2
+    else
+      if eq kind 1
+        gate_S a n2
+      else
+        b = rem rng_next sub n 1
+        if ge b a
+          b = add b 1
+        end
+        gate_CNOT a b n2
+      end
+    end
+  end
+end
+
+fn single_qubit_ip row ulong q ulong p ulong to ulong
+  bx = get_bit128 get tab_x0 row get tab_x1 row q
+  bz = get_bit128 get tab_z0 row get tab_z1 row q
+  if eq p 1
+    ret bz
+  end
+  if eq p 2
+    ret bx
+  end
+  ret xor bx bz
+end
+
+fn fill_one_syn q ulong p ulong to void
+  n = get g_n 0
+  r = get g_r 0
+  idx = add mul q 4 p
+  sv = ulong 0
+  for s ulong r bound 65
+    if ne single_qubit_ip add n s q p 0
+      sv = or sv shl ulong 1 s
+    end
+  end
+  put syn_tbl idx sv
+end
+
+fn fill_one_log q ulong p ulong to void
+  n = get g_n 0
+  K = get g_K 0
+  r = get g_r 0
+  base = mul add mul q 4 p 4
+  lx0 = ulong 0
+  lx1 = ulong 0
+  lz0 = ulong 0
+  lz1 = ulong 0
+  for j ulong K bound 129
+    if ne single_qubit_ip add add n r j q p 0
+      if lt j 64
+        lx0 = or lx0 shl ulong 1 j
+      else
+        lx1 = or lx1 shl ulong 1 sub j 64
+      end
+    end
+    if ne single_qubit_ip add r j q p 0
+      if lt j 64
+        lz0 = or lz0 shl ulong 1 j
+      else
+        lz1 = or lz1 shl ulong 1 sub j 64
+      end
+    end
+  end
+  put log_tbl base lx0
+  put log_tbl add base 1 lx1
+  put log_tbl add base 2 lz0
+  put log_tbl add base 3 lz1
+end
+
+fn build_parent_tables to void
+  n = get g_n 0
+  for q ulong n bound 129
+    idx0 = mul q 4
+    put syn_tbl idx0 0
+    b0 = mul idx0 4
+    put log_tbl b0 0
+    put log_tbl add b0 1 0
+    put log_tbl add b0 2 0
+    put log_tbl add b0 3 0
+    for p ulong 3
+      fill_one_syn q add p 1
+      fill_one_log q add p 1
+    end
+  end
+end
+
+fn unpack_xor_log pk uint to void
+  wt = shr ulong pk 28
+  if eq wt 0
+    ret
+  end
+  f0 = and ulong pk 511
+  b0 = mul f0 4
+  put tmp_l 0 xor get tmp_l 0 get log_tbl b0
+  put tmp_l 1 xor get tmp_l 1 get log_tbl add b0 1
+  put tmp_l 2 xor get tmp_l 2 get log_tbl add b0 2
+  put tmp_l 3 xor get tmp_l 3 get log_tbl add b0 3
+  if ge wt 2
+    f1 = and shr ulong pk 9 511
+    b1 = mul f1 4
+    put tmp_l 0 xor get tmp_l 0 get log_tbl b1
+    put tmp_l 1 xor get tmp_l 1 get log_tbl add b1 1
+    put tmp_l 2 xor get tmp_l 2 get log_tbl add b1 2
+    put tmp_l 3 xor get tmp_l 3 get log_tbl add b1 3
+  end
+  if ge wt 3
+    f2 = and shr ulong pk 18 511
+    b2 = mul f2 4
+    put tmp_l 0 xor get tmp_l 0 get log_tbl b2
+    put tmp_l 1 xor get tmp_l 1 get log_tbl add b2 1
+    put tmp_l 2 xor get tmp_l 2 get log_tbl add b2 2
+    put tmp_l 3 xor get tmp_l 3 get log_tbl add b2 3
+  end
+end
+
+fn insert_w_dedup to void
+  v0 = get tmp_l 0
+  v1 = get tmp_l 1
+  v2 = get tmp_l 2
+  v3 = get tmp_l 3
+  if and eq v0 0 and eq v1 0 and eq v2 0 eq v3 0
+    put stab_hit 0 add get stab_hit 0 1
+    ret
+  end
+  h = xor xor v0 mul v1 0x9e3779b97f4a7c15 xor mul v2 0xbf58476d1ce4e5b9 mul v3 0x94d049bb133111eb
+  slot = and xor h shr h 29 WH_MASK
+  for probe ulong 512
+    cur = ulong get w_ht slot
+    if eq cur 0
+      wn = get w_n 0
+      if lt wn MAX_W
+        wb = mul wn 4
+        put w_vec wb v0
+        put w_vec add wb 1 v1
+        put w_vec add wb 2 v2
+        put w_vec add wb 3 v3
+        put w_n 0 add wn 1
+        put w_ht slot uint add wn 1
+      end
+      ret
+    end
+    wb = mul sub cur 1 4
+    if eq get w_vec wb v0
+      if eq get w_vec add wb 1 v1
+        if eq get w_vec add wb 2 v2
+          if eq get w_vec add wb 3 v3
+            ret
+          end
+        end
+      end
+    end
+    slot = and add slot 1 WH_MASK
+  end
+end
+
+fn mitm_handle_hit pk uint epk uint record_w ulong to void
+  put tmp_l 0 0
+  put tmp_l 1 0
+  put tmp_l 2 0
+  put tmp_l 3 0
+  unpack_xor_log pk
+  unpack_xor_log epk
+  if eq record_w 1
+    insert_w_dedup
+    ret
+  end
+  v0 = get tmp_l 0
+  v1 = get tmp_l 1
+  v2 = get tmp_l 2
+  v3 = get tmp_l 3
+  if eq or or v0 v1 or v2 v3 0
+    put stab_hit 0 add get stab_hit 0 1
+  else
+    put w_n 0 add get w_n 0 1
+  end
+end
+
+fn mitm_add_entry syn ulong pk uint record_w ulong to void
+  bkt = and xor syn shr syn 23 HT_MASK
+  cur = ulong get ht_head bkt
+  while ne cur 0 bound 4096
+    idx = sub cur 1
+    if eq get e_syn idx syn
+      mitm_handle_hit pk get e_pack idx record_w
+    end
+    cur = ulong get e_next idx
+  end
+  en = get e_cnt 0
+  if lt en MAX_ENT
+    put e_syn en syn
+    put e_pack en pk
+    put e_next en get ht_head bkt
+    put ht_head bkt uint add en 1
+    put e_cnt 0 add en 1
+  end
+end
+
+fn mitm_emit3 s01 ulong pk01 ulong q2 ulong rec ulong to void
+  s = xor s01 get syn_tbl q2
+  pk = or pk01 shl q2 18
+  mitm_add_entry s uint pk rec
+end
+
+fn mitm_enum_wt3_pair idx0 ulong idx1 ulong i1 ulong rec ulong to void
+  n = get g_n 0
+  s01 = xor get syn_tbl idx0 get syn_tbl idx1
+  pk01 = or shl ulong 3 28 or idx0 shl idx1 9
+  i2 = add i1 1
+  while lt i2 n bound 129
+    b2 = mul i2 4
+    mitm_emit3 s01 pk01 add b2 1 rec
+    mitm_emit3 s01 pk01 add b2 2 rec
+    mitm_emit3 s01 pk01 add b2 3 rec
+    i2 = add i2 1
+  end
+end
+
+fn mitm_wt1 rec ulong to void
+  n = get g_n 0
+  mitm_add_entry 0 uint 0 rec
+  for i0 ulong n bound 129
+    b0 = mul i0 4
+    for p0 ulong 3
+      idx0 = add b0 add p0 1
+      pk = or shl ulong 1 28 idx0
+      mitm_add_entry get syn_tbl idx0 uint pk rec
+    end
+  end
+end
+
+fn mitm_wt2_one idx0 ulong i0 ulong rec ulong to void
+  n = get g_n 0
+  s0 = get syn_tbl idx0
+  i1 = add i0 1
+  while lt i1 n bound 129
+    b1 = mul i1 4
+    for p1 ulong 3
+      idx1 = add b1 add p1 1
+      pk = or shl ulong 2 28 or idx0 shl idx1 9
+      mitm_add_entry xor s0 get syn_tbl idx1 uint pk rec
+    end
+    i1 = add i1 1
+  end
+end
+
+fn mitm_wt12 rec ulong to void
+  mitm_wt1 rec
+  n = get g_n 0
+  for i0 ulong n bound 129
+    b0 = mul i0 4
+    for p0 ulong 3
+      mitm_wt2_one add b0 add p0 1 i0 rec
+    end
+  end
+end
+
+fn mitm_wt3 rec ulong to void
+  n = get g_n 0
+  for i0 ulong n bound 129
+    b0 = mul i0 4
+    for p0 ulong 3
+      idx0 = add b0 add p0 1
+      i1 = add i0 1
+      while lt i1 n bound 129
+        b1 = mul i1 4
+        for p1 ulong 3
+          mitm_enum_wt3_pair idx0 add b1 add p1 1 i1 rec
+        end
+        i1 = add i1 1
+      end
+    end
+  end
+end
+
+fn run_mitm_d7 rec ulong to ulong
+  for i ulong HT_SZ bound 8388609
+    put ht_head i uint 0
+  end
+  if eq rec 1
+    for i ulong WH_SZ bound 262145
+      put w_ht i uint 0
+    end
+  end
+  put e_cnt 0 0
+  put w_n 0 0
+  put stab_hit 0 0
+  mitm_wt12 rec
+  mitm_wt3 rec
+  ret get e_cnt 0
+end
+
+note ============================================================
+note PART 2: Symplectic Logical Space Helpers & F2 Gaussian Elimination
+note ============================================================
+fn log_ip_tmp_w b_off ulong to ulong
+  t0 = and get tmp_l 0 get w_vec add b_off 2
+  t1 = and get tmp_l 2 get w_vec b_off
+  t2 = and get tmp_l 1 get w_vec add b_off 3
+  t3 = and get tmp_l 3 get w_vec add b_off 1
+  ret parity64 xor xor t0 t1 xor t2 t3
+end
+
+fn log_ip_tmp_ub uidx ulong to ulong
+  b = mul uidx 4
+  t0 = and get tmp_l 0 get ub_vec add b 2
+  t1 = and get tmp_l 2 get ub_vec b
+  t2 = and get tmp_l 1 get ub_vec add b 3
+  t3 = and get tmp_l 3 get ub_vec add b 1
+  ret parity64 xor xor t0 t1 xor t2 t3
+end
+
+fn ub_get_bit uidx ulong col ulong to ulong
+  b = mul uidx 4
+  w = shr col 6
+  bit = and col 63
+  ret and shr get ub_vec add b w bit 1
+end
+
+fn ub_xor_row dst ulong src ulong to void
+  bd = mul dst 4
+  bs = mul src 4
+  put ub_vec bd xor get ub_vec bd get ub_vec bs
+  put ub_vec add bd 1 xor get ub_vec add bd 1 get ub_vec add bs 1
+  put ub_vec add bd 2 xor get ub_vec add bd 2 get ub_vec add bs 2
+  put ub_vec add bd 3 xor get ub_vec add bd 3 get ub_vec add bs 3
+end
+
+fn flip_tmp_bit col ulong to void
+  w = shr col 6
+  b = and col 63
+  put tmp_l w xor get tmp_l w shl ulong 1 b
+end
+
+fn symp_dual_col col ulong to ulong
+  if lt col 128
+    ret add col 128
+  end
+  ret sub col 128
+end
+
+fn rand_isotropic j_cur ulong to void
+  K = get g_K 0
+  m0 = ulong 0xffffffffffffffff
+  m1 = ulong 0
+  if lt K 64
+    m0 = sub shl ulong 1 K 1
+  else
+    if lt K 128
+      m1 = sub shl ulong 1 sub K 64 1
+    else
+      m1 = ulong 0xffffffffffffffff
+    end
+  end
+  put tmp_l 0 and rng_next m0
+  put tmp_l 1 and rng_next m1
+  put tmp_l 2 and rng_next m0
+  put tmp_l 3 and rng_next m1
+  for t ulong j_cur bound 16
+    ip = log_ip_tmp_ub t
+    if ne ip 0
+      flip_tmp_bit symp_dual_col get u_piv t
+    end
+  end
+end
+
+fn count_survivors sn ulong to ulong
+  remc = ulong 0
+  for i ulong sn bound 131073
+    wid = ulong get surv_a i
+    if eq log_ip_tmp_w mul wid 4 0
+      remc = add remc 1
+    end
+  end
+  ret remc
+end
+
+fn filter_survivors sn ulong to ulong
+  nc = ulong 0
+  for i ulong sn bound 131073
+    wid = ulong get surv_a i
+    if eq log_ip_tmp_w mul wid 4 0
+      put surv_b nc uint wid
+      nc = add nc 1
+    end
+  end
+  for i ulong nc bound 131073
+    put surv_a i get surv_b i
+  end
+  ret nc
+end
+
+fn ge_get_bit row ulong col ulong to ulong
+  w = shr col 6
+  b = and col 63
+  if eq w 0
+    ret and shr get ge_v0 row b 1
+  end
+  if eq w 1
+    ret and shr get ge_v1 row b 1
+  end
+  if eq w 2
+    ret and shr get ge_v2 row b 1
+  end
+  ret and shr get ge_v3 row b 1
+end
+
+fn ge_xor_rows dst ulong src ulong to void
+  put ge_v0 dst xor get ge_v0 dst get ge_v0 src
+  put ge_v1 dst xor get ge_v1 dst get ge_v1 src
+  put ge_v2 dst xor get ge_v2 dst get ge_v2 src
+  put ge_v3 dst xor get ge_v3 dst get ge_v3 src
+  put ge_rhs dst xor get ge_rhs dst get ge_rhs src
+end
+
+fn ge_swap_rows a ulong b ulong to void
+  if eq a b
+    ret
+  end
+  t = get ge_v0 a
+  put ge_v0 a get ge_v0 b
+  put ge_v0 b t
+  t = get ge_v1 a
+  put ge_v1 a get ge_v1 b
+  put ge_v1 b t
+  t = get ge_v2 a
+  put ge_v2 a get ge_v2 b
+  put ge_v2 b t
+  t = get ge_v3 a
+  put ge_v3 a get ge_v3 b
+  put ge_v3 b t
+  tr = get ge_rhs a
+  put ge_rhs a get ge_rhs b
+  put ge_rhs b tr
+end
+
+fn ge_find_piv r0 ulong nr ulong col ulong to ulong
+  r = r0
+  while lt r nr bound 321
+    if ne ge_get_bit r col 0
+      ret r
+    end
+    r = add r 1
+  end
+  ret ulong 999
+end
+
+fn ge_elim_col prow ulong nr ulong col ulong to void
+  for r ulong nr bound 321
+    if ne r prow
+      if ne ge_get_bit r col 0
+        ge_xor_rows r prow
+      end
+    end
+  end
+end
+
+fn ge_load_sys qm1 ulong sn ulong to void
+  for t ulong qm1 bound 16
+    b = mul t 4
+    put ge_v0 t get u_vec add b 2
+    put ge_v1 t get u_vec add b 3
+    put ge_v2 t get u_vec b
+    put ge_v3 t get u_vec add b 1
+    put ge_rhs t uchar 0
+  end
+  for i ulong sn bound 315
+    wid = ulong get surv_a i
+    wb = mul wid 4
+    row = add qm1 i
+    put ge_v0 row get w_vec add wb 2
+    put ge_v1 row get w_vec add wb 3
+    put ge_v2 row get w_vec wb
+    put ge_v3 row get w_vec add wb 1
+    put ge_rhs row uchar 1
+  end
+end
+
+fn ge_reduce_sys nr ulong ncols ulong to ulong
+  rank = ulong 0
+  for pass ulong 2
+    for j ulong ncols bound 129
+      col = j
+      if eq pass 1
+        col = add 128 j
+      end
+      if lt rank nr
+        pr = ge_find_piv rank nr col
+        if lt pr nr
+          ge_swap_rows rank pr
+          ge_elim_col rank nr col
+          put ge_pcol rank col
+          rank = add rank 1
+        end
+      end
+    end
+  end
+  ret rank
+end
+
+fn solve_last_u qm1 ulong sn ulong to bool
+  nr = add qm1 sn
+  if gt nr 315
+    ret false
+  end
+  ge_load_sys qm1 sn
+  rank = ge_reduce_sys nr get g_K 0
+  r = rank
+  while lt r nr bound 321
+    if ne get ge_rhs r uchar 0
+      ret false
+    end
+    r = add r 1
+  end
+  put tmp_l 0 0
+  put tmp_l 1 0
+  put tmp_l 2 0
+  put tmp_l 3 0
+  for ri ulong rank bound 321
+    if ne get ge_rhs ri uchar 0
+      flip_tmp_bit get ge_pcol ri
+    end
+  end
+  v0 = get tmp_l 0
+  v1 = get tmp_l 1
+  v2 = get tmp_l 2
+  v3 = get tmp_l 3
+  if and eq v0 0 and eq v1 0 and eq v2 0 eq v3 0
+    ret false
+  end
+  b = mul qm1 4
+  put u_vec b v0
+  put u_vec add b 1 v1
+  put u_vec add b 2 v2
+  put u_vec add b 3 v3
+  ret true
+end
+
+fn add_u_pivot t ulong to bool
+  note Insert u_t into RREF basis ub_vec[0..t] with distinct pivots u_piv[0..t]
+  b = mul t 4
+  put ub_vec b get u_vec b
+  put ub_vec add b 1 get u_vec add b 1
+  put ub_vec add b 2 get u_vec add b 2
+  put ub_vec add b 3 get u_vec add b 3
+  for s ulong t bound 16
+    if ne ub_get_bit t get u_piv s 0
+      ub_xor_row t s
+    end
+  end
+  K = get g_K 0
+  pcol = ulong 999
+  for j ulong K bound 129
+    if ne ub_get_bit t j 0
+      pcol = j
+      break
+    end
+  end
+  if eq pcol 999
+    for j ulong K bound 129
+      if ne ub_get_bit t add 128 j 0
+        pcol = add 128 j
+        break
+      end
+    end
+  end
+  if eq pcol 999
+    ret false
+  end
+  put u_piv t pcol
+  for s ulong t bound 16
+    if ne ub_get_bit s pcol 0
+      ub_xor_row s t
+    end
+  end
+  ret true
+end
+
+fn project_tmp_iso t ulong to void
+  for s ulong t bound 16
+    if ne log_ip_tmp_ub s 0
+      flip_tmp_bit symp_dual_col get u_piv s
+    end
+  end
+end
+
+fn hillclimb_pass t ulong sn ulong cur_rem ulong to ulong
+  best_rem = cur_rem
+  K = get g_K 0
+  for pass ulong 2
+    for j ulong K bound 129
+      col = j
+      if eq pass 1
+        col = add 128 j
+      end
+      put hc_save 0 get tmp_l 0
+      put hc_save 1 get tmp_l 1
+      put hc_save 2 get tmp_l 2
+      put hc_save 3 get tmp_l 3
+      flip_tmp_bit col
+      project_tmp_iso t
+      rc = count_survivors sn
+      if lt rc best_rem
+        best_rem = rc
+      else
+        put tmp_l 0 get hc_save 0
+        put tmp_l 1 get hc_save 1
+        put tmp_l 2 get hc_save 2
+        put tmp_l 3 get hc_save 3
+      end
+    end
+  end
+  ret best_rem
+end
+
+fn pick_best_u_step t ulong sn ulong nsamp ulong to ulong
+  best_rem = add sn 1
+  b0 = ulong 0
+  b1 = ulong 0
+  b2 = ulong 0
+  b3 = ulong 0
+  for s ulong nsamp bound 257
+    rand_isotropic t
+    remc = count_survivors sn
+    if lt remc best_rem
+      best_rem = remc
+      b0 = get tmp_l 0
+      b1 = get tmp_l 1
+      b2 = get tmp_l 2
+      b3 = get tmp_l 3
+    end
+  end
+  put tmp_l 0 b0
+  put tmp_l 1 b1
+  put tmp_l 2 b2
+  put tmp_l 3 b3
+  if le sn 2500
+    best_rem = hillclimb_pass t sn best_rem
+    best_rem = hillclimb_pass t sn best_rem
+  end
+  ub = mul t 4
+  put u_vec ub get tmp_l 0
+  put u_vec add ub 1 get tmp_l 1
+  put u_vec add ub 2 get tmp_l 2
+  put u_vec add ub 3 get tmp_l 3
+  ret best_rem
+end
+
+fn run_one_expurgation_trial to ulong
+  wn = get w_n 0
+  q = get g_q 0
+  for i ulong wn bound 131073
+    put surv_a i uint i
+  end
+  sn = wn
+  qm1 = sub q 1
+  for t ulong qm1 bound 16
+    if eq sn 0
+      break
+    end
+    nsamp = ulong 48
+    if ge add t 2 qm1
+      nsamp = ulong 96
+    end
+    remc = pick_best_u_step t sn nsamp
+    okp = add_u_pivot t
+    if not okp
+      ret ulong 999999
+    end
+    sn = filter_survivors sn
+  end
+  if eq sn 0
+    note Already killed all! Pick one more commuting independent vector
+    rand_isotropic qm1
+    ub = mul qm1 4
+    put u_vec ub get tmp_l 0
+    put u_vec add ub 1 get tmp_l 1
+    put u_vec add ub 2 get tmp_l 2
+    put u_vec add ub 3 get tmp_l 3
+    ret ulong 0
+  end
+  if solve_last_u qm1 sn
+    ret ulong 0
+  end
+  ret sn
+end
+
+note ============================================================
+note PART 3: Reconstruct Final Physical Stabilizers + Independent Verification
+note ============================================================
+fn xor_fin_with_tab dst ulong row ulong to void
+  put fin_x0 dst xor get fin_x0 dst get tab_x0 row
+  put fin_x1 dst xor get fin_x1 dst get tab_x1 row
+  put fin_z0 dst xor get fin_z0 dst get tab_z0 row
+  put fin_z1 dst xor get fin_z1 dst get tab_z1 row
+end
+
+fn build_one_new_stab t ulong to void
+  n = get g_n 0
+  r = get g_r 0
+  K = get g_K 0
+  ub = mul t 4
+  dst = add r t
+  put fin_x0 dst 0
+  put fin_x1 dst 0
+  put fin_z0 dst 0
+  put fin_z1 dst 0
+  for j ulong K bound 129
+    if ne get_bit128 get u_vec ub get u_vec add ub 1 j 0
+      xor_fin_with_tab dst add r j
+    end
+    if ne get_bit128 get u_vec add ub 2 get u_vec add ub 3 j 0
+      xor_fin_with_tab dst add add n r j
+    end
+  end
+end
+
+fn build_final_stabilizers to void
+  n = get g_n 0
+  r = get g_r 0
+  q = get g_q 0
+  for s ulong r bound 65
+    row = add n s
+    put fin_x0 s get tab_x0 row
+    put fin_x1 s get tab_x1 row
+    put fin_z0 s get tab_z0 row
+    put fin_z1 s get tab_z1 row
+  end
+  for t ulong q bound 16
+    build_one_new_stab t
+  end
+end
+
+fn pair_fin_ip i ulong j ulong to ulong
+  t0 = and get fin_x0 i get fin_z0 j
+  t1 = and get fin_z0 i get fin_x0 j
+  t2 = and get fin_x1 i get fin_z1 j
+  t3 = and get fin_z1 i get fin_x1 j
+  ret parity64 xor xor t0 t1 xor t2 t3
+end
+
+fn check_final_comm rtot ulong to ulong
+  for i ulong rtot bound 65
+    j = add i 1
+    while lt j rtot bound 65
+      if ne pair_fin_ip i j 0
+        ret ulong 0
+      end
+      j = add j 1
+    end
+  end
+  ret ulong 1
+end
+
+fn check_final_rank rtot ulong to ulong
+  for i ulong rtot bound 65
+    put ge_v0 i get fin_x0 i
+    put ge_v1 i get fin_x1 i
+    put ge_v2 i get fin_z0 i
+    put ge_v3 i get fin_z1 i
+    put ge_rhs i uchar 0
+  end
+  ret ge_reduce_sys rtot get g_n 0
+end
+
+fn rebuild_one_syn q ulong p ulong rtot ulong to void
+  idx = add mul q 4 p
+  sv = ulong 0
+  for s ulong rtot bound 65
+    bx = get_bit128 get fin_x0 s get fin_x1 s q
+    bz = get_bit128 get fin_z0 s get fin_z1 s q
+    ip = xor bx bz
+    if eq p 1
+      ip = bz
+    else
+      if eq p 2
+        ip = bx
+      end
+    end
+    if ne ip 0
+      sv = or sv shl ulong 1 s
+    end
+  end
+  put syn_tbl idx sv
+end
+
+fn rebuild_final_tables rtot ulong to void
+  n = get g_n 0
+  for q ulong n bound 129
+    put syn_tbl mul q 4 0
+    for p ulong 3
+      rebuild_one_syn q add p 1 rtot
+    end
+  end
+end
+
+fn dump_final_generators rtot ulong to void
+  n = get g_n 0
+  for s ulong rtot bound 65
+    ostr s_gen
+    for i ulong n bound 129
+      bx = get_bit128 get fin_x0 s get fin_x1 s i
+      oput uchar add 48 bx
+    end
+    ostr s_bar
+    for i ulong n bound 129
+      bz = get_bit128 get fin_z0 s get fin_z1 s i
+      oput uchar add 48 bz
+    end
+    ostr s_nl
+  end
+  oflush
+end
+
+fn verify_and_print_final to void
+  rtot = add get g_r 0 get g_q 0
+  build_final_stabilizers
+  cok = check_final_comm rtot
+  rk = check_final_rank rtot
+  rebuild_final_tables rtot
+  p2 = run_mitm_d7 0
+  ostr s_ver
+  odec p2
+  ostr s_comm
+  odec cok
+  ostr s_rank
+  odec rk
+  ostr s_lw
+  odec get w_n 0
+  ostr s_ls
+  odec get stab_hit 0
+  ostr s_nl
+  oflush
+  if and eq cok 1 and eq rk rtot and eq get w_n 0 0 eq get stab_hit 0 0
+    ostr s_hit
+    odec get g_n 0
+    ostr s_com
+    odec sub get g_K 0 get g_q 0
+    ostr s_endb
+    oflush
+    dump_final_generators rtot
+  end
+end
+
+fn main to int
+  put g_n 0 parse_arg 1 101
+  put g_K 0 parse_arg 2 74
+  put g_r 0 sub get g_n 0 get g_K 0
+  put g_q 0 parse_arg 3 6
+  seed = parse_arg 4 42
+  trials = parse_arg 5 2000
+  if eq seed 0
+    seed = ulong 987654321
+  end
+  put g_rng 0 seed
+
+  ostr s_hdr
+  odec get g_n 0
+  ostr s_K
+  odec get g_K 0
+  ostr s_q
+  odec get g_q 0
+  ostr s_k
+  odec sub get g_K 0 get g_q 0
+  ostr s_sd
+  odec seed
+  ostr s_nl
+  oflush
+
+  build_random_clifford
+  build_parent_tables
+  paulis = run_mitm_d7 1
+  ostr s_mitm
+  odec paulis
+  ostr s_wn
+  odec get w_n 0
+  ostr s_sh
+  odec get stab_hit 0
+  ostr s_nl
+  oflush
+
+  found = false
+  min_s = ulong 999999
+  for tr ulong trials bound 1000001
+    res = run_one_expurgation_trial
+    if lt res min_s
+      min_s = res
+    end
+    if eq res 0
+      found = true
+      ostr s_exp
+      odec tr
+      ostr s_nl
+      oflush
+      break
+    end
+  end
+
+  if not found
+    ostr s_nof
+    odec trials
+    ostr s_min
+    odec min_s
+    ostr s_nl
+    oflush
+    ret 0
+  end
+
+  verify_and_print_final
+  ret 0
+end

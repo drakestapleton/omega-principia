@@ -170,6 +170,7 @@ compile_om "$ROOT/src/omsci_hec_contraction_prover.om" "$ROOT/build/omsci_hec_co
 compile_om "$ROOT/src/omsci_hec_n6_seven_new_facet_orbits_publish.om" "$ROOT/build/omsci_hec_n6_seven_new_facet_orbits_publish"
 compile_om "$ROOT/src/omsci_qec_stabilizer_world_records.om" "$ROOT/build/omsci_qec_stabilizer_world_records"
 compile_om "$ROOT/src/omsci_qec_expurgate.om" "$ROOT/build/omsci_qec_expurgate"
+compile_om "$ROOT/src/omsci_qec_expurgate_hc.om" "$ROOT/build/omsci_qec_expurgate_hc"
 compile_om "$ROOT/src/omsci_qec_expurgate_d5_256.om" "$ROOT/build/omsci_qec_expurgate_d5_256"
 compile_om "$ROOT/src/omsci_qec_stabilizer_world_records_publish.om" "$ROOT/build/omsci_qec_stabilizer_world_records_publish"
 compile_om "$ROOT/src/omsci_matmul_dyadic_world_records.om" "$ROOT/build/omsci_matmul_dyadic_world_records"
@@ -1641,11 +1642,12 @@ fi
     proofs/HecN6SevenFacets/NewHEC6Facet_1.lean proofs/HecN6SevenFacets/NewHEC6Facet_2.lean proofs/HecN6SevenFacets/NewHEC6Facet_3.lean proofs/HecN6SevenFacets/NewHEC6Facet_4.lean proofs/HecN6SevenFacets/NewHEC6Facet_5.lean proofs/HecN6SevenFacets/NewHEC6Facet_6.lean proofs/HecN6SevenFacets/NewHEC6Facet_7.lean \
     receipts/wolfram_hec_n6_seven_new_facet_orbits_checks.md \
     paper/hec_n6_seven_new_facet_orbits.omp paper/hec_n6_seven_new_facet_orbits.tex paper/hec_n6_seven_new_facet_orbits.pdf paper/hec_n6_seven_new_facet_orbits.zenodo.json paper/hec_n6_seven_new_facet_orbits.CITATION.cff paper/hec_n6_seven_new_facet_orbits.publication.json \
-    src/omsci_qec_stabilizer_world_records.om src/omsci_qec_expurgate.om src/omsci_qec_expurgate_d5_256.om src/omsci_qec_stabilizer_world_records_publish.om \
-    proofs/QecStabilizerRecords/QECSoundness.lean proofs/QecStabilizerRecords/QECSoundnessD5.lean \
+    src/omsci_qec_stabilizer_world_records.om src/omsci_qec_expurgate.om src/omsci_qec_expurgate_hc.om src/omsci_qec_expurgate_d5_256.om src/omsci_qec_stabilizer_world_records_publish.om \
+    proofs/QecStabilizerRecords/QECSoundness.lean proofs/QecStabilizerRecords/QECSoundnessD5.lean proofs/QecStabilizerRecords/QECExactDist.lean \
     proofs/QecStabilizerRecords/QEC101_68_7_Def.lean proofs/QecStabilizerRecords/QEC101_68_7_Cert.lean proofs/QecStabilizerRecords/stabilizers_101_68_7.log \
     proofs/QecStabilizerRecords/QEC104_71_7_Def.lean proofs/QecStabilizerRecords/QEC104_71_7_Cert.lean proofs/QecStabilizerRecords/stabilizers_104_71_7.log \
     proofs/QecStabilizerRecords/QEC244_218_5_Def.lean proofs/QecStabilizerRecords/QEC244_218_5_Cert.lean proofs/QecStabilizerRecords/stabilizers_244_218_5.log \
+    proofs/QecStabilizerRecords/REPRODUCE.md \
     receipts/wolfram_qec_stabilizer_world_records_checks.md \
     paper/qec_stabilizer_world_records.omp paper/qec_stabilizer_world_records.tex paper/qec_stabilizer_world_records.pdf paper/qec_stabilizer_world_records.zenodo.json paper/qec_stabilizer_world_records.CITATION.cff paper/qec_stabilizer_world_records.publication.json \
     src/omsci_matmul_dyadic_world_records.om src/omsci_matmul_oblique_v4.om src/omsci_matmul_dyadic_world_records_publish.om \

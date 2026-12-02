@@ -27,7 +27,9 @@ nvidia_mods: 0
 xid_delta: 0
 peak_tflops: 961.246
 total_tflops_executed: 230.897
-nanoda_replay: "omitted (comparator/nanoda not installed on Spark)"
+nanoda_replay: "PASS (Palomar comparator + lean4export + nanoda_bin + landrun: Your solution is okay!)"
+zenodo_doi: "10.5281/zenodo.24733989"
+zenodo_url: "https://zenodo.org/records/24733989"
 ---
 
 # 1-PFLOP Omega Principia Collider Audit — `VP ≠ VNP Over Every Field`
@@ -43,8 +45,10 @@ nanoda_replay: "omitted (comparator/nanoda not installed on Spark)"
   - By contrast, Theorem D.2 Step 7's extremal non-Euclidean rank price $d(a,b) = \sqrt{\mathrm{rk}(a-b)}$ achieves $D(\mu)^2/D(1)^2 = \mu$, has negative Gram eigenvalue `-0.5` already at $\mu=2$, yet **universally satisfies Reshetnyak's 4-point CAT(0) inequality** (proved for all $\mu$ in Lean 4 `snowflake_reshetnyak_universal`, and exhaustively verified with `0` violations across `65,536` $\mathrm{Mat}_2$ quadruples and **`134,217,728`** $\mathrm{Mat}_3$ quadruples) and has `0/512` cube-barycenter violations on $\mathrm{Mat}_3(\mathbb{F}_2)$.
 - **Lean 4 Companion Verification:** `12/12` theorems PASS (`0 sorry`, `0 native_decide`), `#print axioms`: `[propext, Classical.choice, Quot.sound]`, `4/4` broken-model negative controls (`broken_model_controls`: `neg_ctrl_l1_hamming_violates_reshetnyak`, `neg_ctrl_rank_metric_exceeds_euclidean_cap`, `neg_ctrl_xor_gadget_broken_edge_fails`, `neg_ctrl_char2_perm_collapses_to_det`, refuted in Lean 4).
 - **Honest Scope Boundaries:**
-  1. Secondary `nanoda` / `Comparator` kernel replay was omitted because `comparator`/`nanoda` is not installed on Spark (recorded in `experiments/vpvnp_1pflop_collider/spark_lean433_recheck.txt`; primary Lean 4.33.1 kernel re-verified all `9,027/9,027` Lake jobs).
-  2. Remark N.6 (determinantal complexity consequence over $\mathbb{C}$) is explicitly unformalized in the upstream Lean development, as disclosed in Section 3 and Appendix Q of the PDF.
+  1. Secondary `nanoda` / `comparator` kernel replay **PASSED** on DGX Spark via the pinned Palomar verifier stack (`go 1.27.4`, `comparator` @ `57567492`, `lean4export` @ `v4.33.0`, Rust `nanoda_bin` @ `68d5ca9d`, Landlock `landrun` @ `811cfff5`): `nanoda kernel accepts the solution`, `Lean default kernel accepts the solution`, `Your solution is okay!`, `PASS comparator.json` (`experiments/vpvnp_1pflop_collider/spark_nanoda_comparator.txt`).
+  2. 3-node bit-exact `.omp` capsule parity verified across Apple Silicon macOS (`a64macos`), DGX Spark Grace ARM64 (`a64linux`), and Raspberry Pi 5 ARM64 (`hub`, `a64linux`): identical SHA-256 `c9aca7a0031d73336bd30c011a90e666150cabe915c3938c89a017f6b8ecfc1a` (`experiments/vpvnp_1pflop_collider/pi5_om2_parity.txt`).
+  3. Remark N.6 (determinantal complexity consequence) is explicitly unformalized in the upstream Lean development, as disclosed in Section 3 and Appendix Q of the PDF — and is formally closed in our companion frontier paper (`vpvnp_frontier_extensions`).
+  4. Published live on Zenodo (HTTP 200 verified): https://zenodo.org/records/24733989 (DOI `10.5281/zenodo.24733989`, Concept DOI `10.5281/zenodo.24733988`).
 
 ---
 

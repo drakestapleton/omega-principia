@@ -144,6 +144,10 @@ $ROOT/paper/holon_external_audit.omp
 $ROOT/paper/holon_lorentz_gauge.omp
 $ROOT/paper/holon_omega_bench.omp
 $ROOT/paper/wormhole_cross_isa_dag.omp
+$ROOT/paper/pfr_private_ai_zk.omp
+$ROOT/paper/pfr_qldpc_hw.omp
+$ROOT/paper/pfr_bcg_tr_35b.omp
+$ROOT/paper/pfr_dropin_serve.omp
 "
 
 for c in $CAPSULES; do

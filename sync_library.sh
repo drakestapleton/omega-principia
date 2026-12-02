@@ -148,6 +148,7 @@ $ROOT/paper/pfr_private_ai_zk.omp
 $ROOT/paper/pfr_qldpc_hw.omp
 $ROOT/paper/pfr_bcg_tr_35b.omp
 $ROOT/paper/pfr_dropin_serve.omp
+$ROOT/paper/wormhole_zk_fhe_world.omp
 "
 
 for c in $CAPSULES; do

@@ -170,6 +170,8 @@ $ROOT/paper/fmm_2x2xp_shared_u_quad_world_records.omp
 $ROOT/paper/qecc_248_208_7_d7_world_record.omp
 $ROOT/paper/qecc_252_204_8_d8_world_record.omp
 $ROOT/paper/fmm_2x3xp_hyperoctahedral_triple_records.omp
+$ROOT/paper/pte10_real_quadratic_pell_trio.omp
+$ROOT/paper/labs_17_world_records_n314_n588.omp
 "
 
 for c in $CAPSULES; do

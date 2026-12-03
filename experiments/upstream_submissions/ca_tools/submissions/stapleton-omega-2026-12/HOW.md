@@ -1,0 +1,7 @@
+Construction: Tabu search and simulated annealing row-reduction post-optimization (and greedy column extension followed by tabu search for CA(239; 3, 86, 4) and CA(3769; 6, 18, 3)) implemented in pure seeded Omega (OM-2) on NVIDIA DGX Spark (GB10 / Grace AArch64).
+
+Built from: Each array starts from the corresponding prior table array in `table/arrays/` named in its `claims.csv` `construction` field (`CA_110_2_91_7.txt`, `CA_234_2_172_10.txt`, `CA_232_3_84_4.txt`, `CA_218_3_11_5.txt`, `CA_323_3_33_5.txt`, `CA_606_3_19_6.txt`, `CA_612_3_11_7.txt`, `CA_812_3_11_8.txt`, `CA_915_3_17_8.txt`, `CA_959_3_18_8.txt`, `CA_1727_3_13_10.txt`, `CA_1872_3_14_10.txt`, `CA_2557_3_25_10.txt`, `CA_2558_3_26_10.txt`, `CA_2564_3_27_10.txt`, `CA_2579_3_28_10.txt`, `CA_1870_3_13_11.txt`, `CA_2912_3_15_12.txt`, `CA_3372_3_12_14.txt`, `CA_5255_3_19_14.txt`, `CA_6376_3_19_16.txt`, `CA_329_4_24_3.txt`, `CA_336_4_25_3.txt`, `CA_771_5_14_3.txt`, `CA_916_5_16_3.txt`, `CA_963_5_17_3.txt`, `CA_1028_5_18_3.txt`, `CA_255_6_18_2.txt`, `CA_2443_6_14_3.txt`, `CA_3439_6_17_3.txt`).
+
+Program: Pure seeded OM-2 tabu-search and post-optimization engines published in https://github.com/drakestapleton/omega-principia (commit `66ca89b`) and archived with Lean 4 formal structural theorems and exact verification receipts under the Zenodo DOIs listed in `claims.csv` (`source_detail`). Each array was exhaustively verified with zero missing t-tuples both by the standalone pure OM-2 verifier and by `ca-tools` `ca_verify` (`tools/check_submission.py`).
+
+AI tools used: yes

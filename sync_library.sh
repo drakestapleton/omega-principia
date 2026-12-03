@@ -149,6 +149,9 @@ $ROOT/paper/pfr_qldpc_hw.omp
 $ROOT/paper/pfr_bcg_tr_35b.omp
 $ROOT/paper/pfr_dropin_serve.omp
 $ROOT/paper/wormhole_zk_fhe_world.omp
+$ROOT/paper/butson_hadamard_bh190_6.omp
+$ROOT/paper/can_ca887_t4_k23_v4_world_record.omp
+$ROOT/paper/labs_high_merit_n225_n226_world_records.omp
 "
 
 for c in $CAPSULES; do

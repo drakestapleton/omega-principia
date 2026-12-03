@@ -258,6 +258,9 @@ $ROOT/paper/fmm_six_lille_world_records_dyadic_collapse_lean4.omp
 $ROOT/paper/chebyshev_newton_real_ideal_pte36_lean4.omp
 $ROOT/paper/height15_height20_bek_lehmer_quartic_collapse_lean4.omp
 $ROOT/paper/klein_quartic_psl2f7_cubic_quartic_ramanujan_sos_lean4.omp
+$ROOT/paper/fmm_six_lille_world_records_nonunit_quadrant_lean4.omp
+$ROOT/paper/can_t3_v10_ca2545_k25_decimal_monotonicity_world_record_lean4.omp
+$ROOT/paper/can_t3_v16_ca6374_k19_hexadecimal_world_record_lean4.omp
 "
 
 for c in $CAPSULES; do

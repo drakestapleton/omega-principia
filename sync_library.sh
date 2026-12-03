@@ -222,6 +222,8 @@ $ROOT/paper/height3_height4_bek_lehmer_staircase_lean4.omp
 $ROOT/paper/symmetric_group_s5_cubic_quartic_ramanujan_sos_lean4.omp
 $ROOT/paper/can_t3_v4_v8_power_of_two_triad_world_records_lean4.omp
 $ROOT/paper/winograd_fiduccia_zalcstein_poly_rank_dichotomy_lean4.omp
+$ROOT/paper/can_t3_v10_ca1868_k14_decimal_splitting_world_record.omp
+$ROOT/paper/universal_eslp_half_fermat_parity_forced_divisibility_lean4.omp
 "
 
 for c in $CAPSULES; do

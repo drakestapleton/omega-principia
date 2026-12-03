@@ -179,6 +179,10 @@ $ROOT/paper/circulant_ramanujan_sos_certificates.omp
 $ROOT/paper/fmm_strict_rank_9x16x32_2685_world_records.omp
 $ROOT/paper/butson_hadamard_bh38_10_zero_kronecker.omp
 $ROOT/paper/bipartite_circulant_ramanujan_sos_maxima.omp
+$ROOT/paper/fmm_parametric_6c_plus_r_quad_world_records.omp
+$ROOT/paper/fmm_multi_axis_4way_quadrant_world_records.omp
+$ROOT/paper/fmm_multi_kernel_two_sided_universality_records.omp
+$ROOT/paper/fmm_octant_3axis_8way_quad_world_records.omp
 "
 
 for c in $CAPSULES; do

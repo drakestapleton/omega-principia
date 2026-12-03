@@ -231,6 +231,8 @@ $ROOT/paper/isoclinic_order48_gl2f3_2o_ramanujan_sos_lean4.omp
 $ROOT/paper/can_t6_v3_ca3769_k18_50row_world_record_lean4.omp
 $ROOT/paper/can_t3_v5_ca321_k33_agl15_symmetry_world_record.omp
 $ROOT/paper/golay_doubling_barker_autocorrelation_parity_lean4.omp
+$ROOT/paper/sharp_2transitive_order72_m9_agl1f9_ramanujan_dichotomy_lean4.omp
+$ROOT/paper/can_t3_v10_v8_ca1672_55row_twin_world_records_lean4.omp
 "
 
 for c in $CAPSULES; do

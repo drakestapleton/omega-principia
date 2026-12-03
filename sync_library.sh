@@ -287,6 +287,7 @@ $ROOT/paper/f4_f9_n4_n5_exact_world_records_lean4.omp
 $ROOT/paper/gb10_batched_48sm_fmm_hmma_speedup_lean4.omp
 $ROOT/paper/char0_ternary_dyadic_structured_fmm_lean4.omp
 $ROOT/paper/qeps_apa_bf16_fp32_border_rank_lean4.omp
+$ROOT/paper/om_ozaki_fp32_bf16_hmma_fmm_stability_lean4.omp
 "
 
 for c in $CAPSULES; do

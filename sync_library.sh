@@ -208,6 +208,8 @@ $ROOT/paper/heisenberg_h3_ramanujan_classification_lean4.omp
 $ROOT/paper/strict_char_split_ss2_rank6_f2_vs_rank5_lean4.omp
 $ROOT/paper/euler_lps_padic_descent_forced_divisibility_lean4.omp
 $ROOT/paper/can_t4_v3_ca327_k24_alphabet_fusion_world_record.omp
+$ROOT/paper/simple_group_psl2_ramanujan_sos_klein_quartic_lean4.omp
+$ROOT/paper/height2_borwein_erdelyi_kos_lehmer_m11_obstruction_lean4.omp
 "
 
 for c in $CAPSULES; do

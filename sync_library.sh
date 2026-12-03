@@ -163,6 +163,10 @@ $ROOT/paper/pte10_zsqrt6_class_number2_pair.omp
 $ROOT/paper/pte10_zsqrt2_final_gap_world_record.omp
 $ROOT/paper/qecc_252_220_6_d6_world_record.omp
 $ROOT/paper/qecc_248_216_6_d6_world_record.omp
+$ROOT/paper/fmm_3x3x9_r63_cr207_world_record.omp
+$ROOT/paper/fmm_4x5x5_r76_cr251_world_record.omp
+$ROOT/paper/fmm_3x3x10_r69_cr258_world_record.omp
+$ROOT/paper/fmm_2x2xp_shared_u_quad_world_records.omp
 "
 
 for c in $CAPSULES; do

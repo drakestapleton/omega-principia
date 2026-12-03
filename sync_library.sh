@@ -247,6 +247,8 @@ $ROOT/paper/strassen_laderman_asymptotic_exponent_hierarchy_lean4.omp
 $ROOT/paper/mordell_elliptic_curves_quadratic_reciprocity_lean4.omp
 $ROOT/paper/quantum_stabilizer_bounds_infinite_hamming_family_lean4.omp
 $ROOT/paper/fermat_infinite_descent_flt4_congruent1_lean4.omp
+$ROOT/paper/generalized_friendship_shrikhande_cospectral_srg16_lean4.omp
+$ROOT/paper/butson_hadamard_qft_universal_algebra_lean4.omp
 "
 
 for c in $CAPSULES; do

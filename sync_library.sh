@@ -274,6 +274,7 @@ $ROOT/paper/can_t3_v10_ca2550_k26_decimal_dihedral_world_record_lean4.omp
 $ROOT/paper/can_t3_v14_ca5236_k19_tetradecimal_derived_fiber_world_record_lean4.omp
 $ROOT/paper/universal_arbitrary_height_lehmer_scaling_heptic_collapse_lean4.omp
 $ROOT/paper/fmm_zt_silicon_lowering_grace20_neon_gb10_hmma_lean4.omp
+$ROOT/paper/psl2f8_order504_cubic_quartic_ramanujan_sos_lean4.omp
 "
 
 for c in $CAPSULES; do

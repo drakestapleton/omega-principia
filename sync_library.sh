@@ -243,6 +243,9 @@ $ROOT/paper/can_t3_v12_ca2898_k15_duodecimal_world_record_lean4.omp
 $ROOT/paper/hoffman_singleton_moore_graphs_ramanujan_lean4.omp
 $ROOT/paper/can_t3_v14_ca3370_k12_tetradecimal_world_record_lean4.omp
 $ROOT/paper/universal_pell_brahmagupta_fermat1657_lean4.omp
+$ROOT/paper/strassen_laderman_asymptotic_exponent_hierarchy_lean4.omp
+$ROOT/paper/mordell_elliptic_curves_quadratic_reciprocity_lean4.omp
+$ROOT/paper/quantum_stabilizer_bounds_infinite_hamming_family_lean4.omp
 "
 
 for c in $CAPSULES; do

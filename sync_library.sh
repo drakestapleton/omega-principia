@@ -278,6 +278,7 @@ $ROOT/paper/psl2f8_order504_cubic_quartic_ramanujan_sos_lean4.omp
 $ROOT/paper/fmm_four_unbeaten_lille_world_records_zt_gb10_hmma_lean4.omp
 $ROOT/paper/qecc_252_192_10_twelve_d10_codetables_world_records_lean4.omp
 $ROOT/paper/ss2_f4_rank5_cardinality_dichotomy_lean4.omp
+$ROOT/paper/universal_structured_fmm_bounds_dual_dichotomy_lean4.omp
 "
 
 for c in $CAPSULES; do

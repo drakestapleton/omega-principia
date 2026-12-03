@@ -177,6 +177,8 @@ $ROOT/paper/omega_genesis_v1.omp
 $ROOT/paper/can_t5_v3_ca904_ca770_world_records.omp
 $ROOT/paper/circulant_ramanujan_sos_certificates.omp
 $ROOT/paper/fmm_strict_rank_9x16x32_2685_world_records.omp
+$ROOT/paper/butson_hadamard_bh38_10_zero_kronecker.omp
+$ROOT/paper/bipartite_circulant_ramanujan_sos_maxima.omp
 "
 
 for c in $CAPSULES; do

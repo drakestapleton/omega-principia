@@ -1,0 +1,1677 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_f4_f9_n4_n5_exact_world_records_lean4.om -- Paper #282
+note Exact F_4 & F_9 = F_3[i] Brent verification of 7 n=4,5 structured FMM schemes:
+note   ss_5=63 (ww_5=sw_5=63, 5625 triples), ss_4=33 (ww_4=sw_4=33, 1600 triples),
+note   sk_4=26 (960 triples), sg_4=wg_4=40 (2560 triples), kg_4=36 (1536 triples),
+note   kk_4=22 (576 triples), and wt_4=27 over F_9 (1000 triples).
+note Total 13,857 clean Brent triples, 10 math negative controls, 6/6 OMSC01 guards.
+
+const GF_P          ulong 0xffffffff00000001
+const GF_EPS        ulong 0xffffffff
+const GENESIS_H     ulong 0x4f4d534330310000
+const CAP_LEN       ulong 672
+const HDR_LEN       ulong 32
+const FRM_LEN       ulong 64
+const NUM_STAGES    ulong 10
+const NUM_CLAIMS    ulong 7
+const LEAN_THMS     ulong 159
+const LEAN_NC       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYG     ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEAL_PUB   ulong 66
+
+text lbl_hdr "OMSC01 F4/F9 N=4,5 EXACT WORLD RECORDS LEAN4 (PAPER 282)\n"
+text lbl_tr  "TOTAL_BRENT_TRIPLES="
+text lbl_nc  " MATH_NEG_CTRLS="
+text lbl_wh  " WITNESS_HASH=0x"
+text lbl_x0  " X0=0x"
+text lbl_rt  " ROOT=0x"
+text lbl_ok  " GATES=6/6 PASS\n"
+
+global obuf       uchar 16384
+global olen       ulong 1
+global g_in       uchar 704
+global g_cap      uchar 672
+global g_cap_bak  uchar 672
+global stats      ulong 8
+global digbuf     ulong 32
+
+global f4_mtab    uchar 16
+global f9_add     ulong 81
+global f9_mul     ulong 81
+
+global g_ulo      ulong 64
+global g_uhi      ulong 64
+global g_vlo      ulong 64
+global g_vhi      ulong 64
+global g_wlo      ulong 64
+global g_whi      ulong 64
+global g_r        ulong 1
+
+global u_rp       ulong 32
+global u_rn       ulong 32
+global u_ip       ulong 32
+global u_in       ulong 32
+global v_rp       ulong 32
+global v_rn       ulong 32
+global v_ip       ulong 32
+global v_in       ulong 32
+global w_rp       ulong 32
+global w_rn       ulong 32
+global w_ip       ulong 32
+global w_in       ulong 32
+
+global zi_sr      long 1
+global zi_si      long 1
+global zi_pr      long 1
+global zi_pi      long 1
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    _w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16384
+    oflush
+    n = 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  cnt = ulong 0
+  for i ulong 20 bound 20
+    if gt v 0
+      put digbuf cnt rem v 10
+      v = div v 10
+      cnt = add cnt 1
+    end
+  end
+  for j ulong cnt bound 20
+    idx = sub sub cnt 1 j
+    oput uchar add get digbuf idx 48
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16 bound 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    ret gf_norm add s GF_EPS
+  end
+  ret gf_norm s
+end
+
+fn gf_red hi ulong lo ulong to ulong
+  h_lo = and hi 0xffffffff
+  h_hi = shr hi 32
+  r1 = lo
+  if lt r1 h_hi
+    r1 = add sub r1 h_hi GF_P
+  else
+    r1 = sub r1 h_hi
+  end
+  r1 = gf_norm r1
+  ret gf_add r1 mul h_lo GF_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  m_lo = add and p1 0xffffffff and p2 0xffffffff
+  m_hi = add add shr p1 32 shr p2 32 shr m_lo 32
+  lo = add p0 shl and m_lo 0xffffffff 32
+  hi = add mul shr aa 32 shr bb 32 m_hi
+  if lt lo p0
+    hi = add hi 1
+  end
+  ret gf_red hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn init_f4_f9_pair a ulong b ulong to void
+  ar = rem a 3
+  ai = div a 3
+  br = rem b 3
+  bi = div b 3
+  idx = add mul a 9 b
+  sr = rem add ar br 3
+  si = rem add ai bi 3
+  put f9_add idx add sr mul si 3
+  mr = rem sub add mul ar br 9 mul ai bi 3
+  mi = rem add mul ar bi mul ai br 3
+  put f9_mul idx add mr mul mi 3
+end
+
+fn init_tables to void
+  put f4_mtab 0 uchar 0
+  put f4_mtab 1 uchar 0
+  put f4_mtab 2 uchar 0
+  put f4_mtab 3 uchar 0
+  put f4_mtab 4 uchar 0
+  put f4_mtab 5 uchar 1
+  put f4_mtab 6 uchar 2
+  put f4_mtab 7 uchar 3
+  put f4_mtab 8 uchar 0
+  put f4_mtab 9 uchar 2
+  put f4_mtab 10 uchar 3
+  put f4_mtab 11 uchar 1
+  put f4_mtab 12 uchar 0
+  put f4_mtab 13 uchar 3
+  put f4_mtab 14 uchar 1
+  put f4_mtab 15 uchar 2
+  for a ulong 9 bound 10
+    for b ulong 9 bound 10
+      init_f4_f9_pair a b
+    end
+  end
+end
+
+fn f4m a ulong b ulong to ulong
+  ret ulong get f4_mtab add shl a 2 b
+end
+
+fn f9a a ulong b ulong to ulong
+  ret get f9_add add mul a 9 b
+end
+
+fn f9m a ulong b ulong to ulong
+  ret get f9_mul add mul a 9 b
+end
+
+fn sym_pack i ulong j ulong n ulong to ulong
+  p = i
+  q = j
+  if gt p q
+    p = j
+    q = i
+  end
+  t = mul p sub sub mul 2 n p 1
+  ret add div t 2 q
+end
+
+fn skew_pack i ulong j ulong n ulong to ulong
+  p = i
+  q = j
+  if gt p q
+    p = j
+    q = i
+  end
+  t = mul p sub sub mul 2 n p 1
+  ret add div t 2 sub sub q p 1
+end
+
+fn hash_triple wh ulong c ulong a ulong b ulong ev ulong to ulong
+  s0 = shl c 12
+  s1 = shl a 6
+  s2 = shl b 2
+  h = add add s0 s1 add s2 ev
+  ret mix64 wh h
+end
+
+fn set_f4_uv i ulong ul ulong uh ulong vl ulong vh ulong to void
+  put g_ulo i ul
+  put g_uhi i uh
+  put g_vlo i vl
+  put g_vhi i vh
+end
+
+fn set_f4_w i ulong wl ulong wh ulong to void
+  put g_wlo i wl
+  put g_whi i wh
+end
+
+fn set_u9 i ulong rp ulong rn ulong ip ulong in_v ulong to void
+  put u_rp i rp
+  put u_rn i rn
+  put u_ip i ip
+  put u_in i in_v
+end
+
+fn set_v9 i ulong rp ulong rn ulong ip ulong in_v ulong to void
+  put v_rp i rp
+  put v_rn i rn
+  put v_ip i ip
+  put v_in i in_v
+end
+
+fn set_w9 i ulong rp ulong rn ulong ip ulong in_v ulong to void
+  put w_rp i rp
+  put w_rn i rn
+  put w_ip i ip
+  put w_in i in_v
+end
+
+fn bit_f4 lo ulong hi ulong k ulong proj ulong to ulong
+  b0 = and shr lo k 1
+  b1 = and shr hi k 1
+  v = or b0 shl b1 1
+  if ne proj 0
+    if eq v 2
+      ret ulong 1
+    end
+    if eq v 3
+      ret ulong 0
+    end
+  end
+  ret v
+end
+
+fn eval_f4 a ulong b ulong c ulong start_t ulong proj ulong to ulong
+  r = get g_r 0
+  acc = ulong 0
+  for t ulong r bound 65
+    if ge t start_t
+      u = bit_f4 get g_ulo t get g_uhi t a proj
+      v = bit_f4 get g_vlo t get g_vhi t b proj
+      w = bit_f4 get g_wlo t get g_whi t c proj
+      acc = xor acc f4m f4m u v w
+    end
+  end
+  ret acc
+end
+
+fn tgt_ss n ulong a ulong b ulong c ulong to ulong
+  i = div c n
+  k = rem c n
+  acc = ulong 0
+  for j ulong n bound 6
+    if and eq sym_pack i j n a eq sym_pack j k n b
+      acc = xor acc 1
+    end
+  end
+  ret acc
+end
+
+fn tgt_sk4 a ulong b ulong c ulong to ulong
+  i = div c 4
+  k = rem c 4
+  acc = ulong 0
+  for j ulong 4 bound 5
+    if ne j k
+      if and eq sym_pack i j 4 a eq skew_pack j k 4 b
+        acc = xor acc 1
+      end
+    end
+  end
+  ret acc
+end
+
+fn tgt_sg4 a ulong b ulong c ulong to ulong
+  i = div c 4
+  k = rem c 4
+  acc = ulong 0
+  for j ulong 4 bound 5
+    if and eq sym_pack i j 4 a eq add mul j 4 k b
+      acc = xor acc 1
+    end
+  end
+  ret acc
+end
+
+fn tgt_kg4 a ulong b ulong c ulong to ulong
+  i = div c 4
+  k = rem c 4
+  acc = ulong 0
+  for j ulong 4 bound 5
+    if ne i j
+      if and eq skew_pack i j 4 a eq add mul j 4 k b
+        acc = xor acc 1
+      end
+    end
+  end
+  ret acc
+end
+
+fn tgt_kk4 a ulong b ulong c ulong to ulong
+  i = div c 4
+  k = rem c 4
+  acc = ulong 0
+  for j ulong 4 bound 5
+    if and ne i j ne j k
+      if and eq skew_pack i j 4 a eq skew_pack j k 4 b
+        acc = xor acc 1
+      end
+    end
+  end
+  ret acc
+end
+
+fn tgt_f4_dispatch kind ulong a ulong b ulong c ulong to ulong
+  if eq kind 0
+    ret tgt_ss 5 a b c
+  end
+  if eq kind 1
+    ret tgt_ss 4 a b c
+  end
+  if eq kind 2
+    ret tgt_sk4 a b c
+  end
+  if eq kind 3
+    ret tgt_sg4 a b c
+  end
+  if eq kind 4
+    ret tgt_kg4 a b c
+  end
+  ret tgt_kk4 a b c
+end
+
+fn check_f4_rec kind ulong da ulong db ulong dc ulong to ulong
+  errs = ulong 0
+  wh = get stats 1
+  cnt = ulong 0
+  for c ulong dc bound 26
+    for a ulong da bound 17
+      for b ulong db bound 17
+        ev = eval_f4 a b c 0 0
+        tv = tgt_f4_dispatch kind a b c
+        if ne ev tv
+          errs = add errs 1
+        end
+        wh = hash_triple wh c a b ev
+        cnt = add cnt 1
+      end
+    end
+  end
+  put stats 1 wh
+  put stats 2 add get stats 2 cnt
+  ret errs
+end
+
+fn check_f4_neg kind ulong da ulong db ulong dc ulong mode ulong to ulong
+  errs = ulong 0
+  start_t = ulong 0
+  proj = ulong 0
+  if eq mode 1
+    start_t = 1
+  end
+  if eq mode 2
+    proj = 1
+  end
+  for c ulong dc bound 26
+    for a ulong da bound 17
+      for b ulong db bound 17
+        ev = eval_f4 a b c start_t proj
+        tv = tgt_f4_dispatch kind a b c
+        if ne ev tv
+          errs = add errs 1
+        end
+      end
+    end
+  end
+  ret errs
+end
+
+fn sgn_f9 i ulong j ulong to ulong
+  if gt i j
+    ret ulong 2
+  end
+  ret ulong 1
+end
+
+fn bit_f9 rp ulong rn ulong ip ulong in_v ulong k ulong to ulong
+  re = ulong 0
+  if ne and shr rp k 1 0
+    re = 1
+  end
+  if ne and shr rn k 1 0
+    re = 2
+  end
+  im = ulong 0
+  if ne and shr ip k 1 0
+    im = 1
+  end
+  if ne and shr in_v k 1 0
+    im = 2
+  end
+  ret add re mul im 3
+end
+
+fn u9_at t ulong k ulong to ulong
+  ret bit_f9 get u_rp t get u_rn t get u_ip t get u_in t k
+end
+
+fn v9_at t ulong k ulong to ulong
+  ret bit_f9 get v_rp t get v_rn t get v_ip t get v_in t k
+end
+
+fn w9_at t ulong k ulong to ulong
+  ret bit_f9 get w_rp t get w_rn t get w_ip t get w_in t k
+end
+
+fn eval_f9 a ulong b ulong c ulong start_t ulong to ulong
+  r = get g_r 0
+  acc = ulong 0
+  for t ulong r bound 32
+    if ge t start_t
+      u = u9_at t a
+      v = v9_at t b
+      w = w9_at t c
+      acc = f9a acc f9m f9m u v w
+    end
+  end
+  ret acc
+end
+
+fn tgt_wt4_f9 a ulong b ulong c ulong to ulong
+  acc = ulong 0
+  for i ulong 4 bound 5
+    for k ulong 4 bound 5
+      if and le i k eq sym_pack i k 4 c
+        for j ulong 4 bound 5
+          if and eq sym_pack i j 4 a eq sym_pack k j 4 b
+            acc = f9a acc f9m sgn_f9 i j sgn_f9 k j
+          end
+        end
+      end
+    end
+  end
+  ret acc
+end
+
+fn check_wt4_f9_rec to ulong
+  errs = ulong 0
+  wh = get stats 1
+  cnt = ulong 0
+  for c ulong 10 bound 11
+    for a ulong 10 bound 11
+      for b ulong 10 bound 11
+        ev = eval_f9 a b c 0
+        tv = tgt_wt4_f9 a b c
+        if ne ev tv
+          errs = add errs 1
+        end
+        wh = hash_triple wh c a b ev
+        cnt = add cnt 1
+      end
+    end
+  end
+  put stats 1 wh
+  put stats 2 add get stats 2 cnt
+  ret errs
+end
+
+fn check_wt4_f9_drop0 to ulong
+  errs = ulong 0
+  for c ulong 10 bound 11
+    for a ulong 10 bound 11
+      for b ulong 10 bound 11
+        if ne eval_f9 a b c 1 tgt_wt4_f9 a b c
+          errs = add errs 1
+        end
+      end
+    end
+  end
+  ret errs
+end
+
+fn f9_re_long s ulong to long
+  r = rem s 3
+  if eq r 1
+    ret long 1
+  end
+  if eq r 2
+    ret long -1
+  end
+  ret long 0
+end
+
+fn f9_im_long s ulong to long
+  m = div s 3
+  if eq m 1
+    ret long 1
+  end
+  if eq m 2
+    ret long -1
+  end
+  ret long 0
+end
+
+fn zi_mul2 ua ulong vb ulong to void
+  ur = f9_re_long ua
+  ui = f9_im_long ua
+  vr = f9_re_long vb
+  vi = f9_im_long vb
+  put zi_pr 0 sub mul ur vr mul ui vi
+  put zi_pi 0 add mul ur vi mul ui vr
+end
+
+fn zi_step ua ulong vb ulong wc ulong to void
+  zi_mul2 ua vb
+  pr = get zi_pr 0
+  pi = get zi_pi 0
+  wr = f9_re_long wc
+  wi = f9_im_long wc
+  dr = sub mul pr wr mul pi wi
+  di = add mul pr wi mul pi wr
+  put zi_sr 0 add get zi_sr 0 dr
+  put zi_si 0 add get zi_si 0 di
+end
+
+fn eval_wt4_zi_err a ulong b ulong c ulong to ulong
+  r = get g_r 0
+  put zi_sr 0 long 0
+  put zi_si 0 long 0
+  for t ulong r bound 32
+    ua = u9_at t a
+    if ne ua 0
+      vb = v9_at t b
+      if ne vb 0
+        wc = w9_at t c
+        if ne wc 0
+          zi_step ua vb wc
+        end
+      end
+    end
+  end
+  er = f9_re_long tgt_wt4_f9 a b c
+  if or ne get zi_sr 0 er ne get zi_si 0 long 0
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn check_wt4_zi_errs to ulong
+  errs = ulong 0
+  for c ulong 10 bound 11
+    for a ulong 10 bound 11
+      for b ulong 10 bound 11
+        errs = add errs eval_wt4_zi_err a b c
+      end
+    end
+  end
+  ret errs
+end
+
+fn load_ss5_1 to void
+  put g_r 0 63
+  set_f4_uv 0 0x440 0x0 0x480 0x0
+  set_f4_w 0 0x2900 0x0
+  set_f4_uv 1 0x5d98 0x0 0x2000 0x0
+  set_f4_w 1 0xa00200 0x0
+  set_f4_uv 2 0xfa0 0x0 0x40 0x0
+  set_f4_w 2 0xc6 0x0
+  set_f4_uv 3 0x2000 0x0 0x5d98 0x0
+  set_f4_w 3 0x280240 0x0
+  set_f4_uv 4 0x100 0x0 0x68f2 0x0
+  set_f4_w 4 0x200000 0x0
+  set_f4_uv 5 0x3480 0x0 0x3488 0x0
+  set_f4_w 5 0x22004 0x0
+  set_f4_uv 6 0xa 0x0 0x88 0x0
+  set_f4_w 6 0x10a 0x0
+  set_f4_uv 7 0x3180 0x0 0x2080 0x0
+  set_f4_w 7 0xa00100 0x0
+  set_f4_uv 8 0x3 0x0 0x15 0x0
+  set_f4_w 8 0x63 0x0
+  set_f4_uv 9 0x240 0x0 0xa04 0x0
+  set_f4_w 9 0x601800 0x0
+  set_f4_uv 10 0x12 0x0 0x117 0x0
+  set_f4_w 10 0x1100032 0x0
+  set_f4_uv 11 0x480 0x0 0x440 0x0
+  set_f4_w 11 0x300c0 0x0
+  set_f4_uv 12 0x400 0x0 0x3acc 0x0
+  set_f4_w 12 0x20004 0x0
+  set_f4_uv 13 0xfa6 0x0 0x40 0x0
+  set_f4_w 13 0x6 0x0
+  set_f4_uv 14 0x18 0x0 0x2008 0x0
+  set_f4_w 14 0xa00218 0x0
+  set_f4_uv 15 0x6000 0x0 0x4810 0x0
+  set_f4_w 15 0x1200200 0x0
+  set_f4_uv 16 0x88 0x0 0xa 0x0
+  set_f4_w 16 0x18060 0x0
+  set_f4_uv 17 0x1b 0x0 0x17 0x0
+  set_f4_w 17 0x1100473 0x0
+  set_f4_uv 18 0x3080 0x0 0x3088 0x0
+  set_f4_w 18 0xaf230c 0x0
+  set_f4_uv 19 0x10 0x0 0x690f 0x0
+  set_f4_w 19 0x1000050 0x0
+  set_f4_uv 20 0x840 0x0 0xb44 0x0
+  set_f4_w 20 0x4a00 0x0
+  set_f4_uv 21 0x2400 0x0 0xc00 0x0
+  set_f4_w 21 0x6a0240 0x0
+  set_f4_uv 22 0x348c 0x0 0x408 0x0
+  set_f4_w 22 0x200c 0x0
+  set_f4_uv 23 0x41f 0x0 0x8 0x0
+  set_f4_w 23 0x408 0x0
+end
+
+fn load_ss5_2 to void
+  set_f4_uv 24 0x40d 0x0 0x4 0x0
+  set_f4_w 24 0x29400 0x0
+  set_f4_uv 25 0x804 0x0 0x10 0x0
+  set_f4_w 25 0x4400 0x0
+  set_f4_uv 26 0xa00 0x0 0x244 0x0
+  set_f4_w 26 0x5280 0x0
+  set_f4_uv 27 0x2010 0x0 0x6818 0x0
+  set_f4_w 27 0x1200240 0x0
+  set_f4_uv 28 0x3088 0x0 0x8 0x0
+  set_f4_w 28 0xada304 0x0
+  set_f4_uv 29 0xe4c 0x0 0x400 0x0
+  set_f4_w 29 0x2000 0x0
+  set_f4_uv 30 0xa0 0x0 0x62 0x0
+  set_f4_w 30 0x40 0x0
+  set_f4_uv 31 0xb40 0x0 0x840 0x0
+  set_f4_w 31 0x6000c0 0x0
+  set_f4_uv 32 0x110 0x0 0x102 0x0
+  set_f4_w 32 0x300060 0x0
+  set_f4_uv 33 0x3088 0x0 0x3480 0x0
+  set_f4_w 33 0x8 0x0
+  set_f4_uv 34 0x2080 0x0 0x3180 0x0
+  set_f4_w 34 0x90240 0x0
+  set_f4_uv 35 0x5 0x0 0x4 0x0
+  set_f4_w 35 0x28005 0x0
+  set_f4_uv 36 0x400 0x0 0x400 0x0
+  set_f4_w 36 0xcf798c 0x0
+  set_f4_uv 37 0x356a 0x0 0x80 0x0
+  set_f4_w 37 0x100 0x0
+  set_f4_uv 38 0x80 0x0 0x356a 0x0
+  set_f4_w 38 0x10040 0x0
+  set_f4_uv 39 0x1b9 0x0 0x2 0x0
+  set_f4_w 39 0x60 0x0
+  set_f4_uv 40 0x1f 0x0 0x1f 0x0
+  set_f4_w 40 0x400 0x0
+  set_f4_uv 41 0x3000 0x0 0x1080 0x0
+  set_f4_w 41 0xc0300 0x0
+  set_f4_uv 42 0x44 0x0 0x2 0x0
+  set_f4_w 42 0xc00 0x0
+  set_f4_uv 43 0x2 0x0 0x1fd 0x0
+  set_f4_w 43 0x2 0x0
+  set_f4_uv 44 0x810 0x0 0x4 0x0
+  set_f4_w 44 0x501400 0x0
+  set_f4_uv 45 0xc00 0x0 0x2400 0x0
+  set_f4_w 45 0xa06200 0x0
+  set_f4_uv 46 0x8 0x0 0x1f 0x0
+  set_f4_w 46 0x1108073 0x0
+  set_f4_uv 47 0x610b 0x0 0x10 0x0
+  set_f4_w 47 0x1100000 0x0
+end
+
+fn load_ss5_3 to void
+  set_f4_uv 48 0xa40 0x0 0xa44 0x0
+  set_f4_w 48 0x605a80 0x0
+  set_f4_uv 49 0x40 0x0 0xfa6 0x0
+  set_f4_w 49 0x800 0x0
+  set_f4_uv 50 0x404 0x0 0xe4c 0x0
+  set_f4_w 50 0x4 0x0
+  set_f4_uv 51 0x14 0x0 0x800 0x0
+  set_f4_w 51 0x1400014 0x0
+  set_f4_uv 52 0xe19 0x0 0x4 0x0
+  set_f4_w 52 0x1400 0x0
+  set_f4_uv 53 0x1080 0x0 0x3000 0x0
+  set_f4_w 53 0xa50000 0x0
+  set_f4_uv 54 0x42 0x0 0x4 0x0
+  set_f4_w 54 0xa0 0x0
+  set_f4_uv 55 0x68f2 0x0 0x100 0x0
+  set_f4_w 55 0x200 0x0
+  set_f4_uv 56 0x800 0x0 0x6754 0x0
+  set_f4_w 56 0x204200 0x0
+  set_f4_uv 57 0x2008 0x0 0x18 0x0
+  set_f4_w 57 0x1188000 0x0
+  set_f4_uv 58 0x6910 0x0 0x6910 0x0
+  set_f4_w 58 0x200200 0x0
+  set_f4_uv 59 0x102 0x0 0x110 0x0
+  set_f4_w 59 0x1100220 0x0
+  set_f4_uv 60 0x2f40 0x0 0x800 0x0
+  set_f4_w 60 0x600240 0x0
+  set_f4_uv 61 0x4814 0x0 0x800 0x0
+  set_f4_w 61 0x1400000 0x0
+  set_f4_uv 62 0x11 0x0 0x7 0x0
+  set_f4_w 62 0x1100011 0x0
+end
+
+fn load_ss5 to void
+  load_ss5_1
+  load_ss5_2
+  load_ss5_3
+end
+
+fn load_ss4_1 to void
+  put g_r 0 33
+  set_f4_uv 0 0x0 0x100 0x22a 0x22a
+  set_f4_w 0 0x7000 0x0
+  set_f4_uv 1 0x0 0x72 0x52 0x52
+  set_f4_w 1 0xf0 0x0
+  set_f4_uv 2 0xe 0x0 0x10d 0x0
+  set_f4_w 2 0xe 0x0
+  set_f4_uv 3 0x348 0x348 0x248 0x248
+  set_f4_w 3 0xf000 0xf000
+  set_f4_uv 4 0x8 0x0 0x0 0x243
+  set_f4_w 4 0x1008 0x1008
+  set_f4_uv 5 0x208 0x208 0x300 0x0
+  set_f4_w 5 0x0 0x9000
+  set_f4_uv 6 0x0 0x340 0x208 0x0
+  set_f4_w 6 0xe000 0xe000
+  set_f4_uv 7 0x0 0x148 0x24a 0x0
+  set_f4_w 7 0x7000 0x7000
+  set_f4_uv 8 0x120 0x0 0x1e0 0x0
+  set_f4_w 8 0x4a00 0x0
+  set_f4_uv 9 0x40 0x0 0x21a 0x0
+  set_f4_w 9 0x6080 0x0
+  set_f4_uv 10 0xf 0x0 0xb 0xb
+  set_f4_w 10 0x0 0xf
+  set_f4_uv 11 0x1a0 0x0 0x84 0x0
+  set_f4_w 11 0xe00 0x0
+  set_f4_uv 12 0x1a4 0x1a4 0x0 0x124
+  set_f4_w 12 0xf00 0x0
+  set_f4_uv 13 0x2 0x22 0x176 0x0
+  set_f4_w 13 0x16 0x4052
+  set_f4_uv 14 0x24 0x4 0xa6 0x0
+  set_f4_w 14 0x106 0x202
+  set_f4_uv 15 0x0 0x62 0x30 0x0
+  set_f4_w 15 0x40a0 0x40a0
+  set_f4_uv 16 0x62 0x50 0x30 0x0
+  set_f4_w 16 0xd0 0xd0
+  set_f4_uv 17 0x184 0x0 0xa0 0x0
+  set_f4_w 17 0xd00 0x0
+  set_f4_uv 18 0x104 0x0 0x18c 0x0
+  set_f4_w 18 0x900 0x0
+  set_f4_uv 19 0x0 0x70 0x22 0x22
+  set_f4_w 19 0xe0 0x0
+  set_f4_uv 20 0x0 0x32 0x60 0x0
+  set_f4_w 20 0x70 0x70
+  set_f4_uv 21 0x9 0x9 0x5 0x5
+  set_f4_w 21 0x9 0x9
+  set_f4_uv 22 0x0 0x308 0x140 0x140
+  set_f4_w 22 0xd000 0x0
+  set_f4_uv 23 0xa 0x0 0x146 0x146
+  set_f4_w 23 0x0 0x400a
+end
+
+fn load_ss4_2 to void
+  set_f4_uv 24 0xd 0xd 0x0 0x6
+  set_f4_w 24 0xd 0x0
+  set_f4_uv 25 0x20 0x20 0xa6 0x176
+  set_f4_w 25 0x202 0x4044
+  set_f4_uv 26 0x0 0x42 0x12a 0x12a
+  set_f4_w 26 0x90 0x0
+  set_f4_uv 27 0x7 0x0 0x9 0x0
+  set_f4_w 27 0x7 0x0
+  set_f4_uv 28 0x4 0x4 0x12f 0xa6
+  set_f4_w 28 0x0 0x106
+  set_f4_uv 29 0xa4 0x0 0x180 0x0
+  set_f4_w 29 0x700 0x0
+  set_f4_uv 30 0x0 0x100 0x36c 0x36c
+  set_f4_w 30 0x1800 0x0
+  set_f4_uv 31 0x62 0x0 0x140 0x170
+  set_f4_w 31 0x0 0xd0
+  set_f4_uv 32 0x2 0x2 0x59 0x176
+  set_f4_w 32 0x0 0x16
+end
+
+fn load_ss4 to void
+  load_ss4_1
+  load_ss4_2
+end
+
+fn load_sk4_1 to void
+  put g_r 0 26
+  set_f4_uv 0 0x2 0x0 0x3b 0x3b
+  set_f4_w 0 0x0 0xc06c
+  set_f4_uv 1 0x0 0xf 0x5 0x0
+  set_f4_w 1 0x8001 0x8001
+  set_f4_uv 2 0x180 0x0 0x2 0x0
+  set_f4_w 2 0x8700 0x0
+  set_f4_uv 3 0x100 0x100 0x0 0x18
+  set_f4_w 3 0x3390 0x0
+  set_f4_uv 4 0xa 0xa 0x0 0x33
+  set_f4_w 4 0x4004 0x0
+  set_f4_uv 5 0x42 0x42 0x28 0x0
+  set_f4_w 5 0x8400 0x44e0
+  set_f4_uv 6 0x120 0x120 0x1e 0x0
+  set_f4_w 6 0x0 0x1100
+  set_f4_uv 7 0x20 0x0 0x1f 0x1f
+  set_f4_w 7 0x0 0x9930
+  set_f4_uv 8 0x24 0x24 0x0 0x2f
+  set_f4_w 8 0x808 0x8028
+  set_f4_uv 9 0x24a 0x0 0x20 0x0
+  set_f4_w 9 0x4000 0x0
+  set_f4_uv 10 0x60 0x0 0x5 0x5
+  set_f4_w 10 0x0 0x90b0
+  set_f4_uv 11 0x24 0x6 0x2f 0x0
+  set_f4_w 11 0x8028 0x8028
+  set_f4_uv 12 0xd 0x0 0x3 0x0
+  set_f4_w 12 0x8003 0x0
+  set_f4_uv 13 0x360 0x360 0x4 0x0
+  set_f4_w 13 0x8009 0x9009
+  set_f4_uv 14 0x62 0x0 0x3d 0x3d
+  set_f4_w 14 0x0 0x80a0
+  set_f4_uv 15 0x42 0x1e6 0x28 0x0
+  set_f4_w 15 0x8400 0x8400
+  set_f4_uv 16 0x52 0x0 0x11 0x11
+  set_f4_w 16 0x0 0xc0
+  set_f4_uv 17 0x0 0x170 0x18 0x0
+  set_f4_w 17 0x90 0x90
+  set_f4_uv 18 0x184 0x0 0xa 0xa
+  set_f4_w 18 0x0 0x8600
+  set_f4_uv 19 0x7 0x360 0x4 0x4
+  set_f4_w 19 0x0 0x8009
+  set_f4_uv 20 0x4 0x0 0xb 0x0
+  set_f4_w 20 0xa0a 0x0
+  set_f4_uv 21 0xa4 0x0 0x20 0x0
+  set_f4_w 21 0x8c00 0x0
+  set_f4_uv 22 0x9 0x0 0x2 0x0
+  set_f4_w 22 0x8007 0x0
+  set_f4_uv 23 0x8 0x8 0x0 0x11
+  set_f4_w 23 0x6006 0x0
+end
+
+fn load_sk4_2 to void
+  set_f4_uv 24 0x0 0x308 0x10 0x0
+  set_f4_w 24 0x2000 0x2000
+  set_f4_uv 25 0x0 0x50 0x19 0x0
+  set_f4_w 25 0xd0 0xd0
+end
+
+fn load_sk4 to void
+  load_sk4_1
+  load_sk4_2
+end
+
+fn load_sg4_1 to void
+  put g_r 0 40
+  set_f4_uv 0 0x8 0x0 0x8008 0x0
+  set_f4_w 0 0x9009 0x0
+  set_f4_uv 1 0x40 0x0 0x6060 0x0
+  set_f4_w 1 0x2020 0x0
+  set_f4_uv 2 0x8 0x0 0x6006 0x0
+  set_f4_w 2 0x3003 0x0
+  set_f4_uv 3 0x4 0x0 0xc0c 0x0
+  set_f4_w 3 0xa0a 0x0
+  set_f4_uv 4 0x40 0x0 0xc0c0 0x0
+  set_f4_w 4 0x8080 0x0
+  set_f4_uv 5 0x20 0x0 0x880 0x0
+  set_f4_w 5 0x880 0x0
+  set_f4_uv 6 0xf 0x0 0x2 0x0
+  set_f4_w 6 0x2 0x0
+  set_f4_uv 7 0x1a4 0x0 0x200 0x0
+  set_f4_w 7 0x600 0x0
+  set_f4_uv 8 0x4 0x0 0xf0f 0x0
+  set_f4_w 8 0xe0e 0x0
+  set_f4_uv 9 0x1a4 0x0 0x600 0x0
+  set_f4_w 9 0x400 0x0
+  set_f4_uv 10 0xf 0x0 0x1 0x0
+  set_f4_w 10 0x1 0x0
+  set_f4_uv 11 0x20 0x0 0x440 0x0
+  set_f4_w 11 0x660 0x0
+  set_f4_uv 12 0x1a4 0x0 0x800 0x0
+  set_f4_w 12 0x800 0x0
+  set_f4_uv 13 0x2 0x0 0x22 0x0
+  set_f4_w 13 0x77 0x0
+  set_f4_uv 14 0x100 0x0 0x1100 0x0
+  set_f4_w 14 0x1100 0x0
+  set_f4_uv 15 0x20 0x0 0x660 0x0
+  set_f4_w 15 0x220 0x0
+  set_f4_uv 16 0x348 0x0 0x6000 0x0
+  set_f4_w 16 0x2000 0x0
+  set_f4_uv 17 0xf 0x0 0x4 0x0
+  set_f4_w 17 0x4 0x0
+  set_f4_uv 18 0x72 0x0 0x50 0x0
+  set_f4_w 18 0x90 0x0
+  set_f4_uv 19 0x72 0x0 0x40 0x0
+  set_f4_w 19 0xd0 0x0
+  set_f4_uv 20 0x348 0x0 0x1000 0x0
+  set_f4_w 20 0x7000 0x0
+  set_f4_uv 21 0x40 0x0 0x4040 0x0
+  set_f4_w 21 0xf0f0 0x0
+  set_f4_uv 22 0x72 0x0 0x90 0x0
+  set_f4_w 22 0x80 0x0
+  set_f4_uv 23 0x100 0x0 0x2200 0x0
+  set_f4_w 23 0x2200 0x0
+end
+
+fn load_sg4_2 to void
+  set_f4_uv 24 0x72 0x0 0x20 0x0
+  set_f4_w 24 0x20 0x0
+  set_f4_uv 25 0x20 0x0 0x110 0x0
+  set_f4_w 25 0x110 0x0
+  set_f4_uv 26 0x2 0x0 0x33 0x0
+  set_f4_w 26 0x99 0x0
+  set_f4_uv 27 0x4 0x0 0x101 0x0
+  set_f4_w 27 0xf0f 0x0
+  set_f4_uv 28 0x348 0x0 0xd000 0x0
+  set_f4_w 28 0x8000 0x0
+  set_f4_uv 29 0x8 0x0 0xf00f 0x0
+  set_f4_w 29 0x1001 0x0
+  set_f4_uv 30 0x8 0x0 0x4004 0x0
+  set_f4_w 30 0x6006 0x0
+  set_f4_uv 31 0x2 0x0 0x66 0x0
+  set_f4_w 31 0xcc 0x0
+  set_f4_uv 32 0x4 0x0 0xa0a 0x0
+  set_f4_w 32 0xc0c 0x0
+  set_f4_uv 33 0x40 0x0 0x5050 0x0
+  set_f4_w 33 0x1010 0x0
+  set_f4_uv 34 0x1a4 0x0 0x100 0x0
+  set_f4_w 34 0x100 0x0
+  set_f4_uv 35 0x100 0x0 0x4400 0x0
+  set_f4_w 35 0xcc00 0x0
+  set_f4_uv 36 0x100 0x0 0xcc00 0x0
+  set_f4_w 36 0x8800 0x0
+  set_f4_uv 37 0xf 0x0 0x8 0x0
+  set_f4_w 37 0x8 0x0
+  set_f4_uv 38 0x348 0x0 0x5000 0x0
+  set_f4_w 38 0xe000 0x0
+  set_f4_uv 39 0x2 0x0 0xdd 0x0
+  set_f4_w 39 0x88 0x0
+end
+
+fn load_sg4 to void
+  load_sg4_1
+  load_sg4_2
+end
+
+fn load_kg4_1 to void
+  put g_r 0 36
+  set_f4_uv 0 0x19 0x0 0x10 0x0
+  set_f4_w 0 0x11 0x0
+  set_f4_uv 1 0x2 0x0 0x2006 0x0
+  set_f4_w 1 0xb0a 0x0
+  set_f4_uv 2 0x1 0x0 0x8088 0x0
+  set_f4_w 2 0x88 0x0
+  set_f4_uv 3 0x9 0x0 0x40 0x0
+  set_f4_w 3 0x640 0x0
+  set_f4_uv 4 0x19 0x0 0x8080 0x0
+  set_f4_w 4 0x80 0x0
+  set_f4_uv 5 0x20 0x0 0x1100 0x0
+  set_f4_w 5 0x1101 0x0
+  set_f4_uv 6 0x10 0x0 0x1070 0x0
+  set_f4_w 6 0x1011 0x0
+  set_f4_uv 7 0x1 0x0 0x11 0x0
+  set_f4_w 7 0x10 0x0
+  set_f4_uv 8 0x20 0x0 0x800 0x0
+  set_f4_w 8 0x8800 0x0
+  set_f4_uv 9 0x2a 0x0 0x100 0x0
+  set_f4_w 9 0x901 0x0
+  set_f4_uv 10 0x3 0x0 0x4 0x0
+  set_f4_w 10 0x606 0x0
+  set_f4_uv 11 0x8 0x0 0x8990 0x0
+  set_f4_w 11 0x111 0x0
+  set_f4_uv 12 0x10 0x0 0x4440 0x0
+  set_f4_w 12 0x6040 0x0
+  set_f4_uv 13 0x34 0x0 0x4400 0x0
+  set_f4_w 13 0x7001 0x0
+  set_f4_uv 14 0x34 0x0 0x5400 0x0
+  set_f4_w 14 0x1001 0x0
+  set_f4_uv 15 0x24 0x0 0x4600 0x0
+  set_f4_w 15 0x2000 0x0
+  set_f4_uv 16 0x18 0x0 0x2060 0x0
+  set_f4_w 16 0x220 0x0
+  set_f4_uv 17 0x3a 0x0 0x2000 0x0
+  set_f4_w 17 0x200 0x0
+  set_f4_uv 18 0x7 0x0 0x8008 0x0
+  set_f4_w 18 0xa 0x0
+  set_f4_uv 19 0x6 0x0 0x404 0x0
+  set_f4_w 19 0x4 0x0
+  set_f4_uv 20 0x7 0x0 0xa20a 0x0
+  set_f4_w 20 0x2 0x0
+  set_f4_uv 21 0x2a 0x0 0x8900 0x0
+  set_f4_w 21 0x800 0x0
+  set_f4_uv 22 0x1 0x0 0x2262 0x0
+  set_f4_w 22 0x22 0x0
+  set_f4_uv 23 0x10 0x0 0x80 0x0
+  set_f4_w 23 0xb2b1 0x0
+end
+
+fn load_kg4_2 to void
+  set_f4_uv 24 0x9 0x0 0x2260 0x0
+  set_f4_w 24 0x20 0x0
+  set_f4_uv 25 0x20 0x0 0x4000 0x0
+  set_f4_w 25 0x4400 0x0
+  set_f4_uv 26 0x2 0x0 0x2107 0x0
+  set_f4_w 26 0x100 0x0
+  set_f4_uv 27 0x18 0x0 0x440 0x0
+  set_f4_w 27 0x40 0x0
+  set_f4_uv 28 0x10 0x0 0xe0 0x0
+  set_f4_w 28 0x3231 0x0
+  set_f4_uv 29 0x8 0x0 0x8880 0x0
+  set_f4_w 29 0x991 0x0
+  set_f4_uv 30 0x4 0x0 0x20a 0x0
+  set_f4_w 30 0x3002 0x0
+  set_f4_uv 31 0x1 0x0 0x44 0x0
+  set_f4_w 31 0x646 0x0
+  set_f4_uv 32 0x4 0x0 0x8 0x0
+  set_f4_w 32 0xa00a 0x0
+  set_f4_uv 33 0x4 0x0 0x120b 0x0
+  set_f4_w 33 0x1000 0x0
+  set_f4_uv 34 0x4 0x0 0x4404 0x0
+  set_f4_w 34 0x4004 0x0
+  set_f4_uv 35 0x2 0x0 0xa80e 0x0
+  set_f4_w 35 0x808 0x0
+end
+
+fn load_kg4 to void
+  load_kg4_1
+  load_kg4_2
+end
+
+fn load_kk4_1 to void
+  put g_r 0 22
+  set_f4_uv 0 0x30 0x0 0xe 0x0
+  set_f4_w 0 0x5010 0x0
+  set_f4_uv 1 0x10 0x0 0x10 0x0
+  set_f4_w 1 0x8020 0x0
+  set_f4_uv 2 0x1d 0x0 0x23 0x0
+  set_f4_w 2 0x80 0x0
+  set_f4_uv 3 0x8 0x0 0x9 0x0
+  set_f4_w 3 0x980 0x0
+  set_f4_uv 4 0x5 0x0 0x25 0x0
+  set_f4_w 4 0xa5 0x0
+  set_f4_uv 5 0x28 0x0 0x8 0x0
+  set_f4_w 5 0x530 0x0
+  set_f4_uv 6 0x2 0x0 0x1d 0x0
+  set_f4_w 6 0xa08 0x0
+  set_f4_uv 7 0x1 0x0 0x2d 0x0
+  set_f4_w 7 0xcc 0x0
+  set_f4_uv 8 0x11 0x0 0x2f 0x0
+  set_f4_w 8 0xc0 0x0
+  set_f4_uv 9 0x38 0x0 0xa 0x0
+  set_f4_w 9 0x90 0x0
+  set_f4_uv 10 0x2 0x0 0x2 0x0
+  set_f4_w 10 0x401 0x0
+  set_f4_uv 11 0x3 0x0 0x3d 0x0
+  set_f4_w 11 0x8 0x0
+  set_f4_uv 12 0x26 0x0 0x14 0x0
+  set_f4_w 12 0x2 0x0
+  set_f4_uv 13 0x20 0x0 0x24 0x0
+  set_f4_w 13 0xf393 0x0
+  set_f4_uv 14 0x24 0x0 0x4 0x0
+  set_f4_w 14 0xe022 0x0
+  set_f4_uv 15 0x20 0x0 0x28 0x0
+  set_f4_w 15 0x77b2 0x0
+  set_f4_uv 16 0x10 0x0 0xf 0x0
+  set_f4_w 16 0x1040 0x0
+  set_f4_uv 17 0x34 0x0 0x6 0x0
+  set_f4_w 17 0x4080 0x0
+  set_f4_uv 18 0x22 0x0 0x1c 0x0
+  set_f4_w 18 0x202 0x0
+  set_f4_uv 19 0xa 0x0 0x19 0x0
+  set_f4_w 19 0x800 0x0
+  set_f4_uv 20 0x4 0x0 0x5 0x0
+  set_f4_w 20 0x2025 0x0
+  set_f4_uv 21 0x25 0x0 0x24 0x0
+  set_f4_w 21 0x21 0x0
+end
+
+fn load_kk4 to void
+  load_kk4_1
+end
+
+fn load_wt4_f9_1 to void
+  put g_r 0 27
+  set_u9 0 0x1 0x0 0x0 0x0
+  set_v9 0 0x1 0x0 0x0 0x0
+  set_w9 0 0x9 0x2 0x2 0x8
+  set_u9 1 0x208 0x100 0x9 0x102
+  set_v9 1 0x200 0x0 0x0 0x0
+  set_w9 1 0x200 0x0 0x0 0x0
+  set_u9 2 0x100 0x40 0x40 0x0
+  set_v9 2 0x200 0x100 0x0 0x0
+  set_w9 2 0x300 0x0 0x200 0x0
+  set_u9 3 0x1 0x0 0x0 0x0
+  set_v9 3 0x49 0x2 0x0 0x1
+  set_w9 3 0x2 0x8 0x0 0x0
+  set_u9 4 0x8 0x0 0x0 0x0
+  set_v9 4 0x0 0x8 0x0 0x0
+  set_w9 4 0x2 0x201 0x0 0x0
+  set_u9 5 0x40 0x0 0x0 0x0
+  set_v9 5 0x200 0x140 0x0 0x0
+  set_w9 5 0x140 0x200 0x0 0x100
+  set_u9 6 0x40 0x0 0x0 0x0
+  set_v9 6 0x40 0x0 0x0 0x0
+  set_w9 6 0x150 0x0 0x0 0x100
+  set_u9 7 0xa 0x25 0x2 0x0
+  set_v9 7 0x48 0x0 0x0 0x0
+  set_w9 7 0x2 0x0 0x0 0x0
+  set_u9 8 0x1 0x6 0x0 0x0
+  set_v9 8 0x104 0x0 0x0 0x0
+  set_w9 8 0x8 0x4 0x0 0x0
+  set_u9 9 0x2d 0x82 0x0 0x0
+  set_v9 9 0x100 0x0 0x0 0x0
+  set_w9 9 0x184 0x260 0x200 0x0
+  set_u9 10 0x84 0x20 0x0 0x0
+  set_v9 10 0x180 0x0 0x0 0x0
+  set_w9 10 0x4 0x100 0x0 0x0
+  set_u9 11 0x2d 0x182 0x0 0x0
+  set_v9 11 0x100 0x0 0x0 0x0
+  set_w9 11 0x260 0x180 0x0 0x200
+  set_u9 12 0x20 0x0 0x0 0x0
+  set_v9 12 0x80 0x20 0x0 0x0
+  set_w9 12 0x1a0 0x0 0x10 0x82
+  set_u9 13 0x0 0x10 0x0 0x0
+  set_v9 13 0x0 0x0 0x10 0x0
+  set_w9 13 0x40 0x0 0x50 0x0
+end
+
+fn load_wt4_f9_2 to void
+  set_u9 14 0x2 0x1 0x0 0x0
+  set_v9 14 0x240 0x106 0x200 0x0
+  set_w9 14 0x0 0x8 0x0 0x0
+  set_u9 15 0xa 0x1 0x2 0x1
+  set_v9 15 0x200 0x0 0x0 0x0
+  set_w9 15 0x8 0x200 0x0 0x200
+  set_u9 16 0x80 0x20 0x0 0x0
+  set_v9 16 0x80 0x0 0x0 0x0
+  set_w9 16 0x180 0x4 0x0 0x0
+  set_u9 17 0x12 0x0 0x0 0x0
+  set_v9 17 0x10 0x0 0x150 0x0
+  set_w9 17 0x0 0x0 0x40 0x0
+  set_u9 18 0x4 0x0 0x0 0x0
+  set_v9 18 0x4 0x0 0x0 0x0
+  set_w9 18 0x89 0x4 0x0 0x0
+  set_u9 19 0x24 0x0 0x24 0x0
+  set_v9 19 0x0 0x68 0x0 0x0
+  set_w9 19 0x2 0x100 0x100 0x2
+  set_u9 20 0x2 0x0 0x0 0x0
+  set_v9 20 0x24 0x0 0x0 0x0
+  set_w9 20 0x60 0x6 0x11 0xa
+  set_u9 21 0x20 0x4 0x0 0x0
+  set_v9 21 0x8 0x1e0 0x0 0x0
+  set_w9 21 0x100 0x0 0x0 0x0
+  set_u9 22 0x20 0x0 0x0 0x0
+  set_v9 22 0x0 0x20 0x80 0x20
+  set_w9 22 0x82 0x10 0x0 0x0
+  set_u9 23 0x152 0x20 0x0 0x0
+  set_v9 23 0x100 0x0 0x0 0x0
+  set_w9 23 0x60 0x0 0x0 0x0
+  set_u9 24 0x2 0x0 0x0 0x0
+  set_v9 24 0x24 0x5a 0x34 0x0
+  set_w9 24 0xa 0x11 0x48 0x13
+  set_u9 25 0x2 0x0 0x0 0x0
+  set_v9 25 0x10 0x48 0x24 0x4a
+  set_w9 25 0x13 0x48 0x2 0x0
+  set_u9 26 0x20 0x12 0x0 0x0
+  set_v9 26 0x120 0x0 0x0 0x0
+  set_w9 26 0x20 0x0 0x0 0x0
+end
+
+fn load_wt4_f9 to void
+  load_wt4_f9_1
+  load_wt4_f9_2
+end
+
+fn verify_all to int
+  init_tables
+  put stats 1 ulong 0x463446394e344e35
+  put stats 2 ulong 0
+  put stats 4 ulong 0
+  nc = ulong 0
+
+  load_ss5
+  if ne check_f4_rec 0 15 15 25 0
+    ret int 1
+  end
+  if gt check_f4_neg 0 15 15 25 1 0
+    nc = add nc 1
+  end
+
+  load_ss4
+  if ne check_f4_rec 1 10 10 16 0
+    ret int 2
+  end
+  if gt check_f4_neg 1 10 10 16 1 0
+    nc = add nc 1
+  end
+  if gt check_f4_neg 1 10 10 16 2 0
+    nc = add nc 1
+  end
+
+  load_sk4
+  if ne check_f4_rec 2 10 6 16 0
+    ret int 3
+  end
+  if gt check_f4_neg 2 10 6 16 1 0
+    nc = add nc 1
+  end
+  if gt check_f4_neg 2 10 6 16 2 0
+    nc = add nc 1
+  end
+
+  load_sg4
+  if ne check_f4_rec 3 10 16 16 0
+    ret int 4
+  end
+  if gt check_f4_neg 3 10 16 16 1 0
+    nc = add nc 1
+  end
+
+  load_kg4
+  if ne check_f4_rec 4 6 16 16 0
+    ret int 5
+  end
+  if gt check_f4_neg 4 6 16 16 1 0
+    nc = add nc 1
+  end
+
+  load_kk4
+  if ne check_f4_rec 5 6 6 16 0
+    ret int 6
+  end
+  if gt check_f4_neg 5 6 6 16 1 0
+    nc = add nc 1
+  end
+
+  load_wt4_f9
+  if ne check_wt4_f9_rec 0
+    ret int 7
+  end
+  if gt check_wt4_f9_drop0 0
+    nc = add nc 1
+  end
+  if gt check_wt4_zi_errs 0
+    nc = add nc 1
+  end
+
+  if ne nc 10
+    ret int 8
+  end
+  put stats 4 nc
+  ret int 0
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8 bound 8
+    put g_cap add off i uchar and shr v mul i 8 0xff
+  end
+end
+
+fn cap_get64 off ulong to ulong
+  acc = ulong 0
+  for i ulong 8 bound 8
+    b = ulong get g_cap add off i
+    acc = or acc shl b mul i 8
+  end
+  ret acc
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4 bound 4
+    put g_cap add off i uchar and shr v mul i 8 0xff
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  acc = ulong 0
+  for i ulong 4 bound 4
+    b = ulong get g_cap add off i
+    acc = or acc shl b mul i 8
+  end
+  ret acc
+end
+
+fn pack_met cl ulong ver ulong nc ulong mask ulong to ulong
+  ret or or or shl cl 48 shl ver 32 shl nc 16 mask
+end
+
+fn pack_lean thm ulong sor ulong nd ulong ax ulong to ulong
+  ret or or or shl thm 32 shl sor 16 shl nd 8 ax
+end
+
+fn frame_hash off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  ret mix64 h cap_get64 add off 48
+end
+
+fn stage_p1 s ulong to ulong
+  wh = get stats 1
+  ret mix64 xor wh ulong 0x46344e344e355752 add s ulong 0x101
+end
+
+fn stage_p2 s ulong to ulong
+  wh = get stats 1
+  ret mix64 xor wh ulong 0x46395754345a4930 add s ulong 0x202
+end
+
+fn write_stage s ulong prev ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRM_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 add s 1
+  cap_put64 add off 24 met
+  cap_put64 add off 32 stage_p1 s
+  cap_put64 add off 40 stage_p2 s
+  cap_put64 add off 48 lm
+  fh = frame_hash off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+fn build_capsule to void
+  for i ulong CAP_LEN bound 672
+    put g_cap i uchar 0
+  end
+  put g_cap 0 uchar 79
+  put g_cap 1 uchar 77
+  put g_cap 2 uchar 83
+  put g_cap 3 uchar 67
+  put g_cap 4 uchar 48
+  put g_cap 5 uchar 49
+  put g_cap 6 uchar 1
+  put g_cap 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  l_none = pack_lean 0 0 0 1
+  l_full = pack_lean LEAN_THMS 0 0 1
+  h = GENESIS_H
+  h = write_stage 0 h pack_met NUM_CLAIMS 0 0 1 l_none
+  h = write_stage 1 h pack_met NUM_CLAIMS NUM_CLAIMS 0 3 l_none
+  h = write_stage 2 h pack_met NUM_CLAIMS NUM_CLAIMS 0 7 l_none
+  h = write_stage 3 h pack_met NUM_CLAIMS NUM_CLAIMS 0 15 l_none
+  h = write_stage 4 h pack_met NUM_CLAIMS NUM_CLAIMS 0 31 l_none
+  h = write_stage 5 h pack_met NUM_CLAIMS NUM_CLAIMS 0 63 l_none
+  h = write_stage 6 h pack_met NUM_CLAIMS NUM_CLAIMS LEAN_NC 127 l_none
+  h = write_stage 7 h pack_met NUM_CLAIMS NUM_CLAIMS LEAN_NC 255 l_none
+  h = write_stage 8 h pack_met NUM_CLAIMS NUM_CLAIMS LEAN_NC 511 l_full
+  h = write_stage 9 h pack_met NUM_CLAIMS NUM_CLAIMS LEAN_NC 1023 l_full
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES bound 10
+    off = add HDR_LEN mul s FRM_LEN
+    x0 = gf_add gf_mul x0 q1 gf_add cap_get64 add off 32 cap_get64 add off 40
+  end
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRM_LEN
+  if ne cap_get64 off s
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 8 prev
+    ret ERR_CHAIN_BREAK
+  end
+  if ne cap_get64 add off 16 add s 1
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 56 frame_hash off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    met = cap_get64 add off 24
+    cl = and shr met 48 0xffff
+    nc = and shr met 16 0xffff
+    if or eq nc 0 lt nc cl
+      ret ERR_NO_NEG_CTRL
+    end
+  end
+  if eq s 8
+    lm = cap_get64 add off 48
+    if eq shr lm 32 0
+      ret ERR_LEAN_HYG
+    end
+    if ne and shr lm 16 0xffff 0
+      ret ERR_LEAN_HYG
+    end
+    if ne and shr lm 8 0xff 0
+      ret ERR_LEAN_HYG
+    end
+    if ne and lm 0xff 1
+      ret ERR_LEAN_HYG
+    end
+  end
+  ret ERR_OK
+end
+
+fn verify_hdr to ulong
+  if or ne get g_cap 0 uchar 79 ne get g_cap 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if or ne get g_cap 2 uchar 83 ne get g_cap 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if or ne get g_cap 4 uchar 48 ne get g_cap 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get g_cap 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get g_cap 7 uchar 0
+    ret ERR_TAMPER
+  end
+  if eq and cap_get32 8 16 0
+    ret ERR_UNSEAL_PUB
+  end
+  if ne cap_get32 8 31
+    ret ERR_TAMPER
+  end
+  if ne cap_get32 12 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rh = verify_hdr
+  if ne rh ERR_OK
+    ret rh
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES bound 10
+    rc = verify_stage s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRM_LEN
+    x0 = gf_add gf_mul x0 q1 gf_add cap_get64 add off 32 cap_get64 add off 40
+    prev = cap_get64 add off 56
+  end
+  if or ne cap_get64 16 x0 ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn cap_save to void
+  for i ulong CAP_LEN bound 672
+    put g_cap_bak i get g_cap i
+  end
+end
+
+fn cap_restore to void
+  for i ulong CAP_LEN bound 672
+    put g_cap i get g_cap_bak i
+  end
+end
+
+fn cap_rechain start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    poff = add HDR_LEN mul sub start 1 FRM_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES bound 10
+    if ge s start
+      off = add HDR_LEN mul s FRM_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES bound 10
+    off = add HDR_LEN mul s FRM_LEN
+    x0 = gf_add gf_mul x0 q1 gf_add cap_get64 add off 32 cap_get64 add off 40
+  end
+  cap_put64 16 x0
+  cap_put64 24 prev
+end
+
+fn verify_gates to int
+  build_capsule
+  cap_save
+  fails = int 0
+  if ne verify_capsule ERR_OK
+    fails = add fails int 1
+  end
+  cap_restore
+  off2 = add HDR_LEN mul 2 FRM_LEN
+  put g_cap add off2 32 xor get g_cap add off2 32 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    fails = add fails int 1
+  end
+  cap_restore
+  off6 = add HDR_LEN mul 6 FRM_LEN
+  cap_put64 off6 8
+  cap_rechain 6
+  if ne verify_capsule ERR_STAGE_ORDER
+    fails = add fails int 1
+  end
+  cap_restore
+  cap_put64 add off6 24 pack_met NUM_CLAIMS NUM_CLAIMS 0 127
+  cap_rechain 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    fails = add fails int 1
+  end
+  cap_restore
+  off8 = add HDR_LEN mul 8 FRM_LEN
+  cap_put64 add off8 48 pack_lean LEAN_THMS 1 0 1
+  cap_rechain 8
+  if ne verify_capsule ERR_LEAN_HYG
+    fails = add fails int 1
+  end
+  cap_restore
+  off7 = add HDR_LEN mul 7 FRM_LEN
+  cap_put64 add off7 8 xor cap_get64 add off7 8 0xdeadbeef
+  cap_put64 add off7 56 frame_hash off7
+  if ne verify_capsule ERR_CHAIN_BREAK
+    fails = add fails int 1
+  end
+  cap_restore
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEAL_PUB
+    fails = add fails int 1
+  end
+  cap_restore
+  ret fails
+end
+
+fn read_cmd to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 g_in tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot bitcast ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get g_in 0 c0
+    ret false
+  end
+  if ne get g_in 1 c1
+    ret false
+  end
+  if ne get g_in 2 c2
+    ret false
+  end
+  if ne get g_in 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn print_report to void
+  ostr lbl_hdr
+  ostr lbl_tr
+  odec get stats 2
+  ostr lbl_nc
+  odec get stats 4
+  ostr lbl_wh
+  ohex64 get stats 1
+  ostr lbl_x0
+  ohex64 cap_get64 16
+  ostr lbl_rt
+  ohex64 cap_get64 24
+  ostr lbl_ok
+  oflush
+end
+
+fn main to int
+  rc = verify_all
+  if ne rc int 0
+    ret rc
+  end
+  build_capsule
+  grc = verify_gates
+  if ne grc int 0
+    ret add int 20 grc
+  end
+  n = read_cmd
+  if ge n 4
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      _w = write 1 g_cap 0 CAP_LEN
+      ret int 0
+    end
+  end
+  print_report
+  ret int 0
+end

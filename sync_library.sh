@@ -283,6 +283,7 @@ $ROOT/paper/f4_subfield_annealed_flip_collider_issac2026_lean4.omp
 $ROOT/paper/f2eps_border_rank_collider_structured_fmm_lean4.omp
 $ROOT/paper/f4_f9_n5_st5_wt5_world_record_collider_lean4.omp
 $ROOT/paper/f2eps_border_rank_championship_n345_lean4.omp
+$ROOT/paper/f4_f9_n4_n5_exact_world_records_lean4.omp
 "
 
 for c in $CAPSULES; do

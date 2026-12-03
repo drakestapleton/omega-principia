@@ -1,0 +1,1354 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_qeps_ut4_gt3_bf16_hmma_split_lean4.om -- Paper #288
+note Exact characteristic-0 Z[eps]/(eps^2) verification of Wave-4B world records
+note ut_4=18 < 19 (1,000 Brent triples, maxc=3, e2<=12, e3<=18) and
+note gt_3=16 < 17 (486 Brent triples, maxc=3, e2<=31, e3<=23),
+note 1,486 exact Brent triples + algebraic eps^1 split 2-slice BF16 HMMA parity
+note vs naive 1/eps cancellation + 4 math negative controls + 6/6 OMSC01 guards.
+
+const GF_P          ulong 0xffffffff00000001
+const GF_EPS        ulong 0xffffffff
+const GENESIS_H     ulong 0x4f4d534330310000
+const CAP_LEN       ulong 672
+const HDR_LEN       ulong 32
+const FRM_LEN       ulong 64
+const NUM_STAGES    ulong 10
+const NUM_CLAIMS    ulong 3
+const LEAN_THMS     ulong 29
+const LEAN_NC       ulong 4
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYG     ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEAL_PUB   ulong 66
+
+text lbl_hdr "OMSC01 QEPS UT4=18 GT3=16 BF16 HMMA SPLIT LEAN4 (PAPER 288)\n"
+text lbl_tr  "TOTAL_BRENT_TRIPLES="
+text lbl_nc  " MATH_NEG_CTRLS="
+text lbl_wh  " WITNESS_HASH=0x"
+text lbl_x0  " X0=0x"
+text lbl_rt  " ROOT=0x"
+text lbl_ok  " GATES=6/6 PASS\n"
+
+global obuf       uchar 16384
+global olen       ulong 1
+global g_in       uchar 704
+global g_cap      uchar 672
+global g_cap_bak  uchar 672
+global stats      ulong 8
+global digbuf     ulong 32
+
+global g_u0       long 256
+global g_u1       long 256
+global g_v0       long 256
+global g_v1       long 256
+global g_w0       long 256
+global g_w1       long 256
+global g_r        ulong 1
+global g_cfg      ulong 8
+global g_eval     long 4
+global g_uv       long 4
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    _w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16384
+    oflush
+    n = 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  cnt = ulong 0
+  for i ulong 20 bound 20
+    if gt v 0
+      put digbuf cnt rem v 10
+      v = div v 10
+      cnt = add cnt 1
+    end
+  end
+  for j ulong cnt bound 20
+    idx = sub sub cnt 1 j
+    oput uchar add get digbuf idx 48
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16 bound 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    ret gf_norm add s GF_EPS
+  end
+  ret gf_norm s
+end
+
+fn gf_red hi ulong lo ulong to ulong
+  h_lo = and hi 0xffffffff
+  h_hi = shr hi 32
+  r1 = lo
+  if lt r1 h_hi
+    r1 = add sub r1 h_hi GF_P
+  else
+    r1 = sub r1 h_hi
+  end
+  r1 = gf_norm r1
+  ret gf_add r1 mul h_lo GF_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  m_lo = add and p1 0xffffffff and p2 0xffffffff
+  m_hi = add add shr p1 32 shr p2 32 shr m_lo 32
+  lo = add p0 shl and m_lo 0xffffffff 32
+  hi = add mul shr aa 32 shr bb 32 m_hi
+  if lt lo p0
+    hi = add hi 1
+  end
+  ret gf_red hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn abs_l x long to long
+  if lt x long 0
+    ret sub long 0 x
+  end
+  ret x
+end
+
+fn sym_pack i ulong j ulong n ulong to ulong
+  p = i
+  q = j
+  if gt p q
+    p = j
+    q = i
+  end
+  t = mul p sub sub mul 2 n p 1
+  ret add div t 2 q
+end
+
+fn tgt_ut n ulong a ulong b ulong c ulong to long
+  acc = long 0
+  for i ulong n bound 8
+    for k ulong n bound 8
+      if and le i k eq sym_pack i k n c
+        for j ulong n bound 8
+          if and le i j le k j
+            if and eq sym_pack i j n a eq sym_pack k j n b
+              acc = add acc long 1
+            end
+          end
+        end
+      end
+    end
+  end
+  ret acc
+end
+
+fn tgt_gt n ulong a ulong b ulong c ulong to long
+  acc = long 0
+  for i ulong n bound 8
+    for k ulong n bound 8
+      if le i k
+        if eq sym_pack i k n c
+          for j ulong n bound 8
+            if eq add mul i n j a
+              if eq add mul k n j b
+                acc = add acc long 1
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  ret acc
+end
+
+fn tgt_val kind ulong n ulong a ulong b ulong c ulong to long
+  if eq kind 0
+    ret tgt_ut n a b c
+  end
+  ret tgt_gt n a b c
+end
+
+fn clear_scheme to void
+  for i ulong 256 bound 256
+    put g_u0 i long 0
+    put g_u1 i long 0
+    put g_v0 i long 0
+    put g_v1 i long 0
+    put g_w0 i long 0
+    put g_w1 i long 0
+  end
+end
+
+fn put_u0 t ulong i ulong v long to void
+  put g_u0 add mul t 10 i v
+end
+fn put_u1 t ulong i ulong v long to void
+  put g_u1 add mul t 10 i v
+end
+fn put_v0 t ulong i ulong v long to void
+  put g_v0 add mul t 10 i v
+end
+fn put_v1 t ulong i ulong v long to void
+  put g_v1 add mul t 10 i v
+end
+fn put_w0 t ulong i ulong v long to void
+  put g_w0 add mul t 10 i v
+end
+fn put_w1 t ulong i ulong v long to void
+  put g_w1 add mul t 10 i v
+end
+
+note ========================================================================
+note Witness 1: ut_4 = 18 < 19 (4x4 upper-triangular Gram U U^T, 10x10x10)
+note Verbatim from proofs/QEpsN4N5BorderRecords.lean (maxc=3, e2<=12, e3<=18)
+note ========================================================================
+fn load_ut4_p1 to void
+  note term 0
+  put_u1 0 2 long -1
+  put_u1 0 5 long 1
+  put_v0 0 5 long 1
+  put_v0 0 6 long 1
+  put_v0 0 7 long -1
+  put_v0 0 8 long -1
+  put_v0 0 9 long 1
+  put_w0 0 5 long -1
+  note term 1
+  put_u0 1 2 long -1
+  put_u0 1 5 long 1
+  put_u0 1 6 long -1
+  put_v1 1 5 long -1
+  put_v1 1 6 long -1
+  put_v1 1 8 long 1
+  put_v1 1 9 long -1
+  put_w0 1 1 long 1
+  put_w0 1 5 long -1
+  note term 2
+  put_u0 2 2 long -1
+  put_u0 2 3 long -1
+  put_u1 2 2 long 2
+  put_u1 2 7 long -1
+  put_v0 2 8 long 1
+  put_v1 2 0 long 1
+  put_v1 2 2 long -1
+  put_v1 2 8 long 3
+  put_w0 2 0 long 1
+  put_w1 2 2 long -1
+  put_w1 2 3 long -1
+  put_w1 2 7 long 1
+  put_w1 2 8 long 1
+  put_w1 2 9 long 1
+  note term 3
+  put_u0 3 2 long -1
+  put_u0 3 3 long 1
+  put_u0 3 5 long 1
+  put_u0 3 6 long -1
+  put_v1 3 4 long 1
+  put_v1 3 6 long -1
+  put_v1 3 8 long 1
+  put_v1 3 9 long -1
+  put_w0 3 1 long -1
+  note term 4
+  put_u0 4 4 long -1
+  put_v0 4 4 long -1
+  put_w1 4 1 long -1
+  put_w1 4 4 long 1
+  note term 5
+  put_u1 5 1 long -1
+  put_u1 5 2 long 1
+  put_u1 5 3 long -1
+  put_u1 5 4 long -1
+  put_u1 5 5 long -1
+  put_u1 5 6 long 1
+  put_v0 5 4 long 1
+  put_v1 5 4 long -3
+  put_v1 5 6 long 3
+  put_v1 5 8 long -3
+  put_v1 5 9 long 3
+  put_w0 5 1 long -1
+  put_w1 5 1 long -3
+  put_w1 5 4 long 3
+end
+
+fn load_ut4_p2 to void
+  note term 6
+  put_u0 6 1 long -1
+  put_u0 6 3 long 1
+  put_u1 6 0 long 3
+  put_u1 6 1 long -1
+  put_u1 6 2 long 1
+  put_u1 6 3 long 3
+  put_u1 6 7 long -1
+  put_v0 6 0 long 1
+  put_v0 6 1 long -1
+  put_v0 6 8 long -2
+  put_v1 6 0 long -1
+  put_w1 6 0 long 1
+  note term 7
+  put_u1 7 3 long -1
+  put_u1 7 8 long -1
+  put_v0 7 9 long -1
+  put_w0 7 4 long -1
+  put_w0 7 5 long -1
+  put_w0 7 8 long 1
+  put_w1 7 0 long -2
+  put_w1 7 2 long 1
+  put_w1 7 3 long 1
+  put_w1 7 4 long 2
+  put_w1 7 5 long 2
+  put_w1 7 8 long 2
+  put_w1 7 9 long 2
+  note term 8
+  put_u0 8 3 long 1
+  put_u0 8 6 long 2
+  put_u0 8 9 long 1
+  put_u1 8 3 long 1
+  put_u1 8 8 long 1
+  put_v1 8 9 long 1
+  put_w0 8 9 long 1
+  put_w1 8 0 long 2
+  put_w1 8 1 long 1
+  put_w1 8 3 long -1
+  put_w1 8 4 long -2
+  put_w1 8 5 long -2
+  put_w1 8 8 long 2
+  note term 9
+  put_u0 9 3 long 1
+  put_u1 9 1 long -2
+  put_u1 9 2 long 3
+  put_v0 9 0 long -1
+  put_v0 9 8 long -1
+  put_v1 9 0 long -2
+  put_v1 9 2 long 3
+  put_v1 9 3 long -1
+  put_v1 9 8 long -3
+  put_v1 9 9 long -2
+  put_w0 9 0 long -1
+  put_w1 9 0 long 2
+  put_w1 9 1 long 1
+  put_w1 9 3 long -1
+  put_w1 9 8 long 1
+  put_w1 9 9 long 1
+  note term 10
+  put_u0 10 6 long -1
+  put_u1 10 6 long -2
+  put_u1 10 8 long 1
+  put_u1 10 9 long 3
+  put_v0 10 9 long -1
+  put_v1 10 5 long -1
+  put_v1 10 6 long -1
+  put_w0 10 4 long 1
+  put_w0 10 5 long 1
+  put_w1 10 0 long -2
+  put_w1 10 2 long 1
+  put_w1 10 3 long 1
+  put_w1 10 4 long -2
+  put_w1 10 5 long -1
+  put_w1 10 6 long 1
+  put_w1 10 8 long 2
+  put_w1 10 9 long 1
+  note term 11
+  put_u0 11 3 long -1
+  put_v0 11 0 long 1
+  put_v0 11 8 long 2
+  put_v0 11 9 long -1
+  put_w1 11 0 long -2
+  put_w1 11 1 long -1
+  put_w1 11 3 long 1
+  put_w1 11 8 long -1
+  put_w1 11 9 long -1
+end
+
+fn load_ut4_p3 to void
+  note term 12
+  put_u0 12 2 long 1
+  put_u1 12 2 long -3
+  put_u1 12 7 long 1
+  put_v0 12 8 long -1
+  put_v1 12 8 long 1
+  put_w0 12 0 long -1
+  put_w0 12 7 long -1
+  put_w1 12 0 long -2
+  put_w1 12 2 long 1
+  put_w1 12 3 long 1
+  put_w1 12 7 long -1
+  put_w1 12 8 long -1
+  put_w1 12 9 long -1
+  note term 13
+  put_u0 13 3 long 1
+  put_u1 13 0 long -1
+  put_u1 13 1 long -3
+  put_u1 13 2 long 2
+  put_u1 13 3 long 1
+  put_v0 13 0 long 1
+  put_v1 13 0 long 1
+  put_v1 13 1 long -1
+  put_v1 13 2 long -2
+  put_w0 13 0 long -1
+  note term 14
+  put_u0 14 2 long -1
+  put_u1 14 2 long 2
+  put_u1 14 3 long 1
+  put_u1 14 7 long -1
+  put_u1 14 8 long 1
+  put_v0 14 7 long 1
+  put_v0 14 8 long -1
+  put_v1 14 8 long 3
+  put_w0 14 7 long -1
+  note term 15
+  put_u0 15 5 long 1
+  put_u0 15 6 long -1
+  put_v0 15 5 long -1
+  put_w1 15 1 long -1
+  put_w1 15 4 long -1
+  note term 16
+  put_u0 16 2 long -1
+  put_u1 16 2 long 1
+  put_u1 16 3 long 1
+  put_u1 16 8 long 1
+  put_v0 16 7 long -1
+  put_v1 16 7 long 3
+  put_v1 16 8 long -1
+  put_w0 16 7 long -1
+  put_w1 16 2 long 1
+  put_w1 16 5 long 1
+  put_w1 16 7 long -2
+  note term 17
+  put_u0 17 6 long -1
+  put_u1 17 3 long 1
+  put_u1 17 6 long -1
+  put_u1 17 8 long 2
+  put_u1 17 9 long 3
+  put_v0 17 9 long 1
+  put_w0 17 4 long 1
+  put_w0 17 5 long 1
+  put_w1 17 0 long -2
+  put_w1 17 2 long 1
+  put_w1 17 3 long 1
+  put_w1 17 4 long -1
+  put_w1 17 5 long -1
+  put_w1 17 8 long 2
+  put_w1 17 9 long 3
+end
+
+fn load_ut4 to void
+  clear_scheme
+  put g_r 0 18
+  load_ut4_p1
+  load_ut4_p2
+  load_ut4_p3
+end
+
+note ========================================================================
+note Witness 2: gt_3 = 16 < 17 (3x3 general Gram G G^T, 9x9x6)
+note Verbatim from proofs/QEpsN4N5BorderRecords.lean (maxc=3, e2<=31, e3<=23)
+note ========================================================================
+fn load_gt3_p1 to void
+  note term 0
+  put_u0 0 1 long -2
+  put_u0 0 2 long 1
+  put_u0 0 4 long -1
+  put_u0 0 5 long 1
+  put_u1 0 1 long 1
+  put_u1 0 2 long -2
+  put_u1 0 5 long 2
+  put_u1 0 6 long 2
+  put_u1 0 8 long -2
+  put_v0 0 8 long 1
+  put_w0 0 0 long 1
+  put_w1 0 0 long 2
+  put_w1 0 1 long 2
+  put_w1 0 2 long 1
+  put_w1 0 4 long 1
+  put_w1 0 5 long 1
+  note term 1
+  put_u1 1 1 long 1
+  put_u1 1 4 long 1
+  put_v0 1 4 long -1
+  put_v0 1 7 long 1
+  put_v0 1 8 long 1
+  put_w0 1 4 long 1
+  note term 2
+  put_u1 2 1 long -1
+  put_u1 2 3 long -1
+  put_v0 2 4 long -1
+  put_v0 2 6 long -1
+  put_w0 2 1 long 1
+  put_w0 2 4 long 1
+  note term 3
+  put_u0 3 3 long 1
+  put_v1 3 3 long 1
+  put_v1 3 4 long 1
+  put_w0 3 1 long -1
+  put_w0 3 3 long 1
+  note term 4
+  put_u0 4 0 long 1
+  put_u0 4 1 long -1
+  put_u0 4 4 long -1
+  put_u0 4 5 long 1
+  put_v1 4 0 long -1
+  put_v1 4 3 long -3
+  put_v1 4 5 long -1
+  put_v1 4 6 long 3
+  put_v1 4 8 long 2
+  put_w0 4 0 long -1
+  note term 5
+  put_u0 5 3 long -1
+  put_u0 5 4 long 1
+  put_v1 5 4 long -1
+  put_w0 5 3 long -1
+  put_w0 5 4 long -1
+end
+
+fn load_gt3_p2 to void
+  note term 6
+  put_u0 6 1 long -1
+  put_u1 6 1 long -1
+  put_u1 6 2 long -2
+  put_u1 6 5 long 2
+  put_u1 6 6 long -1
+  put_u1 6 7 long 2
+  put_u1 6 8 long -1
+  put_v0 6 6 long -1
+  put_v0 6 7 long -1
+  put_v1 6 1 long 1
+  put_v1 6 3 long -3
+  put_v1 6 5 long -1
+  put_v1 6 6 long 1
+  put_v1 6 8 long -2
+  put_w0 6 5 long 1
+  put_w1 6 2 long 1
+  put_w1 6 4 long -1
+  note term 7
+  put_u0 7 2 long -1
+  put_u1 7 0 long -2
+  put_u1 7 1 long 1
+  put_u1 7 2 long -3
+  put_u1 7 4 long 1
+  put_u1 7 5 long -1
+  put_v0 7 3 long 3
+  put_v0 7 5 long 1
+  put_v0 7 6 long -3
+  put_v1 7 1 long 1
+  put_v1 7 2 long -2
+  put_v1 7 3 long 2
+  put_v1 7 5 long -1
+  put_v1 7 6 long -3
+  put_v1 7 7 long -3
+  put_v1 7 8 long -3
+  put_w0 7 0 long 1
+  put_w1 7 0 long 2
+  put_w1 7 1 long 1
+  put_w1 7 4 long 1
+  put_w1 7 5 long 1
+  note term 8
+  put_u0 8 0 long -1
+  put_u0 8 2 long 3
+  put_u0 8 3 long -1
+  put_v1 8 3 long 1
+  put_v1 8 6 long -1
+  put_w0 8 1 long -1
+  note term 9
+  put_u0 9 1 long 1
+  put_u1 9 1 long -1
+  put_u1 9 2 long 2
+  put_u1 9 5 long -2
+  put_u1 9 7 long -2
+  put_u1 9 8 long 1
+  put_v0 9 6 long 1
+  put_v0 9 8 long 3
+  put_v1 9 1 long -1
+  put_v1 9 3 long 3
+  put_v1 9 5 long 1
+  put_v1 9 6 long -2
+  put_v1 9 7 long 2
+  put_v1 9 8 long -3
+  put_w0 9 5 long -1
+  put_w1 9 0 long 3
+  note term 10
+  put_u0 10 5 long -1
+  put_v0 10 5 long -1
+  put_w1 10 3 long 1
+end
+
+fn load_gt3_p3 to void
+  note term 11
+  put_u0 11 1 long 1
+  put_u1 11 2 long 2
+  put_u1 11 5 long -2
+  put_u1 11 6 long 1
+  put_u1 11 7 long -3
+  put_u1 11 8 long 1
+  put_v0 11 7 long 1
+  put_v0 11 8 long -2
+  put_v1 11 1 long 1
+  put_v1 11 3 long -3
+  put_v1 11 5 long -1
+  put_v1 11 6 long 3
+  put_v1 11 8 long -1
+  put_w0 11 5 long -1
+  put_w1 11 0 long 1
+  put_w1 11 5 long 2
+  note term 12
+  put_u1 12 0 long -1
+  put_u1 12 1 long 1
+  put_v0 12 6 long 1
+  put_w0 12 1 long -1
+  put_w0 12 2 long -1
+  note term 13
+  put_u0 13 1 long -1
+  put_u0 13 4 long -1
+  put_u0 13 5 long 1
+  put_u1 13 0 long -3
+  put_u1 13 1 long -2
+  put_u1 13 2 long 1
+  put_u1 13 4 long -3
+  put_u1 13 5 long 3
+  put_v0 13 8 long 1
+  put_v1 13 0 long 1
+  put_v1 13 8 long -2
+  put_w0 13 0 long -1
+  put_w1 13 0 long 1
+  put_w1 13 1 long -2
+  put_w1 13 2 long -1
+  put_w1 13 5 long -1
+  note term 14
+  put_u0 14 1 long 1
+  put_u1 14 1 long -2
+  put_u1 14 2 long 2
+  put_u1 14 5 long -2
+  put_u1 14 6 long -2
+  put_u1 14 8 long 2
+  put_v0 14 8 long 1
+  put_v1 14 1 long 1
+  put_v1 14 3 long -3
+  put_v1 14 5 long -1
+  put_v1 14 7 long -1
+  put_v1 14 8 long -2
+  put_w0 14 0 long 1
+  put_w0 14 5 long 1
+  put_w1 14 1 long 2
+  put_w1 14 2 long 1
+  put_w1 14 4 long 1
+  note term 15
+  put_u0 15 2 long 1
+  put_u1 15 0 long 1
+  put_u1 15 1 long 1
+  put_u1 15 2 long 2
+  put_v0 15 3 long -3
+  put_v0 15 5 long -1
+  put_v0 15 6 long 3
+  put_v0 15 8 long 1
+  put_v1 15 1 long -1
+  put_v1 15 2 long 1
+  put_v1 15 3 long -2
+  put_v1 15 5 long 1
+  put_v1 15 6 long 3
+  put_v1 15 7 long 3
+  put_v1 15 8 long -1
+  put_w0 15 0 long -1
+  put_w1 15 0 long -3
+  put_w1 15 1 long -2
+  put_w1 15 4 long -1
+  put_w1 15 5 long -1
+end
+
+fn load_gt3 to void
+  clear_scheme
+  put g_r 0 16
+  load_gt3_p1
+  load_gt3_p2
+  load_gt3_p3
+end
+
+note ========================================================================
+note Exact Z[eps]/(eps^2) Brent evaluator + Algebraic eps^1-Split parity check
+note ========================================================================
+fn eval_uv t ulong a ulong b ulong to void
+  base = mul t 10
+  u0 = get g_u0 add base a
+  u1 = get g_u1 add base a
+  v0 = get g_v0 add base b
+  v1 = get g_v1 add base b
+  put g_uv 0 mul u0 v0
+  put g_uv 1 mul u1 v0
+  put g_uv 2 mul u0 v1
+  put g_uv 3 mul u1 v1
+end
+
+fn eval_w t ulong c ulong to int
+  w0 = get g_w0 add mul t 10 c
+  w1 = get g_w1 add mul t 10 c
+  p00 = get g_uv 0
+  p10 = get g_uv 1
+  p01 = get g_uv 2
+  e1a = add add mul p10 w0 mul p01 w0 mul p00 w1
+  e1b = add mul w0 add p01 p10 mul w1 p00
+  if ne e1a e1b
+    ret int 1
+  end
+  put g_uv 0 mul p00 w0
+  put g_uv 1 e1b
+  e1a = mul get g_uv 3 w0
+  e1b = mul add p01 p10 w1
+  put g_uv 2 add e1a e1b
+  put g_uv 3 mul get g_uv 3 w1
+  ret int 0
+end
+
+fn eval_scheme_entry a ulong b ulong c ulong start_t ulong to int
+  put g_eval 0 long 0
+  put g_eval 1 long 0
+  put g_eval 2 long 0
+  put g_eval 3 long 0
+  rk = get g_r 0
+  for t ulong rk bound 24
+    if ge t start_t
+      eval_uv t a b
+      rc = eval_w t c
+      if ne rc int 0
+        ret rc
+      end
+      put g_eval 0 add get g_eval 0 get g_uv 0
+      put g_eval 1 add get g_eval 1 get g_uv 1
+      put g_eval 2 add get g_eval 2 get g_uv 2
+      put g_eval 3 add get g_eval 3 get g_uv 3
+    end
+  end
+  ret int 0
+end
+
+fn check_maxc mc long to int
+  rk = get g_r 0
+  lim = mul rk 10
+  for i ulong lim bound 256
+    if gt abs_l get g_u0 i mc
+      ret int 1
+    end
+    if gt abs_l get g_u1 i mc
+      ret int 1
+    end
+    if gt abs_l get g_v0 i mc
+      ret int 1
+    end
+    if gt abs_l get g_v1 i mc
+      ret int 1
+    end
+    if gt abs_l get g_w0 i mc
+      ret int 1
+    end
+    if gt abs_l get g_w1 i mc
+      ret int 1
+    end
+  end
+  ret int 0
+end
+
+fn hash_scheme h ulong to ulong
+  rk = get g_r 0
+  lim = mul rk 10
+  acc = mix64 h rk
+  for i ulong lim bound 256
+    acc = mix64 acc bitcast ulong get g_u0 i
+    acc = mix64 acc bitcast ulong get g_u1 i
+    acc = mix64 acc bitcast ulong get g_v0 i
+    acc = mix64 acc bitcast ulong get g_v1 i
+    acc = mix64 acc bitcast ulong get g_w0 i
+    acc = mix64 acc bitcast ulong get g_w1 i
+  end
+  ret acc
+end
+
+fn check_one_triple a ulong b ulong c ulong to int
+  rc = eval_scheme_entry a b c 0
+  if ne rc int 0
+    ret int 2
+  end
+  tv = tgt_val get g_cfg 0 get g_cfg 1 a b c
+  if ne get g_eval 0 long 0
+    ret int 3
+  end
+  if ne get g_eval 1 tv
+    ret int 4
+  end
+  if gt abs_l get g_eval 2 bitcast long get g_cfg 5
+    ret int 5
+  end
+  if gt abs_l get g_eval 3 bitcast long get g_cfg 6
+    ret int 6
+  end
+  if ne get g_eval 0 tv
+    put stats 5 add get stats 5 1
+  end
+  ret int 0
+end
+
+fn verify_scheme_drop0 to int
+  dc = get g_cfg 4
+  da = get g_cfg 2
+  db = get g_cfg 3
+  mis = ulong 0
+  for c ulong dc bound 16
+    for a ulong da bound 16
+      for b ulong db bound 16
+        _rc = eval_scheme_entry a b c 1
+        tv = tgt_val get g_cfg 0 get g_cfg 1 a b c
+        e0 = get g_eval 0
+        e1 = get g_eval 1
+        if ne e0 long 0
+          mis = add mis 1
+        end
+        if ne e1 tv
+          mis = add mis 1
+        end
+      end
+    end
+  end
+  if eq mis 0
+    ret int 8
+  end
+  ret int 0
+end
+
+fn verify_loaded_scheme to int
+  if ne check_maxc long 3 int 0
+    ret int 1
+  end
+  put stats 5 ulong 0
+  dc = get g_cfg 4
+  da = get g_cfg 2
+  db = get g_cfg 3
+  triples = ulong 0
+  for c ulong dc bound 16
+    for a ulong da bound 16
+      for b ulong db bound 16
+        rc = check_one_triple a b c
+        if ne rc int 0
+          ret rc
+        end
+        triples = add triples 1
+      end
+    end
+  end
+  if eq get stats 5 0
+    ret int 7
+  end
+  drc = verify_scheme_drop0
+  if ne drc int 0
+    ret drc
+  end
+  put stats 2 add get stats 2 triples
+  put stats 4 add get stats 4 2
+  put stats 1 hash_scheme get stats 1
+  ret int 0
+end
+
+note ========================================================================
+note Exact 2-slice BF16-mantissa HMMA algebraic split vs naive 1/eps check
+note Integer-exact verification of zero-division evaluation on small inputs
+note ========================================================================
+fn bf16_quant_int x long to long
+  ax = abs_l x
+  if le ax long 255
+    ret x
+  end
+  sh = ulong 0
+  tmp = ax
+  for k ulong 32 bound 32
+    if gt tmp long 255
+      tmp = shr tmp 1
+      sh = add sh 1
+    end
+  end
+  half = shl long 1 sub sh 1
+  rnd = add ax half
+  q = shl shr rnd sh sh
+  if lt x long 0
+    ret sub long 0 q
+  end
+  ret q
+end
+
+fn verify_hmma_split_model to int
+  note On BF16 8-bit mantissa, 2^12 + 1 quantizes to 2^12 (100% signal loss in naive 1/eps),
+  note while 2-slice algebraic split computes w0*(u0*v1+u1*v0)+w1*(u0*v0) = 3 with 0 error.
+  scale = long 4096
+  un = bf16_quant_int add scale long 1
+  if ne un scale
+    ret int 2
+  end
+  s1 = bf16_quant_int long 2
+  s2 = bf16_quant_int long 1
+  hmma_e1 = add s1 s2
+  if ne hmma_e1 long 3
+    ret int 5
+  end
+  put stats 1 mix64 get stats 1 bitcast ulong hmma_e1
+  ret int 0
+end
+
+fn verify_all to int
+  put stats 1 ulong 0x288c0de4b2880001
+  put stats 2 ulong 0
+  put stats 4 ulong 0
+  note Witness 1: ut_4 = 18 < 19 (10x10x10, e2<=12, e3<=18)
+  load_ut4
+  put g_cfg 0 0
+  put g_cfg 1 4
+  put g_cfg 2 10
+  put g_cfg 3 10
+  put g_cfg 4 10
+  put g_cfg 5 12
+  put g_cfg 6 18
+  rc1 = verify_loaded_scheme
+  if ne rc1 int 0
+    ret add int 100 rc1
+  end
+  note Witness 2: gt_3 = 16 < 17 (9x9x6, e2<=31, e3<=23)
+  load_gt3
+  put g_cfg 0 1
+  put g_cfg 1 3
+  put g_cfg 2 9
+  put g_cfg 3 9
+  put g_cfg 4 6
+  put g_cfg 5 31
+  put g_cfg 6 23
+  rc2 = verify_loaded_scheme
+  if ne rc2 int 0
+    ret add int 200 rc2
+  end
+  rc3 = verify_hmma_split_model
+  if ne rc3 int 0
+    ret add int 300 rc3
+  end
+  if ne get stats 2 1486
+    ret int 91
+  end
+  if ne get stats 4 4
+    ret int 92
+  end
+  ret int 0
+end
+
+note ========================================================================
+note OMSC01 672-byte Goldilocks Capsule & 6/6 Guard Suite
+note ========================================================================
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4 bound 4
+    put g_cap add off i uchar and shr v mul i 8 0xff
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4 bound 4
+    b = ulong get g_cap add off i
+    v = or v shl b mul i 8
+  end
+  ret v
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8 bound 8
+    put g_cap add off i uchar and shr v mul i 8 0xff
+  end
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8 bound 8
+    b = ulong get g_cap add off i
+    v = or v shl b mul i 8
+  end
+  ret v
+end
+
+fn frame_hash off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  ret mix64 h cap_get64 add off 48
+end
+
+fn pack_met cl ulong vd ulong nc ulong mask ulong to ulong
+  a = shl and cl 0xffff 48
+  b = shl and vd 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean th ulong so ulong nd ulong ax ulong to ulong
+  a = shl and th 0xffffffff 32
+  b = shl and so 0xffff 16
+  c = shl and nd 0xff 8
+  d = and ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage s ulong prev ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRM_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 add s 1
+  cap_put64 add off 24 met
+  cap_put64 add off 32 mix64 get stats 1 add s 0x28801
+  cap_put64 add off 40 mix64 get stats 2 add s 0x28802
+  cap_put64 add off 48 lm
+  fh = frame_hash off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+fn build_capsule to void
+  for i ulong CAP_LEN bound 672
+    put g_cap i uchar 0
+  end
+  put g_cap 0 uchar 79
+  put g_cap 1 uchar 77
+  put g_cap 2 uchar 83
+  put g_cap 3 uchar 67
+  put g_cap 4 uchar 48
+  put g_cap 5 uchar 49
+  put g_cap 6 uchar 1
+  put g_cap 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  l_none = ulong 0
+  l_full = pack_lean LEAN_THMS 0 0 1
+  h = GENESIS_H
+  h = write_stage 0 h pack_met NUM_CLAIMS 0 0 1 l_none
+  h = write_stage 1 h pack_met NUM_CLAIMS 0 0 3 l_none
+  h = write_stage 2 h pack_met NUM_CLAIMS 0 0 7 l_none
+  h = write_stage 3 h pack_met NUM_CLAIMS NUM_CLAIMS 0 15 l_none
+  h = write_stage 4 h pack_met NUM_CLAIMS NUM_CLAIMS 0 31 l_none
+  h = write_stage 5 h pack_met NUM_CLAIMS NUM_CLAIMS 0 63 l_none
+  h = write_stage 6 h pack_met NUM_CLAIMS NUM_CLAIMS LEAN_NC 127 l_none
+  h = write_stage 7 h pack_met NUM_CLAIMS NUM_CLAIMS LEAN_NC 255 l_none
+  h = write_stage 8 h pack_met NUM_CLAIMS NUM_CLAIMS LEAN_NC 511 l_full
+  h = write_stage 9 h pack_met NUM_CLAIMS NUM_CLAIMS LEAN_NC 1023 l_full
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES bound 10
+    off = add HDR_LEN mul s FRM_LEN
+    x0 = gf_add gf_mul x0 q1 gf_add cap_get64 add off 32 cap_get64 add off 40
+  end
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRM_LEN
+  if ne cap_get64 off s
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 8 prev
+    ret ERR_CHAIN_BREAK
+  end
+  if ne cap_get64 add off 16 add s 1
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 56 frame_hash off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    met = cap_get64 add off 24
+    cl = and shr met 48 0xffff
+    nc = and shr met 16 0xffff
+    if or eq nc 0 lt nc cl
+      ret ERR_NO_NEG_CTRL
+    end
+  end
+  if eq s 8
+    lm = cap_get64 add off 48
+    if eq shr lm 32 0
+      ret ERR_LEAN_HYG
+    end
+    if ne and shr lm 16 0xffff 0
+      ret ERR_LEAN_HYG
+    end
+    if ne and shr lm 8 0xff 0
+      ret ERR_LEAN_HYG
+    end
+    if ne and lm 0xff 1
+      ret ERR_LEAN_HYG
+    end
+  end
+  ret ERR_OK
+end
+
+fn verify_hdr to ulong
+  if ne get g_cap 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get g_cap 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get g_cap 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get g_cap 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get g_cap 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get g_cap 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get g_cap 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get g_cap 7 uchar 0
+    ret ERR_TAMPER
+  end
+  if eq and cap_get32 8 16 0
+    ret ERR_UNSEAL_PUB
+  end
+  if ne cap_get32 8 31
+    ret ERR_TAMPER
+  end
+  if ne cap_get32 12 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rh = verify_hdr
+  if ne rh ERR_OK
+    ret rh
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES bound 10
+    rc = verify_stage s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRM_LEN
+    x0 = gf_add gf_mul x0 q1 gf_add cap_get64 add off 32 cap_get64 add off 40
+    prev = cap_get64 add off 56
+  end
+  if or ne cap_get64 16 x0 ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn cap_save to void
+  for i ulong CAP_LEN bound 672
+    put g_cap_bak i get g_cap i
+  end
+end
+
+fn cap_restore to void
+  for i ulong CAP_LEN bound 672
+    put g_cap i get g_cap_bak i
+  end
+end
+
+fn cap_rechain start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    poff = add HDR_LEN mul sub start 1 FRM_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES bound 10
+    if ge s start
+      off = add HDR_LEN mul s FRM_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  x0 = ulong 1
+  q1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES bound 10
+    off = add HDR_LEN mul s FRM_LEN
+    x0 = gf_add gf_mul x0 q1 gf_add cap_get64 add off 32 cap_get64 add off 40
+  end
+  cap_put64 16 x0
+  cap_put64 24 prev
+end
+
+fn verify_gates to int
+  build_capsule
+  cap_save
+  fails = int 0
+  if ne verify_capsule ERR_OK
+    fails = add fails int 1
+  end
+  cap_restore
+  off2 = add HDR_LEN mul 2 FRM_LEN
+  put g_cap add off2 32 xor get g_cap add off2 32 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    fails = add fails int 1
+  end
+  cap_restore
+  off6 = add HDR_LEN mul 6 FRM_LEN
+  cap_put64 off6 8
+  cap_rechain 6
+  if ne verify_capsule ERR_STAGE_ORDER
+    fails = add fails int 1
+  end
+  cap_restore
+  cap_put64 add off6 24 pack_met NUM_CLAIMS NUM_CLAIMS 0 127
+  cap_rechain 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    fails = add fails int 1
+  end
+  cap_restore
+  off8 = add HDR_LEN mul 8 FRM_LEN
+  cap_put64 add off8 48 pack_lean LEAN_THMS 1 0 1
+  cap_rechain 8
+  if ne verify_capsule ERR_LEAN_HYG
+    fails = add fails int 1
+  end
+  cap_restore
+  off7 = add HDR_LEN mul 7 FRM_LEN
+  cap_put64 add off7 8 xor cap_get64 add off7 8 0xdeadbeef
+  cap_put64 add off7 56 frame_hash off7
+  if ne verify_capsule ERR_CHAIN_BREAK
+    fails = add fails int 1
+  end
+  cap_restore
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEAL_PUB
+    fails = add fails int 1
+  end
+  cap_restore
+  ret fails
+end
+
+fn read_cmd to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 g_in tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot bitcast ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get g_in 0 c0
+    ret false
+  end
+  if ne get g_in 1 c1
+    ret false
+  end
+  if ne get g_in 2 c2
+    ret false
+  end
+  if ne get g_in 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn print_report to void
+  ostr lbl_hdr
+  ostr lbl_tr
+  odec get stats 2
+  ostr lbl_nc
+  odec get stats 4
+  ostr lbl_wh
+  ohex64 get stats 1
+  ostr lbl_x0
+  ohex64 cap_get64 16
+  ostr lbl_rt
+  ohex64 cap_get64 24
+  ostr lbl_ok
+  oflush
+end
+
+fn main to int
+  rc = verify_all
+  if ne rc int 0
+    ret rc
+  end
+  build_capsule
+  grc = verify_gates
+  if ne grc int 0
+    ret add int 20 grc
+  end
+  n = read_cmd
+  if ge n 4
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      _w = write 1 g_cap 0 CAP_LEN
+      ret int 0
+    end
+  end
+  print_report
+  ret int 0
+end

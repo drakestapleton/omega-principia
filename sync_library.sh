@@ -290,6 +290,7 @@ $ROOT/paper/qeps_apa_bf16_fp32_border_rank_lean4.omp
 $ROOT/paper/om_ozaki_fp32_bf16_hmma_fmm_stability_lean4.omp
 $ROOT/paper/omega_finite_to_ieee_rns_witt_bridge_lean4.omp
 $ROOT/paper/hec_n9_first_orbits.omp
+$ROOT/paper/qeps_ut4_gt3_bf16_hmma_split_lean4.omp
 "
 
 for c in $CAPSULES; do

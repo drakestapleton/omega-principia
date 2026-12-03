@@ -210,6 +210,12 @@ $ROOT/paper/euler_lps_padic_descent_forced_divisibility_lean4.omp
 $ROOT/paper/can_t4_v3_ca327_k24_alphabet_fusion_world_record.omp
 $ROOT/paper/simple_group_psl2_ramanujan_sos_klein_quartic_lean4.omp
 $ROOT/paper/height2_borwein_erdelyi_kos_lehmer_m11_obstruction_lean4.omp
+$ROOT/paper/pte12_zsqrt3_brahmagupta_infinite_family_lean4.omp
+$ROOT/paper/can_t6_v3_ca3433_k17_composition_world_record.omp
+$ROOT/paper/butson_hadamard_cyclotomic_parity_obstruction_bh34_10.omp
+$ROOT/paper/can_t4_v3_ca333_k25_product_bound_world_record.omp
+$ROOT/paper/universal_fmm_duality_brockett_dobkin_lean4.omp
+$ROOT/paper/binary_polyhedral_sl2_ramanujan_2lift_sos_lean4.omp
 "
 
 for c in $CAPSULES; do

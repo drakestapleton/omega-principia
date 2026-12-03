@@ -280,6 +280,7 @@ $ROOT/paper/qecc_252_192_10_twelve_d10_codetables_world_records_lean4.omp
 $ROOT/paper/ss2_f4_rank5_cardinality_dichotomy_lean4.omp
 $ROOT/paper/universal_structured_fmm_bounds_dual_dichotomy_lean4.omp
 $ROOT/paper/f4_subfield_annealed_flip_collider_issac2026_lean4.omp
+$ROOT/paper/f2eps_border_rank_collider_structured_fmm_lean4.omp
 "
 
 for c in $CAPSULES; do

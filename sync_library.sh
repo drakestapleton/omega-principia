@@ -161,6 +161,8 @@ $ROOT/paper/can_ca335_k25_ca336_k26_t4_v3_world_records.omp
 $ROOT/paper/qecc_252_210_7_d7_world_record.omp
 $ROOT/paper/pte10_zsqrt6_class_number2_pair.omp
 $ROOT/paper/pte10_zsqrt2_final_gap_world_record.omp
+$ROOT/paper/qecc_252_220_6_d6_world_record.omp
+$ROOT/paper/qecc_248_216_6_d6_world_record.omp
 "
 
 for c in $CAPSULES; do

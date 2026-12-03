@@ -174,6 +174,7 @@ $ROOT/paper/pte10_real_quadratic_pell_trio.omp
 $ROOT/paper/labs_17_world_records_n314_n588.omp
 $ROOT/paper/qecc_231_183_8_d8_world_record.omp
 $ROOT/paper/omega_genesis_v1.omp
+$ROOT/paper/can_t5_v3_ca904_ca770_world_records.omp
 "
 
 for c in $CAPSULES; do

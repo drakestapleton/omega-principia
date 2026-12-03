@@ -192,6 +192,8 @@ $ROOT/paper/can_t5_v3_ca962_k17_pigeonhole_bound.omp
 $ROOT/paper/qecc_252_198_9_d9_quintuple_crown_world_record.omp
 $ROOT/paper/pell_curve_infinite_real_quadratic_pte10_family.omp
 $ROOT/paper/fmm_concavity_nonbinary_twin_sextant_monograph.omp
+$ROOT/paper/quantum_designs_welch_gerzon_exact_cyclotomic.omp
+$ROOT/paper/winograd_exact_rank_2x2x2_arbitrary_field_lean4.omp
 "
 
 for c in $CAPSULES; do

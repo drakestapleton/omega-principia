@@ -220,6 +220,8 @@ $ROOT/paper/exceptional_spherical_design_tower_d4_e8_600cell_lean4.omp
 $ROOT/paper/can_t3_v5_v6_v7_triad_world_records_lean4.omp
 $ROOT/paper/height3_height4_bek_lehmer_staircase_lean4.omp
 $ROOT/paper/symmetric_group_s5_cubic_quartic_ramanujan_sos_lean4.omp
+$ROOT/paper/can_t3_v4_v8_power_of_two_triad_world_records_lean4.omp
+$ROOT/paper/winograd_fiduccia_zalcstein_poly_rank_dichotomy_lean4.omp
 "
 
 for c in $CAPSULES; do

@@ -183,7 +183,7 @@ $ROOT/paper/fmm_parametric_6c_plus_r_quad_world_records.omp
 $ROOT/paper/fmm_multi_axis_4way_quadrant_world_records.omp
 $ROOT/paper/fmm_multi_kernel_two_sided_universality_records.omp
 $ROOT/paper/fmm_octant_3axis_8way_quad_world_records.omp
-$ROOT/paper/qecc_245_198_8_d8_world_record.omp
+$ROOT/paper/qecc_245_197_8_d8_world_record.omp
 $ROOT/paper/can_t6_v2_ca249_k18_world_record.omp
 $ROOT/paper/can_t6_v3_ca2441_k14_world_record.omp
 $ROOT/paper/frobenius_metacyclic_ramanujan_group_ring_sos.omp

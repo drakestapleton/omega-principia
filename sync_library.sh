@@ -216,6 +216,7 @@ $ROOT/paper/butson_hadamard_cyclotomic_parity_obstruction_bh34_10.omp
 $ROOT/paper/can_t4_v3_ca333_k25_product_bound_world_record.omp
 $ROOT/paper/universal_fmm_duality_brockett_dobkin_lean4.omp
 $ROOT/paper/binary_polyhedral_sl2_ramanujan_2lift_sos_lean4.omp
+$ROOT/paper/exceptional_spherical_design_tower_d4_e8_600cell_lean4.omp
 "
 
 for c in $CAPSULES; do

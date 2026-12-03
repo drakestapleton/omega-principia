@@ -241,6 +241,8 @@ $ROOT/paper/universal_paley_ramanujan_skew_hadamard_lean4.omp
 $ROOT/paper/universal_alder_strassen_triangular_matrix_rank_lean4.omp
 $ROOT/paper/can_t3_v12_ca2898_k15_duodecimal_world_record_lean4.omp
 $ROOT/paper/hoffman_singleton_moore_graphs_ramanujan_lean4.omp
+$ROOT/paper/can_t3_v14_ca3370_k12_tetradecimal_world_record_lean4.omp
+$ROOT/paper/universal_pell_brahmagupta_fermat1657_lean4.omp
 "
 
 for c in $CAPSULES; do

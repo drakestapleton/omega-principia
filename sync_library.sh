@@ -156,6 +156,7 @@ $ROOT/paper/qls_six_maxcard_nonclassical_46_202.omp
 $ROOT/paper/labs_n108_n118_direct_beats.omp
 $ROOT/paper/butson_hadamard_bh242_6_nonkronecker.omp
 $ROOT/paper/qecc_252_228_5_and_general_bh_qls_laws.omp
+$ROOT/paper/pte10_eisenstein_ideal_world_record.omp
 "
 
 for c in $CAPSULES; do

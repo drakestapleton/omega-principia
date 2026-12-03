@@ -256,6 +256,7 @@ $ROOT/paper/quaternion_bilinear_rank_dichotomy_lean4.omp
 $ROOT/paper/height5_height6_height10_bek_lehmer_staircase_lean4.omp
 $ROOT/paper/fmm_six_lille_world_records_dyadic_collapse_lean4.omp
 $ROOT/paper/chebyshev_newton_real_ideal_pte36_lean4.omp
+$ROOT/paper/height15_height20_bek_lehmer_quartic_collapse_lean4.omp
 "
 
 for c in $CAPSULES; do

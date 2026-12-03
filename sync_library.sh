@@ -189,6 +189,9 @@ $ROOT/paper/can_t6_v3_ca2441_k14_world_record.omp
 $ROOT/paper/frobenius_metacyclic_ramanujan_group_ring_sos.omp
 $ROOT/paper/can_t5_v3_ca1021_k18_world_record.omp
 $ROOT/paper/can_t5_v3_ca962_k17_pigeonhole_bound.omp
+$ROOT/paper/qecc_252_198_9_d9_quintuple_crown_world_record.omp
+$ROOT/paper/pell_curve_infinite_real_quadratic_pte10_family.omp
+$ROOT/paper/fmm_concavity_nonbinary_twin_sextant_monograph.omp
 "
 
 for c in $CAPSULES; do

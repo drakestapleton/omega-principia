@@ -281,6 +281,7 @@ $ROOT/paper/ss2_f4_rank5_cardinality_dichotomy_lean4.omp
 $ROOT/paper/universal_structured_fmm_bounds_dual_dichotomy_lean4.omp
 $ROOT/paper/f4_subfield_annealed_flip_collider_issac2026_lean4.omp
 $ROOT/paper/f2eps_border_rank_collider_structured_fmm_lean4.omp
+$ROOT/paper/f4_f9_n5_st5_wt5_world_record_collider_lean4.omp
 "
 
 for c in $CAPSULES; do

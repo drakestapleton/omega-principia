@@ -224,6 +224,11 @@ $ROOT/paper/can_t3_v4_v8_power_of_two_triad_world_records_lean4.omp
 $ROOT/paper/winograd_fiduccia_zalcstein_poly_rank_dichotomy_lean4.omp
 $ROOT/paper/can_t3_v10_ca1868_k14_decimal_splitting_world_record.omp
 $ROOT/paper/universal_eslp_half_fermat_parity_forced_divisibility_lean4.omp
+$ROOT/paper/can_t2_v10_v7_decimal_septenary_twin_world_records_lean4.omp
+$ROOT/paper/circulant_cyclic_group_algebra_rank_trichotomy_lean4.omp
+$ROOT/paper/universal_cyclotomic_ngon_pte24_biquadratic_lean4.omp
+$ROOT/paper/isoclinic_order48_gl2f3_2o_ramanujan_sos_lean4.omp
+$ROOT/paper/can_t6_v3_ca3769_k18_50row_world_record_lean4.omp
 "
 
 for c in $CAPSULES; do

@@ -194,6 +194,16 @@ $ROOT/paper/pell_curve_infinite_real_quadratic_pte10_family.omp
 $ROOT/paper/fmm_concavity_nonbinary_twin_sextant_monograph.omp
 $ROOT/paper/quantum_designs_welch_gerzon_exact_cyclotomic.omp
 $ROOT/paper/winograd_exact_rank_2x2x2_arbitrary_field_lean4.omp
+$ROOT/paper/frobenius_abelianization_wall_ramanujan_tower_n222.omp
+$ROOT/paper/fmm_exact_n6_structured_schemes_z_f2_lean4.omp
+$ROOT/paper/quadratic_algebra_bilinear_rank_dichotomy_lean4.omp
+$ROOT/paper/newman_polynomial_multiplicity_obstruction_salem_lean4.omp
+$ROOT/paper/schur_weak_schur_dts_obstruction_lean4.omp
+$ROOT/paper/qecc_d9_83_records_triad_flagship_monograph.omp
+$ROOT/paper/lehmer_quintuple_root_impossibility_newman_lean4.omp
+$ROOT/paper/ramsey_turan_mantel_exact_lean4.omp
+$ROOT/paper/upper_general_exact_rank_6_arbitrary_field_lean4.omp
+$ROOT/paper/littlewood_lehmer_septic_obstruction_parity_lean4.omp
 "
 
 for c in $CAPSULES; do

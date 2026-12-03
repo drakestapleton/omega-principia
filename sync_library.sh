@@ -206,6 +206,8 @@ $ROOT/paper/upper_general_exact_rank_6_arbitrary_field_lean4.omp
 $ROOT/paper/littlewood_lehmer_septic_obstruction_parity_lean4.omp
 $ROOT/paper/heisenberg_h3_ramanujan_classification_lean4.omp
 $ROOT/paper/strict_char_split_ss2_rank6_f2_vs_rank5_lean4.omp
+$ROOT/paper/euler_lps_padic_descent_forced_divisibility_lean4.omp
+$ROOT/paper/can_t4_v3_ca327_k24_alphabet_fusion_world_record.omp
 "
 
 for c in $CAPSULES; do

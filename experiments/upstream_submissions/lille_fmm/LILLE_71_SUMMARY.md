@@ -1,11 +1,11 @@
-# All 67 Live Dec 2026 Lille Strict Bilinear Rank World Records
+# All 71 Live Dec 2026 Lille Strict Bilinear Rank World Records
 
 Author: **Stapleton, M. Drake** (ORCID `0009-0002-6890-7111`, `drake@aienos.com`).
 
-- **Total deduplicated formats strictly beating live Dec 2026 `fmm.univ-lille.fr`:** `67` (`-3297` multiplications saved)
-- **Pure-ternary universal-ring `Z_T = (-1, 0, 1)` schemes:** `43` (valid over every commutative ring `R`, including `Z` and `F_2`)
+- **Total deduplicated formats strictly beating live Dec 2026 `fmm.univ-lille.fr`:** `71` (`-3336` multiplications saved)
+- **Pure-ternary universal-ring `Z_T = (-1, 0, 1)` schemes:** `47` (valid over every commutative ring `R`, including `Z` and `F_2`)
 - **Exact dyadic `Z[1/2]` schemes (`scale = 64`):** `24` (valid over any ring where `2` is invertible, e.g. `Q`, `R`, `C`, `F_p` for odd `p`)
-- **Exact clean-room Brent-equation verification:** `67/67` PASS (`bad = 0` on every tensor entry)
+- **Exact clean-room Brent-equation verification:** `71/71` PASS (`bad = 0` across `2,796,606,234` tensor entries)
 
 | Format `<a,b,c>` | Live Lille | My Rank | Saving | Ring | Wave | OMSC01 Paper | Zenodo DOI |
 |---|---:|---:|---:|---|---|---:|---|
@@ -72,7 +72,11 @@ Author: **Stapleton, M. Drake** (ORCID `0009-0002-6890-7111`, `drake@aienos.com`
 | `<7,16,29>` | 2087 | **2071** | `-16` | `Z_T={-1,0,+1}` | `wave14` | #190 | `https://doi.org/10.5281/zenodo.24767972` |
 | `<15,18,29>` | 4400 | **4384** | `-16` | `Z[1/2](scale=64)` | `wave26` | #253 | `https://doi.org/10.5281/zenodo.24772322` |
 | `<9,16,27>` | 2340 | **2325** | `-15` | `Z_T={-1,0,+1}` | `wave12` | #190 | `https://doi.org/10.5281/zenodo.24767972` |
+| `<7,24,32>` | 3320 | **3307** | `-13` | `Z_T={-1,0,+1}` | `phase2_w2` | #274 | `https://doi.org/10.5281/zenodo.24785485` |
+| `<11,18,26>` | 3092 | **3081** | `-11` | `Z_T={-1,0,+1}` | `phase2_w2` | #274 | `https://doi.org/10.5281/zenodo.24785485` |
+| `<11,18,25>` | 2980 | **2970** | `-10` | `Z_T={-1,0,+1}` | `phase2_w2` | #274 | `https://doi.org/10.5281/zenodo.24785485` |
 | `<9,16,28>` | 2394 | **2388** | `-6` | `Z_T={-1,0,+1}` | `wave12` | #190 | `https://doi.org/10.5281/zenodo.24767972` |
 | `<15,15,23>` | 3025 | **3020** | `-5` | `Z[1/2](scale=64)` | `wave26` | #253 | `https://doi.org/10.5281/zenodo.24772322` |
+| `<15,19,26>` | 4388 | **4383** | `-5` | `Z_T={-1,0,+1}` | `phase2_w2` | #274 | `https://doi.org/10.5281/zenodo.24785485` |
 | `<12,18,29>` | 3588 | **3584** | `-4` | `Z[1/2](scale=64)` | `wave26` | #253 | `https://doi.org/10.5281/zenodo.24772322` |
 | `<9,17,30>` | 2711 | **2710** | `-1` | `Z[1/2](scale=64)` | `wave26` | #253 | `https://doi.org/10.5281/zenodo.24772322` |

@@ -1,4 +1,4 @@
-# All 150 Beaten Live `codetables.de` QECC Entries (`d = 5..10`)
+# All 162 Beaten Live `codetables.de` QECC Entries (`d = 5..10`)
 
 Author: **Stapleton, M. Drake** (ORCID `0009-0002-6890-7111`, `drake@aienos.com`).
 
@@ -24,6 +24,18 @@ Author: **Stapleton, M. Drake** (ORCID `0009-0002-6890-7111`, `drake@aienos.com`
 | 192 | 129 | 9 | **10** | `+1` | `[[189,131,10]]_2` | +3-qubit extension, -2 k subcode | #263 | `https://doi.org/10.5281/zenodo.24773141` |
 | 193 | 131 | 9 | **10** | `+1` | `[[189,131,10]]_2` | +4-qubit extension | #263 | `https://doi.org/10.5281/zenodo.24773141` |
 | 193 | 130 | 9 | **10** | `+1` | `[[189,131,10]]_2` | +4-qubit extension, -1 k subcode | #263 | `https://doi.org/10.5281/zenodo.24773141` |
+| 252 | 192 | 9 | **10** | `+1` | `[[252,192,10]]_2` | direct root | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 252 | 191 | 9 | **10** | `+1` | `[[252,192,10]]_2` | subcode (-1 k) | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 252 | 190 | 9 | **10** | `+1` | `[[252,192,10]]_2` | subcode (-2 k) | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 252 | 189 | 9 | **10** | `+1` | `[[252,192,10]]_2` | subcode (-3 k) | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 252 | 188 | 9 | **10** | `+1` | `[[252,192,10]]_2` | subcode (-4 k) | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 252 | 187 | 9 | **10** | `+1` | `[[252,192,10]]_2` | subcode (-5 k) | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 253 | 192 | 9 | **10** | `+1` | `[[252,192,10]]_2` | +1-qubit extension | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 253 | 191 | 9 | **10** | `+1` | `[[252,192,10]]_2` | +1-qubit extension, -1 k subcode | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 253 | 190 | 9 | **10** | `+1` | `[[252,192,10]]_2` | +1-qubit extension, -2 k subcode | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 253 | 189 | 9 | **10** | `+1` | `[[252,192,10]]_2` | +1-qubit extension, -3 k subcode | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 253 | 188 | 9 | **10** | `+1` | `[[252,192,10]]_2` | +1-qubit extension, -4 k subcode | #275 | `https://doi.org/10.5281/zenodo.24787920` |
+| 253 | 187 | 9 | **10** | `+1` | `[[252,192,10]]_2` | +1-qubit extension, -5 k subcode | #275 | `https://doi.org/10.5281/zenodo.24787920` |
 | 189 | 137 | 8 | **9** | `+1` | `[[189,137,9]]_2` | direct root | #198 | `https://doi.org/10.5281/zenodo.24768942` |
 | 189 | 136 | 8 | **9** | `+1` | `[[189,137,9]]_2` | subcode (-1 k) | #198 | `https://doi.org/10.5281/zenodo.24768942` |
 | 189 | 135 | 8 | **9** | `+1` | `[[189,137,9]]_2` | subcode (-2 k) | #198 | `https://doi.org/10.5281/zenodo.24768942` |

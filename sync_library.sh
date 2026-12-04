@@ -332,6 +332,7 @@ $ROOT/paper/anti_subtour_chain_wall.omp
 $ROOT/paper/partial_tour_forgetting_hierarchy.omp
 $ROOT/paper/free_hcompat_2sat_v11.omp
 $ROOT/paper/forced_chain_contraction_phase_diagram.omp
+$ROOT/paper/ood_directed_tour_v12.omp
 "
 
 for c in $CAPSULES; do

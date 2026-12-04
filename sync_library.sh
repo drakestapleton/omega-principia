@@ -329,6 +329,7 @@ $ROOT/paper/phys_seismic_tsunami_elastodyn.omp
 $ROOT/paper/phys_info_channel_dna_landauer.omp
 $ROOT/paper/directed_tour_turing_ladder.omp
 $ROOT/paper/anti_subtour_chain_wall.omp
+$ROOT/paper/partial_tour_forgetting_hierarchy.omp
 "
 
 for c in $CAPSULES; do

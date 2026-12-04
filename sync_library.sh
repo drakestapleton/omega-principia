@@ -297,6 +297,7 @@ $ROOT/paper/qecc_62_10_13_hilbert90_lean4.omp
 $ROOT/paper/omega_rns_hmma_cutoff_bridge_lean4.omp
 $ROOT/paper/char0_wave4c_n45_ternary_f5_lean4.omp
 $ROOT/paper/gb10_sm121_ozaki_rns_fused_fmm_lean4.omp
+$ROOT/paper/qecc_74_2_18_hilbert90_lean4.omp
 "
 
 for c in $CAPSULES; do

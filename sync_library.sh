@@ -306,6 +306,19 @@ $ROOT/paper/char0_n6_strict_ternary_atlas_lean4.omp
 $ROOT/paper/hec_infinite_family_and_sym9.omp
 $ROOT/paper/char0_n5_strict_ternary_low_gamma_lean4.omp
 $ROOT/paper/hec_n10_first_orbits.omp
+$ROOT/paper/phys_gravity_causal_bd.omp
+$ROOT/paper/phys_gauge_e8_chiral.omp
+$ROOT/paper/phys_adhm_sdym_solitons.omp
+$ROOT/paper/phys_fusion_mhd_equilibrium.omp
+$ROOT/paper/phys_supercond_eta_flatband.omp
+$ROOT/paper/phys_quantum_yb_integrability.omp
+$ROOT/paper/phys_biophys_excitable_epidemic.omp
+$ROOT/paper/phys_climate_gfd_stability.omp
+$ROOT/paper/phys_sm121_1pflop_engine.omp
+$ROOT/paper/phys_topo_qc_anyons_qldpc.omp
+$ROOT/paper/phys_energy_storage_pv.omp
+$ROOT/paper/phys_water_carbon_thermo.omp
+$ROOT/paper/phys_cosmo_astro_relativity.omp
 "
 
 for c in $CAPSULES; do

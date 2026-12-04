@@ -669,4 +669,70 @@ LG32_OMG_HASH="$(hash_file "$WORK_DIR/rigid_n24_32_omega.out")"
 echo "rigid_n24_32_omega_sha256=$LG32_OMG_HASH"
 test "$LG32_OMG_HASH" = "d1623b9d1506d09992e46353776f52d84961a66e581c40ca977c2ef1a7e3105c"
 
+echo "=== [17] WIDTH-2 CROSSING LAW, SEP2_COUNT (#P TO n=60) & RECURSIVE BNC_DM (CRIT_NO) ==="
+compile_om "$SCRIPT_DIR/sep_bnc_bench.om" "$WORK_DIR/sep_bnc_bench"
+"$WORK_DIR/sep_bnc_bench" --self-test | tee "$WORK_DIR/sep_bnc_st.out"
+grep -q "SEP_BNC_SELF_TEST: PASS mm=0" "$WORK_DIR/sep_bnc_st.out"
+
+"$WORK_DIR/sep_bnc_bench" --gen-sep-verify > "$WORK_DIR/sep_verify.txt"
+SV_HASH="$(hash_file "$WORK_DIR/sep_verify.txt")"
+echo "sep_verify_sha256=$SV_HASH"
+test "$SV_HASH" = "9ca9a87be15f29316529ae0bb87c32b01fdfc18a21089fc1659303b0e5770ab8"
+
+"$WORK_DIR/sep_bnc_bench" --gen-sep-scale > "$WORK_DIR/sep_scale.txt"
+SS60_HASH="$(hash_file "$WORK_DIR/sep_scale.txt")"
+echo "sep_scale_sha256=$SS60_HASH"
+test "$SS60_HASH" = "99c4a59a3ccdf998f039f63ed85ae043b4d103d288ada05c78c13a84f2c599a3"
+
+"$WORK_DIR/sep_bnc_bench" --gen-crit-no > "$WORK_DIR/crit_no.txt"
+CN_HASH="$(hash_file "$WORK_DIR/crit_no.txt")"
+echo "crit_no_sha256=$CN_HASH"
+test "$CN_HASH" = "940ccfd581da600713d8f897d2b78eb0d816e3f8afe62b7682906029525a43f1"
+
+grep -v '^#' "$WORK_DIR/sep_verify.txt" > "$WORK_DIR/sep_verify_clean.txt"
+"$WORK_DIR/sep_bnc_bench" --mode sep2_count < "$WORK_DIR/sep_verify.txt" > "$WORK_DIR/sep_verify_cnt.out"
+SV_CNT_HASH="$(hash_file "$WORK_DIR/sep_verify_cnt.out")"
+echo "sep_verify_cnt_sha256=$SV_CNT_HASH"
+test "$SV_CNT_HASH" = "f5c7c13e49664223af2eb737a572d5e9000ba199b88b3f5467d8bbcde73bf925"
+
+"$WORK_DIR/ie_bench" --mode ie_exact < "$WORK_DIR/sep_verify_clean.txt" > "$WORK_DIR/sep_verify_ie.out"
+paste "$WORK_DIR/sep_verify_cnt.out" "$WORK_DIR/sep_verify_ie.out" | awk '{
+  c1=""; c2="";
+  for(i=1;i<=NF;i++){
+    if($i ~ /^ham_count=/ && c1=="") c1=$i;
+    else if($i ~ /^ham_count=/) c2=$i;
+  }
+  if(c1 != c2) mm++;
+} END { printf "SEP_VERIFY_SHARP_P_INVARIANCE: maps=%d mismatches=%d\n", NR, mm+0; if(mm+0>0) exit 1 }'
+
+for m in sep2_exact bnc_dm; do
+  "$WORK_DIR/sep_bnc_bench" --mode "$m" < "$WORK_DIR/sep_verify_clean.txt" > "$WORK_DIR/sv_${m}.out"
+  paste "$WORK_DIR/sep_verify_clean.txt" "$WORK_DIR/sv_${m}.out" | awk -F'\t' '{
+    g=$1; r=$2; vd=0; w="NONE"; n=split(r, f, " ");
+    for(i=1;i<=n;i++){
+      if(f[i]=="verdict=YES") vd=1;
+      else if(f[i]=="verdict=UNDECIDED" || f[i]=="verdict=UNKNOWN") vd=2;
+      else if(index(f[i], "witness=")==1) w=substr(f[i], 9);
+    }
+    if(w=="NONE") { print g, vd, 0 }
+    else { nw=split(w, wa, "-"); gsub(/-/," ",w); print g, vd, nw, w }
+  }' | "$WORK_DIR/verify_merge" --verify-solver | tee "$WORK_DIR/sv_${m}_ver.out"
+  grep -q "VERIFY_SOLVER: PASS checked=40 .* unk=0 fail=0" "$WORK_DIR/sv_${m}_ver.out"
+done
+
+"$WORK_DIR/sep_bnc_bench" --mode sep2_exact < "$WORK_DIR/sep_scale.txt" > "$WORK_DIR/sep_scale_ex.out"
+SS60_EX_HASH="$(hash_file "$WORK_DIR/sep_scale_ex.out")"
+echo "sep_scale_ex_sha256=$SS60_EX_HASH"
+test "$SS60_EX_HASH" = "ee38c77676904af7eabe6fc09a16cc8ddec4c618966caac0bc14053692f0702f"
+
+"$WORK_DIR/sep_bnc_bench" --mode sep2_count < "$WORK_DIR/sep_scale.txt" > "$WORK_DIR/sep_scale_cnt.out"
+SS60_CNT_HASH="$(hash_file "$WORK_DIR/sep_scale_cnt.out")"
+echo "sep_scale_cnt_sha256=$SS60_CNT_HASH"
+test "$SS60_CNT_HASH" = "15b4e8a9637c4675bfdfe5d464c0a161a1e46ce9a4f0b3021bf5cab095af17cf"
+
+"$WORK_DIR/sep_bnc_bench" --mode bnc_dm < "$WORK_DIR/crit_no.txt" > "$WORK_DIR/crit_no_bnc.out"
+CN_BNC_HASH="$(hash_file "$WORK_DIR/crit_no_bnc.out")"
+echo "crit_no_bnc_sha256=$CN_BNC_HASH"
+test "$CN_BNC_HASH" = "9c50d1bf12390c42d5102383825023b3550c6b5f4e7743089d8286d543a43eee"
+
 echo "REPLAY_MERGE_QUOTIENT: PASS"

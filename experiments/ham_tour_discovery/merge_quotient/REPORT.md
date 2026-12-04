@@ -916,3 +916,61 @@ Combining `DM_CONTRACT` with a **`2,000`-step MRV `BM_UNIT_TOP` pre-probe** befo
   - Independent edge-by-edge witness audit: **`16 / 16` `YES` witnesses valid (`yes_fail = 0`)**, `14` exact `NO`, `0` `UNDECIDED`.
 - **Formal Lean 4 Kernel Proof (`proofs/ForcedChainContractionPhaseLaw.lean`, SHA-256 `d298590319fad89ba6f189d2da6372d26d959f64ff15c118635274c46e6480b7`):**
   - **`12 / 12` theorems PASS** on DGX Spark (`lake env lean`, `rc=0`, `0` errors, `0` warnings, `0 sorry`, `0 native_decide`, standard core axioms `[propext, Classical.choice, Quot.sound]` only): `forced_out_elim_iff`, `forced_in_elim_iff`, `premature_2cycle_elim_iff`, `premature_sf_shortcut_elim_iff`, `chain_contract_bijection` (unified `#Ham(G) = #Ham(G')` bijection), `dm_noncover_edge_elim_iff`, `odd_mod_block_partition_exact`, `odd_mod_flips_bit0`, plus `4 / 4` executed broken-model negative controls (`neg_ctrl_nonforced_contract_unsound`, `neg_ctrl_premature_2cycle_creates_bogus_loop`, `neg_ctrl_premature_sf_shortcut_breaks_k2`, `neg_ctrl_even_mod_bit0_bias`).
+
+---
+
+## 24. Width-2 Crossing Law & Exact 1-Sep/2-Sep `#P` Bilinear Forgetting (`sep_bnc_bench.om`)
+
+Beyond local symmetry (`TWIN`/`AUT`) and forced-chain contraction (`DM_CONTRACT`), a partial tour can forget the entire visited-set interior of a **separated region** across low-width vertex cuts — even on **strictly rigid graphs** with trivial automorphism group (`|Aut(G)| = 1`). `sep_bnc_bench.om` (`n <= 64`, `80` functions, `0` recursion `call_cycles=0`, `max_regs=14`, `reg_over=0`, `omega-inspector scan --strict --json`: `rc=0 CLEAN`, SHA-256 `ebbad180f1fd43091007e1ac91ad7d32c4667d9fbc3317c783592439b493ec08`, `SEP_BNC_SELF_TEST: PASS mm=0` on both MacBook and DGX Spark) implements exact iterative 1-vertex and 2-vertex separator decomposition plus recursive Branch-and-Contract (`BNC_DM`):
+
+- **1-Separator Product Law (`w = 1`):** For any cut vertex `c` separating `L ∋ s` from `R ∋ f` (zero direct edges `L <-> R`), every Hamiltonian `s -> f` path decomposes uniquely as a Hamiltonian `s -> c` path on `L ∪ {c}` spliced with a Hamiltonian `c -> f` path on `{c} ∪ R`, giving the exact `#P` product `#Ham(G) = #Ham(L ∪ {c}; s -> c) * #Ham({c} ∪ R; c -> f)`.
+- **Width-2 Single-Crossing Bilinear Law (`w = 2`):** Across any 2-vertex separator `{a, b}` separating `L ∋ s` from `R ∋ f` (zero direct edges `L <-> R`), a Hamiltonian `s -> f` path can **never** return to `L` after entering `R` (a `L -> R -> L -> R` crossing requires three distinct separator vertices, impossible by pigeonhole on `{a, b}`). Deleting the separator chord `a -> b` on `R` in `L_ONLY_A` and `b -> a` on `R` in `L_ONLY_B` makes the 4-way bilinear `#P` factorization strictly disjoint and injective (`0` double-counting even when `a <-> b` chords exist):
+  - `BOTH_A`: `L ∪ {a, b}` (`s -> a`) × `{a} ∪ R` (`a -> f`)
+  - `ONLY_A`: `L ∪ {a}` (`s -> a`) × `({a, b} ∪ R) \ {a -> b}` (`a -> f`)
+  - `BOTH_B`: `L ∪ {a, b}` (`s -> b`) × `{b} ∪ R` (`b -> f`)
+  - `ONLY_B`: `L ∪ {b}` (`s -> b`) × `({a, b} ∪ R) \ {b -> a}` (`b -> f`)
+- **Sharp Width-3 Boundary (`w = 3`):** At `w = 3`, return-crossing `L -> R -> L -> R` first becomes possible (`G_w3` on 7 vertices `[0, 2, 5, 3, 6, 4, 1]` with `L={0,6}`, `R={1,5}`, `{a,b,c}={2,3,4}`), proving `w = 2` is the sharp maximum width for single-crossing bilinear forgetting.
+- **188-Map × 2-Engine (`376` runs) Independent Cross-Verification (`verify_merge --verify-solver`):**
+  - `BENCH_ALL` (`23`), `FRESH_DT3` (`95`), `HARD_CC` (`30`), and `SEP_VERIFY` (`40`, SHA-256 `9ca9a87be15f29316529ae0bb87c32b01fdfc18a21089fc1659303b0e5770ab8`) across `sep2_exact` and `bnc_dm`: **`376 / 376 PASS`, `fail = 0`, `unk = 0`**.
+- **70-Map Exact `#P` Tour-Count Invariance (`sep2_count == ie_exact`):**
+  - `SEP_VERIFY` (`40` rigid 1-sep & 2-sep maps with `a <-> b` chords, `total_sep1 = 22`, `total_sep2 = 20`, output SHA-256 `f5c7c13e49664223af2eb737a572d5e9000ba199b88b3f5467d8bbcde73bf925`) + `HARD_CC` (`30` maps): **`70 / 70` exact `#Ham(G)` matches (`mismatches = 0`)**.
+
+---
+
+## 25. Scaling Exact `#P` Counting & Witness Reconstruction to `n = 60` Strictly Rigid Graphs (`SEP_SCALE`)
+
+On `SEP_SCALE` (`24` ultra-large strictly rigid chained width-2 separator maps `n ∈ {24, 30, 36, 42, 48, 60}`, `4` maps per size, SHA-256 `99c4a59a3ccdf998f039f63ed85ae043b4d103d288ada05c78c13a84f2c599a3`; `med9` on DGX Spark X925 `cpu5`, `total_sep2 = 454` recursive cuts):
+
+| `n` | Maps | `YES/NO` | `sep2_exact` (`med9`, Spark X925) | `sep2_count` (`med9`, Spark X925) | Max Exact `#Ham(G)` (`mod 2^64`) |
+|---:|---:|---:|---:|---:|---:|
+| `24` | `4` | `4/0` | `2.07 ms` (`0.52 ms/map`) | `59.37 ms` (`14.84 ms/map`) | `513,569` |
+| `30` | `4` | `4/0` | `2.23 ms` (`0.56 ms/map`) | `19.83 ms` (`4.96 ms/map`) | `53,616,908` |
+| `36` | `4` | `4/0` | `2.75 ms` (`0.69 ms/map`) | `25.42 ms` (`6.36 ms/map`) | `11,573,687,198` |
+| `42` | `4` | `4/0` | `3.38 ms` (`0.85 ms/map`) | `29.08 ms` (`7.27 ms/map`) | `394,711,600,073` |
+| `48` | `4` | `4/0` | `3.75 ms` (`0.94 ms/map`) | `191.20 ms` (`47.80 ms/map`) | `157,030,177,551` |
+| **`60`** | **`4`** | **`2/2`** | **`4.95 ms` (`1.24 ms/map`)** | **`86.00 ms` (`21.50 ms/map`)** | **`19,037,696,841,818,918`** |
+
+- **Independent Witness & Count Audit:** **`22 / 22` `YES` witnesses valid (`yes_fail = 0`)**, `2` exact `NO`, `0` count-vs-verdict mismatches (`count_mismatch = 0`).
+- **Honest Arithmetic Scope Boundary:** `sep2_count` accumulates exact 64-bit unsigned counts `mod 2^64` (exact up to `18.44 × 10^18`; `19,037,696,841,818,918` = `19.04` quadrillion fits strictly below `2^64`, while denser `n = 60` graphs with `>= 2^64` tours require multi-prime CRT or 128-bit arithmetic).
+- **Pinned Dual-Platform Output Hashes (`replay_merge.sh` Stage `[17]`):** `sep_scale_ex_sha256 = ee38c77676904af7eabe6fc09a16cc8ddec4c618966caac0bc14053692f0702f`, `sep_scale_cnt_sha256 = 15b4e8a9637c4675bfdfe5d464c0a161a1e46ce9a4f0b3021bf5cab095af17cf`.
+
+---
+
+## 26. Recursive Branch-and-Contract (`BNC_DM`) on `w >= 3` Critical Rigid `NO` Traps & Lean 4 Proof
+
+When a rigid graph has vertex connectivity `w >= 3` and zero root-level `DM_CONTRACT` kills, **Recursive Branch-and-Contract (`BNC_DM`)** selects the minimum-degree uncontracted pivot `x`, branches on each outgoing edge `x -> y` (`forceOut G x y`), and re-runs the full `DM_CONTRACT` fixpoint at every child node — collapsing deep critical `NO` refutation trees exponentially faster than `BM_MITM`.
+
+On `CRIT_NO` (`30` high-connectivity `w >= 3` critical rigid `NO` traps `n ∈ {18, 20, 22, 24, 26}`, `6` maps per size, SHA-256 `940ccfd581da600713d8f897d2b78eb0d816e3f8afe62b7682906029525a43f1`; `med9` on DGX Spark X925 `cpu5`, output SHA-256 `9c50d1bf12390c42d5102383825023b3550c6b5f4e7743089d8286d543a43eee`):
+
+| `n` | Maps | `BNC_DM` (`med9`, Spark X925) | `BNC_DM` Nodes | `CONTRACT_UNIT` (`med9`) | `BM_MITM` (`med9`) | `BNC_DM` vs `BM_MITM` |
+|---:|---:|---:|---:|---:|---:|---:|
+| `18` | `6` | **`2.06 ms`** | `17` | `2.83 ms` | `3.43 ms` | `1.67x` |
+| `20` | `6` | **`1.78 ms`** | `14` | `2.79 ms` | `5.19 ms` | `2.92x` |
+| **`22`** | **`6`** | **`1.90 ms`** | **`20`** | `2.50 ms` | `32.24 ms` | **`16.97x`** |
+| `24` | `6` | **`2.30 ms`** | `64` | `2.93 ms` | `N/A (> n=22)` | — |
+| `26` | `6` | **`2.39 ms`** | `70` | `2.75 ms` | `N/A (> n=22)` | — |
+
+- `hardware_pmu_counters`: `NOT_RUN (kernel.perf_event_paranoid = 4 on DGX Spark)`.
+- **Dual-Platform Bit-Exact Replay (`replay_merge.sh` Stages `[1]`–`[17]`):** `40 / 40` SHA-256 assertions PASS bit-identically on both Apple Silicon MacBook (`a64macos`) and DGX Spark Grace (`aarch64`).
+- **Formal Lean 4 Kernel Proof (`proofs/SeparatorCrossingBncLaw.lean`, SHA-256 `6a3efd8495852a98ab8b3a974a80254f7161d7d58c39749d7f5f8f0b5743a513`):**
+  - **`10 / 10` theorems PASS** on DGX Spark (`lake env lean SeparatorCrossingBncLaw.lean`, `rc=0`, `0` errors, `0` warnings, `0 sorry`, `0 native_decide`, standard core axioms `[propext, Classical.choice, Quot.sound]` only): `cut_vertex_exact_bijection`, `two_sep_no_return_crossing`, `two_sep_splice_sound`, `two_sep_splice_injective`, `bnc_branch_partition_exact`, `three_sep_return_crossing_witness`, plus `4 / 4` executed broken-model negative controls (`neg_ctrl_two_sep_double_count_ab`, `neg_ctrl_three_sep_single_crossing_unsound`, `neg_ctrl_one_sep_edge_leak_breaks_product`, `neg_ctrl_bnc_omit_branch_loses_tour`).

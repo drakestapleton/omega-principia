@@ -319,6 +319,10 @@ $ROOT/paper/phys_topo_qc_anyons_qldpc.omp
 $ROOT/paper/phys_energy_storage_pv.omp
 $ROOT/paper/phys_water_carbon_thermo.omp
 $ROOT/paper/phys_cosmo_astro_relativity.omp
+$ROOT/paper/phys_bh_info_page_curve.omp
+$ROOT/paper/phys_pq_lattice_hes128.omp
+$ROOT/paper/phys_radiotherapy_imrt_rip.omp
+$ROOT/paper/phys_antibiotic_resistance_evo.omp
 "
 
 for c in $CAPSULES; do

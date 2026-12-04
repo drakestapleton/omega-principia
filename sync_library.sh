@@ -323,6 +323,10 @@ $ROOT/paper/phys_bh_info_page_curve.omp
 $ROOT/paper/phys_pq_lattice_hes128.omp
 $ROOT/paper/phys_radiotherapy_imrt_rip.omp
 $ROOT/paper/phys_antibiotic_resistance_evo.omp
+$ROOT/paper/phys_quantum_metrology_heisenberg.omp
+$ROOT/paper/phys_power_grid_stability.omp
+$ROOT/paper/phys_seismic_tsunami_elastodyn.omp
+$ROOT/paper/phys_info_channel_dna_landauer.omp
 "
 
 for c in $CAPSULES; do

@@ -303,6 +303,7 @@ $ROOT/paper/qecc_66_4_15_dft3_6circ_lean4.omp
 $ROOT/paper/qecc_44_4_11_unitary_4circ_lean4.omp
 $ROOT/paper/omega_rns_fp64_on_bf16_hmma_lean4.omp
 $ROOT/paper/char0_n6_strict_ternary_atlas_lean4.omp
+$ROOT/paper/hec_infinite_family_and_sym9.omp
 "
 
 for c in $CAPSULES; do

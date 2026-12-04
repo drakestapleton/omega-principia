@@ -305,6 +305,7 @@ $ROOT/paper/omega_rns_fp64_on_bf16_hmma_lean4.omp
 $ROOT/paper/char0_n6_strict_ternary_atlas_lean4.omp
 $ROOT/paper/hec_infinite_family_and_sym9.omp
 $ROOT/paper/char0_n5_strict_ternary_low_gamma_lean4.omp
+$ROOT/paper/hec_n10_first_orbits.omp
 "
 
 for c in $CAPSULES; do

@@ -335,6 +335,7 @@ $ROOT/paper/forced_chain_contraction_phase_diagram.omp
 $ROOT/paper/ood_directed_tour_v12.omp
 $ROOT/paper/separator_crossing_bnc_law.omp
 $ROOT/paper/active_pipeline_invention_v13.omp
+$ROOT/paper/width3_crossing_crt192_law.omp
 "
 
 for c in $CAPSULES; do

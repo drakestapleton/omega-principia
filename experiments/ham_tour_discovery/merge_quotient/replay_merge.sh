@@ -735,4 +735,58 @@ CN_BNC_HASH="$(hash_file "$WORK_DIR/crit_no_bnc.out")"
 echo "crit_no_bnc_sha256=$CN_BNC_HASH"
 test "$CN_BNC_HASH" = "9c50d1bf12390c42d5102383825023b3550c6b5f4e7743089d8286d543a43eee"
 
+echo "=== [18] WIDTH-3 18-TERM MULTI-CROSSING LAW, VIRTUAL BRIDGES & 192-BIT 3-PRIME CRT (>2^64) ==="
+compile_om "$SCRIPT_DIR/sep3_crt_bench.om" "$WORK_DIR/sep3_crt_bench"
+"$WORK_DIR/sep3_crt_bench" --self-test | tee "$WORK_DIR/sep3_crt_st.out"
+grep -q "SEP3_CRT_SELF_TEST: PASS mm=0" "$WORK_DIR/sep3_crt_st.out"
+
+"$WORK_DIR/sep3_crt_bench" --gen-sep3-verify > "$WORK_DIR/sep3_verify.txt"
+S3V_HASH="$(hash_file "$WORK_DIR/sep3_verify.txt")"
+echo "sep3_verify_sha256=$S3V_HASH"
+test "$S3V_HASH" = "fb0c6f1364d3826fc1ef7968b14aa4883e162c24209c9754f7083c5445db90ef"
+
+"$WORK_DIR/sep3_crt_bench" --gen-sep3-scale > "$WORK_DIR/sep3_scale.txt"
+S3S_HASH="$(hash_file "$WORK_DIR/sep3_scale.txt")"
+echo "sep3_scale_sha256=$S3S_HASH"
+test "$S3S_HASH" = "23d8fdeb8873b3832435324688d4a96ab52171069fda31ebcce05c93d67a1f77"
+
+grep -v '^#' "$WORK_DIR/sep3_verify.txt" > "$WORK_DIR/sep3_verify_clean.txt"
+"$WORK_DIR/sep3_crt_bench" --mode sep3_count < "$WORK_DIR/sep3_verify.txt" > "$WORK_DIR/sep3_verify_cnt.out"
+S3V_CNT_HASH="$(hash_file "$WORK_DIR/sep3_verify_cnt.out")"
+echo "sep3_verify_cnt_sha256=$S3V_CNT_HASH"
+test "$S3V_CNT_HASH" = "13e339a41fbf3b492e2790ff5c099d5ad65edacc1ad0304c779fef64a6171f06"
+
+"$WORK_DIR/ie_bench" --mode ie_exact < "$WORK_DIR/sep3_verify_clean.txt" > "$WORK_DIR/sep3_verify_ie.out"
+paste "$WORK_DIR/sep3_verify_cnt.out" "$WORK_DIR/sep3_verify_ie.out" | awk '{
+  c1=""; c2="";
+  for(i=1;i<=NF;i++){
+    if($i ~ /^ham_count=/ && c1=="") c1=$i;
+    else if($i ~ /^ham_count=/) c2=$i;
+  }
+  if(c1 != c2) mm++;
+} END { printf "SEP3_VERIFY_SHARP_P_INVARIANCE: maps=%d mismatches=%d\n", NR, mm+0; if(mm+0>0) exit 1 }'
+
+"$WORK_DIR/sep3_crt_bench" --mode sep3_exact < "$WORK_DIR/sep3_verify_clean.txt" > "$WORK_DIR/sep3_verify_ex.out"
+paste "$WORK_DIR/sep3_verify_clean.txt" "$WORK_DIR/sep3_verify_ex.out" | awk -F'\t' '{
+  g=$1; r=$2; vd=0; w="NONE"; n=split(r, f, " ");
+  for(i=1;i<=n;i++){
+    if(f[i]=="verdict=YES") vd=1;
+    else if(f[i]=="verdict=UNDECIDED" || f[i]=="verdict=UNKNOWN") vd=2;
+    else if(index(f[i], "witness=")==1) w=substr(f[i], 9);
+  }
+  if(w=="NONE") { print g, vd, 0 }
+  else { nw=split(w, wa, "-"); gsub(/-/," ",w); print g, vd, nw, w }
+}' | "$WORK_DIR/verify_merge" --verify-solver | tee "$WORK_DIR/s3v_ver.out"
+grep -q "VERIFY_SOLVER: PASS checked=40 .* unk=0 fail=0" "$WORK_DIR/s3v_ver.out"
+
+"$WORK_DIR/sep3_crt_bench" --mode sep3_exact < "$WORK_DIR/sep3_scale.txt" > "$WORK_DIR/sep3_scale_ex.out"
+S3S_EX_HASH="$(hash_file "$WORK_DIR/sep3_scale_ex.out")"
+echo "sep3_scale_ex_sha256=$S3S_EX_HASH"
+test "$S3S_EX_HASH" = "36ddf2b0487367c0d23e5ce77d2f4bc311945cb8a7b7e886e26fba0454ccb198"
+
+"$WORK_DIR/sep3_crt_bench" --mode sep3_count < "$WORK_DIR/sep3_scale.txt" > "$WORK_DIR/sep3_scale_cnt.out"
+S3S_CNT_HASH="$(hash_file "$WORK_DIR/sep3_scale_cnt.out")"
+echo "sep3_scale_cnt_sha256=$S3S_CNT_HASH"
+test "$S3S_CNT_HASH" = "1b313346030a81061171c6b0fb165dd30ea11e1a9e300e38b7b09c20e08fee75"
+
 echo "REPLAY_MERGE_QUOTIENT: PASS"

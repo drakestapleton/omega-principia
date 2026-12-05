@@ -974,3 +974,51 @@ On `CRIT_NO` (`30` high-connectivity `w >= 3` critical rigid `NO` traps `n ∈ {
 - **Dual-Platform Bit-Exact Replay (`replay_merge.sh` Stages `[1]`–`[17]`):** `40 / 40` SHA-256 assertions PASS bit-identically on both Apple Silicon MacBook (`a64macos`) and DGX Spark Grace (`aarch64`).
 - **Formal Lean 4 Kernel Proof (`proofs/SeparatorCrossingBncLaw.lean`, SHA-256 `6a3efd8495852a98ab8b3a974a80254f7161d7d58c39749d7f5f8f0b5743a513`):**
   - **`10 / 10` theorems PASS** on DGX Spark (`lake env lean SeparatorCrossingBncLaw.lean`, `rc=0`, `0` errors, `0` warnings, `0 sorry`, `0 native_decide`, standard core axioms `[propext, Classical.choice, Quot.sound]` only): `cut_vertex_exact_bijection`, `two_sep_no_return_crossing`, `two_sep_splice_sound`, `two_sep_splice_injective`, `bnc_branch_partition_exact`, `three_sep_return_crossing_witness`, plus `4 / 4` executed broken-model negative controls (`neg_ctrl_two_sep_double_count_ab`, `neg_ctrl_three_sep_single_crossing_unsound`, `neg_ctrl_one_sep_edge_leak_breaks_product`, `neg_ctrl_bnc_omit_branch_loses_tour`).
+
+---
+
+## 27. The Width-3 Multi-Crossing Law (`18`-Term Bilinear Factorization + Virtual Bridge Reduction, `sep3_crt_bench.om`)
+
+Paper #332 proved `w = 2` is the sharp maximum width for single-crossing (`k = 1`) bilinear forgetting because `G_w3 = [0, 2, 5, 3, 6, 4, 1]` crosses `L -> R -> L -> R` (`k = 2`) at `w = 3`. I break the width-3 wall completely using the **Canonical Edge-Partition Theorem (`E(G) = E_L ⊔ E_R`)**: placing all `S × S` chords strictly in `E_L` (`edges(L ∪ S)`) and deleting all `S × S` chords from `E_R` (`edges(R ∪ S) \ (S × S)`). Every Hamiltonian `s -> f` path decomposes uniquely into `2k` alternating Blue (`E_L`) / Red (`E_R`) edge-runs whose `2k - 1` switch vertices are pairwise distinct members of `S`, enforcing `2k - 1 <= w`:
+- **`w = 1`:** `B(1) = 1` bilinear term (`k = 1`).
+- **`w = 2`:** `B(2) = 4` bilinear terms (`k = 1`).
+- **`w = 3`:** **`B(3) = 18` bilinear terms** = `12` single-crossing (`k = 1`) + **`6` return-crossing (`k = 2`)** across all `3! = 6` ordered triples `(u_1, v_1, u_2)` of `S = {a, b, c}`!
+- **Virtual Bridge Reduction (`virtual_bridge_two_path_bijection`):** Each `k = 2` spanning 2-path subproblem (`(s ~> u_1, v_1 ~> u_2)` on `G_L`, and `(u_1 ~> v_1, u_2 ~> f)` on `G_R`) reduces bijectively to ordinary single-path Hamiltonian counting/search by deleting all real out-edges of `u_1` and real in-edges of `v_1` and inserting ONE forced virtual bridge `u_1 -> v_1` (analogously `v_1 -> u_2` on `G_R`) — which `DM_CONTRACT` contracts immediately!
+- **General Width-`w` Profile Sequence:** `B(w) = sum_{k=1}^{floor((w+1)/2)} (w! / (w - 2k + 1)!) * 2^{w - 2k + 1}` gives `B(1)=1, B(2)=4, B(3)=18, B(4)=80, B(5)=440` (`k = 3` triple-crossing first appears at `w = 5`, witnessed by 11-vertex `G_w5 = [0, 2, 8, 3, 7, 4, 10, 5, 9, 6, 1]`).
+- **`sep3_crt_bench.om` (`n <= 64`, `125` functions, zero recursion `call_cycles=0`, `max_regs=14`, `reg_over=0`, `omega-inspector scan --strict --json`: `rc=0 CLEAN`, SHA-256 `5d2232fea47bef72b1d302f20e508f52ba6bdf8af6bb3b0db610f8e1130af92d`):**
+  - `SEP3_CRT_SELF_TEST: PASS mm=0` on BOTH Apple Silicon MacBook and DGX Spark Grace.
+  - **`263`-Map `verify_merge --verify-solver` (`sep3_exact`):** `BENCH_ALL` (`23`), `FRESH_DT3` (`95`), `HARD_CC` (`65`), `SEP_VERIFY` (`40`), and `SEP3_VERIFY` (`40`, SHA-256 `fb0c6f1364d3826fc1ef7968b14aa4883e162c24209c9754f7083c5445db90ef`) -> **`263 / 263 PASS`, `fail = 0`, `unk = 0`**.
+  - **`145`-Map Exact `#P` Tour-Count Invariance (`sep3_count == ie_exact`):** `SEP3_VERIFY` (`40` rigid `w = 3` maps with ALL `6` `S × S` chords active, output SHA-256 `13e339a41fbf3b492e2790ff5c099d5ad65edacc1ad0304c779fef64a6171f06`) + `SEP_VERIFY` (`40`) + `HARD_CC` (`65`) -> **`145 / 145` exact `#Ham(G)` matches (`mismatches = 0`)**!
+  - **`sep3_k1_only` Ablation on `SEP3_VERIFY` (`40` maps):** Omitting the `6` `k = 2` virtual-bridge terms undercounts **`39 / 39` (`100%`)** of `YES` maps, causes `1` false `NO` on a pure return-crossing graph, and misses **`5,261,939 / 15,249,979` (`34.50%`)** of all valid Hamiltonian tours (`180` `k = 2` hits across `113` width-3 cuts).
+
+---
+
+## 28. Exact 192-Bit 3-Prime CRT `#P` Counting Beyond `2^64` to `n = 60` Strictly Rigid Width-3 Graphs (`SEP3_SCALE`)
+
+To eliminate Paper #332's `mod 2^64` arithmetic ceiling, `sep3_crt_bench.om` computes every `#P` count simultaneously modulo three distinct 64-bit primes (`P0 = 2^64 - 2^32 + 1 = 0xffffffff00000001` Goldilocks, `P1 = 2^64 - 59 = 0xffffffffffffffc5`, `P2 = 2^64 - 83 = 0xffffffffffffffad`; exact dynamic range `P0 * P1 * P2 > 6.27 × 10^57`), reconstructs the exact 192-bit integer `(w0, w1, w2)` via Garner's mixed-radix algorithm with live self-checks (`N mod P_i == r_i` and `w0 == u64_mod`), and prints every exact base-10 decimal digit while flagging `u64_wrap = 1` whenever `N >= 2^64`.
+
+On `SEP3_SCALE` (`24` strictly rigid chained `w = 3` maps `n ∈ {24, 30, 36, 42, 48, 60}`, `4` maps/size, SHA-256 `23d8fdeb8873b3832435324688d4a96ab52171069fda31ebcce05c93d67a1f77`; DGX Spark Cortex-X925 `cpu5`, `med9` for `sep3_exact`, `med5`/`med3` for `sep3_count`):
+
+| `n` | Maps | `YES/NO` | `sep3_exact` (Spark X925) | `sep3_count` `CRT192` (Spark X925) | Max Exact 192-Bit `#Ham(G)` | `u64_wrap` |
+|---:|---:|---:|---:|---:|---:|---:|
+| `24` | `4` | `4/0` | `2.18 ms` (`0.55 ms/map`) | `302.53 ms` (`75.63 ms/map`) | `46,871,934` | `0` |
+| `30` | `4` | `4/0` | `2.45 ms` (`0.61 ms/map`) | `1,496.94 ms` (`374.24 ms/map`) | `3,433,878,166` | `0` |
+| `36` | `4` | `4/0` | `3.61 ms` (`0.90 ms/map`) | `3,138.12 ms` (`784.53 ms/map`) | `127,594,598,696` | `0` |
+| `42` | `4` | `4/0` | `4.68 ms` (`1.17 ms/map`) | `6,279.03 ms` (`1.57 s/map`) | `48,814,173,292,354` | `0` |
+| `48` | `4` | `4/0` | `6.18 ms` (`1.55 ms/map`) | `9,429.07 ms` (`2.36 s/map`) | `5,176,806,134,406,392` | `0` |
+| **`60`** | **`4`** | **`2/2`** | **`126.01 ms` (`31.50 ms/map`)** | **`35,261.97 ms` (`8.82 s/map`)** | **`41,019,156,974,300,741,095`** | **`1` (CAUGHT!)** |
+
+- **Live `2^64` Wraparound Detection at `n = 60`:** Both `n = 60` `YES` graphs surpass `2^64` (`18,446,744,073,709,551,616`):
+  - Map 1 (`E = 355`): exact `CRT192` `#Ham(G) = 41,019,156,974,300,741,095` (`41.02` quintillion = `2 * 2^64 + 4,125,668,826,881,637,863`, `u64_wrap = 1`).
+  - Map 2 (`E = 349`): exact `CRT192` `#Ham(G) = 29,810,636,912,036,236,132` (`29.81` quintillion = `1 * 2^64 + 11,363,892,838,326,684,516`, `u64_wrap = 1`).
+- **Retroactive Paper #332 `SEP_SCALE` Audit:** Running `sep3_count` on all `24` maps of Paper #332's `SEP_SCALE` confirms `u64_wrap = 0` on all `24/24` maps (`n = 60` max `19,037,696,841,818,918` bit-identical!).
+- **Pinned Dual-Platform Output Hashes (`replay_merge.sh` Stage `[18]`):** `sep3_scale_ex_sha256 = 36ddf2b0487367c0d23e5ce77d2f4bc311945cb8a7b7e886e26fba0454ccb198`, `sep3_scale_cnt_sha256 = 1b313346030a81061171c6b0fb165dd30ea11e1a9e300e38b7b09c20e08fee75`.
+
+---
+
+## 29. Dual-Platform `45/45` Replay & Formal Lean 4 Kernel Proof (`WidthThreeCrossingCrtLaw.lean`)
+
+- `hardware_pmu_counters`: `NOT_RUN (kernel.perf_event_paranoid = 4 on DGX Spark)`.
+- **Dual-Platform Bit-Exact Replay (`replay_merge.sh` Stages `[1]`–`[18]`):** `45 / 45` SHA-256 assertions PASS bit-identically (`REPLAY_MERGE_QUOTIENT: PASS`) on both Apple Silicon MacBook (`a64macos`) and DGX Spark Grace (`aarch64`).
+- **Formal Lean 4 Kernel Proof (`proofs/WidthThreeCrossingCrtLaw.lean`, SHA-256 `7f327c0534f88ee358225171dd1513f67b57fbad719811eb0de8cd27c1d65054`):**
+  - **`12 / 12` theorems PASS** on DGX Spark (`lake env lean WidthThreeCrossingCrtLaw.lean`, `rc=0`, `0` errors, `0` warnings, `0 sorry`, `0 native_decide`, #print axioms: [propext, Classical.choice, Quot.sound] only, 4 axiom-free): `edge_partition_disjoint_cover`, `width3_crossing_bound`, `virtual_bridge_two_path_bijection`, `width3_18_way_splice_injective`, `crt3_unique_mod_prod`, `crt3_omega_primes_coprime_and_range`, `crossing_profile_counts`, `width5_triple_crossing_witness`, plus `4 / 4` executed broken-model negative controls (`neg_ctrl_width3_omit_k2_loses_tour`, `neg_ctrl_width3_chord_in_both_double_counts`, `neg_ctrl_virtual_bridge_keep_old_out_unsound`, `neg_ctrl_u64_wrap_corrupts_count`).

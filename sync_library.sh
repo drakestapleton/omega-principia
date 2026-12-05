@@ -354,6 +354,7 @@ $ROOT/paper/gap_gated_closed_atsp_v19.omp
 $ROOT/paper/yang_mills_su3_sub50_canyon.omp
 $ROOT/paper/yang_mills_su3_string_tension_sharp_fp.omp
 $ROOT/paper/yang_mills_su3_sharp_5op_bridge.omp
+$ROOT/paper/ten_family_active_meta_invention_v20.omp
 "
 
 for c in $CAPSULES; do

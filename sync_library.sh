@@ -369,6 +369,7 @@ $ROOT/paper/yang_mills_su3_temporal_gauge_gap.omp
 $ROOT/paper/exact_min_sum_atsp_48v_v25.omp
 $ROOT/paper/yang_mills_su3_z3_adjoint_5op_pareto.omp
 $ROOT/paper/tour_first_dbtsp_64v_v26.omp
+$ROOT/paper/guided_tour_first_atsp_48v_v27.omp
 "
 
 for c in $CAPSULES; do

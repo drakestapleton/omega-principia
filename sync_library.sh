@@ -386,6 +386,7 @@ $ROOT/paper/su3_factorized_balaban_rg_step.omp
 $ROOT/paper/yang_mills_su3_casimir_w1_gap_0385.omp
 $ROOT/paper/su3_sub3x_z2s_sub4p5x_l1fp_canyon.omp
 $ROOT/paper/su3_portfolio_unification.omp
+$ROOT/paper/su3_sub2x_z2s_sub3p4x_l1fp_canyon.omp
 "
 
 for c in $CAPSULES; do

@@ -345,6 +345,7 @@ $ROOT/paper/brouwer_cwc_d12_wave2_world_records.omp
 $ROOT/paper/yang_mills_su3_surface_audit.omp
 $ROOT/paper/three_edge_cut_contraction_v16.omp
 $ROOT/paper/yang_mills_su3_rg_cliff.omp
+$ROOT/paper/transfer_matrix_width5_order_gated_law.omp
 "
 
 for c in $CAPSULES; do

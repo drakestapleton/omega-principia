@@ -8,7 +8,7 @@ discovered by Pure Seeded OM-2 + live 48-SM Blackwell GB10 (SM121):
   1. A(32, 12, 15) >= 638 (beats live Brouwer 630 by +8, beats Dot 633)
   2. A(32, 12, 13) >= 439 (beats live Brouwer 435 by +4)
   3. A(30, 12, 15) >= 309 (beats live Brouwer 304 by +5)
-  4. A(32, 12, 11) >= 216 (beats live Brouwer 215 by +1)
+  4. A(32, 12, 11) >= 217 (beats live Brouwer 215 by +2)
   5. A(29, 12, 14) >= 176 (beats live Brouwer 174 by +2)
   6. A(29, 12, 13) >= 155 (beats live Brouwer 154 by +1)
   7. A(29, 12, 12) >= 129 (beats live Brouwer 121 by +8)
@@ -1276,15 +1276,15 @@ theorem world_record_A_30_12_15 :
 
 
 -- ============================================================
--- Record: A(32, 12, 11) >= 216 (beats 215, Brouwer=215)
+-- Record: A(32, 12, 11) >= 217 (beats 215, Brouwer=215)
 -- ============================================================
 
 def dir_A_32_12_11_c0 : List Nat :=
 [
-  0x000bdd18, 0x00614717, 0x003fa8c0, 0x0070186f, 0x003a03bc, 0x038a0663, 0x030187cc, 0x03077803,
-  0x1f500303, 0x02b1681c, 0x01d1f060, 0x038c30d8, 0x0000ebe3, 0x146e00a3, 0x0fe00074, 0x168e050c,
-  0x18061ee0, 0x19816f00, 0x638b8014, 0xa1fc000c, 0x180a281f, 0x0c57801c, 0x1870c5c0, 0x1afa1800,
-  0x1401b8b4, 0x1c303618, 0x1581c00f, 0x1b0dc0a0, 0x24945491, 0x2498624a, 0x24a48a45, 0x24a89132
+  0x0301abe0, 0xe3503500, 0x0007437c, 0xa001f0b8, 0x01df8018, 0x030e18ac, 0x0051c6a3, 0x01b00717,
+  0x183037a0, 0xc00cc5e0, 0x1f3c0060, 0x02b0287c, 0x146180f4, 0x180f9d00, 0x1bd0c300, 0xe18a00d4,
+  0xec5600a0, 0x02e606e0, 0x0c31c518, 0x0380c0db, 0x606030e3, 0x600e060f, 0xc07c1814, 0xd68018e0,
+  0xa00a3e60, 0xc281c614, 0xcc00fb00, 0x003f70c0, 0x24945491, 0x2498624a, 0x24a48a45, 0x24a89132
 ]
 
 theorem dir_A_32_12_11_v0 : checkValidList 32 11 dir_A_32_12_11_c0 = true := rfl
@@ -1334,7 +1334,7 @@ theorem dir_A_32_12_11_ok3 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c3 :=
 def dir_A_32_12_11_c4 : List Nat :=
 [
   0x5144a145, 0x51488c32, 0x52129126, 0x52188a49, 0x52230c8a, 0x52292131, 0x52426252, 0x52485485,
-  0x005e3701, 0xe03006c3, 0xe280d8c0, 0xc28000bf, 0xb40ef000, 0xd58005e0, 0x84930c49, 0x84951226,
+  0xa180380f, 0xa2fa0003, 0xb871a800, 0x1e802e03, 0x028c3718, 0x7c014660, 0x84930c49, 0x84951226,
   0x84a26231, 0x84a4498a, 0x84c29185, 0x84c4a452, 0x8514a289, 0x85188946, 0x85251151, 0x8529242a,
   0x85444c25, 0x85485292, 0x86126486, 0x86185129, 0x8622924a, 0x86288c91, 0x86430932, 0x86492245
 ]
@@ -1346,7 +1346,7 @@ theorem dir_A_32_12_11_ok4 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c4 :=
 
 def dir_A_32_12_11_c5 : List Nat :=
 [
-  0x88925152, 0x03303da0, 0x88a28c26, 0x88a8a149, 0x88c3228a, 0x88c91431, 0x89132125, 0x89150c92,
+  0x88925152, 0xd5860700, 0x88a28c26, 0x88a8a149, 0x88c3228a, 0x88c91431, 0x89132125, 0x89150c92,
   0x89225489, 0x89246246, 0x89428a51, 0x8944912a, 0x8a149445, 0x8a18a232, 0x8a250a29, 0x8a291186,
   0x8a446191, 0x8a484c4a, 0x90948931, 0x9098948a, 0x90a52485, 0x90a90a52, 0x90c45249, 0x90c86126,
   0x91124a2a, 0x91186451, 0x9122a192, 0x91289225, 0x91431446, 0x91490989, 0x92131291, 0x9215214a
@@ -1359,9 +1359,10 @@ theorem dir_A_32_12_11_ok5 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c5 :=
 
 def dir_A_32_12_11_c6 : List Nat :=
 [
-  0x92224945, 0x92245432, 0x9242a429, 0x92448a86, 0xa0003774, 0xa06180f8, 0x605dc003, 0x635600e0,
-  0x6c01c660, 0xcd80380c, 0xec6a0500, 0x7c0c00d4, 0xc00f406c, 0x60663814, 0xc0719b00, 0xe30c2e00,
-  0x74003d03, 0xd800c31c, 0xf7314000, 0x62d00718, 0x03e6c300, 0xbc502860, 0xf9860003, 0x88984a85
+  0x92224945, 0x92245432, 0x9242a429, 0x92448a86, 0x606bc300, 0x6fe00018, 0x000be817, 0x0e8bc0a0,
+  0x0d8005ec, 0x00617e0c, 0xa07003d8, 0x1c0628d8, 0x63876800, 0x74001d1c, 0x15ea3800, 0x00563b03,
+  0x1c5a0614, 0x1f017014, 0xbc0cc00c, 0xf7018003, 0x1c674003, 0xc1f14060, 0x140a03e3, 0x88984a85,
+  0xd800007f
 ]
 
 theorem dir_A_32_12_11_v6 : checkValidList 32 11 dir_A_32_12_11_c6 = true := rfl
@@ -1468,7 +1469,7 @@ theorem dir_A_32_12_11_sok0 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_s0 :=
 def code_A_32_12_11 : List Nat := dir_A_32_12_11_s0
 
 theorem world_record_A_32_12_11 :
-    ∃ C : List Nat, IsConstantWeightCode 32 12 11 C ∧ C.length = 216 ∧ 216 > 215 := by
+    ∃ C : List Nat, IsConstantWeightCode 32 12 11 C ∧ C.length = 217 ∧ 217 > 215 := by
   refine ⟨code_A_32_12_11, dir_A_32_12_11_sok0, rfl, by decide⟩
 
 

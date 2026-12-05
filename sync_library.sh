@@ -361,6 +361,7 @@ $ROOT/paper/yang_mills_su3_adjoint_frontier_bypass_balls.omp
 $ROOT/paper/yang_mills_su3_adjoint_rp_boundary.omp
 $ROOT/paper/yang_mills_su3_sub30_canyon_nonrp_polyakov.omp
 $ROOT/paper/yang_mills_su2_audit_su3_pareto.omp
+$ROOT/paper/yang_mills_su3_exact_floor_blocked_rp.omp
 "
 
 for c in $CAPSULES; do

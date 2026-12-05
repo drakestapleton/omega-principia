@@ -352,6 +352,7 @@ $ROOT/paper/asymmetric_tsp_chain_bounds_v18.omp
 $ROOT/paper/yang_mills_su3_glueball_l2_fp.omp
 $ROOT/paper/gap_gated_closed_atsp_v19.omp
 $ROOT/paper/yang_mills_su3_sub50_canyon.omp
+$ROOT/paper/yang_mills_su3_string_tension_sharp_fp.omp
 "
 
 for c in $CAPSULES; do

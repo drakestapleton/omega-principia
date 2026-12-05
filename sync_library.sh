@@ -342,6 +342,7 @@ $ROOT/paper/blossom_snark_exact_bnb_v15.omp
 $ROOT/paper/single_portal_triangle_contraction_ce15.omp
 $ROOT/paper/covering_c20_5_3_z4_132.omp
 $ROOT/paper/brouwer_cwc_d12_wave2_world_records.omp
+$ROOT/paper/yang_mills_su3_surface_audit.omp
 "
 
 for c in $CAPSULES; do

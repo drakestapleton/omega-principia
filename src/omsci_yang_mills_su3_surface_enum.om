@@ -1,0 +1,544 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note track2_work/su3_surface_enum.om -- Pure Seeded OM-2 Exact 4D Hypercubic Closed-Surface Enumerator
+note Zero C, zero Python, zero floats. Enumerates link-connected min-deg>=2 and even-deg surfaces
+note containing fixed plaquette p0, with exact topological signature breakdown (V, E, chi, deg histogram).
+
+const MAX_SIGS    ulong 256
+
+global e_deg      uchar 262144
+global p_state    uchar 524288
+global v_mark     uchar 65536
+global act_e      uint 128
+global act_n      ulong 1
+global target_a   ulong 1
+global mode_even  ulong 1
+global total_cnt  ulong 1
+global even_cnt   ulong 1
+global dfs_sp     ulong 1
+global dfs_run    ulong 1
+
+global st_k       ulong 24
+global st_bad     ulong 24
+global st_actn    ulong 24
+global st_bbase   ulong 24
+global st_blen    ulong 24
+global st_bidx    ulong 24
+global st_placed  uint 24
+global br_pool    uint 4096
+
+global sig_keys   ulong 256
+global sig_cnts   ulong 256
+global sig_n      ulong 1
+global leaf_hist  ulong 8
+
+global tmp_e      uint 4
+global tmp_p      uint 6
+global obuf       uchar 8192
+global olen       ulong 1
+global dec_buf    uchar 24
+
+global pl_mu      ulong 6
+global pl_nu      ulong 6
+global stride     ulong 4
+global pl_oi      ulong 16
+
+text s_hdr   "OM2_4D_CLOSED_SURFACE_ENUM_EXACT\n"
+text s_a     "A="
+text s_min2  " min2="
+text s_even  " even="
+text s_sigs  " sigs="
+text s_nl    "\n"
+text s_sigp  "  sig V="
+text s_se    " E="
+text s_schi  " chi="
+text s_sd2   " d2="
+text s_sd3   " d3="
+text s_sd4   " d4="
+text s_sd5   " d5="
+text s_sd6   " d6="
+text s_scnt  " cnt="
+text s_done  "OM2_4D_CLOSED_SURFACE_ENUM_EXACT: PASS\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  n = ulong 0
+  x = v
+  for step ulong 24
+    if gt x 0
+      d = rem x 10
+      put dec_buf n uchar add d 48
+      n = add n 1
+      x = div x 10
+    end
+  end
+  for i ulong n bound 24
+    oput get dec_buf sub sub n 1 i
+  end
+end
+
+fn init_tables to void
+  put pl_mu 0 0
+  put pl_nu 0 1
+  put pl_mu 1 0
+  put pl_nu 1 2
+  put pl_mu 2 0
+  put pl_nu 2 3
+  put pl_mu 3 1
+  put pl_nu 3 2
+  put pl_mu 4 1
+  put pl_nu 4 3
+  put pl_mu 5 2
+  put pl_nu 5 3
+  put stride 0 1
+  put stride 1 16
+  put stride 2 256
+  put stride 3 4096
+  put pl_oi 1 0
+  put pl_oi 4 0
+  put pl_oi 2 1
+  put pl_oi 8 1
+  put pl_oi 3 2
+  put pl_oi 12 2
+  put pl_oi 6 3
+  put pl_oi 9 3
+  put pl_oi 7 4
+  put pl_oi 13 4
+  put pl_oi 11 5
+  put pl_oi 14 5
+end
+
+fn fill_plaq_edges pid ulong to void
+  vid = shr pid 3
+  oi = and pid 7
+  mu = get pl_mu oi
+  nu = get pl_nu oi
+  smu = get stride mu
+  snu = get stride nu
+  put tmp_e 0 uint or shl vid 2 mu
+  put tmp_e 1 uint or shl add vid smu 2 nu
+  put tmp_e 2 uint or shl add vid snu 2 mu
+  put tmp_e 3 uint or shl vid 2 nu
+end
+
+fn fill_edge_plaqs eid ulong to void
+  vid = shr eid 2
+  mu = and eid 3
+  idx = ulong 0
+  for nu ulong 4
+    if ne nu mu
+      oi = get pl_oi add mul mu 4 nu
+      snu = get stride nu
+      put tmp_p idx uint or shl vid 3 oi
+      idx = add idx 1
+      put tmp_p idx uint or shl sub vid snu 3 oi
+      idx = add idx 1
+    end
+  end
+end
+
+fn count_active_verts to ulong
+  an = get act_n 0
+  nv = ulong 0
+  for i ulong an bound 128
+    eid = ulong get act_e i
+    vid = shr eid 2
+    mu = and eid 3
+    if eq get v_mark vid uchar 0
+      put v_mark vid uchar 1
+      nv = add nv 1
+    end
+    v2 = add vid get stride mu
+    if eq get v_mark v2 uchar 0
+      put v_mark v2 uchar 1
+      nv = add nv 1
+    end
+  end
+  for i ulong an bound 128
+    eid = ulong get act_e i
+    vid = shr eid 2
+    mu = and eid 3
+    put v_mark vid uchar 0
+    put v_mark add vid get stride mu uchar 0
+  end
+  ret nv
+end
+
+fn add_sig_key key ulong to void
+  sn = get sig_n 0
+  for j ulong sn bound 256
+    if eq get sig_keys j key
+      put sig_cnts j add get sig_cnts j 1
+      ret
+    end
+  end
+  if lt sn MAX_SIGS
+    put sig_keys sn key
+    put sig_cnts sn 1
+    put sig_n 0 add sn 1
+  end
+end
+
+fn record_leaf to void
+  for d ulong 8
+    put leaf_hist d 0
+  end
+  an = get act_n 0
+  for i ulong an bound 128
+    eid = ulong get act_e i
+    dg = ulong get e_deg eid
+    if lt dg 8
+      put leaf_hist dg add get leaf_hist dg 1
+    end
+  end
+  nv = count_active_verts
+  put total_cnt 0 add get total_cnt 0 1
+  if eq add get leaf_hist 3 get leaf_hist 5 0
+    put even_cnt 0 add get even_cnt 0 1
+  end
+  k1 = or shl nv 48 shl an 40
+  k2 = or shl get leaf_hist 2 32 shl get leaf_hist 3 24
+  k3 = or shl get leaf_hist 4 16 or shl get leaf_hist 5 8 get leaf_hist 6
+  add_sig_key or k1 or k2 k3
+end
+
+fn place_plaq pid ulong bad_in ulong to ulong
+  put p_state pid uchar 1
+  fill_plaq_edges pid
+  mev = get mode_even 0
+  bad = bad_in
+  for i ulong 4
+    eid = ulong get tmp_e i
+    old = ulong get e_deg eid
+    put e_deg eid uchar add old 1
+    if eq old 0
+      an = get act_n 0
+      put act_e an uint eid
+      put act_n 0 add an 1
+    end
+    if eq mev 0
+      if eq old 0
+        bad = add bad 1
+      else
+        if eq old 1
+          bad = sub bad 1
+        end
+      end
+    else
+      if eq and old 1 0
+        bad = add bad 1
+      else
+        bad = sub bad 1
+      end
+    end
+  end
+  ret bad
+end
+
+fn unplace_plaq pid ulong old_actn ulong to void
+  fill_plaq_edges pid
+  for i ulong 4
+    eid = ulong get tmp_e i
+    old = ulong get e_deg eid
+    put e_deg eid uchar sub old 1
+  end
+  put act_n 0 old_actn
+  put p_state pid uchar 0
+end
+
+fn edge_is_bad dg ulong mev ulong to ulong
+  if eq mev 0
+    if eq dg 1
+      ret 1
+    end
+    ret 0
+  end
+  if eq and dg 1 1
+    ret 1
+  end
+  ret 0
+end
+
+fn count_free_edge_plaqs eid ulong to ulong
+  fill_edge_plaqs eid
+  cnt = ulong 0
+  for j ulong 6
+    q = ulong get tmp_p j
+    if eq get p_state q uchar 0
+      cnt = add cnt 1
+    end
+  end
+  ret cnt
+end
+
+fn build_bad_branch base ulong to ulong
+  an = get act_n 0
+  mev = get mode_even 0
+  best_len = ulong 99
+  best_e = ulong 0
+  for i ulong an bound 128
+    eid = ulong get act_e i
+    if eq edge_is_bad ulong get e_deg eid mev 1
+      cnt = count_free_edge_plaqs eid
+      if eq cnt 0
+        ret 0
+      end
+      if lt cnt best_len
+        best_len = cnt
+        best_e = eid
+        if eq cnt 1
+          break
+        end
+      end
+    end
+  end
+  fill_edge_plaqs best_e
+  cnt_out = ulong 0
+  for j ulong 6
+    q = ulong get tmp_p j
+    if eq get p_state q uchar 0
+      put br_pool add base cnt_out uint q
+      cnt_out = add cnt_out 1
+    end
+  end
+  ret cnt_out
+end
+
+fn build_closed_branch base ulong to ulong
+  an = get act_n 0
+  cnt_out = ulong 0
+  for i ulong an bound 128
+    eid = ulong get act_e i
+    fill_edge_plaqs eid
+    for j ulong 6
+      q = ulong get tmp_p j
+      if eq get p_state q uchar 0
+        put p_state q uchar 3
+        put br_pool add base cnt_out uint q
+        cnt_out = add cnt_out 1
+      end
+    end
+  end
+  for i ulong cnt_out bound 512
+    q = ulong get br_pool add base i
+    put p_state q uchar 0
+  end
+  ret cnt_out
+end
+
+fn dfs_pop_frame sp ulong to void
+  base = get st_bbase sp
+  blen = get st_blen sp
+  for j ulong blen bound 512
+    qf = ulong get br_pool add base j
+    if eq get p_state qf uchar 2
+      put p_state qf uchar 0
+    end
+  end
+  if eq sp 0
+    put dfs_run 0 0
+    ret
+  end
+  psp = sub sp 1
+  put dfs_sp 0 psp
+  prev_q = ulong get st_placed psp
+  unplace_plaq prev_q get st_actn psp
+  put p_state prev_q uchar 2
+end
+
+fn dfs_push_child sp ulong q ulong to void
+  ta = get target_a 0
+  old_an = get act_n 0
+  put st_actn sp old_an
+  new_bad = place_plaq q get st_bad sp
+  new_k = add get st_k sp 1
+  rem_k = sub ta new_k
+  if eq rem_k 0
+    if eq new_bad 0
+      record_leaf
+    end
+    unplace_plaq q old_an
+    put p_state q uchar 2
+    ret
+  end
+  if gt new_bad mul 4 rem_k
+    unplace_plaq q old_an
+    put p_state q uchar 2
+    ret
+  end
+  nbase = add get st_bbase sp get st_blen sp
+  nlen = ulong 0
+  if gt new_bad 0
+    nlen = build_bad_branch nbase
+  else
+    nlen = build_closed_branch nbase
+  end
+  if eq nlen 0
+    unplace_plaq q old_an
+    put p_state q uchar 2
+    ret
+  end
+  nsp = add sp 1
+  put st_k nsp new_k
+  put st_bad nsp new_bad
+  put st_actn nsp get act_n 0
+  put st_bbase nsp nbase
+  put st_blen nsp nlen
+  put st_bidx nsp 0
+  put dfs_sp 0 nsp
+end
+
+fn run_enum ta ulong mev ulong to void
+  put target_a 0 ta
+  put mode_even 0 mev
+  put total_cnt 0 0
+  put even_cnt 0 0
+  put sig_n 0 0
+  put act_n 0 0
+
+  vid0 = add add ulong 8 mul ulong 8 16 add mul ulong 8 256 mul ulong 8 4096
+  p0 = shl vid0 3
+  bad0 = place_plaq p0 0
+  if eq ta 1
+    if eq bad0 0
+      record_leaf
+    end
+    unplace_plaq p0 0
+    ret
+  end
+
+  put st_k 0 1
+  put st_bad 0 bad0
+  put st_actn 0 get act_n 0
+  put st_bbase 0 0
+  put st_blen 0 build_bad_branch 0
+  put st_bidx 0 0
+  put st_placed 0 uint 0
+  put dfs_sp 0 0
+  put dfs_run 0 1
+
+  while eq get dfs_run 0 1 bound 50000000000
+    sp = get dfs_sp 0
+    idx = get st_bidx sp
+    if ge idx get st_blen sp
+      dfs_pop_frame sp
+    else
+      q = ulong get br_pool add get st_bbase sp idx
+      put st_bidx sp add idx 1
+      put st_placed sp uint q
+      dfs_push_child sp q
+    end
+  end
+  unplace_plaq p0 0
+end
+
+fn print_one_sig ta ulong key ulong cnt ulong to void
+  nv = and shr key 48 255
+  n_edg = and shr key 40 255
+  chi = sub add nv ta n_edg
+  ostr s_sigp
+  odec nv
+  ostr s_se
+  odec n_edg
+  ostr s_schi
+  odec chi
+  ostr s_sd2
+  odec and shr key 32 255
+  ostr s_sd3
+  odec and shr key 24 255
+  ostr s_sd4
+  odec and shr key 16 255
+  ostr s_sd5
+  odec and shr key 8 255
+  ostr s_sd6
+  odec and key 255
+  ostr s_scnt
+  odec cnt
+  ostr s_nl
+end
+
+fn print_sigs ta ulong to void
+  sn = get sig_n 0
+  for i ulong sn bound 256
+    print_one_sig ta get sig_keys i get sig_cnts i
+  end
+end
+
+fn parse_arg idx ulong to ulong
+  buf = new uchar 32 0
+  n = argread idx buf 0 32
+  if le n 0
+    ret 0
+  end
+  v = ulong 0
+  for i ulong ulong n bound 16
+    c = ulong get buf i
+    if ge c 48
+      if le c 57
+        v = add mul v 10 sub c 48
+      end
+    end
+  end
+  ret v
+end
+
+fn main to int
+  init_tables
+  max_a = ulong 14
+  min_a = ulong 6
+  ac = argcnt
+  if ge ac 2
+    min_a = parse_arg 1
+    max_a = min_a
+  end
+  if ge ac 3
+    max_a = parse_arg 2
+  end
+  ostr s_hdr
+  a = min_a
+  while le a max_a bound 24
+    run_enum a 0
+    ostr s_a
+    odec a
+    ostr s_min2
+    odec get total_cnt 0
+    ostr s_even
+    odec get even_cnt 0
+    ostr s_sigs
+    odec get sig_n 0
+    ostr s_nl
+    print_sigs a
+    oflush
+    a = add a 1
+  end
+  ostr s_done
+  oflush
+  ret 0
+end

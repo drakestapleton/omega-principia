@@ -1,0 +1,1015 @@
+/-
+SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+proofs/BrouwerCwcD12Wave2WorldRecords.lean
+
+Zero-Mathlib, purely kernel-reduced Lean 4.36.0 semantic proof certifying
+live December 2026 Brouwer constant-weight code A(n, 12, w) world records
+discovered by Pure Seeded OM-2 + live 48-SM Blackwell GB10 (SM121):
+  1. A(32, 12, 15) >= 638 (beats live Brouwer 630 by +8, beats Dot 633)
+  2. A(32, 12, 13) >= 439 (beats live Brouwer 435 by +4)
+
+Proof architecture (100% kernel-reduced, 0 sorry, 0 native_decide, standard core axioms only):
+  * Canonical bitwise semantics: weightN, hammingDistN, overlapN, IsConstantWeightCode
+  * Exact identity: hammingDistN n x y + 2 * overlapN n x y = weightN n x + weightN n y
+  * Verified fast popcount32 soundness into weightN
+  * Linearity & exhaustive minimum weight (>= 12) of the [32, 11, 12] extended dual BCH code
+  * Chunked kernel-reduced soundness bridges:
+      - bch_extension_sound (O(M) BCH coset base + chunked cross/ext verification)
+      - direct_code_sound (chunked exhaustive C(M,2) verification for arbitrary non-BCH codes)
+  * 5 broken-model negative controls (`neg_ctrl_*`)
+-/
+
+set_option maxRecDepth 32768
+
+namespace BrouwerCwcD12Wave2WorldRecords
+
+-- ============================================================
+-- 1. Canonical Bitwise Constant-Weight Code Semantics
+-- ============================================================
+
+def bitVal (x i : Nat) : Nat :=
+  if x.testBit i then 1 else 0
+
+def weightN : Nat → Nat → Nat
+  | 0, _ => 0
+  | n + 1, x => weightN n x + bitVal x n
+
+def hammingDistN (n x y : Nat) : Nat :=
+  weightN n (x ^^^ y)
+
+def overlapN (n x y : Nat) : Nat :=
+  weightN n (x &&& y)
+
+/-- Canonical semantic predicate: C is an (n, d, w) constant-weight binary code. -/
+def IsConstantWeightCode (n d w : Nat) (C : List Nat) : Prop :=
+  (∀ x ∈ C, x < 2 ^ n ∧ weightN n x = w) ∧
+  C.Pairwise (fun x y => x ≠ y ∧ d ≤ hammingDistN n x y)
+
+theorem weightN_zero (n : Nat) : weightN n 0 = 0 := by
+  induction n with
+  | zero => rfl
+  | succ k ih => simp [weightN, bitVal, ih]
+
+theorem hammingDistN_self (n x : Nat) : hammingDistN n x x = 0 := by
+  unfold hammingDistN
+  rw [Nat.xor_self]
+  exact weightN_zero n
+
+theorem bitVal_xor_add_two_and (x y i : Nat) :
+    bitVal (x ^^^ y) i + 2 * bitVal (x &&& y) i = bitVal x i + bitVal y i := by
+  simp only [bitVal, Nat.testBit_xor, Nat.testBit_and]
+  cases x.testBit i <;> cases y.testBit i <;> rfl
+
+theorem hammingDist_add_two_overlap (n x y : Nat) :
+    hammingDistN n x y + 2 * overlapN n x y = weightN n x + weightN n y := by
+  unfold hammingDistN overlapN
+  induction n with
+  | zero => rfl
+  | succ k ih =>
+    simp only [weightN]
+    have hb := bitVal_xor_add_two_and x y k
+    omega
+
+theorem hammingDistN_comm (n x y : Nat) :
+    hammingDistN n x y = hammingDistN n y x := by
+  unfold hammingDistN
+  rw [Nat.xor_comm]
+
+theorem xor_coset_isometry (n e a b : Nat) :
+    hammingDistN n (e ^^^ a) (e ^^^ b) = hammingDistN n a b := by
+  unfold hammingDistN
+  have h : (e ^^^ a) ^^^ (e ^^^ b) = a ^^^ b := by
+    rw [Nat.xor_comm e a, Nat.xor_assoc, ← Nat.xor_assoc e e b, Nat.xor_self, Nat.zero_xor]
+  rw [h]
+
+theorem weightN_lt_pow2_of_eq (n x y : Nat)
+    (h : ∀ i, i < n → x.testBit i = y.testBit i) :
+    weightN n x = weightN n y := by
+  induction n with
+  | zero => rfl
+  | succ k ih =>
+    simp only [weightN, bitVal]
+    rw [ih (fun i hi => h i (Nat.lt_succ_of_lt hi)), h k (Nat.lt_succ_self k)]
+
+-- ============================================================
+-- 2. Fast Kernel-Reduced Popcount32 & Soundness into weightN
+-- ============================================================
+
+def popcount8 (b : Nat) : Nat :=
+  let b := b &&& 0xFF
+  let b := (b &&& 0x55) + ((b >>> 1) &&& 0x55)
+  let b := (b &&& 0x33) + ((b >>> 2) &&& 0x33)
+  (b + (b >>> 4)) &&& 0x0F
+
+def popcount32 (x : Nat) : Nat :=
+  popcount8 (x &&& 0xFF) +
+  popcount8 ((x >>> 8) &&& 0xFF) +
+  popcount8 ((x >>> 16) &&& 0xFF) +
+  popcount8 ((x >>> 24) &&& 0xFF)
+
+def checkPop8 : Nat → Bool
+  | 0 => true
+  | k + 1 => if popcount8 k == weightN 8 k then checkPop8 k else false
+
+theorem checkPop8_ok : checkPop8 256 = true := rfl
+
+theorem checkPop8_sound (m : Nat) (h : checkPop8 m = true) :
+    ∀ b < m, popcount8 b = weightN 8 b := by
+  induction m with
+  | zero => intro b hb; omega
+  | succ k ih =>
+    unfold checkPop8 at h
+    split at h
+    · next hEq =>
+      intro b hb
+      by_cases hbk : b = k
+      · subst hbk; exact beq_iff_eq.mp hEq
+      · exact ih h b (by omega)
+    · cases h
+
+theorem popcount8_eq_weightN8 (b : Nat) (hb : b < 256) :
+    popcount8 b = weightN 8 b :=
+  checkPop8_sound 256 checkPop8_ok b hb
+
+theorem weightN_shift_add (a b x : Nat) :
+    weightN (a + b) x = weightN a x + weightN b (x >>> a) := by
+  induction b with
+  | zero => simp [weightN]
+  | succ k ih =>
+    rw [← Nat.add_assoc, weightN, ih, weightN]
+    have hbit : bitVal x (a + k) = bitVal (x >>> a) k := by
+      unfold bitVal
+      rw [Nat.testBit_shiftRight]
+    rw [hbit]
+    omega
+
+theorem weightN_and_mask8 (x : Nat) :
+    weightN 8 (x &&& 0xFF) = weightN 8 x := by
+  apply weightN_lt_pow2_of_eq
+  intro i hi
+  rw [Nat.testBit_and]
+  have hff : (0xFF : Nat).testBit i = true := by
+    have : (0xFF : Nat) = 2 ^ 8 - 1 := rfl
+    rw [this, Nat.testBit_two_pow_sub_one]
+    simp [hi]
+  simp [hff]
+
+theorem and_0xFF_lt_256 (x : Nat) : (x &&& 0xFF) < 256 := by
+  have : 256 = 2 ^ 8 := rfl
+  rw [this]
+  exact Nat.and_lt_two_pow x (by decide : 0xFF < 2 ^ 8)
+
+theorem popcount32_eq_weightN32 (x : Nat) : popcount32 x = weightN 32 x := by
+  unfold popcount32
+  rw [popcount8_eq_weightN8 _ (and_0xFF_lt_256 _),
+      popcount8_eq_weightN8 _ (and_0xFF_lt_256 _),
+      popcount8_eq_weightN8 _ (and_0xFF_lt_256 _),
+      popcount8_eq_weightN8 _ (and_0xFF_lt_256 _)]
+  rw [weightN_and_mask8, weightN_and_mask8, weightN_and_mask8, weightN_and_mask8]
+  have h1 : weightN 32 x = weightN 24 x + weightN 8 (x >>> 24) := weightN_shift_add 24 8 x
+  have h2 : weightN 24 x = weightN 16 x + weightN 8 (x >>> 16) := weightN_shift_add 16 8 x
+  have h3 : weightN 16 x = weightN 8 x + weightN 8 (x >>> 8) := weightN_shift_add 8 8 x
+  omega
+
+theorem weightN_eq_popcount32_of_lt (n x : Nat) (hn : n ≤ 32) (hx : x < 2 ^ n) :
+    weightN n x = popcount32 x := by
+  rw [popcount32_eq_weightN32]
+  have hsub : 32 = n + (32 - n) := by omega
+  rw [hsub, weightN_shift_add]
+  have hz : x >>> n = 0 := by
+    rw [Nat.shiftRight_eq_div_pow]
+    exact Nat.div_eq_of_lt hx
+  rw [hz, weightN_zero]
+  omega
+
+-- ============================================================
+-- 3. Pure [32, 11, 12] Extended Dual BCH Code & Linearity Proof
+-- ============================================================
+
+def bchBasis : List Nat :=
+  [0x967c6ea0, 0x2cf8dd42, 0x59f1ba84, 0xb3e37508, 0x67c6ea12, 0xfb8ad0c8, 0x193ee2b4, 0x56864fb8, 0xf715a192, 0x327dc568, 0xffffffff]
+
+def linComb : Nat → List Nat → Nat
+  | _, [] => 0
+  | m, v :: vs => (if m.testBit 0 then v else 0) ^^^ linComb (m >>> 1) vs
+
+def bchWord (m : Nat) : Nat := linComb m bchBasis
+
+theorem xor_interleave (a b c d : Nat) :
+    (a ^^^ b) ^^^ (c ^^^ d) = (a ^^^ c) ^^^ (b ^^^ d) := by
+  rw [Nat.xor_assoc, ← Nat.xor_assoc b c d, Nat.xor_comm b c, Nat.xor_assoc c b d, ← Nat.xor_assoc]
+
+theorem linComb_xor : ∀ (vs : List Nat) (a b : Nat),
+    linComb a vs ^^^ linComb b vs = linComb (a ^^^ b) vs := by
+  intro vs
+  induction vs with
+  | nil => intro a b; simp [linComb]
+  | cons v rest ih =>
+    intro a b
+    simp only [linComb]
+    rw [xor_interleave, ih]
+    have hbit : (if a.testBit 0 then v else 0) ^^^ (if b.testBit 0 then v else 0) =
+                (if (a ^^^ b).testBit 0 then v else 0) := by
+      rw [Nat.testBit_xor]
+      cases a.testBit 0 <;> cases b.testBit 0 <;> simp
+    have hshr : (a >>> 1) ^^^ (b >>> 1) = (a ^^^ b) >>> 1 := by
+      apply Nat.eq_of_testBit_eq
+      intro i
+      simp [Nat.testBit_xor, Nat.testBit_shiftRight]
+    rw [hbit, hshr]
+
+theorem bchWord_xor (a b : Nat) :
+    bchWord a ^^^ bchWord b = bchWord (a ^^^ b) :=
+  linComb_xor bchBasis a b
+
+def checkBchMinWeight : Nat → Bool
+  | 0 => true
+  | k + 1 =>
+    if 12 ≤ popcount32 (bchWord (k + 1)) then checkBchMinWeight k else false
+
+theorem checkBchMinWeight_ok : checkBchMinWeight 2047 = true := rfl
+
+theorem checkBchMinWeight_sound (M : Nat) (h : checkBchMinWeight M = true) :
+    ∀ m, 1 ≤ m → m ≤ M → 12 ≤ weightN 32 (bchWord m) := by
+  induction M with
+  | zero => intro m h1 h2; omega
+  | succ k ih =>
+    unfold checkBchMinWeight at h
+    split at h
+    · next hge =>
+      intro m h1 h2
+      by_cases hmk : m = k + 1
+      · subst hmk
+        rw [← popcount32_eq_weightN32]
+        exact hge
+      · exact ih h m h1 (by omega)
+    · cases h
+
+theorem bch32_min_weight (m : Nat) (h1 : 1 ≤ m) (h2 : m < 2048) :
+    12 ≤ weightN 32 (bchWord m) :=
+  checkBchMinWeight_sound 2047 checkBchMinWeight_ok m h1 (by omega)
+
+-- ============================================================
+-- 4. Generic Chunked Kernel Verifiers (BCH-Core & General Direct)
+-- ============================================================
+
+def checkWordValid (n w x : Nat) : Bool :=
+  (x < 2 ^ n) && (popcount32 x == w)
+
+def checkDistAgainst (d x : Nat) : List Nat → Bool
+  | [] => true
+  | y :: ys => if d ≤ popcount32 (x ^^^ y) then checkDistAgainst d x ys else false
+
+def checkPairs (d : Nat) : List Nat → Bool
+  | [] => true
+  | x :: xs => if checkDistAgainst d x xs then checkPairs d xs else false
+
+def checkCross (d : Nat) (rhs : List Nat) : List Nat → Bool
+  | [] => true
+  | x :: xs => if checkDistAgainst d x rhs then checkCross d rhs xs else false
+
+def checkValidList (n w : Nat) : List Nat → Bool
+  | [] => true
+  | x :: xs => if checkWordValid n w x then checkValidList n w xs else false
+
+def checkBchBaseOne (e w m : Nat) : Bool :=
+  let y := e ^^^ bchWord m
+  (m < 2048) && (y < 2 ^ 32) && (popcount32 y == w)
+
+def checkBchBaseIdxs (e w : Nat) : List Nat → Bool
+  | [] => true
+  | [m] => checkBchBaseOne e w m
+  | m1 :: m2 :: rest =>
+    if checkBchBaseOne e w m1 then
+      if m1 < m2 then checkBchBaseIdxs e w (m2 :: rest) else false
+    else false
+
+theorem checkDistAgainst_sound (n d x : Nat) (hn : n ≤ 32) (hx : x < 2 ^ n)
+    (hd : 1 ≤ d) :
+    ∀ L, (∀ y ∈ L, y < 2 ^ n) → checkDistAgainst d x L = true →
+      ∀ y ∈ L, x ≠ y ∧ d ≤ hammingDistN n x y := by
+  intro L hL hchk
+  induction L with
+  | nil => intro _ h; cases h
+  | cons y ys ih =>
+    unfold checkDistAgainst at hchk
+    split at hchk
+    · next hge =>
+      have hy : y < 2 ^ n := hL y (List.mem_cons_self ..)
+      have hxy : (x ^^^ y) < 2 ^ n := Nat.xor_lt_two_pow hx hy
+      have hdist : d ≤ hammingDistN n x y := by
+        unfold hammingDistN
+        rw [weightN_eq_popcount32_of_lt n (x ^^^ y) hn hxy]
+        exact hge
+      have hne : x ≠ y := by
+        intro heq
+        subst heq
+        rw [hammingDistN_self] at hdist
+        omega
+      intro z hz
+      rcases List.mem_cons.mp hz with rfl | hys
+      · exact ⟨hne, hdist⟩
+      · exact ih (fun u hu => hL u (List.mem_cons_of_mem y hu)) hchk z hys
+    · cases hchk
+
+theorem checkValidList_sound (n w : Nat) (hn : n ≤ 32) :
+    ∀ L, checkValidList n w L = true → ∀ x ∈ L, x < 2 ^ n ∧ weightN n x = w := by
+  intro L h
+  induction L with
+  | nil => intro _ hm; cases hm
+  | cons x xs ih =>
+    unfold checkValidList at h
+    split at h
+    · next hxv =>
+      simp only [checkWordValid, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hxv
+      intro z hz
+      rcases List.mem_cons.mp hz with rfl | hxs
+      · exact ⟨hxv.1, by rw [weightN_eq_popcount32_of_lt n z hn hxv.1]; exact hxv.2⟩
+      · exact ih h z hxs
+    · cases h
+
+theorem checkPairs_sound (n d : Nat) (hn : n ≤ 32) (hd : 1 ≤ d) :
+    ∀ L, (∀ x ∈ L, x < 2 ^ n) → checkPairs d L = true →
+      L.Pairwise (fun x y => x ≠ y ∧ d ≤ hammingDistN n x y) := by
+  intro L hL hchk
+  induction L with
+  | nil => exact List.Pairwise.nil
+  | cons x xs ih =>
+    unfold checkPairs at hchk
+    split at hchk
+    · next hda =>
+      have hx : x < 2 ^ n := hL x (List.mem_cons_self ..)
+      have hxs : ∀ y ∈ xs, y < 2 ^ n := fun y hy => hL y (List.mem_cons_of_mem x hy)
+      exact List.pairwise_cons.mpr ⟨checkDistAgainst_sound n d x hn hx hd xs hxs hda, ih hxs hchk⟩
+    · cases hchk
+
+theorem checkCross_sound (n d : Nat) (hn : n ≤ 32) (hd : 1 ≤ d) (rhs : List Nat)
+    (hrhs : ∀ y ∈ rhs, y < 2 ^ n) :
+    ∀ lhs, (∀ x ∈ lhs, x < 2 ^ n) → checkCross d rhs lhs = true →
+      ∀ x ∈ lhs, ∀ y ∈ rhs, x ≠ y ∧ d ≤ hammingDistN n x y := by
+  intro lhs hlhs hchk
+  induction lhs with
+  | nil => intro _ h; cases h
+  | cons x xs ih =>
+    unfold checkCross at hchk
+    split at hchk
+    · next hda =>
+      have hx : x < 2 ^ n := hlhs x (List.mem_cons_self ..)
+      intro z hz
+      rcases List.mem_cons.mp hz with rfl | hxs
+      · exact checkDistAgainst_sound n d z hn hx hd rhs hrhs hda
+      · exact ih (fun u hu => hlhs u (List.mem_cons_of_mem x hu)) hchk z hxs
+    · cases hchk
+
+theorem checkCross_append_left (d : Nat) (rhs L1 L2 : List Nat)
+    (h1 : checkCross d rhs L1 = true) (h2 : checkCross d rhs L2 = true) :
+    checkCross d rhs (L1 ++ L2) = true := by
+  induction L1 with
+  | nil => exact h2
+  | cons x xs ih =>
+    rw [List.cons_append]
+    unfold checkCross at h1 ⊢
+    split at h1
+    · next hda =>
+      rw [if_pos hda]
+      exact ih h1
+    · cases h1
+
+theorem checkValidList_append (n w : Nat) (L1 L2 : List Nat)
+    (h1 : checkValidList n w L1 = true) (h2 : checkValidList n w L2 = true) :
+    checkValidList n w (L1 ++ L2) = true := by
+  induction L1 with
+  | nil => exact h2
+  | cons x xs ih =>
+    rw [List.cons_append]
+    unfold checkValidList at h1 ⊢
+    split at h1
+    · next hv =>
+      rw [if_pos hv]
+      exact ih h1
+    · cases h1
+
+theorem code_append_sound (n d w : Nat) (C1 C2 : List Nat)
+    (h1 : IsConstantWeightCode n d w C1)
+    (h2 : IsConstantWeightCode n d w C2)
+    (hc : ∀ x ∈ C1, ∀ y ∈ C2, x ≠ y ∧ d ≤ hammingDistN n x y) :
+    IsConstantWeightCode n d w (C1 ++ C2) := by
+  constructor
+  · intro z hz
+    rcases List.mem_append.mp hz with hz1 | hz2
+    · exact h1.1 z hz1
+    · exact h2.1 z hz2
+  · rw [List.pairwise_append]
+    exact ⟨h1.2, h2.2, hc⟩
+
+theorem direct_chunk_sound (n d w : Nat) (hn : n ≤ 32) (hd : 1 ≤ d) (C : List Nat)
+    (hv : checkValidList n w C = true) (hp : checkPairs d C = true) :
+    IsConstantWeightCode n d w C := by
+  have hval := checkValidList_sound n w hn C hv
+  exact ⟨hval, checkPairs_sound n d hn hd C (fun x hx => (hval x hx).1) hp⟩
+
+theorem checkBchBaseOne_sound (e w m : Nat) (h : checkBchBaseOne e w m = true) :
+    m < 2048 ∧ (e ^^^ bchWord m) < 2 ^ 32 ∧ popcount32 (e ^^^ bchWord m) = w := by
+  unfold checkBchBaseOne at h
+  dsimp only at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+theorem checkBchBaseIdxs_sound (e w : Nat) :
+    ∀ L, checkBchBaseIdxs e w L = true →
+      L.Pairwise (· < ·) ∧
+      (∀ m ∈ L, m < 2048 ∧ (e ^^^ bchWord m) < 2 ^ 32 ∧ popcount32 (e ^^^ bchWord m) = w) := by
+  intro L
+  induction L with
+  | nil => intro _; exact ⟨List.Pairwise.nil, by intro _ h; cases h⟩
+  | cons a rest ih =>
+    cases rest with
+    | nil =>
+      intro h
+      unfold checkBchBaseIdxs at h
+      have ha := checkBchBaseOne_sound e w a h
+      refine ⟨List.pairwise_singleton .., ?_⟩
+      intro m hm
+      rcases List.mem_cons.mp hm with rfl | hnil
+      · exact ha
+      · cases hnil
+    | cons c cs =>
+      intro h
+      unfold checkBchBaseIdxs at h
+      split at h
+      · next ha1 =>
+        split at h
+        · next hac =>
+          have ha := checkBchBaseOne_sound e w a ha1
+          rcases ih h with ⟨hpw, hmem⟩
+          have hcpw : ∀ u ∈ cs, c < u := (List.pairwise_cons.mp hpw).1
+          have hall : ∀ b ∈ c :: cs, a < b := by
+            intro b hb
+            rcases List.mem_cons.mp hb with rfl | hcs
+            · exact hac
+            · exact Nat.lt_trans hac (hcpw b hcs)
+          refine ⟨List.pairwise_cons.mpr ⟨hall, hpw⟩, ?_⟩
+          intro m hm
+          rcases List.mem_cons.mp hm with rfl | hrest
+          · exact ha
+          · exact hmem m hrest
+        · cases h
+      · cases h
+
+theorem bch_base_code_sound (w e : Nat) (idxs baseWords : List Nat)
+    (hBaseEq : idxs.map (fun m => e ^^^ bchWord m) = baseWords)
+    (hBaseOk : checkBchBaseIdxs e w idxs = true) :
+    IsConstantWeightCode 32 12 w baseWords := by
+  rcases checkBchBaseIdxs_sound e w idxs hBaseOk with ⟨hlt, hmem⟩
+  rw [← hBaseEq]
+  constructor
+  · intro z hz
+    rcases List.mem_map.mp hz with ⟨m, hm, rfl⟩
+    rcases hmem m hm with ⟨_, hlt32, hpop⟩
+    exact ⟨hlt32, by rw [← popcount32_eq_weightN32]; exact hpop⟩
+  · rw [List.pairwise_map]
+    have himp : idxs.Pairwise (fun m1 m2 => m1 < m2 ∧ m1 < 2048 ∧ m2 < 2048) := by
+      clear hBaseEq hBaseOk
+      induction idxs with
+      | nil => exact List.Pairwise.nil
+      | cons a t ih =>
+        have hpw := List.pairwise_cons.mp hlt
+        have ha := (hmem a (List.mem_cons_self ..)).1
+        refine List.pairwise_cons.mpr ⟨?_, ih hpw.2 (fun u hu => hmem u (List.mem_cons_of_mem a hu))⟩
+        intro b hb
+        exact ⟨hpw.1 b hb, ha, (hmem b (List.mem_cons_of_mem a hb)).1⟩
+    refine himp.imp ?_
+    intro m1 m2 ⟨h12, hm1, hm2⟩
+    have hxor_ne : m1 ^^^ m2 ≠ 0 := by
+      intro h0
+      have heq : m1 = m2 := by
+        have := congrArg (· ^^^ m2) h0
+        rw [Nat.xor_assoc, Nat.xor_self, Nat.xor_zero, Nat.zero_xor] at this
+        exact this
+      omega
+    have hxor_lt : m1 ^^^ m2 < 2048 := by
+      have h2048 : 2048 = 2 ^ 11 := rfl
+      rw [h2048] at hm1 hm2 ⊢
+      exact Nat.xor_lt_two_pow hm1 hm2
+    have hdist : 12 ≤ hammingDistN 32 (e ^^^ bchWord m1) (e ^^^ bchWord m2) := by
+      rw [xor_coset_isometry]
+      unfold hammingDistN
+      rw [bchWord_xor]
+      exact bch32_min_weight (m1 ^^^ m2) (by omega) hxor_lt
+    have hne : (e ^^^ bchWord m1) ≠ (e ^^^ bchWord m2) := by
+      intro heq
+      rw [heq, hammingDistN_self] at hdist
+      omega
+    exact ⟨hne, hdist⟩
+
+theorem bch_extension_sound (w e : Nat) (idxs baseWords ext : List Nat)
+    (hBaseEq : idxs.map (fun m => e ^^^ bchWord m) = baseWords)
+    (hBaseOk : checkBchBaseIdxs e w idxs = true)
+    (hExtOk : IsConstantWeightCode 32 12 w ext)
+    (hCross : checkCross 12 baseWords ext = true) :
+    IsConstantWeightCode 32 12 w (baseWords ++ ext) := by
+  have hBase := bch_base_code_sound w e idxs baseWords hBaseEq hBaseOk
+  have hCrossRel := checkCross_sound 32 12 (by decide) (by decide) baseWords
+    (fun b hb => (hBase.1 b hb).1) ext (fun u hu => (hExtOk.1 u hu).1) hCross
+  refine code_append_sound 32 12 w baseWords ext hBase hExtOk ?_
+  intro b hb u hu
+  have hrel := hCrossRel u hu b hb
+  exact ⟨Ne.symm hrel.1, by rw [hammingDistN_comm]; exact hrel.2⟩
+
+
+-- ============================================================
+-- Record: A(32, 12, 15) >= 638 (beats 633, Brouwer=630)
+-- ============================================================
+
+def idxs_A_32_12_15 : List Nat :=
+[
+  0, 2, 4, 6, 9, 11, 13, 15, 19, 26, 30, 33, 35, 37, 39, 40,
+  42, 44, 46, 54, 59, 63, 66, 68, 73, 79, 81, 83, 92, 94, 97, 101,
+  106, 110, 121, 125, 127, 129, 131, 133, 135, 136, 138, 140, 142, 144, 148, 153,
+  157, 160, 162, 164, 166, 169, 171, 173, 175, 183, 186, 190, 193, 195, 197, 200,
+  202, 204, 206, 210, 214, 219, 223, 228, 230, 237, 239, 243, 245, 250, 252, 261,
+  263, 268, 270, 274, 276, 283, 285, 297, 299, 301, 303, 305, 309, 314, 318, 323,
+  327, 332, 345, 347, 349, 351, 354, 358, 363, 369, 371, 373, 375, 376, 378, 380,
+  382, 384, 388, 390, 393, 395, 397, 399, 403, 407, 410, 414, 421, 423, 424, 426,
+  432, 438, 443, 448, 450, 452, 454, 457, 459, 461, 463, 465, 469, 476, 488, 492,
+  494, 498, 502, 505, 509, 513, 519, 522, 524, 528, 530, 541, 543, 544, 546, 553,
+  555, 561, 567, 568, 574, 577, 581, 588, 592, 594, 596, 598, 601, 603, 605, 607,
+  608, 610, 621, 623, 625, 631, 634, 636, 649, 651, 653, 655, 663, 664, 668, 675,
+  679, 682, 686, 688, 690, 692, 694, 697, 699, 703, 706, 710, 713, 717, 721, 723,
+  725, 741, 743, 748, 750, 754, 756, 763, 765, 770, 774, 779, 783, 787, 789, 791,
+  792, 794, 796, 798, 805, 807, 812, 814, 818, 820, 827, 829, 832, 838, 843, 845,
+  853, 855, 856, 858, 869, 872, 874, 882, 884, 889, 895, 897, 899, 901, 903, 904,
+  906, 908, 910, 914, 918, 923, 927, 930, 932, 939, 941, 945, 947, 952, 954, 961,
+  965, 968, 972, 976, 978, 980, 982, 989, 991, 992, 994, 996, 998, 1001, 1005, 1007,
+  1009, 1013, 1016, 1020, 1027, 1031, 1032, 1049, 1051, 1053, 1055, 1056, 1060, 1067, 1071, 1073,
+  1075, 1077, 1079, 1089, 1091, 1096, 1098, 1104, 1110, 1113, 1119, 1120, 1122, 1124, 1126, 1129,
+  1131, 1133, 1137, 1141, 1148, 1156, 1163, 1167, 1176, 1178, 1180, 1182, 1187, 1192, 1196, 1209,
+  1211, 1213, 1215, 1216, 1220, 1227, 1231, 1233, 1235, 1237, 1239, 1249, 1255, 1258, 1260, 1268,
+  1270, 1273, 1275, 1282, 1284, 1289, 1295, 1297, 1299, 1308, 1310, 1313, 1317, 1320, 1324, 1328,
+  1330, 1332, 1334, 1337, 1341, 1343, 1344, 1346, 1348, 1350, 1353, 1355, 1357, 1359, 1363, 1367,
+  1370, 1374, 1384, 1386, 1388, 1390, 1394, 1398, 1401, 1405, 1409, 1413, 1418, 1422, 1424, 1426,
+  1428, 1430, 1440, 1446, 1449, 1455, 1457, 1459, 1464, 1466, 1475, 1479, 1480, 1488, 1490, 1492,
+  1494, 1506, 1515, 1519, 1521, 1523, 1525, 1527, 1530, 1532, 1534, 1540, 1542, 1549, 1551, 1553,
+  1559, 1560, 1569, 1575, 1578, 1580, 1588, 1590, 1593, 1595, 1600, 1602, 1606, 1619, 1623, 1624,
+  1628, 1635, 1637, 1642, 1644, 1648, 1650, 1657, 1659, 1667, 1671, 1674, 1678, 1680, 1682, 1684,
+  1689, 1691, 1693, 1695, 1696, 1698, 1700, 1702, 1717, 1722, 1726, 1729, 1731, 1733, 1735, 1736,
+  1738, 1740, 1742, 1744, 1748, 1753, 1757, 1762, 1764, 1769, 1777, 1779, 1788, 1790, 1800, 1804,
+  1806, 1810, 1814, 1817, 1821, 1824, 1830, 1835, 1837, 1845, 1847, 1850, 1857, 1859, 1864, 1866,
+  1872, 1878, 1881, 1887, 1888, 1894, 1897, 1903, 1909, 1911, 1916, 1918, 1920, 1931, 1935, 1939,
+  1941, 1943, 1953, 1955, 1964, 1966, 1968, 1974, 1979, 1981, 1984, 1986, 1988, 1990, 2003, 2007,
+  2012, 2019, 2023, 2024, 2028, 2032, 2034, 2036, 2038
+]
+
+def baseWords_A_32_12_15 : List Nat :=
+[
+  0x7036cf90, 0x5cce12d2, 0x29c77514, 0x053fa856, 0x55a9d438, 0x7951097a, 0x0c586ebc, 0x20a0b3fe,
+  0xad749660, 0x88eb8dc8, 0xd11a374c, 0x1dc071f8, 0x3138acba, 0x4431cb7c, 0x68c9163e, 0x385f6a50,
+  0x14a7b712, 0x61aed0d4, 0x4d560d96, 0x9973928c, 0xe51d33a0, 0xbcec8924, 0x45f0f066, 0x30f997a0,
+  0x4c97368c, 0x399e514a, 0x98b2a996, 0xb44a74d4, 0xe4dc08ba, 0xc824d5f8, 0x04fe934c, 0x5d0f29c8,
+  0x0d9955a6, 0x5468ef22, 0xd0db0c56, 0x892ab6d2, 0xa5d26b90, 0xb0ccee88, 0x9c3433ca, 0xe93d540c,
+  0xc5c5894e, 0x9553f520, 0xb9ab2862, 0xcca24fa4, 0xe05a92e6, 0x41766a3a, 0x1887d0be, 0x64e97192,
+  0x3d18cb16, 0xdd3a50e0, 0xf1c28da2, 0x84cbea64, 0xa8333726, 0xf8a54b48, 0xd45d960a, 0xa154f1cc,
+  0x8dac2c8e, 0x5989b394, 0x25e712b8, 0x7c16a83c, 0xa9f20c3c, 0x850ad17e, 0xf003b6b8, 0x8c6d1794,
+  0xa095cad6, 0xd59cad10, 0xf9647052, 0x74b055cc, 0x2d41ef48, 0x512f4e64, 0x08def4e0, 0x9df508d0,
+  0xb10dd592, 0xb86a1378, 0x9492ce3a, 0x1946eba4, 0x6c4f8c62, 0x3cd9f00c, 0x49d097ca, 0x48aeba26,
+  0x64566764, 0x6d31a18e, 0x41c97ccc, 0xcc1d5952, 0xb9143e94, 0xe98242fa, 0x9c8b253c, 0x5936a562,
+  0x75ce7820, 0x00c71fe6, 0x2c3fc2a4, 0x8d133a78, 0xd4e280fc, 0x8474fc92, 0xdd854616, 0x24993f54,
+  0x7d6885d0, 0x740f433a, 0xdc447d0c, 0xf0bca04e, 0x85b5c788, 0xa94d1aca, 0x496f813c, 0x109e3bb8,
+  0x6cf09a94, 0x942dd8cc, 0xb8d5058e, 0xcddc6248, 0xe124bf0a, 0xb1b2c364, 0x9d4a1e26, 0xe84379e0,
+  0xc4bba4a2, 0xd1a521ba, 0x88549b3e, 0xa4ac467c, 0xf43a3a12, 0xd8c2e750, 0xadcb8096, 0x81335dd4,
+  0x0ce7784a, 0x5516c2ce, 0x297863e2, 0x7089d966, 0xe5a22556, 0xc95af814, 0x99cc847a, 0xb5345938,
+  0x4de91b60, 0x38e07ca6, 0x448edd8a, 0xc89bc30e, 0xe4631e4c, 0x916a798a, 0xbd92a4c8, 0xed04d8a6,
+  0xc1fc05e4, 0xb4f56222, 0x980dbf60, 0x392147bc, 0x60d0fd38, 0x454fe690, 0x80f266ce, 0xd903dc4a,
+  0xf5fb0108, 0x782f2496, 0x21de9e12, 0x7148e27c, 0x28b958f8, 0xd4376458, 0xa13e039e, 0xdd50a2b2,
+  0xa859c574, 0x258de0ea, 0x09753da8, 0x59e341c6, 0x751b9c84, 0xb9c1da30, 0x95390772, 0x9c5ec198,
+  0xb0a61cda, 0x487b5e82, 0x3d723944, 0x6de4452a, 0x18ed22ec, 0xcd0986ec, 0x94f83c68, 0xb16727c0,
+  0x3cb3025e, 0x104bdf1c, 0x6542b8da, 0x49ba6598, 0x192c19f6, 0x35d4c4b4, 0x40dda372, 0x6c257e30,
+  0xa0ff3884, 0x8c07e5c6, 0xdc9199a8, 0xf06944ea, 0x5145bc36, 0x244cdbf0, 0x58227adc, 0x2d2b1d1a,
+  0x31525ee8, 0x1daa83aa, 0x68a3e46c, 0x445b392e, 0x907ea634, 0xc0e8da5a, 0x991960de, 0x55c3266a,
+  0x0c329cee, 0x705c3dc2, 0x29ad8746, 0x88817f9a, 0xa479a2d8, 0xd170c51e, 0xfd88185c, 0xad1e6432,
+  0x81e6b970, 0xd81703f4, 0x210b7ab6, 0x78fac032, 0x286cbc5c, 0x719d06d8, 0xfc492346, 0xd0b1fe04,
+  0xa5b899c2, 0x39f4a318, 0x150c7e5a, 0x1c6bb8b0, 0x309365f2, 0xbd47406c, 0xc84e27aa, 0x98d85bc4,
+  0xedd13c02, 0x99a67628, 0xc057ccac, 0xbc396d80, 0xe5c8d704, 0x681cf29a, 0x1d15955c, 0x31ed481e,
+  0x617b3470, 0x4d83e932, 0x388a8ef4, 0x147253b6, 0x8159af86, 0xada172c4, 0xa4c6b42e, 0x883e696c,
+  0x05ea4cf2, 0x70e32b34, 0x2075575a, 0x557c309c, 0xac6049de, 0xd9692e18, 0xa5078f34, 0xd00ee8f2,
+  0x042b77e8, 0x28d3aaaa, 0x7845d6c4, 0x54bd0b86, 0x98674d32, 0xe409ec1e, 0xc8f1315c, 0x1cd4ae46,
+  0x69ddc980, 0x15b368ac, 0x60ba0f6a, 0x75a48a72, 0x595c5730, 0x2c5530f6, 0x00adedb4, 0x503b91da,
+  0x7cc34c98, 0x09ca2b5e, 0x2532f61c, 0xa8e6d382, 0xf1176906, 0x8d79c82a, 0xd48872ae, 0x34aae958,
+  0x41a38e9e, 0x1135f2f0, 0x643c9536, 0xe9e8b0a8, 0xc5106dea, 0xcc77ab00, 0xe08f7642, 0x6c9a68c6,
+  0x356bd242, 0x4905736e, 0x10f4c9ea, 0x9d20ec74, 0xb1d83136, 0xc4d156f0, 0xe8298bb2, 0xe14e4d58,
+  0xcdb6901a, 0x016cd6ae, 0x2d940bec, 0x589d6c2a, 0x7465b168, 0x24f3cd06, 0x7d027782, 0x51faaac0,
+  0xf0d6521c, 0xa927e898, 0xd54949b4, 0x8cb8f330, 0x354d838d, 0x6cbc3909, 0x3c2a4567, 0xcd90c1d5,
+  0xe1681c97, 0x94617b51, 0xb899a613, 0x7443e0a7, 0x2db25a23, 0x7d24264d, 0x24d59cc9, 0x85f96415,
+  0xa901b957, 0xdc08de91, 0xf0f003d3, 0x008bbc7b, 0x2c736139, 0x2514a7d3, 0x09ec7a91, 0xf13138c9,
+  0x84385f0f, 0xd4ae2361, 0xa1a744a7, 0x6d7d0213, 0x4185df51, 0x348cb897, 0x187465d5, 0x48e219bb,
+  0x641ac4f9, 0x1113a33f, 0x9cc786a1, 0xc5363c25, 0xe0a9278d, 0x80bec553, 0xd028b93d, 0x89d903b9,
+  0x0d6ae0cd, 0x21923d8f, 0x549b5a49, 0x7863870b, 0x98411cfd, 0x9126da17, 0xc8d76093, 0x609c5ea5,
+  0x4c6483e7, 0x396de421, 0x15953963, 0xc0719d63, 0x998027e7, 0xc9165b89, 0x90e7e10d, 0x31cb19d1,
+  0x1d33c493, 0x683aa355, 0x44c27e17, 0xad87230b, 0xd88e44cd, 0xa4e0e5e1, 0xd1e98227, 0x05cc1d3d,
+  0x2934c07f, 0x79a2bc11, 0x555a6153, 0x54244cbf, 0x212d2b79, 0x5d438a55, 0x284aed93, 0x8966154f,
+  0xa59ec80d, 0xf508b463, 0xd9f06921, 0x152a2f95, 0x4cdb9511, 0x30b5343d, 0x69448eb9, 0xe490ab27,
+  0xc8687665, 0xbd6111a3, 0x9199cce1, 0xc10fb08f, 0x98fe0a0b, 0xb406d749, 0x61e27349, 0x4d1aae0b,
+  0x3813c9cd, 0x14eb148f, 0x447d68e1, 0x6885b5a3, 0x1d8cd265, 0x31740f27, 0xbca02ab9, 0xe551903d,
+  0x993f3111, 0xc0ce8b95, 0x298bd689, 0x05730bcb, 0x707a6c0d, 0x5c82b14f, 0xd15694d1, 0x88a72e55,
+  0xd831523b, 0x81c0e8bf, 0xb826b0e5, 0xe1d70a61, 0xb141760f, 0xe8b0cc8b, 0x499c3457, 0x6564e915,
+  0x106d8ed3, 0x3c955391, 0xd5d00e8d, 0xa0d9694b, 0xf04f1525, 0x854672e3, 0x246a8a3f, 0x0892577d,
+  0x01f59197, 0x2d0d4cd5, 0x8de08f13, 0xd4113597, 0x848749f9, 0x50a2d6e3, 0x7c5a0ba1, 0x09536c67,
+  0x25abb125, 0xe016317b, 0xc5892ad3, 0x9c789057, 0x3d54688b, 0x11acb5c9, 0x64a5d20f, 0x485d0f4d,
+  0x3433ae61, 0x413ac9a7, 0x6dc214e5, 0xe4454f83, 0xc8bd92c1, 0xc1da542b, 0xed228969, 0x4c0e71b5,
+  0x39071673, 0x69916a1d, 0xd0424b6f, 0xa54b2ca9, 0xd9258d85, 0xac2cea43, 0x78097559, 0x54f1a81b,
+  0x0467d475, 0x289f0937, 0xa48a17b3, 0x8872caf1, 0xd1837075, 0x79c84e43, 0x2039f4c7, 0x70af88a9,
+  0x295e322d, 0xe5847499, 0x908d135f, 0xc01b6f31, 0xb51208f7, 0x38c62d69, 0x143ef02b, 0x1d5936c1,
+  0x31a1eb83, 0x51b6095d, 0x0847b3d9, 0x742912f5, 0x2dd8a871, 0x8cf450ad, 0xa00c8def, 0xd505ea29,
+  0xa96b4b05, 0x85939647, 0xf09af181, 0xdc622cc3, 0x10b86a77, 0x3c40b735, 0x4949d0f3, 0x65b10db1,
+  0xb8f35441, 0xe865282f, 0xb19492ab, 0x647036ab, 0x4888ebe9, 0x3d818c2f, 0x1179516d, 0x41ef2d03,
+  0x6d17f041, 0x181e9787, 0x34e64ac5, 0x95cab219, 0xcc3b089d, 0xb055a9b1, 0xe9a41335, 0x257e5581,
+  0x50773247, 0x2c19936b, 0xf83c0c71, 0xd4c4d133, 0x8452ad5d, 0xa8aa701f, 0xf942219d, 0xa0b39b19,
+  0x8c4b465b, 0x019f63c5, 0x586ed941, 0x08f8a52f, 0x51091fab, 0xb12b845d, 0xc422e39b, 0xb84c42b7,
+  0xcd452571, 0x1960ba6b, 0x35986729, 0x49f6c605, 0xc5e3d881, 0xe91b05c3, 0xe07cc329, 0xcc841e6b,
+  0x34595c33, 0x41503bf5, 0x11c6479b, 0x64cf205d, 0xa81566e9, 0xdd1c012f, 0x8d8a7d41, 0xf8831a87,
+  0x005e58df, 0x2ca6859d, 0x25c14377, 0x09399e35, 0x1c271b2d, 0x1540ddc7, 0x4cb16743, 0xc16542dd,
+  0xb46c251b, 0x9894f859, 0x71d1a545, 0x5d297807, 0x0dbf0469, 0x2147d92b, 0x806b21f7, 0xf5624631,
+  0x890ce71d, 0xfc0580db, 0x0519f999, 0x29e124db, 0x5ce8431d, 0x70109e5f, 0xd85ba069, 0x81aa1aed,
+  0x88cddc07, 0x44179ab3, 0x1de62037, 0x4d705c59, 0x1481e6dd, 0x9955c343, 0xb5ad1e01, 0xc0a479c7,
+  0xec5ca485
+]
+
+theorem baseWords_eq_A_32_12_15 :
+    idxs_A_32_12_15.map (fun m => 0x7036cf90 ^^^ bchWord m) = baseWords_A_32_12_15 := rfl
+
+theorem checkBase_A_32_12_15 :
+    checkBchBaseIdxs 0x7036cf90 15 idxs_A_32_12_15 = true := rfl
+
+def ext_A_32_12_15_c0 : List Nat :=
+[
+  0x06d4647b, 0x072d34b3, 0x0a597317, 0x0e35ec0d, 0x0f3612d5, 0x12ea7531, 0x135ca0e7, 0x1361a9dc,
+  0x13db4b22, 0x16d0faa1, 0x17b6dc40, 0x1b9d188d, 0x1bd3b052, 0x1bf80696, 0x1e0c07f9, 0x2643279e,
+  0x26be2607, 0x27ca854b, 0x27e52c64, 0x2ecd4a29, 0x2ef901c5, 0x32255de1, 0x32c3926d, 0x37809f98
+]
+
+theorem ext_A_32_12_15_v0 : checkValidList 32 15 ext_A_32_12_15_c0 = true := rfl
+theorem ext_A_32_12_15_p0 : checkPairs 12 ext_A_32_12_15_c0 = true := rfl
+theorem ext_A_32_12_15_ok0 : IsConstantWeightCode 32 12 15 ext_A_32_12_15_c0 :=
+  direct_chunk_sound 32 12 15 (by decide) (by decide) ext_A_32_12_15_c0 ext_A_32_12_15_v0 ext_A_32_12_15_p0
+
+def ext_A_32_12_15_c1 : List Nat :=
+[
+  0x3b2ad82c, 0x3e14562e, 0x4323457b, 0x4333b781, 0x460a9f65, 0x468981bf, 0x46d3e1c8, 0x4fbc4834,
+  0x5284eb1e, 0x53e5170c, 0x5e7700aa, 0x5f112f24, 0x5fa1a0e1, 0x62579954, 0x631d8a2e, 0x636631a6,
+  0x63b5e412, 0x662e09d3, 0x66a9cec0, 0x6786c3a1, 0x6a6e424e, 0x6b0864af, 0x6f401b0f, 0x76073c0b
+]
+
+theorem ext_A_32_12_15_v1 : checkValidList 32 15 ext_A_32_12_15_c1 = true := rfl
+theorem ext_A_32_12_15_p1 : checkPairs 12 ext_A_32_12_15_c1 = true := rfl
+theorem ext_A_32_12_15_ok1 : IsConstantWeightCode 32 12 15 ext_A_32_12_15_c1 :=
+  direct_chunk_sound 32 12 15 (by decide) (by decide) ext_A_32_12_15_c1 ext_A_32_12_15_v1 ext_A_32_12_15_p1
+
+def ext_A_32_12_15_c2 : List Nat :=
+[
+  0x7a20d197, 0x7e9834b0, 0x83b12e2b, 0x86857725, 0x86c43adc, 0x8b5e8d21, 0x8b83bca4, 0x92bd9832,
+  0x9626ada8, 0x9b1215ba, 0x9e1b8ac2, 0x9ea11d46, 0xa2e1d49c, 0xa3bc7061, 0xa770c287, 0xa799521a,
+  0xaa8e1f0c, 0xab4057d1, 0xae12f90a, 0xb282ec47, 0xb6550655, 0xb6d611e0, 0xba18a3ac, 0xbe266314
+]
+
+theorem ext_A_32_12_15_v2 : checkValidList 32 15 ext_A_32_12_15_c2 = true := rfl
+theorem ext_A_32_12_15_p2 : checkPairs 12 ext_A_32_12_15_c2 = true := rfl
+theorem ext_A_32_12_15_ok2 : IsConstantWeightCode 32 12 15 ext_A_32_12_15_c2 :=
+  direct_chunk_sound 32 12 15 (by decide) (by decide) ext_A_32_12_15_c2 ext_A_32_12_15_v2 ext_A_32_12_15_p2
+
+def ext_A_32_12_15_c3 : List Nat :=
+[
+  0xc2981dd9, 0xc3545e46, 0xcaaa8639, 0xcf2cb144, 0xd7a84583, 0xda463a31, 0xde6bc404, 0xea04a676,
+  0xeae42d90, 0xee0a32c9, 0xf32ca291, 0xfa95c025, 0xfb600ae4
+]
+
+theorem ext_A_32_12_15_v3 : checkValidList 32 15 ext_A_32_12_15_c3 = true := rfl
+theorem ext_A_32_12_15_p3 : checkPairs 12 ext_A_32_12_15_c3 = true := rfl
+theorem ext_A_32_12_15_ok3 : IsConstantWeightCode 32 12 15 ext_A_32_12_15_c3 :=
+  direct_chunk_sound 32 12 15 (by decide) (by decide) ext_A_32_12_15_c3 ext_A_32_12_15_v3 ext_A_32_12_15_p3
+
+theorem ext_A_32_12_15_x_0_1 : checkCross 12 ext_A_32_12_15_c1 ext_A_32_12_15_c0 = true := rfl
+theorem ext_A_32_12_15_x_0_2 : checkCross 12 ext_A_32_12_15_c2 ext_A_32_12_15_c0 = true := rfl
+theorem ext_A_32_12_15_x_0_3 : checkCross 12 ext_A_32_12_15_c3 ext_A_32_12_15_c0 = true := rfl
+theorem ext_A_32_12_15_x_1_2 : checkCross 12 ext_A_32_12_15_c2 ext_A_32_12_15_c1 = true := rfl
+theorem ext_A_32_12_15_x_1_3 : checkCross 12 ext_A_32_12_15_c3 ext_A_32_12_15_c1 = true := rfl
+theorem ext_A_32_12_15_x_2_3 : checkCross 12 ext_A_32_12_15_c3 ext_A_32_12_15_c2 = true := rfl
+
+def ext_A_32_12_15_s3 : List Nat := ext_A_32_12_15_c3
+theorem ext_A_32_12_15_sok3 : IsConstantWeightCode 32 12 15 ext_A_32_12_15_s3 := ext_A_32_12_15_ok3
+def ext_A_32_12_15_s2 : List Nat := ext_A_32_12_15_c2 ++ ext_A_32_12_15_s3
+theorem ext_A_32_12_15_xs_2 : ∀ x ∈ ext_A_32_12_15_c2, ∀ y ∈ ext_A_32_12_15_s3, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  exact checkCross_sound 32 12 (by decide) (by decide) ext_A_32_12_15_c3 (fun u hu => (ext_A_32_12_15_ok3.1 u hu).1) ext_A_32_12_15_c2 (fun u hu => (ext_A_32_12_15_ok2.1 u hu).1) ext_A_32_12_15_x_2_3 x hx y hy
+theorem ext_A_32_12_15_sok2 : IsConstantWeightCode 32 12 15 ext_A_32_12_15_s2 :=
+  code_append_sound 32 12 15 ext_A_32_12_15_c2 ext_A_32_12_15_s3 ext_A_32_12_15_ok2 ext_A_32_12_15_sok3 ext_A_32_12_15_xs_2
+
+def ext_A_32_12_15_s1 : List Nat := ext_A_32_12_15_c1 ++ ext_A_32_12_15_s2
+theorem ext_A_32_12_15_xs_1 : ∀ x ∈ ext_A_32_12_15_c1, ∀ y ∈ ext_A_32_12_15_s2, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h2 | hrest2
+  · exact checkCross_sound 32 12 (by decide) (by decide) ext_A_32_12_15_c2 (fun u hu => (ext_A_32_12_15_ok2.1 u hu).1) ext_A_32_12_15_c1 (fun u hu => (ext_A_32_12_15_ok1.1 u hu).1) ext_A_32_12_15_x_1_2 x hx y h2
+  exact checkCross_sound 32 12 (by decide) (by decide) ext_A_32_12_15_c3 (fun u hu => (ext_A_32_12_15_ok3.1 u hu).1) ext_A_32_12_15_c1 (fun u hu => (ext_A_32_12_15_ok1.1 u hu).1) ext_A_32_12_15_x_1_3 x hx y hrest2
+theorem ext_A_32_12_15_sok1 : IsConstantWeightCode 32 12 15 ext_A_32_12_15_s1 :=
+  code_append_sound 32 12 15 ext_A_32_12_15_c1 ext_A_32_12_15_s2 ext_A_32_12_15_ok1 ext_A_32_12_15_sok2 ext_A_32_12_15_xs_1
+
+def ext_A_32_12_15_s0 : List Nat := ext_A_32_12_15_c0 ++ ext_A_32_12_15_s1
+theorem ext_A_32_12_15_xs_0 : ∀ x ∈ ext_A_32_12_15_c0, ∀ y ∈ ext_A_32_12_15_s1, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h1 | hrest1
+  · exact checkCross_sound 32 12 (by decide) (by decide) ext_A_32_12_15_c1 (fun u hu => (ext_A_32_12_15_ok1.1 u hu).1) ext_A_32_12_15_c0 (fun u hu => (ext_A_32_12_15_ok0.1 u hu).1) ext_A_32_12_15_x_0_1 x hx y h1
+  rcases List.mem_append.mp hrest1 with h2 | hrest2
+  · exact checkCross_sound 32 12 (by decide) (by decide) ext_A_32_12_15_c2 (fun u hu => (ext_A_32_12_15_ok2.1 u hu).1) ext_A_32_12_15_c0 (fun u hu => (ext_A_32_12_15_ok0.1 u hu).1) ext_A_32_12_15_x_0_2 x hx y h2
+  exact checkCross_sound 32 12 (by decide) (by decide) ext_A_32_12_15_c3 (fun u hu => (ext_A_32_12_15_ok3.1 u hu).1) ext_A_32_12_15_c0 (fun u hu => (ext_A_32_12_15_ok0.1 u hu).1) ext_A_32_12_15_x_0_3 x hx y hrest2
+theorem ext_A_32_12_15_sok0 : IsConstantWeightCode 32 12 15 ext_A_32_12_15_s0 :=
+  code_append_sound 32 12 15 ext_A_32_12_15_c0 ext_A_32_12_15_s1 ext_A_32_12_15_ok0 ext_A_32_12_15_sok1 ext_A_32_12_15_xs_0
+
+set_option maxHeartbeats 800000 in
+theorem checkCross_A_32_12_15_c0 :
+    checkCross 12 baseWords_A_32_12_15 ext_A_32_12_15_c0 = true := rfl
+
+set_option maxHeartbeats 800000 in
+theorem checkCross_A_32_12_15_c1 :
+    checkCross 12 baseWords_A_32_12_15 ext_A_32_12_15_c1 = true := rfl
+
+set_option maxHeartbeats 800000 in
+theorem checkCross_A_32_12_15_c2 :
+    checkCross 12 baseWords_A_32_12_15 ext_A_32_12_15_c2 = true := rfl
+
+set_option maxHeartbeats 800000 in
+theorem checkCross_A_32_12_15_c3 :
+    checkCross 12 baseWords_A_32_12_15 ext_A_32_12_15_c3 = true := rfl
+
+theorem checkCross_A_32_12_15_s3 :
+    checkCross 12 baseWords_A_32_12_15 ext_A_32_12_15_s3 = true := checkCross_A_32_12_15_c3
+
+theorem checkCross_A_32_12_15_s2 :
+    checkCross 12 baseWords_A_32_12_15 ext_A_32_12_15_s2 = true :=
+  checkCross_append_left 12 baseWords_A_32_12_15 ext_A_32_12_15_c2 ext_A_32_12_15_s3 checkCross_A_32_12_15_c2 checkCross_A_32_12_15_s3
+
+theorem checkCross_A_32_12_15_s1 :
+    checkCross 12 baseWords_A_32_12_15 ext_A_32_12_15_s1 = true :=
+  checkCross_append_left 12 baseWords_A_32_12_15 ext_A_32_12_15_c1 ext_A_32_12_15_s2 checkCross_A_32_12_15_c1 checkCross_A_32_12_15_s2
+
+theorem checkCross_A_32_12_15_s0 :
+    checkCross 12 baseWords_A_32_12_15 ext_A_32_12_15_s0 = true :=
+  checkCross_append_left 12 baseWords_A_32_12_15 ext_A_32_12_15_c0 ext_A_32_12_15_s1 checkCross_A_32_12_15_c0 checkCross_A_32_12_15_s1
+
+def code_A_32_12_15 : List Nat := baseWords_A_32_12_15 ++ ext_A_32_12_15_s0
+
+theorem world_record_A_32_12_15 :
+    ∃ C : List Nat, IsConstantWeightCode 32 12 15 C ∧ C.length = 638 ∧ 638 > 633 := by
+  refine ⟨code_A_32_12_15, ?_, ?_, by decide⟩
+  · exact bch_extension_sound 15 0x7036cf90 idxs_A_32_12_15 baseWords_A_32_12_15 ext_A_32_12_15_s0
+      baseWords_eq_A_32_12_15 checkBase_A_32_12_15 ext_A_32_12_15_sok0 checkCross_A_32_12_15_s0
+  · rfl
+
+
+-- ============================================================
+-- Record: A(32, 12, 13) >= 439 (beats 435, Brouwer=435)
+-- ============================================================
+
+def idxs_A_32_12_13 : List Nat :=
+[
+  0, 1, 7, 12, 17, 23, 26, 27, 29, 36, 37, 41, 51, 74, 76, 80,
+  86, 87, 90, 92, 93, 99, 100, 111, 114, 115, 116, 120, 121, 126, 128, 129,
+  135, 140, 144, 145, 151, 154, 155, 162, 164, 165, 169, 178, 180, 184, 190, 191,
+  193, 202, 204, 205, 209, 219, 229, 232, 233, 238, 245, 255, 263, 266, 267, 279,
+  285, 291, 297, 307, 312, 318, 326, 332, 342, 346, 347, 349, 354, 356, 357, 361,
+  372, 373, 376, 382, 383, 384, 394, 406, 407, 418, 419, 421, 430, 434, 437, 440,
+  441, 448, 454, 455, 459, 470, 471, 474, 476, 477, 485, 488, 489, 495, 500, 504,
+  505, 511, 512, 523, 524, 528, 538, 548, 552, 553, 559, 562, 563, 565, 568, 575,
+  577, 583, 586, 593, 598, 599, 603, 604, 605, 610, 612, 623, 629, 639, 640, 650,
+  657, 662, 663, 666, 674, 675, 677, 680, 681, 692, 697, 703, 705, 710, 711, 715,
+  716, 717, 727, 730, 738, 739, 740, 744, 750, 754, 756, 767, 769, 785, 794, 796,
+  797, 802, 803, 814, 818, 819, 821, 824, 825, 831, 839, 843, 844, 848, 849, 854,
+  859, 860, 866, 869, 872, 878, 879, 883, 888, 894, 895, 896, 897, 903, 906, 907,
+  909, 912, 913, 924, 930, 932, 933, 947, 953, 960, 971, 972, 973, 976, 986, 996,
+  1010, 1011, 1013, 1022, 1042, 1044, 1045, 1049, 1062, 1078, 1082, 1083, 1092, 1102, 1108, 1112,
+  1113, 1119, 1130, 1137, 1143, 1146, 1155, 1161, 1173, 1177, 1190, 1196, 1200, 1207, 1218, 1224,
+  1225, 1231, 1236, 1240, 1241, 1258, 1265, 1270, 1274, 1282, 1288, 1299, 1300, 1301, 1312, 1319,
+  1324, 1334, 1340, 1347, 1352, 1362, 1365, 1368, 1374, 1375, 1377, 1387, 1389, 1398, 1402, 1403,
+  1405, 1413, 1417, 1429, 1439, 1441, 1451, 1456, 1462, 1463, 1476, 1486, 1491, 1502, 1505, 1514,
+  1517, 1531, 1551, 1554, 1556, 1567, 1569, 1596, 1597, 1602, 1603, 1609, 1614, 1624, 1625, 1630,
+  1642, 1648, 1660, 1661, 1666, 1667, 1668, 1679, 1682, 1684, 1694, 1697, 1706, 1708, 1709, 1713,
+  1730, 1731, 1743, 1749, 1759, 1760, 1771, 1772, 1777, 1787, 1788, 1789, 1795, 1797, 1806, 1812,
+  1822, 1824, 1830, 1831, 1837, 1841, 1850, 1853, 1864, 1874, 1881, 1886, 1887, 1900, 1904, 1905,
+  1911, 1914, 1915, 1922, 1924, 1925, 1939, 1958, 1964, 1974, 1979, 1981, 1989, 1999, 2002, 2003,
+  2017, 2026, 2028, 2029, 2043
+]
+
+def baseWords_A_32_12_13 : List Nat :=
+[
+  0xb0b00be8, 0x26cc6548, 0x53c5028e, 0x5aa2c464, 0x410a8f5a, 0x3403e89c, 0x486d49b0, 0xde112710,
+  0xab1840d6, 0x12cb61a4, 0x84b70f04, 0x6ea5c088, 0x967882d0, 0x36954116, 0x439c26d0, 0xce48034e,
+  0xbb416488, 0x2d3d0a28, 0x5153ab04, 0x245accc2, 0xb226a262, 0xe8808a76, 0x0bf58310, 0x029245fa,
+  0x193a0ec4, 0x8f466064, 0x6c336902, 0x8621a68e, 0x105dc82e, 0xf328c148, 0xe6364450, 0x704a2af0,
+  0x05434d36, 0x0c248bdc, 0x81f0ae42, 0x178cc0e2, 0x6285a724, 0x1eeb0608, 0x889768a8, 0x314449da,
+  0x444d2e1c, 0xd23140bc, 0x38238f30, 0x5682a3c8, 0x238bc40e, 0xc9990b82, 0xbc906c44, 0x2aec02e4,
+  0x6974c844, 0x60130eae, 0x151a6968, 0x836607c8, 0x0eb22256, 0x91a98a1c, 0xcb0fa208, 0xb7610324,
+  0x211d6d84, 0xc26864e2, 0xacc9481a, 0x33d2e050, 0xa4d0a31c, 0xd8be0230, 0x4ec26c90, 0xc316490e,
+  0x5c0de144, 0x06abc950, 0x99b0611a, 0x616d2342, 0x680ae5a8, 0x1d03826e, 0x2b922f08, 0xb4898742,
+  0x4c54c51a, 0xa6460a96, 0x303a6436, 0x453303f0, 0x89e94544, 0xfce02282, 0x6a9c4c22, 0x808e83ae,
+  0x9b26c890, 0x0d5aa630, 0x7134071c, 0x043d60da, 0x92410e7a, 0x1123e5c2, 0x8e384d88, 0x03ec6816,
+  0x959006b6, 0xc651e848, 0x502d86e8, 0x2524e12e, 0x2c4327c4, 0xa197025a, 0x42e20b3c, 0x3e8caa10,
+  0xa8f0c4b0, 0x081d0776, 0x7d1460b0, 0xeb680e10, 0x017ac19c, 0x1ad28aa2, 0x8caee402, 0xf0c0452e,
+  0x85c922e8, 0x13b54c48, 0x3c1a039a, 0x4074a2b6, 0xd608cc16, 0xa301abd0, 0xcda08728, 0x27b248a4,
+  0xb1ce2604, 0xc4c741c2, 0x82cdce80, 0x8baa086a, 0x68df010c, 0xe50b2492, 0x7a108cd8, 0x20b6a4cc,
+  0xcaa46b40, 0x5cd805e0, 0x29d16226, 0x32792918, 0xa40547b8, 0xd10c207e, 0xad628152, 0x4e178834,
+  0x0d8f4294, 0x78862552, 0x04e8847e, 0x6a49a886, 0x893ca1e0, 0x1f40cf40, 0xf55200cc, 0x162709aa,
+  0x805b670a, 0x4c8121be, 0x39884678, 0x30ef8092, 0xc832c2ca, 0x57296a80, 0xd44b8138, 0x4b502972,
+  0x25f1058a, 0xc6840cec, 0x50f8624c, 0x2c96c360, 0x03398cb2, 0x9545e212, 0xe04c85d4, 0x9c2224f8,
+  0x0a5e4a58, 0x11f60166, 0x6d98a04a, 0x1891c78c, 0x5b090d2c, 0xb87c044a, 0x2e006aea, 0xc412a566,
+  0x2767ac00, 0xb11bc2a0, 0x49c680f8, 0x35a821d4, 0x1a076e06, 0x8c7b00a6, 0x6f0e09c0, 0x851cc64c,
+  0xf015a18a, 0x7dc18414, 0x08c8e3d2, 0x01af2538, 0xe3a401b2, 0x8462eba0, 0x8d052d4a, 0xf80c4a8c,
+  0x6e70242c, 0xa2aa6298, 0x34d60c38, 0x48b8ad14, 0xc56c888a, 0x5310e62a, 0x261981ec, 0x5a7720c0,
+  0xcc0b4e60, 0xb90229a6, 0x8f9384c0, 0x65814b4c, 0x86f4422a, 0x0b2067b4, 0x9d5c0914, 0x7e290072,
+  0x0247a15e, 0xe132a838, 0xbb94802c, 0x58e1894a, 0x248f2866, 0x51864fa0, 0xc7fa2100, 0x4a2e049e,
+  0x4349c274, 0x3640a5b2, 0xa03ccb12, 0x235e20aa, 0xb5224e0a, 0xc02b29cc, 0xbc4588e0, 0x2a39e640,
+  0x5f308186, 0x4498cab8, 0xd2e4a418, 0xae8a0534, 0xf42c2d20, 0x81254ae6, 0x17592446, 0x0596a992,
+  0x9a8d01d8, 0x3a60c21e, 0x330704f4, 0xd0720d92, 0x460e6332, 0x5da6280c, 0xc2bd8046, 0x981ba852,
+  0x8ad42586, 0x1ca84b26, 0x69a12ce0, 0x60c6ea0a, 0x0471c347, 0x7178a481, 0xe704ca21, 0x0d1605ad,
+  0xc1cc4319, 0xa60aa90b, 0x4c186687, 0xda640827, 0x0f80ac27, 0x909b046d, 0x68464635, 0x825489b9,
+  0x1428e719, 0x612180df, 0x32e06e21, 0x5c4142d9, 0x2948251f, 0x55268433, 0xa34d084d, 0x3c56a007,
+  0xb1828599, 0x5b904a15, 0x974a0ca1, 0x0851a4eb, 0x85858175, 0x66f08813, 0x2c0f8459, 0xb3142c13,
+  0x256842b3, 0x50612575, 0x3ec0098d, 0xd4d2c601, 0x42aea8a1, 0x64662199, 0x0ac70d61, 0xe9b20407,
+  0x03a0cb8b, 0x94a288c7, 0x0bb9208d, 0x65180c75, 0x866d0513, 0x10116bb3, 0x43d0854d, 0xa0a58c2b,
+  0xa9c24ac1, 0x511f0899, 0xce04a0d3, 0x1be004d3, 0x1287c239, 0xea5a8061, 0x092f8907, 0x7541282b,
+  0x00484fed, 0x9634214d, 0xcc920959, 0x5389a113, 0x2680c6d5, 0x4821ea2d, 0xa23325a1, 0x344f4b01,
+  0x41462cc7, 0x2151ce19, 0xcb430195, 0x4697240b, 0xd98c8c41, 0x832aa455, 0x1c310c1f, 0x729020e7,
+  0x07994721, 0x91e52981, 0xae13420d, 0x3108ea47, 0x2aa0a179, 0x56ce0055, 0x9a1446e1, 0x9373800b,
+  0x7006896d, 0x62c904b9, 0x2da44d11, 0x360c062f, 0x430561e9, 0x4a62a703, 0x10c48f17, 0x0b6cc429,
+  0x9d10aa89, 0x48f40e89, 0xde886029, 0x4193c863, 0xa2e6c105, 0xb0294cd1, 0x26552271, 0xc5202b17,
+  0x009dab49, 0xf840e911, 0x1252269d, 0x842e483d, 0x074ca385, 0x9130cd25, 0x7245c443, 0x7b2202a9,
+  0x608a4997, 0x15832e51, 0x8a98861b, 0x4642c0af, 0x4f250645, 0x3a2c6183, 0xac500f23, 0x21842abd,
+  0x1e724131, 0x880e2f91, 0x621ce01d, 0x9ac1a245, 0x05da0a0f, 0xc9004cbb, 0xc0678a51, 0x23128337,
+  0x38bac809, 0xa7a16043, 0x44d46925, 0xd2a80785, 0x30a3230f, 0x45aa44c9, 0x4ccd8223, 0xb410c07b,
+  0x2b0b6831, 0x71ad4025, 0x04a427e3, 0x92d84943, 0x0dc3e109, 0x8017c497, 0x8970027d, 0x6a050b1b,
+  0x20fa0751, 0xd8274509, 0xd14083e3, 0x32358a85, 0xa449e425, 0x82816d1d, 0x0f554883, 0x99292623,
+  0xec2041e5, 0x904ee0c9, 0x06328e69, 0xf0590217, 0x855065d1, 0x132c0b71, 0x01e386a5, 0x5222685b,
+  0xcd39c011, 0x35e48249, 0x498a2365, 0x3c8344a3, 0x0a12e9c5, 0x9509418f, 0x8ea10ab1, 0x18dd6411,
+  0xa8698389, 0xa10e4563, 0xd40722a5, 0x427b4c05, 0x50b4c1d1
+]
+
+theorem baseWords_eq_A_32_12_13 :
+    idxs_A_32_12_13.map (fun m => 0xb0b00be8 ^^^ bchWord m) = baseWords_A_32_12_13 := rfl
+
+theorem checkBase_A_32_12_13 :
+    checkBchBaseIdxs 0xb0b00be8 13 idxs_A_32_12_13 = true := rfl
+
+def ext_A_32_12_13_c0 : List Nat :=
+[
+  0x00bc550f, 0x03273293, 0x065c54b4, 0x084cb875, 0x09787b01, 0x099492c7, 0x100b93d5, 0x12603bc6,
+  0x16913a2c, 0x19531558, 0x1db09870, 0x21dd9460, 0x2234187e, 0x28221dcb, 0x288d368a, 0x3041f368,
+  0x37863121, 0x4405fca2, 0x4780127b, 0x4a1d9581, 0x508d5a52, 0x50ca3d09, 0x5740711c, 0x583838aa
+]
+
+theorem ext_A_32_12_13_v0 : checkValidList 32 13 ext_A_32_12_13_c0 = true := rfl
+theorem ext_A_32_12_13_p0 : checkPairs 12 ext_A_32_12_13_c0 = true := rfl
+theorem ext_A_32_12_13_ok0 : IsConstantWeightCode 32 12 13 ext_A_32_12_13_c0 :=
+  direct_chunk_sound 32 12 13 (by decide) (by decide) ext_A_32_12_13_c0 ext_A_32_12_13_v0 ext_A_32_12_13_p0
+
+def ext_A_32_12_13_c1 : List Nat :=
+[
+  0x5880b6b1, 0x60b3d214, 0x6119513a, 0x61289ba4, 0x63425c68, 0x74711e40, 0x774a9202, 0x809af131,
+  0x8151389e, 0x89c4d922, 0x92569c44, 0x98651694, 0x9c027343, 0xa250f283, 0xa4b9b880, 0xa8075954,
+  0xaa0390ba, 0xb4ea5060, 0xc1217658, 0xc17650a1, 0xc5039c0d, 0xc9143e24, 0xd4b11123, 0xe41c12e2
+]
+
+theorem ext_A_32_12_13_v1 : checkValidList 32 13 ext_A_32_12_13_c1 = true := rfl
+theorem ext_A_32_12_13_p1 : checkPairs 12 ext_A_32_12_13_c1 = true := rfl
+theorem ext_A_32_12_13_ok1 : IsConstantWeightCode 32 12 13 ext_A_32_12_13_c1 :=
+  direct_chunk_sound 32 12 13 (by decide) (by decide) ext_A_32_12_13_c1 ext_A_32_12_13_v1 ext_A_32_12_13_p1
+
+def ext_A_32_12_13_c2 : List Nat :=
+[
+  0xe5c43850, 0xfa925180
+]
+
+theorem ext_A_32_12_13_v2 : checkValidList 32 13 ext_A_32_12_13_c2 = true := rfl
+theorem ext_A_32_12_13_p2 : checkPairs 12 ext_A_32_12_13_c2 = true := rfl
+theorem ext_A_32_12_13_ok2 : IsConstantWeightCode 32 12 13 ext_A_32_12_13_c2 :=
+  direct_chunk_sound 32 12 13 (by decide) (by decide) ext_A_32_12_13_c2 ext_A_32_12_13_v2 ext_A_32_12_13_p2
+
+theorem ext_A_32_12_13_x_0_1 : checkCross 12 ext_A_32_12_13_c1 ext_A_32_12_13_c0 = true := rfl
+theorem ext_A_32_12_13_x_0_2 : checkCross 12 ext_A_32_12_13_c2 ext_A_32_12_13_c0 = true := rfl
+theorem ext_A_32_12_13_x_1_2 : checkCross 12 ext_A_32_12_13_c2 ext_A_32_12_13_c1 = true := rfl
+
+def ext_A_32_12_13_s2 : List Nat := ext_A_32_12_13_c2
+theorem ext_A_32_12_13_sok2 : IsConstantWeightCode 32 12 13 ext_A_32_12_13_s2 := ext_A_32_12_13_ok2
+def ext_A_32_12_13_s1 : List Nat := ext_A_32_12_13_c1 ++ ext_A_32_12_13_s2
+theorem ext_A_32_12_13_xs_1 : ∀ x ∈ ext_A_32_12_13_c1, ∀ y ∈ ext_A_32_12_13_s2, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  exact checkCross_sound 32 12 (by decide) (by decide) ext_A_32_12_13_c2 (fun u hu => (ext_A_32_12_13_ok2.1 u hu).1) ext_A_32_12_13_c1 (fun u hu => (ext_A_32_12_13_ok1.1 u hu).1) ext_A_32_12_13_x_1_2 x hx y hy
+theorem ext_A_32_12_13_sok1 : IsConstantWeightCode 32 12 13 ext_A_32_12_13_s1 :=
+  code_append_sound 32 12 13 ext_A_32_12_13_c1 ext_A_32_12_13_s2 ext_A_32_12_13_ok1 ext_A_32_12_13_sok2 ext_A_32_12_13_xs_1
+
+def ext_A_32_12_13_s0 : List Nat := ext_A_32_12_13_c0 ++ ext_A_32_12_13_s1
+theorem ext_A_32_12_13_xs_0 : ∀ x ∈ ext_A_32_12_13_c0, ∀ y ∈ ext_A_32_12_13_s1, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h1 | hrest1
+  · exact checkCross_sound 32 12 (by decide) (by decide) ext_A_32_12_13_c1 (fun u hu => (ext_A_32_12_13_ok1.1 u hu).1) ext_A_32_12_13_c0 (fun u hu => (ext_A_32_12_13_ok0.1 u hu).1) ext_A_32_12_13_x_0_1 x hx y h1
+  exact checkCross_sound 32 12 (by decide) (by decide) ext_A_32_12_13_c2 (fun u hu => (ext_A_32_12_13_ok2.1 u hu).1) ext_A_32_12_13_c0 (fun u hu => (ext_A_32_12_13_ok0.1 u hu).1) ext_A_32_12_13_x_0_2 x hx y hrest1
+theorem ext_A_32_12_13_sok0 : IsConstantWeightCode 32 12 13 ext_A_32_12_13_s0 :=
+  code_append_sound 32 12 13 ext_A_32_12_13_c0 ext_A_32_12_13_s1 ext_A_32_12_13_ok0 ext_A_32_12_13_sok1 ext_A_32_12_13_xs_0
+
+set_option maxHeartbeats 800000 in
+theorem checkCross_A_32_12_13_c0 :
+    checkCross 12 baseWords_A_32_12_13 ext_A_32_12_13_c0 = true := rfl
+
+set_option maxHeartbeats 800000 in
+theorem checkCross_A_32_12_13_c1 :
+    checkCross 12 baseWords_A_32_12_13 ext_A_32_12_13_c1 = true := rfl
+
+set_option maxHeartbeats 800000 in
+theorem checkCross_A_32_12_13_c2 :
+    checkCross 12 baseWords_A_32_12_13 ext_A_32_12_13_c2 = true := rfl
+
+theorem checkCross_A_32_12_13_s2 :
+    checkCross 12 baseWords_A_32_12_13 ext_A_32_12_13_s2 = true := checkCross_A_32_12_13_c2
+
+theorem checkCross_A_32_12_13_s1 :
+    checkCross 12 baseWords_A_32_12_13 ext_A_32_12_13_s1 = true :=
+  checkCross_append_left 12 baseWords_A_32_12_13 ext_A_32_12_13_c1 ext_A_32_12_13_s2 checkCross_A_32_12_13_c1 checkCross_A_32_12_13_s2
+
+theorem checkCross_A_32_12_13_s0 :
+    checkCross 12 baseWords_A_32_12_13 ext_A_32_12_13_s0 = true :=
+  checkCross_append_left 12 baseWords_A_32_12_13 ext_A_32_12_13_c0 ext_A_32_12_13_s1 checkCross_A_32_12_13_c0 checkCross_A_32_12_13_s1
+
+def code_A_32_12_13 : List Nat := baseWords_A_32_12_13 ++ ext_A_32_12_13_s0
+
+theorem world_record_A_32_12_13 :
+    ∃ C : List Nat, IsConstantWeightCode 32 12 13 C ∧ C.length = 439 ∧ 439 > 435 := by
+  refine ⟨code_A_32_12_13, ?_, ?_, by decide⟩
+  · exact bch_extension_sound 13 0xb0b00be8 idxs_A_32_12_13 baseWords_A_32_12_13 ext_A_32_12_13_s0
+      baseWords_eq_A_32_12_13 checkBase_A_32_12_13 ext_A_32_12_13_sok0 checkCross_A_32_12_13_s0
+  · rfl
+
+
+-- ============================================================
+-- Broken-Model Negative Controls (5 Independent Failure Modes)
+-- ============================================================
+
+theorem neg_ctrl_duplicate_word :
+    ¬ IsConstantWeightCode 32 12 15 [0x7036cf90, 0x7036cf90] := by
+  intro ⟨_, hpw⟩
+  have hne : (0x7036cf90 : Nat) ≠ 0x7036cf90 :=
+    ((List.pairwise_cons.mp hpw).1 0x7036cf90 (List.mem_cons_self ..)).1
+  exact hne rfl
+
+theorem neg_ctrl_wrong_weight :
+    ¬ IsConstantWeightCode 32 12 15 [0x7036cf91] := by
+  intro ⟨hv, _⟩
+  have hw := (hv 0x7036cf91 (List.mem_cons_self ..)).2
+  have hbad : weightN 32 0x7036cf91 = 16 := by
+    rw [weightN_eq_popcount32_of_lt 32 0x7036cf91 (by decide) (by decide)]
+    rfl
+  omega
+
+theorem neg_ctrl_distance_violation :
+    ¬ IsConstantWeightCode 32 12 15 [0x7036cf90, 0x7036cf81] := by
+  intro ⟨_, hpw⟩
+  have hd : 12 ≤ hammingDistN 32 0x7036cf90 0x7036cf81 :=
+    ((List.pairwise_cons.mp hpw).1 0x7036cf81 (List.mem_cons_self ..)).2
+  have h2 : hammingDistN 32 0x7036cf90 0x7036cf81 = 2 := by
+    unfold hammingDistN
+    rw [weightN_eq_popcount32_of_lt 32 (0x7036cf90 ^^^ 0x7036cf81) (by decide) (by decide)]
+    rfl
+  omega
+
+theorem neg_ctrl_out_of_range_bit :
+    ¬ IsConstantWeightCode 32 12 15 [0x17036cf90] := by
+  intro ⟨hv, _⟩
+  have hlt := (hv 0x17036cf90 (List.mem_cons_self ..)).1
+  have hge : 2 ^ 32 ≤ 0x17036cf90 := by decide
+  omega
+
+theorem neg_ctrl_corrupted_champion_word :
+    ¬ IsConstantWeightCode 32 12 15 (0x7036cf91 :: code_A_32_12_15) := by
+  intro ⟨hv, _⟩
+  have hw := (hv 0x7036cf91 (List.mem_cons_self ..)).2
+  have hbad : weightN 32 0x7036cf91 = 16 := by
+    rw [weightN_eq_popcount32_of_lt 32 0x7036cf91 (by decide) (by decide)]
+    rfl
+  omega
+
+end BrouwerCwcD12Wave2WorldRecords
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.hammingDist_add_two_overlap
+#print axioms BrouwerCwcD12Wave2WorldRecords.xor_coset_isometry
+#print axioms BrouwerCwcD12Wave2WorldRecords.bch32_min_weight
+#print axioms BrouwerCwcD12Wave2WorldRecords.bch_extension_sound
+#print axioms BrouwerCwcD12Wave2WorldRecords.direct_chunk_sound
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.world_record_A_32_12_15
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.world_record_A_32_12_13
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.neg_ctrl_duplicate_word
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.neg_ctrl_wrong_weight
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.neg_ctrl_distance_violation
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.neg_ctrl_out_of_range_bit
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.neg_ctrl_corrupted_champion_word

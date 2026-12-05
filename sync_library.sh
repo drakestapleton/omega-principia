@@ -350,6 +350,7 @@ $ROOT/paper/yang_mills_su3_measure_gap.omp
 $ROOT/paper/four_cut_transfer_cdcl_giants_v17.omp
 $ROOT/paper/asymmetric_tsp_chain_bounds_v18.omp
 $ROOT/paper/yang_mills_su3_glueball_l2_fp.omp
+$ROOT/paper/gap_gated_closed_atsp_v19.omp
 "
 
 for c in $CAPSULES; do

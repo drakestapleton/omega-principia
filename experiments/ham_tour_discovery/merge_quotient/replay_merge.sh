@@ -33,8 +33,8 @@ fi
 
 INSPECTOR="${INSPECTOR:-$HOME/.local/bin/omega-inspector}"
 
-echo "=== [0] STATIC AUDIT (omega-inspector scan --strict --json, 15/15 .om files) ==="
-for f in gen_benchmarks.om merge_solver.om ce_hunt.om verify_merge.om res_bench.om dt3_opt.om dt3_bench.om dt3_turing.om bm_bench.om k4_enum.om bm_forced_bench.om hybrid_bench.om bm_unit_bench.om mitm_bench.om ie_bench.om; do
+echo "=== [0] STATIC AUDIT (omega-inspector scan --strict --json, 20/20 .om files) ==="
+for f in gen_benchmarks.om merge_solver.om ce_hunt.om verify_merge.om res_bench.om dt3_opt.om dt3_bench.om dt3_turing.om bm_bench.om k4_enum.om bm_forced_bench.om hybrid_bench.om bm_unit_bench.om mitm_bench.om ie_bench.om contract_bench.om sep_bnc_bench.om sep3_crt_bench.om verify_large.om tm_sep_bench.om; do
   "$INSPECTOR" scan "$SCRIPT_DIR/$f" --strict --json
 done
 
@@ -788,5 +788,103 @@ test "$S3S_EX_HASH" = "36ddf2b0487367c0d23e5ce77d2f4bc311945cb8a7b7e886e26fba045
 S3S_CNT_HASH="$(hash_file "$WORK_DIR/sep3_scale_cnt.out")"
 echo "sep3_scale_cnt_sha256=$S3S_CNT_HASH"
 test "$S3S_CNT_HASH" = "1b313346030a81061171c6b0fb165dd30ea11e1a9e300e38b7b09c20e08fee75"
+
+echo "=== [19] TRANSFER-MATRIX SEPARATOR FORGETTING (WIDTH 1-4, F=[1,4,18,80]) & 384-BIT 6-PRIME CRT TO n=240 ==="
+compile_om "$SCRIPT_DIR/verify_large.om" "$WORK_DIR/verify_large"
+compile_om "$SCRIPT_DIR/tm_sep_bench.om" "$WORK_DIR/tm_sep_bench"
+"$WORK_DIR/tm_sep_bench" --self-test | tee "$WORK_DIR/tm_sep_st.out"
+grep -q "TM_SEP_SELF_TEST: PASS mm=0" "$WORK_DIR/tm_sep_st.out"
+
+"$WORK_DIR/tm_sep_bench" --gen-sep4-verify > "$WORK_DIR/sep4_verify.txt"
+S4V_HASH="$(hash_file "$WORK_DIR/sep4_verify.txt")"
+echo "sep4_verify_sha256=$S4V_HASH"
+test "$S4V_HASH" = "f6a95511ce484da588643feb05c2ca1aa403d8c45984174d25675e1d9abecb93"
+
+"$WORK_DIR/tm_sep_bench" --gen-sep4-scale > "$WORK_DIR/sep4_scale.txt"
+S4S_HASH="$(hash_file "$WORK_DIR/sep4_scale.txt")"
+echo "sep4_scale_sha256=$S4S_HASH"
+test "$S4S_HASH" = "a4dc71b97451b40854c12ebe660aabcf78ca7a9b2daf24908dbdfdfe484e21a6"
+
+"$WORK_DIR/tm_sep_bench" --gen-sep3-mega > "$WORK_DIR/sep3_mega.txt"
+S3M_HASH="$(hash_file "$WORK_DIR/sep3_mega.txt")"
+echo "sep3_mega_sha256=$S3M_HASH"
+test "$S3M_HASH" = "94724ef38032f85ff7aa20338e6d6996a527f89bbe99e38b2fb9b2dc7ec6c172"
+
+grep -v '^#' "$WORK_DIR/sep4_verify.txt" > "$WORK_DIR/sep4_verify_clean.txt"
+grep -v '^#' "$WORK_DIR/sep4_scale.txt" > "$WORK_DIR/sep4_scale_clean.txt"
+grep -v '^#' "$WORK_DIR/sep3_mega.txt" > "$WORK_DIR/sep3_mega_clean.txt"
+
+"$WORK_DIR/tm_sep_bench" --mode tm_count < "$WORK_DIR/sep4_verify.txt" > "$WORK_DIR/tm_s4v_cnt.out"
+S4V_CNT_HASH="$(hash_file "$WORK_DIR/tm_s4v_cnt.out")"
+echo "tm_s4v_cnt_sha256=$S4V_CNT_HASH"
+test "$S4V_CNT_HASH" = "5a10e278c6eac8c6d5f0e41b86818bd98e2448d1cf0a50fc57c19f180f47dbcb"
+
+"$WORK_DIR/ie_bench" --mode ie_exact < "$WORK_DIR/sep4_verify_clean.txt" > "$WORK_DIR/ie_s4v.out"
+paste "$WORK_DIR/tm_s4v_cnt.out" "$WORK_DIR/ie_s4v.out" | awk '{
+  c1=""; c2="";
+  for(i=1;i<=NF;i++){
+    if($i ~ /^ham_count=/ && c1=="") c1=$i;
+    else if($i ~ /^ham_count=/) c2=$i;
+  }
+  if(c1 != c2) mm++;
+} END { printf "SEP4_VERIFY_SHARP_P_INVARIANCE: maps=%d mismatches=%d\n", NR, mm+0; if(mm+0>0) exit 1 }'
+
+"$WORK_DIR/tm_sep_bench" --mode tm_count < "$WORK_DIR/sep3_scale.txt" > "$WORK_DIR/tm_s3s_cnt.out"
+TM_S3S_HASH="$(hash_file "$WORK_DIR/tm_s3s_cnt.out")"
+echo "tm_s3s_cnt_sha256=$TM_S3S_HASH"
+test "$TM_S3S_HASH" = "3c0e7bd4aee160527dc2366f60aba9fc10d4225949dbb198c1c5625e1365ea82"
+
+paste "$WORK_DIR/tm_s3s_cnt.out" "$WORK_DIR/sep3_scale_cnt.out" | awk '{
+  c1=""; c2="";
+  for(i=1;i<=NF;i++){
+    if($i ~ /^ham_count=/ && c1=="") c1=$i;
+    else if($i ~ /^ham_count=/) c2=$i;
+  }
+  if(c1 != c2) mm++;
+} END { printf "SEP3_SCALE_TM_VS_STATELESS: maps=%d mismatches=%d\n", NR, mm+0; if(mm+0>0) exit 1 }'
+
+"$WORK_DIR/tm_sep_bench" --mode tm_exact < "$WORK_DIR/sep4_scale_clean.txt" > "$WORK_DIR/tm_s4s_ex.out"
+S4S_EX_HASH="$(hash_file "$WORK_DIR/tm_s4s_ex.out")"
+echo "tm_s4s_ex_sha256=$S4S_EX_HASH"
+test "$S4S_EX_HASH" = "2760a20924c32563b03db01835ef7891baa297e3ae0729b6eff9a53f602a49a0"
+
+paste "$WORK_DIR/sep4_scale_clean.txt" "$WORK_DIR/tm_s4s_ex.out" | awk -F'\t' '{
+  g=$1; r=$2; vd=0; w="NONE"; n=split(r, f, " ");
+  for(i=1;i<=n;i++){
+    if(f[i]=="verdict=YES") vd=1;
+    else if(f[i]=="verdict=UNDECIDED" || f[i]=="verdict=UNKNOWN") vd=2;
+    else if(index(f[i], "witness=")==1) w=substr(f[i], 9);
+  }
+  if(w=="NONE") { print g, vd, 0 }
+  else { nw=split(w, wa, "-"); gsub(/-/," ",w); print g, vd, nw, w }
+}' | "$WORK_DIR/verify_large" | tee "$WORK_DIR/tm_s4s_ver.out"
+grep -q "VERIFY_LARGE: PASS checked=24 .* unk=0 fail=0" "$WORK_DIR/tm_s4s_ver.out"
+
+"$WORK_DIR/tm_sep_bench" --mode tm_count < "$WORK_DIR/sep4_scale.txt" > "$WORK_DIR/tm_s4s_cnt.out"
+S4S_CNT_HASH="$(hash_file "$WORK_DIR/tm_s4s_cnt.out")"
+echo "tm_s4s_cnt_sha256=$S4S_CNT_HASH"
+test "$S4S_CNT_HASH" = "8eaf7bf633579b3b85a55628a4460041161fbbf73e52e4c1d6b991c90b636afc"
+
+"$WORK_DIR/tm_sep_bench" --mode tm_exact < "$WORK_DIR/sep3_mega_clean.txt" > "$WORK_DIR/tm_s3m_ex.out"
+S3M_EX_HASH="$(hash_file "$WORK_DIR/tm_s3m_ex.out")"
+echo "tm_s3m_ex_sha256=$S3M_EX_HASH"
+test "$S3M_EX_HASH" = "50e369a9750bd9c17baff77f1bf6e374b512962dfd31ae09901ba7c6526017d0"
+
+paste "$WORK_DIR/sep3_mega_clean.txt" "$WORK_DIR/tm_s3m_ex.out" | awk -F'\t' '{
+  g=$1; r=$2; vd=0; w="NONE"; n=split(r, f, " ");
+  for(i=1;i<=n;i++){
+    if(f[i]=="verdict=YES") vd=1;
+    else if(f[i]=="verdict=UNDECIDED" || f[i]=="verdict=UNKNOWN") vd=2;
+    else if(index(f[i], "witness=")==1) w=substr(f[i], 9);
+  }
+  if(w=="NONE") { print g, vd, 0 }
+  else { nw=split(w, wa, "-"); gsub(/-/," ",w); print g, vd, nw, w }
+}' | "$WORK_DIR/verify_large" | tee "$WORK_DIR/tm_s3m_ver.out"
+grep -q "VERIFY_LARGE: PASS checked=20 .* unk=0 fail=0" "$WORK_DIR/tm_s3m_ver.out"
+
+"$WORK_DIR/tm_sep_bench" --mode tm_count < "$WORK_DIR/sep3_mega.txt" > "$WORK_DIR/tm_s3m_cnt.out"
+S3M_CNT_HASH="$(hash_file "$WORK_DIR/tm_s3m_cnt.out")"
+echo "tm_s3m_cnt_sha256=$S3M_CNT_HASH"
+test "$S3M_CNT_HASH" = "9a45de395add873e3c252494167154cf466c64fb4ffc329c674eb63f859a0350"
 
 echo "REPLAY_MERGE_QUOTIENT: PASS"

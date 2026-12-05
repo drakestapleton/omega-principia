@@ -337,6 +337,7 @@ $ROOT/paper/separator_crossing_bnc_law.omp
 $ROOT/paper/active_pipeline_invention_v13.omp
 $ROOT/paper/width3_crossing_crt192_law.omp
 $ROOT/paper/phase_transition_exact_bnb_v14.omp
+$ROOT/paper/transfer_matrix_width4_crt384_law.omp
 "
 
 for c in $CAPSULES; do

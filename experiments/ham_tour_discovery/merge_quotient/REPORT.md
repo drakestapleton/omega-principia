@@ -1022,3 +1022,70 @@ On `SEP3_SCALE` (`24` strictly rigid chained `w = 3` maps `n ∈ {24, 30, 36, 42
 - **Dual-Platform Bit-Exact Replay (`replay_merge.sh` Stages `[1]`–`[18]`):** `45 / 45` SHA-256 assertions PASS bit-identically (`REPLAY_MERGE_QUOTIENT: PASS`) on both Apple Silicon MacBook (`a64macos`) and DGX Spark Grace (`aarch64`).
 - **Formal Lean 4 Kernel Proof (`proofs/WidthThreeCrossingCrtLaw.lean`, SHA-256 `7f327c0534f88ee358225171dd1513f67b57fbad719811eb0de8cd27c1d65054`):**
   - **`12 / 12` theorems PASS** on DGX Spark (`lake env lean WidthThreeCrossingCrtLaw.lean`, `rc=0`, `0` errors, `0` warnings, `0 sorry`, `0 native_decide`, #print axioms: [propext, Classical.choice, Quot.sound] only, 4 axiom-free): `edge_partition_disjoint_cover`, `width3_crossing_bound`, `virtual_bridge_two_path_bijection`, `width3_18_way_splice_injective`, `crt3_unique_mod_prod`, `crt3_omega_primes_coprime_and_range`, `crossing_profile_counts`, `width5_triple_crossing_witness`, plus `4 / 4` executed broken-model negative controls (`neg_ctrl_width3_omit_k2_loses_tour`, `neg_ctrl_width3_chord_in_both_double_counts`, `neg_ctrl_virtual_bridge_keep_old_out_unsound`, `neg_ctrl_u64_wrap_corrupts_count`).
+
+
+---
+
+## 30. Transfer-Matrix Separator Forgetting, Width-4 `80`-State Double-Bridge Law, and Exact 384-Bit 6-Prime CRT (`Phase L`)
+
+### 30.1 Motivation: Breaking Paper #334's Two Remaining Walls
+Paper #334 (`10.5281/zenodo.24850358`) established the 18-term width-3 multi-crossing law and 3-prime 192-bit CRT counting beyond $2^{64}$ to $n = 60$, exposing two structural ceilings:
+1. **Exponential stateless tree re-evaluation ($O(B(w)^K)$):** Stateless divide-and-conquer took $35{,}269\text{ ms}$ ($8{,}817\text{ ms/map}$) on `SEP3_SCALE` $n = 60$, making width-4 ($B(4) = 80$) and $n \ge 120$ intractable.
+2. **Global 64-bit bitmask ceiling ($n \le 64$) and 192-bit CRT ceiling ($M_3 \approx 6.277 \times 10^{57}$):** Standard `ulong[64]` adjacency representations cannot exceed $n = 64$, and chained graphs beyond $n = 180$ overflow 3-prime 192-bit CRT and 256-bit integers ($2^{256} \approx 1.158 \times 10^{77}$).
+
+### 30.2 Unified Frontier State Space ($F(w) = 1, 4, 18, 80$) and Double Virtual-Bridge Propagation
+For any ordered chain of pairwise-disjoint vertex separators $S_1, \dots, S_m$ ($1 \le |S_i| \le 4$) partitioning $E(G) = \bigsqcup_{i=0}^m E_i$ with all $S_i \times S_i$ chords assigned exclusively to $E_{i-1}$ and zero $S_i \times S_i$ chords in $E_i$:
+- Because $2k - 1 \le w \le 4$ forces $k \in \{1, 2\}$ (zero $k = 3$ crossings even at width $4$), the exact left-frontier state space dimension is:
+  $$F(w) = w \cdot 2^{w-1} + w(w-1)(w-2)\cdot 2^{w-3}, \qquad F(1)=1,\; F(2)=4,\; F(3)=18,\; F(4)=80 = 32 + 48.$$
+- At $w = 5$, $k = 3$ appears for the first time and $(k-1)! = 2!$ chronological-strand symmetry collapses the frontier dimension strictly below the bilinear crossing profile count: $F(5) = 80 + 240 + 60 = 380 < 440 = B(5)$.
+- Across an interior block $V_i = (S_i \setminus T_i) \cup B_i \cup S_{i+1}$, incoming state $\alpha \in \text{Frontier}(S_i)$ and outgoing state $\beta \in \text{Frontier}(S_{i+1})$ reduce bijectively to single Hamiltonian paths on $V_i$ by installing at most one forced LEFT virtual bridge $v_1 \to u_2$ (when $\alpha$ is $k=2$) and one forced RIGHT virtual bridge $a_1 \to b_1$ (when $\beta$ is $k=2$). Since $S_i \cap S_{i+1} = \emptyset$, all six portal vertices $\{u_1, v_1, u_2, a_1, b_1, a_2\}$ are pairwise distinct, and every Hamiltonian $u_1 \to a_2$ path traverses both bridges in strictly one of two disjoint chronological orders (`Order 1` or `Order 2`), giving exact linear chain propagation $\#\text{Ham}(G) = v^{(0)} T^{(1)} \cdots T^{(m-1)} w^{(m)}$ in $O(m \cdot F(w)^2)$ instead of $O(B(w)^m)$.
+
+### 30.3 Exact 6-Prime 384-Bit CRT + 7th Overflow Sentinel Prime $P_6$
+`tm_sep_bench.om` (`117` functions, `call_cycles=0`, `max_regs=14`, `reg_over=0`, `omega-inspector scan --strict --json` `rc=0 CLEAN`) uses six pairwise-coprime 64-bit primes ($P_0 = 2^{64} - 2^{32} + 1$, $P_1 = 2^{64} - 59$, $P_2 = 2^{64} - 83$, $P_3 = 2^{64} - 95$, $P_4 = 2^{64} - 179$, $P_5 = 2^{64} - 189$, exact range $M_6 = \prod_{j=0}^5 P_j > 3.94 \times 10^{115}$, 116 decimal digits) reconstructed via exact 6-limb Garner CRT, plus a **7th independent overflow sentinel prime** $P_6 = 2^{64} - 257$ (`0xfffffffffffffeff`) certifying `crt384_wrap = 0` (`u384_mod_p(acc, 6) == r_6`) on every single output count.
+
+---
+
+## 31. Exhaustive `#P` Cross-Verification, Width-4 `k=1` Ablation, and Scaling to $n = 240$
+
+| Corpus | Width & Size | Maps | `#P` Oracle Match | `verify_large` Audit | Key Exact Counts / Wrap Status |
+|---|---:|---:|---:|---:|---|
+| `SEP_VERIFY` | $w=2$, $n=14..20$ | 40 | `40/40` (`0` mm vs `ie_exact`) | `40/40 PASS` (`fail=0, unk=0`) | Exact match to Paper #332 |
+| `SEP3_VERIFY` | $w=3$, $n=14..20$ | 40 | `40/40` (`0` mm vs `ie_exact`) | `40/40 PASS` (`fail=0, unk=0`) | Exact match to Paper #334 |
+| `SEP4_VERIFY` | $w=4$, $n=14..17$ (all 12 $S{\times}S$ chords) | 40 | `40/40` (`0` mm vs `ie_exact`) | `40/40 PASS` (`fail=0, unk=0`) | `k=1` ablation misses `431,971/829,101` (`52.10%`) tours across `26/39` `YES` maps |
+| `SEP_SCALE` | $w=2$, $n=24..60$ | 24 | `24/24` (`0` mm vs `sep2_count`) | `24/24 PASS` (`fail=0, unk=0`) | Bit-exact `19,037,696,841,818,918` |
+| `SEP3_SCALE` | $w=3$, $n=24..60$ | 24 | `24/24` (`0` mm vs `sep3_count`) | `24/24 PASS` (`fail=0, unk=0`) | Bit-exact `41,019,156,974,300,741,095` & `29,810,636,912,036,236,132` (`u64_wrap=1`) |
+| `SEP4_SCALE` | $w=4$, $n=24..120$ (`EL`, `chain_m=27`) | 24 | `crt384_wrap=0` (`24/24`) | `24/24 PASS` (`fail=0, unk=0`) | $n=120$: `69323538738092793297651955671976179397831621997` (47 digits) & `25982838495252350940163666167415568430398047804` |
+| `SEP3_MEGA` | $w=3$, $n=60..240$ (`EL`, `chain_m=77`) | 20 | `crt384_wrap=0` (`20/20`) | `20/20 PASS` (`fail=0, unk=0`) | $n=240$: `3444184586988553681900215578120854777560339942789247361371165831314422697106368` (79 digits) & `26452058899411804655800012695163346426490062966006258716984748521819872242372448` (80 digits, **`u64_wrap=1, crt192_wrap=1, u256_wrap=1, crt384_wrap=0`**) |
+
+Total exact `#P` cross-checks against independent exact oracles: **`168 / 168` (`0` mismatches)**. Total independently audited witnesses via standalone `verify_large.om`: **`212 / 212` PASS (`fail=0, unk=0`)**.
+
+---
+
+## 32. DGX Spark Grace Timings, `953.2x` Speedup, 7-Core CRT Sharding, & Dual-Platform SHA-256 Receipts
+
+Measured on DGX Spark Grace ARMv9 (`taskset -c 5` median of 3 trials for 1-core; unpinned 7-way `--prime 0..6` for parallel CRT sharding; `hardware_pmu_counters: NOT_RUN (kernel.perf_event_paranoid = 4)`):
+
+| Benchmark | Config | Trials (ms) | Median (ms) | Per-Map / Speedup |
+|---|---|---|---:|---|
+| `SEP3_SCALE` $n=60$ (4 maps) | Paper #334 stateless `sep3_count` (3p) | `[35269]` | `35,269` | `8,817.3 ms/map` (baseline) |
+| `SEP3_SCALE` $n=60$ (4 maps) | Phase L `tm_count` (7p, 384-bit + $P_6$) | `[37, 37, 37]` | **`37`** | **`9.25 ms/map` (`953.2x` speedup)** |
+| `SEP3_SCALE` $n=60$ (4 maps) | Phase L `tm_exact` witness | `[6, 6, 6]` | **`6`** | **`1.50 ms/map` (`21.0x` vs Paper #334)** |
+| `SEP4_SCALE` all 24 maps ($n=24..120$) | `tm_count` 1-core (7p) | `[4534, 4529, 4529]` | `4,529` | `188.7 ms/map` |
+| `SEP4_SCALE` all 24 maps ($n=24..120$) | `--prime 0..6` 7-core parallel | `[751, 938, 753]` | **`753`** | **`31.4 ms/map` (`6.01x` parallel speedup)** |
+| `SEP4_SCALE` $n=120$ (4 maps) | `tm_count` 1-core vs 7-core | `[1362..1364]` vs `[287,285,283]` | `1,363` vs **`285`** | **`71.3 ms/map` (`4.78x` parallel speedup)** |
+| `SEP3_MEGA` $n=60$ (4 maps) | `tm_exact` / `tm_count` (7p) | `[6,6,5]` / `[39,38,38]` | `6` / `38` | `1.50` / `9.50 ms/map` |
+| `SEP3_MEGA` $n=96$ (4 maps) | `tm_exact` / `tm_count` (7p) | `[9,9,9]` / `[63,62,62]` | `9` / `62` | `2.25` / `15.50 ms/map` |
+| `SEP3_MEGA` $n=120$ (4 maps) | `tm_exact` / `tm_count` (7p) | `[12,12,11]` / `[80,79,80]` | `12` / `80` | `3.00` / `20.00 ms/map` |
+| `SEP3_MEGA` $n=180$ (4 maps) | `tm_exact` / `tm_count` (7p) | `[19,19,19]` / `[123,123,123]` | `19` / `123` | `4.75` / `30.75 ms/map` |
+| `SEP3_MEGA` $n=240$ (4 maps) | `tm_exact` / `tm_count` (7p) | `[26,25,25]` / `[161,161,161]` | **`25` / `161`** | **`6.25` / `40.25 ms/map` (linear $O(n)$!)** |
+
+### Stage `[19]` Pinned Dual-Platform SHA-256 Receipts (`replay_merge.sh`, MacBook == DGX Spark)
+- `sep4_verify.txt`: `f6a95511ce484da588643feb05c2ca1aa403d8c45984174d25675e1d9abecb93`
+- `sep4_scale.txt`: `a4dc71b97451b40854c12ebe660aabcf78ca7a9b2daf24908dbdfdfe484e21a6`
+- `sep3_mega.txt`: `94724ef38032f85ff7aa20338e6d6996a527f89bbe99e38b2fb9b2dc7ec6c172`
+- `tm_s4v_cnt.out`: `5a10e278c6eac8c6d5f0e41b86818bd98e2448d1cf0a50fc57c19f180f47dbcb`
+- `tm_s3s_cnt.out`: `3c0e7bd4aee160527dc2366f60aba9fc10d4225949dbb198c1c5625e1365ea82`
+- `tm_s4s_ex.out`: `2760a20924c32563b03db01835ef7891baa297e3ae0729b6eff9a53f602a49a0`
+- `tm_s4s_cnt.out`: `8eaf7bf633579b3b85a55628a4460041161fbbf73e52e4c1d6b991c90b636afc`
+- `tm_s3m_ex.out`: `50e369a9750bd9c17baff77f1bf6e374b512962dfd31ae09901ba7c6526017d0`
+- `tm_s3m_cnt.out`: `9a45de395add873e3c252494167154cf466c64fb4ffc329c674eb63f859a0350`

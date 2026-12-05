@@ -1,0 +1,1319 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_wave2_gevp_agg.om
+note Wave-2 Pure Seeded OM-2 20-Chain Independent Jackknife + 3x3 Variational GEVP
+note (0++ Scalar & 2++ Tensor Glueball, t0=0 & t0=1) + Smeared Creutz String Tension +
+note Dimensionless Continuum Scaling Ratio Aggregator.
+note Reads RAW_META / RAW_M0 / RAW_C0 / RAW_C2 / RAW_WSM from stdin across N <= 32 chains.
+note Zero C, zero gcc, zero Python, zero libc.
+
+global gInBuf  uchar 2097152
+global gInLen  ulong 1
+global gPos    ulong 1
+
+note Per-chain storage (max 32 chains)
+global gHasCh  ulong 32
+global gBeta   f64   1
+global gP3     f64   32
+global gUErr   f64   32
+global gM0     f64   96
+global gME1    f64   96
+global gME2    f64   96
+global gC0     f64   2592
+global gC2     f64   2592
+global gW      f64   800
+global gNCh    ulong 1
+
+note Working buffers for current (full or jackknife) 3x3 connected correlators (9 distances x 9 entries = 81)
+global gCurM0  f64   3
+global gCurC0  f64   81
+global gCurC2  f64   81
+global gCurW   f64   25
+
+note 3x3 GEVP scratch
+global gMatA   f64   9
+global gMatB   f64   9
+global gMatL   f64   9
+global gMatLi  f64   9
+global gMatT   f64   9
+global gMatM   f64   9
+global gEig    f64   3
+
+note Jackknife array (32 chains)
+global gJkBuf  f64   32
+global gJkOk   ulong 32
+
+note Saved observables for ratios (full + 32 jackknife resamples)
+note Indices: 0=m0_g01, 1=m0_g12, 2=m0_t1_12, 3=m2_g01, 4=m2_g12, 5=m2_t1_12,
+note          6=m0_ape12_01, 7=m2_ape12_01, 8=sig_43, 9=sig_44, 10=sig_54, 11=sig_33
+global gObsF   f64   16
+global gObsJ   f64   512
+global gObsOk  ulong 512
+global gObsFOk ulong 16
+
+global obuf    uchar 8192
+global olen    ulong 1
+global num_dig ulong 32
+
+text tMinus "-"
+text tDot   "."
+text tTab   "\t"
+text tNl    "\n"
+text tInf   "INF"
+text tNa    "NA"
+text tHdr   "=== WAVE-2 16^4 20-CHAIN JACKKNIFE: 3x3 GEVP (0++ & 2++) + CREUTZ + SCALING RATIOS (PURE OM-2) ===\n"
+text tMetaH "META_AGG\tbeta\tNch\tP3_all\tP3_err\tP3_cold\tP3_hot\tdP3_hc\tmax_uerr\tmax_abs_E_vev\n"
+text tSColH "SINGLE\tsec\tch\td\tC_d\tC_err\tSNR\tm_eff\tm_err\tm_cosh\n"
+text tGColH "GEVP3\tsec\tt0\td\tlam\tlam_err\tSNR\tm_eff\tm_err\tm_cosh\n"
+text tCColH "CREUTZ\tR\tT\tchi\tchi_err\tsqrt_chi\tsqrt_err\n"
+text tRColH "RATIO\tname\tval\terr\tsigma_ord\n"
+text tMeta  "META_AGG"
+text tSCol  "SINGLE"
+text tGCol  "GEVP3"
+text tCCol  "CREUTZ"
+text tRCol  "RATIO"
+text tDone  "SU3_WAVE2_GEVP_AGG_DONE status=PASS\n"
+
+text tSec0  "0PP"
+text tSec2  "2PP"
+text tApe0  "APE4"
+text tApe1  "APE8"
+text tApe2  "APE12"
+text tR0    "m0_gevp01/sig44"
+text tR1    "m0_gevp01/sig54"
+text tR2    "m0_gevp12/sig44"
+text tR3    "m0_t1_12/sig44"
+text tR4    "m2_gevp01/sig44"
+text tR5    "m2_gevp01/sig54"
+text tR6    "m2_t1_12/sig44"
+text tR7    "m2_gevp01/m0_gevp01"
+text tR8    "m2_t1_12/m0_t1_12"
+text tR9    "m2_ape12_01/m0_ape12_01"
+text tR10   "m2_gevp01-m0_gevp01"
+text tR11   "m2_t1_12-m0_t1_12"
+text tR12   "m0_gevp01/sig43"
+text tR13   "m2_gevp01/sig43"
+text tR14   "m0_gevp12/sig54"
+text tR15   "m2_gevp12/sig54"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = ulong 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  d = ulong 0
+  x = v
+  while gt x 0 bound 32
+    put num_dig d rem x 10
+    x = div x 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn of64 v f64 to void
+  x = v
+  if lt x 0.0f64
+    ostr tMinus
+    x = sub 0.0f64 x
+  end
+  if gt x 1000000000.0f64
+    ostr tInf
+    ret
+  end
+  sc = ulong add mul x 1000000.0f64 0.5f64
+  odec div sc 1000000
+  ostr tDot
+  f = rem sc 1000000
+  d = ulong 100000
+  for k ulong 6 bound 6
+    oput uchar add 48 rem div f d 10
+    d = div d 10
+  end
+end
+
+fn of64_8 v f64 to void
+  x = v
+  if lt x 0.0f64
+    ostr tMinus
+    x = sub 0.0f64 x
+  end
+  if gt x 100000000.0f64
+    ostr tInf
+    ret
+  end
+  sc = ulong add mul x 100000000.0f64 0.5f64
+  odec div sc 100000000
+  ostr tDot
+  f = rem sc 100000000
+  d = ulong 10000000
+  for k ulong 8 bound 8
+    oput uchar add 48 rem div f d 10
+    d = div d 10
+  end
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret sub 0.0f64 x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  ret fsqrt x
+end
+
+fn cLn2 to f64
+  ret bitcast f64 ulong 0x3fe62e42fefa39ef
+end
+
+fn fLog x f64 to f64
+  if le x 0.0f64
+    ret neg 700.0f64
+  end
+  bits = bitcast ulong x
+  e = sub long and shr bits 52 2047 1023
+  mbits = or and bits 0x000fffffffffffff 0x3ff0000000000000
+  m = bitcast f64 mbits
+  if gt m 1.4142135623730951f64
+    m = mul m 0.5f64
+    e = add e 1
+  end
+  t = div sub m 1.0f64 add m 1.0f64
+  t2 = mul t t
+  s = div 1.0f64 15.0f64
+  s = add div 1.0f64 13.0f64 mul t2 s
+  s = add div 1.0f64 11.0f64 mul t2 s
+  s = add div 1.0f64 9.0f64 mul t2 s
+  s = add div 1.0f64 7.0f64 mul t2 s
+  s = add div 1.0f64 5.0f64 mul t2 s
+  s = add div 1.0f64 3.0f64 mul t2 s
+  s = add 1.0f64 mul t2 s
+  ret add mul f64 e cLn2 mul 2.0f64 mul t s
+end
+
+fn fAcosh x f64 to f64
+  if le x 1.0f64
+    ret 0.0f64
+  end
+  ret fLog add x fSqrt sub mul x x 1.0f64
+end
+
+note ============================================================
+note Stdin Parser
+note ============================================================
+fn loadAllStdin to void
+  tot = ulong 0
+  while lt tot 2097140 bound 65536
+    n = read 0 gInBuf tot sub 2097140 tot
+    if le n 0
+      break
+    end
+    tot = add tot ulong n
+  end
+  put gInLen 0 tot
+  put gPos 0 0
+end
+
+fn skipToNl to void
+  pos = get gPos 0
+  n = get gInLen 0
+  while lt pos n bound 65536
+    c = get gInBuf pos
+    pos = add pos 1
+    if eq c 10
+      break
+    end
+  end
+  put gPos 0 pos
+end
+
+fn skipWs to void
+  pos = get gPos 0
+  n = get gInLen 0
+  while lt pos n bound 64
+    c = get gInBuf pos
+    if and ne c 9 ne c 32
+      break
+    end
+    pos = add pos 1
+  end
+  put gPos 0 pos
+end
+
+fn parseU64 to ulong
+  skipWs
+  pos = get gPos 0
+  n = get gInLen 0
+  v = ulong 0
+  while lt pos n bound 32
+    c = ulong get gInBuf pos
+    if or lt c 48 gt c 57
+      break
+    end
+    v = add mul v 10 sub c 48
+    pos = add pos 1
+  end
+  put gPos 0 pos
+  ret v
+end
+
+fn parseF64 to f64
+  skipWs
+  pos = get gPos 0
+  n = get gInLen 0
+  negf = ulong 0
+  if lt pos n
+    if eq get gInBuf pos 45
+      negf = ulong 1
+      pos = add pos 1
+    end
+  end
+  ip = f64 0.0f64
+  while lt pos n bound 32
+    c = ulong get gInBuf pos
+    if or lt c 48 gt c 57
+      break
+    end
+    ip = add mul ip 10.0f64 f64 sub c 48
+    pos = add pos 1
+  end
+  fp = f64 0.0f64
+  sc = f64 1.0f64
+  if lt pos n
+    if eq get gInBuf pos 46
+      pos = add pos 1
+      while lt pos n bound 32
+        c2 = ulong get gInBuf pos
+        if or lt c2 48 gt c2 57
+          break
+        end
+        sc = mul sc 0.1f64
+        fp = add fp mul f64 sub c2 48 sc
+        pos = add pos 1
+      end
+    end
+  end
+  put gPos 0 pos
+  val = add ip fp
+  if eq negf 1
+    ret sub 0.0f64 val
+  end
+  ret val
+end
+
+fn matchPrefix4 a ulong b ulong c ulong d ulong to bool
+  p = get gPos 0
+  if ge add p 4 get gInLen 0
+    ret false
+  end
+  if ne ulong get gInBuf p a
+    ret false
+  end
+  if ne ulong get gInBuf add p 1 b
+    ret false
+  end
+  if ne ulong get gInBuf add p 2 c
+    ret false
+  end
+  if ne ulong get gInBuf add p 3 d
+    ret false
+  end
+  ret true
+end
+
+fn parseRawMeta to void
+  put gPos 0 add get gPos 0 8
+  cid = parseU64
+  b = parseF64
+  nm = parseU64
+  p3 = parseF64
+  ue = parseF64
+  us = parseU64
+  if lt cid 32
+    put gHasCh cid 1
+    put gBeta 0 b
+    put gP3 cid p3
+    put gUErr cid ue
+  end
+end
+
+fn parseRawM0 to void
+  put gPos 0 add get gPos 0 6
+  cid = parseU64
+  if lt cid 32
+    b3 = mul cid 3
+    for i ulong 3 bound 3
+      put gM0 add b3 i parseF64
+    end
+    for j ulong 3 bound 3
+      put gME1 add b3 j parseF64
+    end
+    for k ulong 3 bound 3
+      put gME2 add b3 k parseF64
+    end
+  end
+end
+
+fn parseRawCross is2pp ulong to void
+  put gPos 0 add get gPos 0 6
+  cid = parseU64
+  d = parseU64
+  if and lt cid 32 lt d 9
+    cBase = mul cid 81
+    for i ulong 3 bound 3
+      for j ulong 3 bound 3
+        idx = add cBase add mul add mul i 3 j 9 d
+        v = parseF64
+        if eq is2pp 0
+          put gC0 idx v
+        else
+          put gC2 idx v
+        end
+      end
+    end
+  end
+end
+
+fn parseRawWsm to void
+  put gPos 0 add get gPos 0 7
+  cid = parseU64
+  if lt cid 32
+    wb = mul cid 25
+    for w ulong 25 bound 25
+      put gW add wb w parseF64
+    end
+  end
+end
+
+fn parseAllLines to void
+  while lt get gPos 0 get gInLen 0 bound 65536
+    if matchPrefix4 82 65 87 95
+      p4 = add get gPos 0 4
+      c4 = ulong get gInBuf p4
+      c5 = ulong get gInBuf add p4 1
+      if and eq c4 77 eq c5 69
+        parseRawMeta
+      else
+        if and eq c4 77 eq c5 48
+          parseRawM0
+        else
+          if and eq c4 67 eq c5 48
+            parseRawCross 0
+          else
+            if and eq c4 67 eq c5 50
+              parseRawCross 1
+            else
+              if and eq c4 87 eq c5 83
+                parseRawWsm
+              end
+            end
+          end
+        end
+      end
+    end
+    skipToNl
+  end
+  nc = ulong 0
+  for c ulong 32 bound 32
+    if eq get gHasCh c 1
+      nc = add nc 1
+    end
+  end
+  put gNCh 0 nc
+end
+
+note ============================================================
+note Build Connected Correlator Matrices (Full or Leave-One-Out)
+note ============================================================
+fn zeroCurArrs to void
+  for i ulong 3 bound 3
+    put gCurM0 i 0.0f64
+  end
+  for k ulong 81 bound 81
+    put gCurC0 k 0.0f64
+    put gCurC2 k 0.0f64
+  end
+  for w ulong 25 bound 25
+    put gCurW w 0.0f64
+  end
+end
+
+fn addOneChainToCur ch ulong to void
+  b3 = mul ch 3
+  for i2 ulong 3 bound 3
+    put gCurM0 i2 add get gCurM0 i2 get gM0 add b3 i2
+  end
+  cb = mul ch 81
+  for k2 ulong 81 bound 81
+    put gCurC0 k2 add get gCurC0 k2 get gC0 add cb k2
+    put gCurC2 k2 add get gCurC2 k2 get gC2 add cb k2
+  end
+  wb = mul ch 25
+  for w2 ulong 25 bound 25
+    put gCurW w2 add get gCurW w2 get gW add wb w2
+  end
+end
+
+fn normCurArrs inv f64 to void
+  for i3 ulong 3 bound 3
+    put gCurM0 i3 mul get gCurM0 i3 inv
+  end
+  for w3 ulong 25 bound 25
+    put gCurW w3 mul get gCurW w3 inv
+  end
+  for i4 ulong 3 bound 3
+    for j4 ulong 3 bound 3
+      mm = mul get gCurM0 i4 get gCurM0 j4
+      base = mul add mul i4 3 j4 9
+      for d ulong 9 bound 9
+        idx = add base d
+        put gCurC0 idx sub mul get gCurC0 idx inv mm
+        put gCurC2 idx mul get gCurC2 idx inv
+      end
+    end
+  end
+end
+
+fn buildCurExcl exCh ulong to void
+  zeroCurArrs
+  cnt = ulong 0
+  for ch ulong 32 bound 32
+    if and eq get gHasCh ch 1 ne ch exCh
+      cnt = add cnt 1
+      addOneChainToCur ch
+    end
+  end
+  normCurArrs div 1.0f64 f64 cnt
+end
+
+note ============================================================
+note Exact 3x3 Symmetric GEVP Solver: B v = lam A v
+note ============================================================
+fn loadMatFromCur is2pp ulong d ulong dstA ulong to void
+  for i ulong 3 bound 3
+    for j ulong 3 bound 3
+      v = f64 0.0f64
+      idx = add mul add mul i 3 j 9 d
+      if eq is2pp 0
+        v = get gCurC0 idx
+      else
+        v = get gCurC2 idx
+      end
+      if eq dstA 1
+        put gMatA add mul i 3 j v
+      else
+        put gMatB add mul i 3 j v
+      end
+    end
+  end
+end
+
+fn invertL3 to void
+  i00 = div 1.0f64 get gMatL 0
+  i11 = div 1.0f64 get gMatL 4
+  i22 = div 1.0f64 get gMatL 8
+  i10 = neg mul get gMatL 3 mul i00 i11
+  i21 = neg mul get gMatL 7 mul i11 i22
+  i20 = neg mul add mul get gMatL 6 i00 mul get gMatL 7 i10 i22
+  put gMatLi 0 i00
+  put gMatLi 1 0.0f64
+  put gMatLi 2 0.0f64
+  put gMatLi 3 i10
+  put gMatLi 4 i11
+  put gMatLi 5 0.0f64
+  put gMatLi 6 i20
+  put gMatLi 7 i21
+  put gMatLi 8 i22
+end
+
+fn cholesky3 to bool
+  a00 = get gMatA 0
+  if le a00 0.000000000000000001f64
+    ret false
+  end
+  l00 = fSqrt a00
+  l10 = div get gMatA 3 l00
+  l20 = div get gMatA 6 l00
+  d11 = sub get gMatA 4 mul l10 l10
+  if le d11 0.000000000000000001f64
+    ret false
+  end
+  l11 = fSqrt d11
+  l21 = div sub get gMatA 7 mul l20 l10 l11
+  d22 = sub sub get gMatA 8 mul l20 l20 mul l21 l21
+  if le d22 0.000000000000000001f64
+    ret false
+  end
+  put gMatL 0 l00
+  put gMatL 1 0.0f64
+  put gMatL 2 0.0f64
+  put gMatL 3 l10
+  put gMatL 4 l11
+  put gMatL 5 0.0f64
+  put gMatL 6 l20
+  put gMatL 7 l21
+  put gMatL 8 fSqrt d22
+  invertL3
+  ret true
+end
+
+fn mulLiB to void
+  for i ulong 3 bound 3
+    for j ulong 3 bound 3
+      s = f64 0.0f64
+      for k ulong 3 bound 3
+        a = get gMatLi add mul i 3 k
+        b = get gMatB add mul k 3 j
+        s = add s mul a b
+      end
+      put gMatT add mul i 3 j s
+    end
+  end
+end
+
+fn mulTLiT to void
+  for i2 ulong 3 bound 3
+    for j2 ulong 3 bound 3
+      s2 = f64 0.0f64
+      for k2 ulong 3 bound 3
+        a2 = get gMatT add mul i2 3 k2
+        b2 = get gMatLi add mul j2 3 k2
+        s2 = add s2 mul a2 b2
+      end
+      put gMatM add mul i2 3 j2 s2
+    end
+  end
+end
+
+fn buildTransformedM to void
+  mulLiB
+  mulTLiT
+  m01 = mul 0.5f64 add get gMatM 1 get gMatM 3
+  m02 = mul 0.5f64 add get gMatM 2 get gMatM 6
+  m12 = mul 0.5f64 add get gMatM 5 get gMatM 7
+  put gMatM 1 m01
+  put gMatM 3 m01
+  put gMatM 2 m02
+  put gMatM 6 m02
+  put gMatM 5 m12
+  put gMatM 7 m12
+end
+
+fn jacobiUpdateOff p ulong q ulong c f64 s f64 to void
+  r = sub sub 3 p q
+  apr = get gMatM add mul p 3 r
+  aqr = get gMatM add mul q 3 r
+  npr = sub mul c apr mul s aqr
+  nqr = add mul s apr mul c aqr
+  put gMatM add mul p 3 r npr
+  put gMatM add mul r 3 p npr
+  put gMatM add mul q 3 r nqr
+  put gMatM add mul r 3 q nqr
+end
+
+fn jacobiRotate p ulong q ulong to void
+  app = get gMatM add mul p 3 p
+  aqq = get gMatM add mul q 3 q
+  apq = get gMatM add mul p 3 q
+  if le fAbs apq 0.0000000000000001f64
+    ret
+  end
+  tau = div sub aqq app mul 2.0f64 apq
+  t = f64 0.0f64
+  if ge tau 0.0f64
+    t = div 1.0f64 add tau fSqrt add 1.0f64 mul tau tau
+  else
+    t = div neg 1.0f64 sub fSqrt add 1.0f64 mul tau tau tau
+  end
+  c = div 1.0f64 fSqrt add 1.0f64 mul t t
+  put gMatM add mul p 3 p sub app mul t apq
+  put gMatM add mul q 3 q add aqq mul t apq
+  put gMatM add mul p 3 q 0.0f64
+  put gMatM add mul q 3 p 0.0f64
+  jacobiUpdateOff p q c mul t c
+end
+
+fn solveGevpMax is2pp ulong t0 ulong d ulong to f64
+  loadMatFromCur is2pp t0 1
+  loadMatFromCur is2pp d 0
+  if not cholesky3
+    ret neg 999.0f64
+  end
+  buildTransformedM
+  for sw ulong 24 bound 24
+    jacobiRotate 0 1
+    jacobiRotate 0 2
+    jacobiRotate 1 2
+  end
+  e0 = get gMatM 0
+  e1 = get gMatM 4
+  e2 = get gMatM 8
+  mx = e0
+  if gt e1 mx
+    mx = e1
+  end
+  if gt e2 mx
+    mx = e2
+  end
+  ret mx
+end
+
+fn jkSe fullV f64 to f64
+  nc = get gNCh 0
+  nf = f64 nc
+  s2 = f64 0.0f64
+  for ch ulong 32 bound 32
+    if eq get gHasCh ch 1
+      df = sub get gJkBuf ch fullV
+      s2 = add s2 mul df df
+    end
+  end
+  ret fSqrt mul div sub nf 1.0f64 nf s2
+end
+
+fn printSecName is2pp ulong to void
+  if eq is2pp 0
+    ostr tSec0
+  else
+    ostr tSec2
+  end
+end
+
+fn printApeName ch ulong to void
+  if eq ch 0
+    ostr tApe0
+    ret
+  end
+  if eq ch 1
+    ostr tApe1
+    ret
+  end
+  ostr tApe2
+end
+
+fn curDiag is2pp ulong ch ulong d ulong to f64
+  idx = add mul add mul ch 3 ch 9 d
+  if eq is2pp 0
+    ret get gCurC0 idx
+  end
+  ret get gCurC2 idx
+end
+
+fn saveObsFullJk obsIdx ulong valF f64 ok ulong to void
+  put gObsF obsIdx valF
+  put gObsFOk obsIdx ok
+  for k ulong 32 bound 32
+    if eq get gHasCh k 1
+      put gObsJ add mul obsIdx 32 k get gJkBuf k
+      put gObsOk add mul obsIdx 32 k ok
+    end
+  end
+end
+
+fn printSingleMass is2pp ulong ch ulong d ulong cFull f64 cNext f64 to void
+  if and lt d 8 and gt cFull 0.0f64 gt cNext 0.0f64
+    mF = fLog div cFull cNext
+    ok = ulong 1
+    for k2 ulong 32 bound 32
+      if eq get gHasCh k2 1
+        buildCurExcl k2
+        a1 = curDiag is2pp ch d
+        a2 = curDiag is2pp ch add d 1
+        if and gt a1 0.0f64 gt a2 0.0f64
+          put gJkBuf k2 fLog div a1 a2
+        else
+          ok = ulong 0
+        end
+      end
+    end
+    of64 mF
+    ostr tTab
+    if eq ok 1
+      of64 jkSe mF
+    else
+      ostr tNa
+    end
+    if and eq ch 2 eq d 0
+      if eq is2pp 0
+        saveObsFullJk 6 mF ok
+      else
+        saveObsFullJk 7 mF ok
+      end
+    end
+  else
+    ostr tNa
+    ostr tTab
+    ostr tNa
+  end
+end
+
+fn printCoshVal cPrev f64 cFull f64 cNext f64 hasPrev ulong to void
+  if and eq hasPrev 1 gt cFull 0.0f64
+    arg = div add cPrev cNext mul 2.0f64 cFull
+    if gt arg 1.0f64
+      of64 fAcosh arg
+      ret
+    end
+  end
+  ostr tNa
+end
+
+fn evalSingleRow is2pp ulong ch ulong d ulong to void
+  buildCurExcl 999
+  cFull = curDiag is2pp ch d
+  cNext = f64 0.0f64
+  cPrev = f64 0.0f64
+  if lt d 8
+    cNext = curDiag is2pp ch add d 1
+  end
+  if gt d 0
+    cPrev = curDiag is2pp ch sub d 1
+  end
+  for k ulong 32 bound 32
+    if eq get gHasCh k 1
+      buildCurExcl k
+      put gJkBuf k curDiag is2pp ch d
+    end
+  end
+  cErr = jkSe cFull
+  snr = f64 0.0f64
+  if gt cErr 0.00000000000001f64
+    snr = div cFull cErr
+  end
+  ostr tSCol
+  ostr tTab
+  printSecName is2pp
+  ostr tTab
+  printApeName ch
+  ostr tTab
+  odec d
+  ostr tTab
+  of64_8 cFull
+  ostr tTab
+  of64_8 cErr
+  ostr tTab
+  of64 snr
+  ostr tTab
+  printSingleMass is2pp ch d cFull cNext
+  ostr tTab
+  hp = ulong 0
+  if and gt d 0 lt d 8
+    hp = ulong 1
+  end
+  printCoshVal cPrev cFull cNext hp
+  ostr tNl
+  oflush
+end
+
+fn saveGevpObs is2pp ulong t0 ulong d ulong mF f64 okM ulong to void
+  if and eq t0 0 eq d 0
+    if eq is2pp 0
+      saveObsFullJk 0 mF okM
+    else
+      saveObsFullJk 3 mF okM
+    end
+  end
+  if and eq t0 0 eq d 1
+    if eq is2pp 0
+      saveObsFullJk 1 mF okM
+    else
+      saveObsFullJk 4 mF okM
+    end
+  end
+  if and eq t0 1 eq d 1
+    if eq is2pp 0
+      saveObsFullJk 2 mF okM
+    else
+      saveObsFullJk 5 mF okM
+    end
+  end
+end
+
+fn printGevpMass is2pp ulong t0 ulong d ulong lFull f64 lNext f64 to void
+  if and lt d 8 and gt lFull 0.0f64 gt lNext 0.0f64
+    mF = fLog div lFull lNext
+    okM = ulong 1
+    for k2 ulong 32 bound 32
+      if eq get gHasCh k2 1
+        buildCurExcl k2
+        a1 = solveGevpMax is2pp t0 d
+        a2 = solveGevpMax is2pp t0 add d 1
+        if and gt a1 0.0f64 gt a2 0.0f64
+          put gJkBuf k2 fLog div a1 a2
+        else
+          okM = ulong 0
+        end
+      end
+    end
+    of64 mF
+    ostr tTab
+    if eq okM 1
+      of64 jkSe mF
+    else
+      ostr tNa
+    end
+    saveGevpObs is2pp t0 d mF okM
+  else
+    ostr tNa
+    ostr tTab
+    ostr tNa
+  end
+end
+
+fn evalGevpRow is2pp ulong t0 ulong d ulong to void
+  buildCurExcl 999
+  lFull = solveGevpMax is2pp t0 d
+  lNext = f64 neg 999.0f64
+  lPrev = f64 neg 999.0f64
+  if lt d 8
+    lNext = solveGevpMax is2pp t0 add d 1
+  end
+  if gt d t0
+    lPrev = solveGevpMax is2pp t0 sub d 1
+  end
+  okL = ulong 1
+  if lt lFull neg 900.0f64
+    okL = ulong 0
+  end
+  for k ulong 32 bound 32
+    if eq get gHasCh k 1
+      buildCurExcl k
+      lv = solveGevpMax is2pp t0 d
+      if lt lv neg 900.0f64
+        okL = ulong 0
+      end
+      put gJkBuf k lv
+    end
+  end
+  ostr tGCol
+  ostr tTab
+  printSecName is2pp
+  ostr tTab
+  odec t0
+  ostr tTab
+  odec d
+  ostr tTab
+  if eq okL 0
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tNl
+    oflush
+    ret
+  end
+  lErr = jkSe lFull
+  snr = f64 0.0f64
+  if gt lErr 0.000000000001f64
+    snr = div lFull lErr
+  end
+  of64 lFull
+  ostr tTab
+  of64 lErr
+  ostr tTab
+  of64 snr
+  ostr tTab
+  printGevpMass is2pp t0 d lFull lNext
+  ostr tTab
+  hp = ulong 0
+  if and gt d t0 and lt d 8 gt lPrev neg 900.0f64
+    hp = ulong 1
+  end
+  printCoshVal lPrev lFull lNext hp
+  ostr tNl
+  oflush
+end
+
+fn curCreutz R ulong T ulong to f64
+  w11 = get gCurW add mul sub R 1 5 sub T 1
+  w00 = get gCurW add mul sub R 2 5 sub T 2
+  w10 = get gCurW add mul sub R 1 5 sub T 2
+  w01 = get gCurW add mul sub R 2 5 sub T 1
+  if or le w11 0.0f64 or le w00 0.0f64 or le w10 0.0f64 le w01 0.0f64
+    ret neg 999.0f64
+  end
+  ret neg fLog div mul w11 w00 mul w10 w01
+end
+
+fn evalCreutzRow R ulong T ulong to void
+  buildCurExcl 999
+  cF = curCreutz R T
+  ostr tCCol
+  ostr tTab
+  odec R
+  ostr tTab
+  odec T
+  ostr tTab
+  if le cF 0.0f64
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tNl
+    oflush
+    ret
+  end
+  ok = ulong 1
+  for k ulong 32 bound 32
+    if eq get gHasCh k 1
+      buildCurExcl k
+      cv = curCreutz R T
+      if le cv 0.0f64
+        ok = ulong 0
+      end
+      put gJkBuf k cv
+    end
+  end
+  of64 cF
+  ostr tTab
+  if eq ok 1
+    of64 jkSe cF
+  else
+    ostr tNa
+  end
+  ostr tTab
+  sqF = fSqrt cF
+  of64 sqF
+  ostr tTab
+  if eq ok 1
+    for k2 ulong 32 bound 32
+      if eq get gHasCh k2 1
+        put gJkBuf k2 fSqrt get gJkBuf k2
+      end
+    end
+    of64 jkSe sqF
+    if and eq R 4 eq T 3
+      saveObsFullJk 8 sqF 1
+    end
+    if and eq R 4 eq T 4
+      saveObsFullJk 9 sqF 1
+    end
+    if and eq R 5 eq T 4
+      saveObsFullJk 10 sqF 1
+    end
+    if and eq R 3 eq T 3
+      saveObsFullJk 11 sqF 1
+    end
+  else
+    ostr tNa
+  end
+  ostr tNl
+  oflush
+end
+
+fn printRatioName idx ulong to void
+  if eq idx 0
+    ostr tR0
+    ret
+  end
+  if eq idx 1
+    ostr tR1
+    ret
+  end
+  if eq idx 2
+    ostr tR2
+    ret
+  end
+  if eq idx 3
+    ostr tR3
+    ret
+  end
+  if eq idx 4
+    ostr tR4
+    ret
+  end
+  if eq idx 5
+    ostr tR5
+    ret
+  end
+  if eq idx 6
+    ostr tR6
+    ret
+  end
+  if eq idx 7
+    ostr tR7
+    ret
+  end
+  if eq idx 8
+    ostr tR8
+    ret
+  end
+  if eq idx 9
+    ostr tR9
+    ret
+  end
+  if eq idx 10
+    ostr tR10
+    ret
+  end
+  if eq idx 11
+    ostr tR11
+    ret
+  end
+  if eq idx 12
+    ostr tR12
+    ret
+  end
+  if eq idx 13
+    ostr tR13
+    ret
+  end
+  if eq idx 14
+    ostr tR14
+    ret
+  end
+  ostr tR15
+end
+
+fn printOneRatio nameIdx ulong aIdx ulong bIdx ulong isDiff ulong to void
+  ostr tRCol
+  ostr tTab
+  printRatioName nameIdx
+  ostr tTab
+  if or eq get gObsFOk aIdx 0 eq get gObsFOk bIdx 0
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tNl
+    oflush
+    ret
+  end
+  va = get gObsF aIdx
+  vb = get gObsF bIdx
+  if and eq isDiff 0 le fAbs vb 0.000000001f64
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tNl
+    oflush
+    ret
+  end
+  valF = f64 0.0f64
+  if eq isDiff 0
+    valF = div va vb
+  else
+    valF = sub va vb
+  end
+  for k ulong 32 bound 32
+    if eq get gHasCh k 1
+      ja = get gObsJ add mul aIdx 32 k
+      jb = get gObsJ add mul bIdx 32 k
+      if eq isDiff 0
+        put gJkBuf k div ja jb
+      else
+        put gJkBuf k sub ja jb
+      end
+    end
+  end
+  err = jkSe valF
+  sig = f64 0.0f64
+  if gt err 0.000000001f64
+    if eq isDiff 0
+      sig = div sub valF 1.0f64 err
+    else
+      sig = div valF err
+    end
+  end
+  of64 valF
+  ostr tTab
+  of64 err
+  ostr tTab
+  of64 sig
+  ostr tNl
+  oflush
+end
+
+fn computeMaxEVev nc ulong to f64
+  mx = f64 0.0f64
+  for i ulong 3 bound 3
+    e1 = f64 0.0f64
+    e2 = f64 0.0f64
+    for ch3 ulong 32 bound 32
+      if eq get gHasCh ch3 1
+        e1 = add e1 get gME1 add mul ch3 3 i
+        e2 = add e2 get gME2 add mul ch3 3 i
+      end
+    end
+    a1 = fAbs div e1 f64 nc
+    a2 = fAbs div e2 f64 nc
+    if gt a1 mx
+      mx = a1
+    end
+    if gt a2 mx
+      mx = a2
+    end
+  end
+  ret mx
+end
+
+fn computeP3Se sAll f64 nc ulong mAll f64 to f64
+  den = f64 sub nc 1
+  for ch2 ulong 32 bound 32
+    if eq get gHasCh ch2 1
+      put gJkBuf ch2 div sub sAll get gP3 ch2 den
+    end
+  end
+  ret jkSe mAll
+end
+
+fn printMetaSummary to void
+  nc = get gNCh 0
+  sAll = f64 0.0f64
+  sCold = f64 0.0f64
+  sHot = f64 0.0f64
+  nCold = ulong 0
+  nHot = ulong 0
+  maxU = f64 0.0f64
+  for ch ulong 32 bound 32
+    if eq get gHasCh ch 1
+      p = get gP3 ch
+      sAll = add sAll p
+      if eq and ch 1 0
+        sCold = add sCold p
+        nCold = add nCold 1
+      else
+        sHot = add sHot p
+        nHot = add nHot 1
+      end
+      if gt get gUErr ch maxU
+        maxU = get gUErr ch
+      end
+    end
+  end
+  mAll = div sAll f64 nc
+  mCold = f64 0.0f64
+  if gt nCold 0
+    mCold = div sCold f64 nCold
+  end
+  mHot = f64 0.0f64
+  if gt nHot 0
+    mHot = div sHot f64 nHot
+  end
+  ostr tMeta
+  ostr tTab
+  of64 get gBeta 0
+  ostr tTab
+  odec nc
+  ostr tTab
+  of64 mAll
+  ostr tTab
+  of64 computeP3Se sAll nc mAll
+  ostr tTab
+  of64 mCold
+  ostr tTab
+  of64 mHot
+  ostr tTab
+  of64 sub mCold mHot
+  ostr tTab
+  of64_8 maxU
+  ostr tTab
+  of64_8 computeMaxEVev nc
+  ostr tNl
+  oflush
+end
+
+fn main to int
+  for c ulong 32 bound 32
+    put gHasCh c 0
+  end
+  for o ulong 16 bound 16
+    put gObsFOk o 0
+  end
+  loadAllStdin
+  parseAllLines
+  if lt get gNCh 0 2
+    ret 64
+  end
+  ostr tHdr
+  ostr tMetaH
+  printMetaSummary
+  ostr tSColH
+  for sec ulong 2 bound 2
+    for ch ulong 3 bound 3
+      for d ulong 9 bound 9
+        evalSingleRow sec ch d
+      end
+    end
+  end
+  ostr tGColH
+  for sec2 ulong 2 bound 2
+    for d0 ulong 9 bound 9
+      evalGevpRow sec2 0 d0
+    end
+    for d1 ulong 8 bound 8
+      evalGevpRow sec2 1 add d1 1
+    end
+  end
+  ostr tCColH
+  for r ulong 4 bound 4
+    for t ulong 4 bound 4
+      evalCreutzRow add r 2 add t 2
+    end
+  end
+  ostr tRColH
+  printOneRatio 0 0 9 0
+  printOneRatio 1 0 10 0
+  printOneRatio 2 1 9 0
+  printOneRatio 3 2 9 0
+  printOneRatio 4 3 9 0
+  printOneRatio 5 3 10 0
+  printOneRatio 6 5 9 0
+  printOneRatio 7 3 0 0
+  printOneRatio 8 5 2 0
+  printOneRatio 9 7 6 0
+  printOneRatio 10 3 0 1
+  printOneRatio 11 5 2 1
+  printOneRatio 12 0 8 0
+  printOneRatio 13 3 8 0
+  printOneRatio 14 1 10 0
+  printOneRatio 15 4 10 0
+  ostr tDone
+  oflush
+  ret 0
+end

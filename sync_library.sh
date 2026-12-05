@@ -383,6 +383,7 @@ $ROOT/paper/yang_mills_su3_large_field_peierls.omp
 $ROOT/paper/yang_mills_su3_highstats_12op_gevp_scaling.omp
 $ROOT/paper/yang_mills_su3_balaban_block_step.omp
 $ROOT/paper/su3_factorized_balaban_rg_step.omp
+$ROOT/paper/yang_mills_su3_casimir_w1_gap_0385.omp
 "
 
 for c in $CAPSULES; do

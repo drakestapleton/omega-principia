@@ -357,6 +357,7 @@ $ROOT/paper/yang_mills_su3_sharp_5op_bridge.omp
 $ROOT/paper/ten_family_active_meta_invention_v20.omp
 $ROOT/paper/yang_mills_su3_sub35_canyon_spectrum.omp
 $ROOT/paper/directed_hypohamiltonian_discovery_v21.omp
+$ROOT/paper/yang_mills_su3_adjoint_frontier_bypass_balls.omp
 "
 
 for c in $CAPSULES; do

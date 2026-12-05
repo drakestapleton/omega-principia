@@ -381,6 +381,7 @@ $ROOT/paper/su3_two_eigenspace_dressed56d_canyon.omp
 $ROOT/paper/yang_mills_su3_widened_temporal_gap_0300.omp
 $ROOT/paper/yang_mills_su3_large_field_peierls.omp
 $ROOT/paper/yang_mills_su3_highstats_12op_gevp_scaling.omp
+$ROOT/paper/yang_mills_su3_balaban_block_step.omp
 "
 
 for c in $CAPSULES; do

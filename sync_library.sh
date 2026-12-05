@@ -363,6 +363,7 @@ $ROOT/paper/yang_mills_su3_sub30_canyon_nonrp_polyakov.omp
 $ROOT/paper/yang_mills_su2_audit_su3_pareto.omp
 $ROOT/paper/yang_mills_su3_exact_floor_blocked_rp.omp
 $ROOT/paper/asymptotic_64v_scaling_v22_v23.omp
+$ROOT/paper/yang_mills_su3_z3_triality_sub20_canyon.omp
 "
 
 for c in $CAPSULES; do

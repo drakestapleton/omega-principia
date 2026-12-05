@@ -377,6 +377,7 @@ $ROOT/paper/yang_mills_su3_z3_seam_kraft_sub10_canyon.omp
 $ROOT/paper/yang_mills_su3_dressed56d_sub9_canyon_barrier.omp
 $ROOT/paper/yang_mills_su3_gb10_sm121_ozaki_scaling.omp
 $ROOT/paper/yang_mills_su3_joint_h1_leaf_free_canyon.omp
+$ROOT/paper/su3_two_eigenspace_dressed56d_canyon.omp
 "
 
 for c in $CAPSULES; do

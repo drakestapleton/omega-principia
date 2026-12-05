@@ -8,10 +8,12 @@ discovered by Pure Seeded OM-2 + live 48-SM Blackwell GB10 (SM121):
   1. A(32, 12, 15) >= 638 (beats live Brouwer 630 by +8, beats Dot 633)
   2. A(32, 12, 13) >= 439 (beats live Brouwer 435 by +4)
   3. A(30, 12, 15) >= 309 (beats live Brouwer 304 by +5)
-  4. A(29, 12, 13) >= 155 (beats live Brouwer 154 by +1)
-  5. A(29, 12, 12) >= 129 (beats live Brouwer 121 by +8)
-  6. A(28, 12, 11) >= 71 (beats live Brouwer 65 by +6)
-  7. A(27, 12, 11) >= 58 (beats live Brouwer 54 by +4)
+  4. A(32, 12, 11) >= 216 (beats live Brouwer 215 by +1)
+  5. A(29, 12, 14) >= 176 (beats live Brouwer 174 by +2)
+  6. A(29, 12, 13) >= 155 (beats live Brouwer 154 by +1)
+  7. A(29, 12, 12) >= 129 (beats live Brouwer 121 by +8)
+  8. A(28, 12, 11) >= 71 (beats live Brouwer 65 by +6)
+  9. A(27, 12, 11) >= 58 (beats live Brouwer 54 by +4)
 
 Proof architecture (100% kernel-reduced, 0 sorry, 0 native_decide, standard core axioms only):
   * Canonical bitwise semantics: weightN, hammingDistN, overlapN, IsConstantWeightCode
@@ -1274,6 +1276,363 @@ theorem world_record_A_30_12_15 :
 
 
 -- ============================================================
+-- Record: A(32, 12, 11) >= 216 (beats 215, Brouwer=215)
+-- ============================================================
+
+def dir_A_32_12_11_c0 : List Nat :=
+[
+  0x000bdd18, 0x00614717, 0x003fa8c0, 0x0070186f, 0x003a03bc, 0x038a0663, 0x030187cc, 0x03077803,
+  0x1f500303, 0x02b1681c, 0x01d1f060, 0x038c30d8, 0x0000ebe3, 0x146e00a3, 0x0fe00074, 0x168e050c,
+  0x18061ee0, 0x19816f00, 0x638b8014, 0xa1fc000c, 0x180a281f, 0x0c57801c, 0x1870c5c0, 0x1afa1800,
+  0x1401b8b4, 0x1c303618, 0x1581c00f, 0x1b0dc0a0, 0x24945491, 0x2498624a, 0x24a48a45, 0x24a89132
+]
+
+theorem dir_A_32_12_11_v0 : checkValidList 32 11 dir_A_32_12_11_c0 = true := rfl
+theorem dir_A_32_12_11_p0 : checkPairs 12 dir_A_32_12_11_c0 = true := rfl
+theorem dir_A_32_12_11_ok0 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c0 :=
+  direct_chunk_sound 32 12 11 (by decide) (by decide) dir_A_32_12_11_c0 dir_A_32_12_11_v0 dir_A_32_12_11_p0
+
+def dir_A_32_12_11_c1 : List Nat :=
+[
+  0x24c52129, 0x24c90c86, 0x2513118a, 0x25190a31, 0x25224c52, 0x25286185, 0x2542a226, 0x25489449,
+  0x2612a151, 0x26148c2a, 0x26231425, 0x26252292, 0x26424a89, 0x26445146, 0x28929229, 0x2894a186,
+  0x28a30991, 0x28a5144a, 0x28c26445, 0x28c44a32, 0x29144949, 0x29185426, 0x2924a431, 0x29288a8a,
+  0x29451285, 0x29492152, 0x2a130a46, 0x2a192489, 0x2a22612a, 0x2a285251, 0x2a429492, 0x2a488925
+]
+
+theorem dir_A_32_12_11_v1 : checkValidList 32 11 dir_A_32_12_11_c1 = true := rfl
+theorem dir_A_32_12_11_p1 : checkPairs 12 dir_A_32_12_11_c1 = true := rfl
+theorem dir_A_32_12_11_ok1 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c1 :=
+  direct_chunk_sound 32 12 11 (by decide) (by decide) dir_A_32_12_11_c1 dir_A_32_12_11_v1 dir_A_32_12_11_p1
+
+def dir_A_32_12_11_c2 : List Nat :=
+[
+  0x30932432, 0x30991145, 0x30a25286, 0x30a84c29, 0x30c2894a, 0x30c8a291, 0x31128c85, 0x31149252,
+  0x31232249, 0x31250926, 0x31425131, 0x3144648a, 0x32146225, 0x32184992, 0x32249189, 0x3228a446,
+  0x32450c51, 0x3249122a, 0x44928a92, 0x4498a425, 0x44a32146, 0x44a91289, 0x44c2542a, 0x44c84951,
+  0x45125245, 0x45146132, 0x45228929, 0x45249486, 0x45432491, 0x45450a4a, 0x46150985, 0x46191452
+]
+
+theorem dir_A_32_12_11_v2 : checkValidList 32 11 dir_A_32_12_11_c2 = true := rfl
+theorem dir_A_32_12_11_p2 : checkPairs 12 dir_A_32_12_11_c2 = true := rfl
+theorem dir_A_32_12_11_ok2 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c2 :=
+  direct_chunk_sound 32 12 11 (by decide) (by decide) dir_A_32_12_11_c2 dir_A_32_12_11_v2 dir_A_32_12_11_p2
+
+def dir_A_32_12_11_c3 : List Nat :=
+[
+  0x46246449, 0x46284a26, 0x46449231, 0x4648a18a, 0x48952251, 0x4899092a, 0x48a45125, 0x48a86492,
+  0x48c48c89, 0x48c89246, 0x4912a44a, 0x49189191, 0x49231232, 0x49290c45, 0x49424986, 0x49486229,
+  0x4a124c31, 0x4a14528a, 0x4a22a285, 0x4a248952, 0x4a431149, 0x4a452426, 0x50926189, 0x50944c46,
+  0x50a29451, 0x50a4a22a, 0x50c30a25, 0x50c51192, 0x51151429, 0x51192286, 0x51244a91, 0x5128514a
+]
+
+theorem dir_A_32_12_11_v3 : checkValidList 32 11 dir_A_32_12_11_c3 = true := rfl
+theorem dir_A_32_12_11_p3 : checkPairs 12 dir_A_32_12_11_c3 = true := rfl
+theorem dir_A_32_12_11_ok3 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c3 :=
+  direct_chunk_sound 32 12 11 (by decide) (by decide) dir_A_32_12_11_c3 dir_A_32_12_11_v3 dir_A_32_12_11_p3
+
+def dir_A_32_12_11_c4 : List Nat :=
+[
+  0x5144a145, 0x51488c32, 0x52129126, 0x52188a49, 0x52230c8a, 0x52292131, 0x52426252, 0x52485485,
+  0x005e3701, 0xe03006c3, 0xe280d8c0, 0xc28000bf, 0xb40ef000, 0xd58005e0, 0x84930c49, 0x84951226,
+  0x84a26231, 0x84a4498a, 0x84c29185, 0x84c4a452, 0x8514a289, 0x85188946, 0x85251151, 0x8529242a,
+  0x85444c25, 0x85485292, 0x86126486, 0x86185129, 0x8622924a, 0x86288c91, 0x86430932, 0x86492245
+]
+
+theorem dir_A_32_12_11_v4 : checkValidList 32 11 dir_A_32_12_11_c4 = true := rfl
+theorem dir_A_32_12_11_p4 : checkPairs 12 dir_A_32_12_11_c4 = true := rfl
+theorem dir_A_32_12_11_ok4 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c4 :=
+  direct_chunk_sound 32 12 11 (by decide) (by decide) dir_A_32_12_11_c4 dir_A_32_12_11_v4 dir_A_32_12_11_p4
+
+def dir_A_32_12_11_c5 : List Nat :=
+[
+  0x88925152, 0x03303da0, 0x88a28c26, 0x88a8a149, 0x88c3228a, 0x88c91431, 0x89132125, 0x89150c92,
+  0x89225489, 0x89246246, 0x89428a51, 0x8944912a, 0x8a149445, 0x8a18a232, 0x8a250a29, 0x8a291186,
+  0x8a446191, 0x8a484c4a, 0x90948931, 0x9098948a, 0x90a52485, 0x90a90a52, 0x90c45249, 0x90c86126,
+  0x91124a2a, 0x91186451, 0x9122a192, 0x91289225, 0x91431446, 0x91490989, 0x92131291, 0x9215214a
+]
+
+theorem dir_A_32_12_11_v5 : checkValidList 32 11 dir_A_32_12_11_c5 = true := rfl
+theorem dir_A_32_12_11_p5 : checkPairs 12 dir_A_32_12_11_c5 = true := rfl
+theorem dir_A_32_12_11_ok5 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c5 :=
+  direct_chunk_sound 32 12 11 (by decide) (by decide) dir_A_32_12_11_c5 dir_A_32_12_11_v5 dir_A_32_12_11_p5
+
+def dir_A_32_12_11_c6 : List Nat :=
+[
+  0x92224945, 0x92245432, 0x9242a429, 0x92448a86, 0xa0003774, 0xa06180f8, 0x605dc003, 0x635600e0,
+  0x6c01c660, 0xcd80380c, 0xec6a0500, 0x7c0c00d4, 0xc00f406c, 0x60663814, 0xc0719b00, 0xe30c2e00,
+  0x74003d03, 0xd800c31c, 0xf7314000, 0x62d00718, 0x03e6c300, 0xbc502860, 0xf9860003, 0x88984a85
+]
+
+theorem dir_A_32_12_11_v6 : checkValidList 32 11 dir_A_32_12_11_c6 = true := rfl
+theorem dir_A_32_12_11_p6 : checkPairs 12 dir_A_32_12_11_c6 = true := rfl
+theorem dir_A_32_12_11_ok6 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_c6 :=
+  direct_chunk_sound 32 12 11 (by decide) (by decide) dir_A_32_12_11_c6 dir_A_32_12_11_v6 dir_A_32_12_11_p6
+
+theorem dir_A_32_12_11_x_0_1 : checkCross 12 dir_A_32_12_11_c1 dir_A_32_12_11_c0 = true := rfl
+theorem dir_A_32_12_11_x_0_2 : checkCross 12 dir_A_32_12_11_c2 dir_A_32_12_11_c0 = true := rfl
+theorem dir_A_32_12_11_x_0_3 : checkCross 12 dir_A_32_12_11_c3 dir_A_32_12_11_c0 = true := rfl
+theorem dir_A_32_12_11_x_0_4 : checkCross 12 dir_A_32_12_11_c4 dir_A_32_12_11_c0 = true := rfl
+theorem dir_A_32_12_11_x_0_5 : checkCross 12 dir_A_32_12_11_c5 dir_A_32_12_11_c0 = true := rfl
+theorem dir_A_32_12_11_x_0_6 : checkCross 12 dir_A_32_12_11_c6 dir_A_32_12_11_c0 = true := rfl
+theorem dir_A_32_12_11_x_1_2 : checkCross 12 dir_A_32_12_11_c2 dir_A_32_12_11_c1 = true := rfl
+theorem dir_A_32_12_11_x_1_3 : checkCross 12 dir_A_32_12_11_c3 dir_A_32_12_11_c1 = true := rfl
+theorem dir_A_32_12_11_x_1_4 : checkCross 12 dir_A_32_12_11_c4 dir_A_32_12_11_c1 = true := rfl
+theorem dir_A_32_12_11_x_1_5 : checkCross 12 dir_A_32_12_11_c5 dir_A_32_12_11_c1 = true := rfl
+theorem dir_A_32_12_11_x_1_6 : checkCross 12 dir_A_32_12_11_c6 dir_A_32_12_11_c1 = true := rfl
+theorem dir_A_32_12_11_x_2_3 : checkCross 12 dir_A_32_12_11_c3 dir_A_32_12_11_c2 = true := rfl
+theorem dir_A_32_12_11_x_2_4 : checkCross 12 dir_A_32_12_11_c4 dir_A_32_12_11_c2 = true := rfl
+theorem dir_A_32_12_11_x_2_5 : checkCross 12 dir_A_32_12_11_c5 dir_A_32_12_11_c2 = true := rfl
+theorem dir_A_32_12_11_x_2_6 : checkCross 12 dir_A_32_12_11_c6 dir_A_32_12_11_c2 = true := rfl
+theorem dir_A_32_12_11_x_3_4 : checkCross 12 dir_A_32_12_11_c4 dir_A_32_12_11_c3 = true := rfl
+theorem dir_A_32_12_11_x_3_5 : checkCross 12 dir_A_32_12_11_c5 dir_A_32_12_11_c3 = true := rfl
+theorem dir_A_32_12_11_x_3_6 : checkCross 12 dir_A_32_12_11_c6 dir_A_32_12_11_c3 = true := rfl
+theorem dir_A_32_12_11_x_4_5 : checkCross 12 dir_A_32_12_11_c5 dir_A_32_12_11_c4 = true := rfl
+theorem dir_A_32_12_11_x_4_6 : checkCross 12 dir_A_32_12_11_c6 dir_A_32_12_11_c4 = true := rfl
+theorem dir_A_32_12_11_x_5_6 : checkCross 12 dir_A_32_12_11_c6 dir_A_32_12_11_c5 = true := rfl
+
+def dir_A_32_12_11_s6 : List Nat := dir_A_32_12_11_c6
+theorem dir_A_32_12_11_sok6 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_s6 := dir_A_32_12_11_ok6
+def dir_A_32_12_11_s5 : List Nat := dir_A_32_12_11_c5 ++ dir_A_32_12_11_s6
+theorem dir_A_32_12_11_xs_5 : ∀ x ∈ dir_A_32_12_11_c5, ∀ y ∈ dir_A_32_12_11_s6, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c6 (fun u hu => (dir_A_32_12_11_ok6.1 u hu).1) dir_A_32_12_11_c5 (fun u hu => (dir_A_32_12_11_ok5.1 u hu).1) dir_A_32_12_11_x_5_6 x hx y hy
+theorem dir_A_32_12_11_sok5 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_s5 :=
+  code_append_sound 32 12 11 dir_A_32_12_11_c5 dir_A_32_12_11_s6 dir_A_32_12_11_ok5 dir_A_32_12_11_sok6 dir_A_32_12_11_xs_5
+
+def dir_A_32_12_11_s4 : List Nat := dir_A_32_12_11_c4 ++ dir_A_32_12_11_s5
+theorem dir_A_32_12_11_xs_4 : ∀ x ∈ dir_A_32_12_11_c4, ∀ y ∈ dir_A_32_12_11_s5, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h5 | hrest5
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c5 (fun u hu => (dir_A_32_12_11_ok5.1 u hu).1) dir_A_32_12_11_c4 (fun u hu => (dir_A_32_12_11_ok4.1 u hu).1) dir_A_32_12_11_x_4_5 x hx y h5
+  exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c6 (fun u hu => (dir_A_32_12_11_ok6.1 u hu).1) dir_A_32_12_11_c4 (fun u hu => (dir_A_32_12_11_ok4.1 u hu).1) dir_A_32_12_11_x_4_6 x hx y hrest5
+theorem dir_A_32_12_11_sok4 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_s4 :=
+  code_append_sound 32 12 11 dir_A_32_12_11_c4 dir_A_32_12_11_s5 dir_A_32_12_11_ok4 dir_A_32_12_11_sok5 dir_A_32_12_11_xs_4
+
+def dir_A_32_12_11_s3 : List Nat := dir_A_32_12_11_c3 ++ dir_A_32_12_11_s4
+theorem dir_A_32_12_11_xs_3 : ∀ x ∈ dir_A_32_12_11_c3, ∀ y ∈ dir_A_32_12_11_s4, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h4 | hrest4
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c4 (fun u hu => (dir_A_32_12_11_ok4.1 u hu).1) dir_A_32_12_11_c3 (fun u hu => (dir_A_32_12_11_ok3.1 u hu).1) dir_A_32_12_11_x_3_4 x hx y h4
+  rcases List.mem_append.mp hrest4 with h5 | hrest5
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c5 (fun u hu => (dir_A_32_12_11_ok5.1 u hu).1) dir_A_32_12_11_c3 (fun u hu => (dir_A_32_12_11_ok3.1 u hu).1) dir_A_32_12_11_x_3_5 x hx y h5
+  exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c6 (fun u hu => (dir_A_32_12_11_ok6.1 u hu).1) dir_A_32_12_11_c3 (fun u hu => (dir_A_32_12_11_ok3.1 u hu).1) dir_A_32_12_11_x_3_6 x hx y hrest5
+theorem dir_A_32_12_11_sok3 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_s3 :=
+  code_append_sound 32 12 11 dir_A_32_12_11_c3 dir_A_32_12_11_s4 dir_A_32_12_11_ok3 dir_A_32_12_11_sok4 dir_A_32_12_11_xs_3
+
+def dir_A_32_12_11_s2 : List Nat := dir_A_32_12_11_c2 ++ dir_A_32_12_11_s3
+theorem dir_A_32_12_11_xs_2 : ∀ x ∈ dir_A_32_12_11_c2, ∀ y ∈ dir_A_32_12_11_s3, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h3 | hrest3
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c3 (fun u hu => (dir_A_32_12_11_ok3.1 u hu).1) dir_A_32_12_11_c2 (fun u hu => (dir_A_32_12_11_ok2.1 u hu).1) dir_A_32_12_11_x_2_3 x hx y h3
+  rcases List.mem_append.mp hrest3 with h4 | hrest4
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c4 (fun u hu => (dir_A_32_12_11_ok4.1 u hu).1) dir_A_32_12_11_c2 (fun u hu => (dir_A_32_12_11_ok2.1 u hu).1) dir_A_32_12_11_x_2_4 x hx y h4
+  rcases List.mem_append.mp hrest4 with h5 | hrest5
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c5 (fun u hu => (dir_A_32_12_11_ok5.1 u hu).1) dir_A_32_12_11_c2 (fun u hu => (dir_A_32_12_11_ok2.1 u hu).1) dir_A_32_12_11_x_2_5 x hx y h5
+  exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c6 (fun u hu => (dir_A_32_12_11_ok6.1 u hu).1) dir_A_32_12_11_c2 (fun u hu => (dir_A_32_12_11_ok2.1 u hu).1) dir_A_32_12_11_x_2_6 x hx y hrest5
+theorem dir_A_32_12_11_sok2 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_s2 :=
+  code_append_sound 32 12 11 dir_A_32_12_11_c2 dir_A_32_12_11_s3 dir_A_32_12_11_ok2 dir_A_32_12_11_sok3 dir_A_32_12_11_xs_2
+
+def dir_A_32_12_11_s1 : List Nat := dir_A_32_12_11_c1 ++ dir_A_32_12_11_s2
+theorem dir_A_32_12_11_xs_1 : ∀ x ∈ dir_A_32_12_11_c1, ∀ y ∈ dir_A_32_12_11_s2, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h2 | hrest2
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c2 (fun u hu => (dir_A_32_12_11_ok2.1 u hu).1) dir_A_32_12_11_c1 (fun u hu => (dir_A_32_12_11_ok1.1 u hu).1) dir_A_32_12_11_x_1_2 x hx y h2
+  rcases List.mem_append.mp hrest2 with h3 | hrest3
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c3 (fun u hu => (dir_A_32_12_11_ok3.1 u hu).1) dir_A_32_12_11_c1 (fun u hu => (dir_A_32_12_11_ok1.1 u hu).1) dir_A_32_12_11_x_1_3 x hx y h3
+  rcases List.mem_append.mp hrest3 with h4 | hrest4
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c4 (fun u hu => (dir_A_32_12_11_ok4.1 u hu).1) dir_A_32_12_11_c1 (fun u hu => (dir_A_32_12_11_ok1.1 u hu).1) dir_A_32_12_11_x_1_4 x hx y h4
+  rcases List.mem_append.mp hrest4 with h5 | hrest5
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c5 (fun u hu => (dir_A_32_12_11_ok5.1 u hu).1) dir_A_32_12_11_c1 (fun u hu => (dir_A_32_12_11_ok1.1 u hu).1) dir_A_32_12_11_x_1_5 x hx y h5
+  exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c6 (fun u hu => (dir_A_32_12_11_ok6.1 u hu).1) dir_A_32_12_11_c1 (fun u hu => (dir_A_32_12_11_ok1.1 u hu).1) dir_A_32_12_11_x_1_6 x hx y hrest5
+theorem dir_A_32_12_11_sok1 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_s1 :=
+  code_append_sound 32 12 11 dir_A_32_12_11_c1 dir_A_32_12_11_s2 dir_A_32_12_11_ok1 dir_A_32_12_11_sok2 dir_A_32_12_11_xs_1
+
+def dir_A_32_12_11_s0 : List Nat := dir_A_32_12_11_c0 ++ dir_A_32_12_11_s1
+theorem dir_A_32_12_11_xs_0 : ∀ x ∈ dir_A_32_12_11_c0, ∀ y ∈ dir_A_32_12_11_s1, x ≠ y ∧ 12 ≤ hammingDistN 32 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h1 | hrest1
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c1 (fun u hu => (dir_A_32_12_11_ok1.1 u hu).1) dir_A_32_12_11_c0 (fun u hu => (dir_A_32_12_11_ok0.1 u hu).1) dir_A_32_12_11_x_0_1 x hx y h1
+  rcases List.mem_append.mp hrest1 with h2 | hrest2
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c2 (fun u hu => (dir_A_32_12_11_ok2.1 u hu).1) dir_A_32_12_11_c0 (fun u hu => (dir_A_32_12_11_ok0.1 u hu).1) dir_A_32_12_11_x_0_2 x hx y h2
+  rcases List.mem_append.mp hrest2 with h3 | hrest3
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c3 (fun u hu => (dir_A_32_12_11_ok3.1 u hu).1) dir_A_32_12_11_c0 (fun u hu => (dir_A_32_12_11_ok0.1 u hu).1) dir_A_32_12_11_x_0_3 x hx y h3
+  rcases List.mem_append.mp hrest3 with h4 | hrest4
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c4 (fun u hu => (dir_A_32_12_11_ok4.1 u hu).1) dir_A_32_12_11_c0 (fun u hu => (dir_A_32_12_11_ok0.1 u hu).1) dir_A_32_12_11_x_0_4 x hx y h4
+  rcases List.mem_append.mp hrest4 with h5 | hrest5
+  · exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c5 (fun u hu => (dir_A_32_12_11_ok5.1 u hu).1) dir_A_32_12_11_c0 (fun u hu => (dir_A_32_12_11_ok0.1 u hu).1) dir_A_32_12_11_x_0_5 x hx y h5
+  exact checkCross_sound 32 12 (by decide) (by decide) dir_A_32_12_11_c6 (fun u hu => (dir_A_32_12_11_ok6.1 u hu).1) dir_A_32_12_11_c0 (fun u hu => (dir_A_32_12_11_ok0.1 u hu).1) dir_A_32_12_11_x_0_6 x hx y hrest5
+theorem dir_A_32_12_11_sok0 : IsConstantWeightCode 32 12 11 dir_A_32_12_11_s0 :=
+  code_append_sound 32 12 11 dir_A_32_12_11_c0 dir_A_32_12_11_s1 dir_A_32_12_11_ok0 dir_A_32_12_11_sok1 dir_A_32_12_11_xs_0
+
+def code_A_32_12_11 : List Nat := dir_A_32_12_11_s0
+
+theorem world_record_A_32_12_11 :
+    ∃ C : List Nat, IsConstantWeightCode 32 12 11 C ∧ C.length = 216 ∧ 216 > 215 := by
+  refine ⟨code_A_32_12_11, dir_A_32_12_11_sok0, rfl, by decide⟩
+
+
+-- ============================================================
+-- Record: A(29, 12, 14) >= 176 (beats 174, Brouwer=174)
+-- ============================================================
+
+def dir_A_29_12_14_c0 : List Nat :=
+[
+  0x102b63d3, 0x004cf75a, 0x005687e7, 0x0099aeb5, 0x00ad0fce, 0x10c37f44, 0x00f954f8, 0x11131d6b,
+  0x013aee46, 0x015a1f9c, 0x1169c70d, 0x116690bb, 0x0186bec9, 0x11a1b25e, 0x01cfc2d4, 0x01e64f13,
+  0x11f2a9d0, 0x123cc9e2, 0x02663ad6, 0x026fec30, 0x1272f268, 0x02759c8d, 0x1287e0a7, 0x10bc9555,
+  0x12b42f38, 0x02c9e9c9, 0x02d38e5a, 0x02dd2176, 0x1304eb55, 0x030d3d93, 0x0323c99e, 0x13305697
+]
+
+theorem dir_A_29_12_14_v0 : checkValidList 29 14 dir_A_29_12_14_c0 = true := rfl
+theorem dir_A_29_12_14_p0 : checkPairs 12 dir_A_29_12_14_c0 = true := rfl
+theorem dir_A_29_12_14_ok0 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_c0 :=
+  direct_chunk_sound 29 12 14 (by decide) (by decide) dir_A_29_12_14_c0 dir_A_29_12_14_v0 dir_A_29_12_14_p0
+
+def dir_A_29_12_14_c1 : List Nat :=
+[
+  0x034324fd, 0x037e6185, 0x138b5a31, 0x039f85a8, 0x13ac644b, 0x13cc8e26, 0x13e513e0, 0x03f1f502,
+  0x140af8dc, 0x042dda17, 0x0430cfd9, 0x043e453e, 0x0479b3c4, 0x14cc34ad, 0x14df9860, 0x04e2d68e,
+  0x04e5a4d3, 0x04eb391a, 0x0437aaaa, 0x15603e71, 0x0589cd72, 0x05939393, 0x05a079c7, 0x05a71cb4,
+  0x0bc85565, 0x15ba02cd, 0x160996cb, 0x161a3b07, 0x16277588, 0x1647833c, 0x064e4e4d, 0x1660ad4e
+]
+
+theorem dir_A_29_12_14_v1 : checkValidList 29 14 dir_A_29_12_14_c1 = true := rfl
+theorem dir_A_29_12_14_p1 : checkPairs 12 dir_A_29_12_14_c1 = true := rfl
+theorem dir_A_29_12_14_ok1 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_c1 :=
+  direct_chunk_sound 29 12 14 (by decide) (by decide) dir_A_29_12_14_c1 dir_A_29_12_14_v1 dir_A_29_12_14_p1
+
+def dir_A_29_12_14_c2 : List Nat :=
+[
+  0x0681671f, 0x168609db, 0x06bb4c83, 0x06e84bb4, 0x06fc830b, 0x1716b452, 0x15aee320, 0x1742cda1,
+  0x075888d7, 0x176b5046, 0x07993c4c, 0x07ca27c2, 0x07e3aa05, 0x07e4d858, 0x1815a1f9, 0x18065bad,
+  0x085bb42e, 0x18618fb2, 0x08686c9f, 0x087c8a7c, 0x189d4723, 0x08b4e396, 0x08e7c16a, 0x08f32789,
+  0x091e4cf1, 0x09397934, 0x0943f853, 0x1964e4e4, 0x198275b2, 0x0991c4cf, 0x09982b5b, 0x09bf30c2
+]
+
+theorem dir_A_29_12_14_v2 : checkValidList 29 14 dir_A_29_12_14_c2 = true := rfl
+theorem dir_A_29_12_14_p2 : checkPairs 12 dir_A_29_12_14_c2 = true := rfl
+theorem dir_A_29_12_14_ok2 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_c2 :=
+  direct_chunk_sound 29 12 14 (by decide) (by decide) dir_A_29_12_14_c2 dir_A_29_12_14_v2 dir_A_29_12_14_p2
+
+def dir_A_29_12_14_c3 : List Nat :=
+[
+  0x09c5ad1c, 0x19cb0987, 0x19d62235, 0x09f8da81, 0x0a055c7e, 0x0a16ed0b, 0x1a1867cc, 0x0a1f029f,
+  0x0a714b47, 0x0ac4c6b9, 0x1ad038e3, 0x0ad75990, 0x0aed720c, 0x1b139ac4, 0x0b272726, 0x0b40b38f,
+  0x1b4e3948, 0x0b5ac332, 0x0b5da641, 0x0b7405da, 0x0ba16ed0, 0x0bb58833, 0x1bf24c0c, 0x0c132dd6,
+  0x0c34364f, 0x0c4eab91, 0x0c5a51cb, 0x1c73c095, 0x0e239571, 0x0c9bcb0c, 0x0c9c9c9a, 0x15554ec2
+]
+
+theorem dir_A_29_12_14_v3 : checkValidList 29 14 dir_A_29_12_14_c3 = true := rfl
+theorem dir_A_29_12_14_p3 : checkPairs 12 dir_A_29_12_14_c3 = true := rfl
+theorem dir_A_29_12_14_ok3 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_c3 :=
+  direct_chunk_sound 29 12 14 (by decide) (by decide) dir_A_29_12_14_c3 dir_A_29_12_14_v3 dir_A_29_12_14_p3
+
+def dir_A_29_12_14_c4 : List Nat :=
+[
+  0x0cb25a72, 0x0cc11add, 0x1cc8e247, 0x1d028e1f, 0x0d0b7685, 0x072ca69c, 0x1d38a583, 0x0d62635c,
+  0x0d6b8cc8, 0x0d769906, 0x0dad4199, 0x1dd09748, 0x0df90616, 0x0e2d28e5, 0x0e39e05a, 0x0e4dc586,
+  0x0e50fe14, 0x1e590d19, 0x1e646133, 0x0e7e16a0, 0x0e85bb42, 0x1eb101ae, 0x0ed6a0cc, 0x0f26c2c3,
+  0x0f285f0a, 0x0f323899, 0x0f8e6816, 0x1f936141, 0x0f940f85, 0x0fc7140b, 0x0fc9b0b0, 0x00b7685d
+]
+
+theorem dir_A_29_12_14_v4 : checkValidList 29 14 dir_A_29_12_14_c4 = true := rfl
+theorem dir_A_29_12_14_p4 : checkPairs 12 dir_A_29_12_14_c4 = true := rfl
+theorem dir_A_29_12_14_ok4 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_c4 :=
+  direct_chunk_sound 29 12 14 (by decide) (by decide) dir_A_29_12_14_c4 dir_A_29_12_14_v4 dir_A_29_12_14_p4
+
+def dir_A_29_12_14_c5 : List Nat :=
+[
+  0x10d0d93e, 0x06b5c664, 0x0396534e, 0x050fa14f, 0x05557329, 0x05dae419, 0x069c72d1, 0x073f0b50,
+  0x1aaa9398, 0x18a1fc29, 0x0937d618, 0x0cfc6d40, 0x1f1cd00d, 0x02aa986f, 0x1d0c13d6, 0x1c8f2658
+]
+
+theorem dir_A_29_12_14_v5 : checkValidList 29 14 dir_A_29_12_14_c5 = true := rfl
+theorem dir_A_29_12_14_p5 : checkPairs 12 dir_A_29_12_14_c5 = true := rfl
+theorem dir_A_29_12_14_ok5 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_c5 :=
+  direct_chunk_sound 29 12 14 (by decide) (by decide) dir_A_29_12_14_c5 dir_A_29_12_14_v5 dir_A_29_12_14_p5
+
+theorem dir_A_29_12_14_x_0_1 : checkCross 12 dir_A_29_12_14_c1 dir_A_29_12_14_c0 = true := rfl
+theorem dir_A_29_12_14_x_0_2 : checkCross 12 dir_A_29_12_14_c2 dir_A_29_12_14_c0 = true := rfl
+theorem dir_A_29_12_14_x_0_3 : checkCross 12 dir_A_29_12_14_c3 dir_A_29_12_14_c0 = true := rfl
+theorem dir_A_29_12_14_x_0_4 : checkCross 12 dir_A_29_12_14_c4 dir_A_29_12_14_c0 = true := rfl
+theorem dir_A_29_12_14_x_0_5 : checkCross 12 dir_A_29_12_14_c5 dir_A_29_12_14_c0 = true := rfl
+theorem dir_A_29_12_14_x_1_2 : checkCross 12 dir_A_29_12_14_c2 dir_A_29_12_14_c1 = true := rfl
+theorem dir_A_29_12_14_x_1_3 : checkCross 12 dir_A_29_12_14_c3 dir_A_29_12_14_c1 = true := rfl
+theorem dir_A_29_12_14_x_1_4 : checkCross 12 dir_A_29_12_14_c4 dir_A_29_12_14_c1 = true := rfl
+theorem dir_A_29_12_14_x_1_5 : checkCross 12 dir_A_29_12_14_c5 dir_A_29_12_14_c1 = true := rfl
+theorem dir_A_29_12_14_x_2_3 : checkCross 12 dir_A_29_12_14_c3 dir_A_29_12_14_c2 = true := rfl
+theorem dir_A_29_12_14_x_2_4 : checkCross 12 dir_A_29_12_14_c4 dir_A_29_12_14_c2 = true := rfl
+theorem dir_A_29_12_14_x_2_5 : checkCross 12 dir_A_29_12_14_c5 dir_A_29_12_14_c2 = true := rfl
+theorem dir_A_29_12_14_x_3_4 : checkCross 12 dir_A_29_12_14_c4 dir_A_29_12_14_c3 = true := rfl
+theorem dir_A_29_12_14_x_3_5 : checkCross 12 dir_A_29_12_14_c5 dir_A_29_12_14_c3 = true := rfl
+theorem dir_A_29_12_14_x_4_5 : checkCross 12 dir_A_29_12_14_c5 dir_A_29_12_14_c4 = true := rfl
+
+def dir_A_29_12_14_s5 : List Nat := dir_A_29_12_14_c5
+theorem dir_A_29_12_14_sok5 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_s5 := dir_A_29_12_14_ok5
+def dir_A_29_12_14_s4 : List Nat := dir_A_29_12_14_c4 ++ dir_A_29_12_14_s5
+theorem dir_A_29_12_14_xs_4 : ∀ x ∈ dir_A_29_12_14_c4, ∀ y ∈ dir_A_29_12_14_s5, x ≠ y ∧ 12 ≤ hammingDistN 29 x y := by
+  intro x hx y hy
+  exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c5 (fun u hu => (dir_A_29_12_14_ok5.1 u hu).1) dir_A_29_12_14_c4 (fun u hu => (dir_A_29_12_14_ok4.1 u hu).1) dir_A_29_12_14_x_4_5 x hx y hy
+theorem dir_A_29_12_14_sok4 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_s4 :=
+  code_append_sound 29 12 14 dir_A_29_12_14_c4 dir_A_29_12_14_s5 dir_A_29_12_14_ok4 dir_A_29_12_14_sok5 dir_A_29_12_14_xs_4
+
+def dir_A_29_12_14_s3 : List Nat := dir_A_29_12_14_c3 ++ dir_A_29_12_14_s4
+theorem dir_A_29_12_14_xs_3 : ∀ x ∈ dir_A_29_12_14_c3, ∀ y ∈ dir_A_29_12_14_s4, x ≠ y ∧ 12 ≤ hammingDistN 29 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h4 | hrest4
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c4 (fun u hu => (dir_A_29_12_14_ok4.1 u hu).1) dir_A_29_12_14_c3 (fun u hu => (dir_A_29_12_14_ok3.1 u hu).1) dir_A_29_12_14_x_3_4 x hx y h4
+  exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c5 (fun u hu => (dir_A_29_12_14_ok5.1 u hu).1) dir_A_29_12_14_c3 (fun u hu => (dir_A_29_12_14_ok3.1 u hu).1) dir_A_29_12_14_x_3_5 x hx y hrest4
+theorem dir_A_29_12_14_sok3 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_s3 :=
+  code_append_sound 29 12 14 dir_A_29_12_14_c3 dir_A_29_12_14_s4 dir_A_29_12_14_ok3 dir_A_29_12_14_sok4 dir_A_29_12_14_xs_3
+
+def dir_A_29_12_14_s2 : List Nat := dir_A_29_12_14_c2 ++ dir_A_29_12_14_s3
+theorem dir_A_29_12_14_xs_2 : ∀ x ∈ dir_A_29_12_14_c2, ∀ y ∈ dir_A_29_12_14_s3, x ≠ y ∧ 12 ≤ hammingDistN 29 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h3 | hrest3
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c3 (fun u hu => (dir_A_29_12_14_ok3.1 u hu).1) dir_A_29_12_14_c2 (fun u hu => (dir_A_29_12_14_ok2.1 u hu).1) dir_A_29_12_14_x_2_3 x hx y h3
+  rcases List.mem_append.mp hrest3 with h4 | hrest4
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c4 (fun u hu => (dir_A_29_12_14_ok4.1 u hu).1) dir_A_29_12_14_c2 (fun u hu => (dir_A_29_12_14_ok2.1 u hu).1) dir_A_29_12_14_x_2_4 x hx y h4
+  exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c5 (fun u hu => (dir_A_29_12_14_ok5.1 u hu).1) dir_A_29_12_14_c2 (fun u hu => (dir_A_29_12_14_ok2.1 u hu).1) dir_A_29_12_14_x_2_5 x hx y hrest4
+theorem dir_A_29_12_14_sok2 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_s2 :=
+  code_append_sound 29 12 14 dir_A_29_12_14_c2 dir_A_29_12_14_s3 dir_A_29_12_14_ok2 dir_A_29_12_14_sok3 dir_A_29_12_14_xs_2
+
+def dir_A_29_12_14_s1 : List Nat := dir_A_29_12_14_c1 ++ dir_A_29_12_14_s2
+theorem dir_A_29_12_14_xs_1 : ∀ x ∈ dir_A_29_12_14_c1, ∀ y ∈ dir_A_29_12_14_s2, x ≠ y ∧ 12 ≤ hammingDistN 29 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h2 | hrest2
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c2 (fun u hu => (dir_A_29_12_14_ok2.1 u hu).1) dir_A_29_12_14_c1 (fun u hu => (dir_A_29_12_14_ok1.1 u hu).1) dir_A_29_12_14_x_1_2 x hx y h2
+  rcases List.mem_append.mp hrest2 with h3 | hrest3
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c3 (fun u hu => (dir_A_29_12_14_ok3.1 u hu).1) dir_A_29_12_14_c1 (fun u hu => (dir_A_29_12_14_ok1.1 u hu).1) dir_A_29_12_14_x_1_3 x hx y h3
+  rcases List.mem_append.mp hrest3 with h4 | hrest4
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c4 (fun u hu => (dir_A_29_12_14_ok4.1 u hu).1) dir_A_29_12_14_c1 (fun u hu => (dir_A_29_12_14_ok1.1 u hu).1) dir_A_29_12_14_x_1_4 x hx y h4
+  exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c5 (fun u hu => (dir_A_29_12_14_ok5.1 u hu).1) dir_A_29_12_14_c1 (fun u hu => (dir_A_29_12_14_ok1.1 u hu).1) dir_A_29_12_14_x_1_5 x hx y hrest4
+theorem dir_A_29_12_14_sok1 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_s1 :=
+  code_append_sound 29 12 14 dir_A_29_12_14_c1 dir_A_29_12_14_s2 dir_A_29_12_14_ok1 dir_A_29_12_14_sok2 dir_A_29_12_14_xs_1
+
+def dir_A_29_12_14_s0 : List Nat := dir_A_29_12_14_c0 ++ dir_A_29_12_14_s1
+theorem dir_A_29_12_14_xs_0 : ∀ x ∈ dir_A_29_12_14_c0, ∀ y ∈ dir_A_29_12_14_s1, x ≠ y ∧ 12 ≤ hammingDistN 29 x y := by
+  intro x hx y hy
+  rcases List.mem_append.mp hy with h1 | hrest1
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c1 (fun u hu => (dir_A_29_12_14_ok1.1 u hu).1) dir_A_29_12_14_c0 (fun u hu => (dir_A_29_12_14_ok0.1 u hu).1) dir_A_29_12_14_x_0_1 x hx y h1
+  rcases List.mem_append.mp hrest1 with h2 | hrest2
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c2 (fun u hu => (dir_A_29_12_14_ok2.1 u hu).1) dir_A_29_12_14_c0 (fun u hu => (dir_A_29_12_14_ok0.1 u hu).1) dir_A_29_12_14_x_0_2 x hx y h2
+  rcases List.mem_append.mp hrest2 with h3 | hrest3
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c3 (fun u hu => (dir_A_29_12_14_ok3.1 u hu).1) dir_A_29_12_14_c0 (fun u hu => (dir_A_29_12_14_ok0.1 u hu).1) dir_A_29_12_14_x_0_3 x hx y h3
+  rcases List.mem_append.mp hrest3 with h4 | hrest4
+  · exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c4 (fun u hu => (dir_A_29_12_14_ok4.1 u hu).1) dir_A_29_12_14_c0 (fun u hu => (dir_A_29_12_14_ok0.1 u hu).1) dir_A_29_12_14_x_0_4 x hx y h4
+  exact checkCross_sound 29 12 (by decide) (by decide) dir_A_29_12_14_c5 (fun u hu => (dir_A_29_12_14_ok5.1 u hu).1) dir_A_29_12_14_c0 (fun u hu => (dir_A_29_12_14_ok0.1 u hu).1) dir_A_29_12_14_x_0_5 x hx y hrest4
+theorem dir_A_29_12_14_sok0 : IsConstantWeightCode 29 12 14 dir_A_29_12_14_s0 :=
+  code_append_sound 29 12 14 dir_A_29_12_14_c0 dir_A_29_12_14_s1 dir_A_29_12_14_ok0 dir_A_29_12_14_sok1 dir_A_29_12_14_xs_0
+
+def code_A_29_12_14 : List Nat := dir_A_29_12_14_s0
+
+theorem world_record_A_29_12_14 :
+    ∃ C : List Nat, IsConstantWeightCode 29 12 14 C ∧ C.length = 176 ∧ 176 > 174 := by
+  refine ⟨code_A_29_12_14, dir_A_29_12_14_sok0, rfl, by decide⟩
+
+
+-- ============================================================
 -- Record: A(29, 12, 13) >= 155 (beats 154, Brouwer=154)
 -- ============================================================
 
@@ -1705,6 +2064,10 @@ end BrouwerCwcD12Wave2WorldRecords
 #print axioms BrouwerCwcD12Wave2WorldRecords.world_record_A_32_12_13
 
 #print axioms BrouwerCwcD12Wave2WorldRecords.world_record_A_30_12_15
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.world_record_A_32_12_11
+
+#print axioms BrouwerCwcD12Wave2WorldRecords.world_record_A_29_12_14
 
 #print axioms BrouwerCwcD12Wave2WorldRecords.world_record_A_29_12_13
 

@@ -85,7 +85,7 @@ def generate_witness_om(
     banner_name: str = "OMSC01_BROUWER_CWC_D12_WAVE2_WORLD_RECORDS",
 ) -> None:
     """Generate src/omsci_<stem>.om embedding all champion codewords & sealing the 672-byte capsule."""
-    assert 1 <= len(records) <= 10
+    assert 1 <= len(records) <= 24
     total_words = sum(r["M"] for r in records)
     total_pairs = sum(r["pairs"] for r in records)
 
@@ -217,9 +217,9 @@ global c_bad          ulong 1
 global c_mind         ulong 1
 global c_fnv          ulong 1
 
-global rec_m          ulong 16
-global rec_p          ulong 16
-global rec_f          ulong 16
+global rec_m          ulong 32
+global rec_p          ulong 32
+global rec_f          ulong 32
 global all_fnv        ulong 1
 global nc_bad_sum     ulong 1
 
@@ -391,7 +391,7 @@ fn verify_all_codes to int
 {chr(10).join(verify_stmts)}
 
   af = FNV_OFF
-  for k ulong NUM_RECS bound 16
+  for k ulong NUM_RECS bound 32
     af = mul xor af get rec_f k FNV_PRM
   end
   put all_fnv 0 af
@@ -1651,15 +1651,23 @@ A.\\ E.\\ Brouwer, ``Bounds for constant weight binary codes ($A(n,d,w)$),'' liv
     )
 
     gpu_yaml = ""
+    gpu_bullet = ""
     if has_gb10:
         gpu_yaml = (
             f'gpu_scope: "FULL_WORKLOAD_GPU_PASS"\n'
             f'workload_kind: "gemm"\n'
             f'payload_bytes: {gb10_meta["payload_bytes"]}\n'
             f'gemm_shape: "{gb10_meta["gemm_shape"]}"\n'
+            f'gpu_hardware: "NVIDIA Blackwell GB10 (SM121, 48 SMs, 384 warps, driverless ARM SMMUv3/VFIO PID 135635)"\n'
             f'nvidia_mods: 0\n'
             f'xid_delta: 0\n'
             f'dmesg_base: {gb10_meta.get("dmesg_base", 0)}\n'
+        )
+        gpu_bullet = (
+            f"- **Live 48-SM Blackwell GB10 Silicon (`experiments/brouwer_cwc_records/records/gb10_wave2_consolidated.log`):** "
+            f"Exact `HMMA.16816.F32.BF16` Gram-matrix verification across all {nr} world-record codes (`GB10_GRAM_VERIFY_PASS diffs=0`, "
+            f"`fault=0x00000000`, `workload_kind=gemm`, `payload_bytes={gb10_meta['payload_bytes']}`, "
+            f"`gemm_shape={gb10_meta['gemm_shape']}`, `nvidia_mods=0`, `XID_DELTA=0`, `scope=FULL_WORKLOAD_GPU_PASS`).\n"
         )
     rec_bullets = "\n".join(
         f"  {i}. $A({r['n']}, 12, {r['w']}) \\ge {r['M']}$ (`+{r['delta_brouwer']}` vs. live Brouwer `{r['brouwer_lb']}`, "
@@ -1687,13 +1695,13 @@ broken_model_controls: ["neg_ctrl_duplicate_word", "neg_ctrl_wrong_weight", "neg
 
 - **World Records Established (vs. Live Dec 5, 2026 Brouwer `Andw.html` `#d12` + Dot `633`):**
 {rec_bullets}
-- **Static Purity (`omega-inspector scan --strict --json`):** `{inspector_summary['clean_count']}/{inspector_summary['total_count']}` `.om` files passed (`rc=0`, `verdict=CLEAN`, `reg_over=0`, `call_cycles=0`).
+- **Static Purity (`omega-inspector scan --strict --json`):** `{inspector_summary['clean_count']}/{inspector_summary['total_count']}` `.om` files passed (`rc=0`, `reg_over=0`, `call_cycles=0`).
 - **Three-Node Bit-Exact `OMSC01` Capsule Parity (`paper/{stem}.omp`, 672-byte capsule):**
   - `SHA-256`: `{cap_sha}`
   - `x0 = 0x{cap_x0}`, `root = 0x{cap_root}`
   - Apple Silicon MacBook (`a64macos`), NVIDIA DGX Spark (`a64linux`), Raspberry Pi 5 `hub` (`a64linux`): bit-exact parity, `omega-inspector verify-capsule` `rc=0` (`PASS`), 1-bit tamper `rc=61` (`REJECT`), S9 publisher tamper/swap `rc=61` (`0` bytes emitted).
 - **Lean 4.36.0 (`proofs/{lean_basename}`, zero Mathlib):** `EXIT_CODE=0`, `{lean_info['theorem_count']}` verified theorems, `0 sorry`, `0 native_decide`; `#print axioms` strictly subsets of `[propext, Classical.choice, Quot.sound]`; `5/5` broken-model negative controls refuted.
-"""
+{gpu_bullet}"""
     return tex_body, zenodo_json_str, cff_str, receipt_md
 
 

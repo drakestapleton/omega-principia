@@ -619,7 +619,7 @@ theorem checkCross_append_left (d : Nat) (rhs L1 L2 : List Nat)
     unfold checkCross at h1 ⊢
     split at h1
     · next hda =>
-      rw [if_pos hda]
+      simp only [hda, ↓reduceIte]
       exact ih h1
     · cases h1
 
@@ -633,7 +633,7 @@ theorem checkValidList_append (n w : Nat) (L1 L2 : List Nat)
     unfold checkValidList at h1 ⊢
     split at h1
     · next hv =>
-      rw [if_pos hv]
+      simp only [hv, ↓reduceIte]
       exact ih h1
     · cases h1
 

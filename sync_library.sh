@@ -366,6 +366,7 @@ $ROOT/paper/asymptotic_64v_scaling_v22_v23.omp
 $ROOT/paper/yang_mills_su3_z3_triality_sub20_canyon.omp
 $ROOT/paper/exact_directed_bottleneck_atsp_v24.omp
 $ROOT/paper/yang_mills_su3_temporal_gauge_gap.omp
+$ROOT/paper/exact_min_sum_atsp_48v_v25.omp
 "
 
 for c in $CAPSULES; do

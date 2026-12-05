@@ -348,6 +348,7 @@ $ROOT/paper/yang_mills_su3_rg_cliff.omp
 $ROOT/paper/transfer_matrix_width5_order_gated_law.omp
 $ROOT/paper/yang_mills_su3_measure_gap.omp
 $ROOT/paper/four_cut_transfer_cdcl_giants_v17.omp
+$ROOT/paper/asymmetric_tsp_chain_bounds_v18.omp
 "
 
 for c in $CAPSULES; do

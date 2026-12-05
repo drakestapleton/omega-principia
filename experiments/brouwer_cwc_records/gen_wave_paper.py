@@ -1663,8 +1663,9 @@ A.\\ E.\\ Brouwer, ``Bounds for constant weight binary codes ($A(n,d,w)$),'' liv
             f'xid_delta: 0\n'
             f'dmesg_base: {gb10_meta.get("dmesg_base", 0)}\n'
         )
+        gb10_log = gb10_meta.get("log_path", "experiments/brouwer_cwc_records/records/gb10_wave2_consolidated.log")
         gpu_bullet = (
-            f"- **Live 48-SM Blackwell GB10 Silicon (`experiments/brouwer_cwc_records/records/gb10_wave2_consolidated.log`):** "
+            f"- **Live 48-SM Blackwell GB10 Silicon (`{gb10_log}`):** "
             f"Exact `HMMA.16816.F32.BF16` Gram-matrix verification across all {nr} world-record codes (`GB10_GRAM_VERIFY_PASS diffs=0`, "
             f"`fault=0x00000000`, `workload_kind=gemm`, `payload_bytes={gb10_meta['payload_bytes']}`, "
             f"`gemm_shape={gb10_meta['gemm_shape']}`, `nvidia_mods=0`, `XID_DELTA=0`, `scope=FULL_WORKLOAD_GPU_PASS`).\n"

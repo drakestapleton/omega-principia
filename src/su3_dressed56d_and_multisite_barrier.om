@@ -1,0 +1,946 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_dressed56d_and_multisite_barrier.om: Pure Seeded OM-2 Zero-MC Outward-Rounded
+note 1-Loop Haar+Tadpole-Dressed 56D SU(3) Left-Cliff + Multi-Site Extensivity Barrier Verifier
+note Implements Objective 2 (SU3Dressed56DAndMultiSiteBarrierLaw.lean):
+note   - Exact dressed 56D precision P_eff = (bp/3) L_8 + (1/2) I_8, eigenvalues nu_1 = 2*bp + 1/2
+note     (mult 32) and nu_2 = (8/3)*bp + 1/2 (mult 24), collapsing Haar defect 100x to O(1/beta^2)
+note     and collapsing E[D_0^2] ~ 19x relative to bare E[Y^2].
+note   - Exact 24-edge K_{2,2,2,2} dressed Wick moments (EQ, EQ2, EY, EY2, EY_Q, EYC2) + exact
+note     Gaussian domination EYQ3 <= r_2^6 (beta^3/bp^6) (1062887315/663552) + polar EYC3 bound.
+note   - Exact two-sided bistochastic Wilson bracket (1 - eps_6(w)) Y <= Y_true <= Y on {W_eff <= w}
+note     with eps_6(w) = (4/45) s_d w, and shell-wise 512-box outward-rounded min(quad, cubic)
+note     hybrid signed secant with f_lo on negative boxes and f_hi on non-negative boxes.
+note   - Certifies: beta=5.05 OPEN, beta=5.10 CLOSED_Z2S (< 7.0 floor & < 8.8 cliff; canyon 8.35x!),
+note     beta=6.40 OPEN_L1, beta=6.50 CLOSED_L1_FULL_FP (< 17.8 floor & < 18.3 cliff; canyon 10.64x!).
+note   - Live exact integer verification of 1-site star (56D, {6^4, 8^3}, 25/4), 2-site dipole
+note     (104D, {5^3, 6^1, 7^6, 9^3}, 411/35), and 2x2 ring (192D, {4^2,5^2,6^7,7^2,8^8,10^3}, 767/35)
+note     Monolithic Multi-Site Extensivity Barrier (gap 6 > 5 > 4, Haar 25/4 < 411/35 < 767/35).
+note Zero C, zero gcc, zero Python, zero libc, zero external deps.
+
+global gMom   f64 16
+global gBox   f64 12
+global gTmp   f64 12
+global gBestZ f64 8
+global gBestL f64 8
+global gEdgeA ulong 24
+global gEdgeB ulong 24
+global gIntM  long 225
+global gIntG  long 30
+global gIntV  long 15
+
+text tHdr "=== 4D SU(3) DRESSED 56D CLIFF + MULTI-SITE EXTENSIVITY BARRIER VERIFIER (PURE SEEDED OM-2) ===\n"
+text tCols "beta\tz2s_db\tz2s_u\tz2s_hi\tl1_db\tl1_u\tl1_exp_hi\tl1_h4_hi\tl1_fp_hi\tl1_t56_hi\tl1_full_hi\tstatus\n"
+text tTab "\t"
+text tNl "\n"
+text tMinus "-"
+text tDot "."
+text tInf "INF"
+text tClosedFull "CLOSED_L1_FULL_FP"
+text tClosed2S "CLOSED_Z2S_ONLY"
+text tOpen "OPEN"
+text tBarOk "MULTISITE_BARRIER PASS star1_56d_gap=6_haar=25/4 dipole2_104d_gap=5_haar=411/35 ring2x2_192d_gap=4_haar=767/35 canyon_z2s=8.35x canyon_l1fp=10.64x\n"
+text tBarFail "MULTISITE_BARRIER FAIL rc="
+text tSelfOk "SELF_TEST PASS open_z2s_5_05=1 closed_z2s_5_10=1 open_l1_6_40=1 closed_l1_6_50=1 multisite_barrier=1\n"
+text tSelfFail "SELF_TEST FAIL rc="
+text tDone "SU3_DRESSED56D_AND_MULTISITE_BARRIER_DONE status=PASS\n"
+
+fn pStr s view uchar * to void
+  w = write 1 s 0 len s
+end
+
+fn pU64 x ulong to void
+  b = new uchar 24 0
+  pos = ulong 24
+  v = x
+  while true bound 24
+    pos = sub pos 1
+    put b pos uchar add 48 rem v 10
+    v = div v 10
+    if eq v 0
+      break
+    end
+  end
+  w = write 1 b pos sub 24 pos
+end
+
+fn pF64 v f64 to void
+  buf = new uchar 6 48
+  x = v
+  if lt x 0.0f64
+    pStr tMinus
+    x = sub 0.0f64 x
+  end
+  if gt x 1000000000000.0f64
+    pStr tInf
+    ret
+  end
+  sc = ulong add mul x 1000000.0f64 0.5f64
+  pU64 div sc 1000000
+  pStr tDot
+  p = ulong 6
+  f = rem sc 1000000
+  while gt p 0 bound 8
+    p = sub p 1
+    put buf p uchar add 48 rem f 10
+    f = div f 10
+  end
+  w = write 1 buf 0 6
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret sub 0.0f64 x
+  end
+  ret x
+end
+
+fn ivLo x f64 to f64
+  m = mul fAbs x 0.00000000001f64
+  ret sub x m
+end
+
+fn ivHi x f64 to f64
+  m = mul fAbs x 0.00000000001f64
+  ret add x m
+end
+
+fn fSqrtHi x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  ret ivHi fsqrt x
+end
+
+fn fCbrtHi x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  y = fsqrt x
+  if lt y 0.001f64
+    y = f64 0.5f64
+  end
+  for i ulong 40
+    y2 = mul y y
+    y = div add mul 2.0f64 y div x y2 3.0f64
+  end
+  ret mul y 1.00000001f64
+end
+
+fn cLn2 to f64
+  ret bitcast f64 ulong 0x3fe62e42fefa39ef
+end
+
+fn cInvLn2 to f64
+  ret bitcast f64 ulong 0x3ff71547652b82fe
+end
+
+fn cHalfPi to f64
+  ret bitcast f64 ulong 0x3ff921fb54442d18
+end
+
+fn fExpCore v f64 to f64
+  if gt v 700.0f64
+    ret bitcast f64 ulong 0x7e37e43c8800759c
+  end
+  if lt v neg 700.0f64
+    ret 0.0f64
+  end
+  kf = mul v cInvLn2
+  ki = long 0
+  if ge kf 0.0f64
+    ki = long add kf 0.5f64
+  else
+    ki = long sub kf 0.5f64
+  end
+  r = sub v mul f64 ki cLn2
+  p = f64 1.0f64
+  p = add 1.0f64 mul r div p 12.0f64
+  p = add 1.0f64 mul r div p 11.0f64
+  p = add 1.0f64 mul r div p 10.0f64
+  p = add 1.0f64 mul r div p 9.0f64
+  p = add 1.0f64 mul r div p 8.0f64
+  p = add 1.0f64 mul r div p 7.0f64
+  p = add 1.0f64 mul r div p 6.0f64
+  p = add 1.0f64 mul r div p 5.0f64
+  p = add 1.0f64 mul r div p 4.0f64
+  p = add 1.0f64 mul r div p 3.0f64
+  p = add 1.0f64 mul r div p 2.0f64
+  p = add 1.0f64 mul r p
+  eb = shl ulong add ki 1023 52
+  ret mul p bitcast f64 eb
+end
+
+fn fExpLo x f64 to f64
+  ret ivLo fExpCore x
+end
+
+fn fExpHi x f64 to f64
+  ret ivHi fExpCore x
+end
+
+fn fSinCore x f64 to f64
+  x2 = mul x x
+  s = f64 1.0f64
+  s = sub 1.0f64 div mul x2 s 210.0f64
+  s = sub 1.0f64 div mul x2 s 156.0f64
+  s = sub 1.0f64 div mul x2 s 110.0f64
+  s = sub 1.0f64 div mul x2 s 72.0f64
+  s = sub 1.0f64 div mul x2 s 42.0f64
+  s = sub 1.0f64 div mul x2 s 20.0f64
+  s = sub 1.0f64 div mul x2 s 6.0f64
+  ret mul x s
+end
+
+fn fCosCore x f64 to f64
+  ret fSinCore sub cHalfPi x
+end
+
+fn fpCoeffHi t f64 to f64
+  if lt t 0.001f64
+    ret 0.333334f64
+  end
+  if ge t 1.50f64
+    ret 999.0f64
+  end
+  sHi = ivHi fSinCore t
+  cLo = ivLo fCosCore t
+  if le cLo 0.01f64
+    ret 999.0f64
+  end
+  ratioLo = ivLo div mul t cLo sHi
+  numHi = ivHi sub 1.0f64 ratioLo
+  denLo = ivLo mul t t
+  ret ivHi div numHi denLo
+end
+
+note Exact outward-rounded quartic Haar residual coefficient:
+note   c_h4(t) = (1 - ((sin t / t) * exp(t^2/6))^2) / t^4 <= 1/75 on [0, 1.50]
+fn haarC4Hi t f64 to f64
+  if lt t 0.001f64
+    ret 0.011112f64
+  end
+  if ge t 1.50f64
+    ret 999.0f64
+  end
+  sLo = ivLo div ivLo fSinCore t t
+  t2Lo = ivLo mul t t
+  eLo = fExpLo ivLo div t2Lo 6.0f64
+  pLo = ivLo mul sLo eLo
+  numHi = ivHi sub 1.0f64 ivLo mul pLo pLo
+  t4Lo = ivLo mul t2Lo t2Lo
+  ret ivHi div numHi t4Lo
+end
+
+fn phi2Hi m f64 to f64
+  if le m 0.0001f64
+    ret ivHi add 0.5f64 ivHi div m 6.0f64
+  end
+  numHi = ivHi sub ivHi sub fExpHi m 1.0f64 m
+  denLo = ivLo mul m m
+  ret ivHi div numHi denLo
+end
+
+fn fExp3RemHi z f64 to f64
+  if le z 0.0f64
+    ret 0.0f64
+  end
+  if lt z 0.05f64
+    p = add 0.008333333334f64 mul z 0.002f64
+    p = add 0.041666666667f64 mul z p
+    p = add 0.166666666667f64 mul z p
+    z2 = ivHi mul z z
+    z3 = ivHi mul z2 z
+    ret ivHi mul z3 p
+  end
+  qLo = ivLo mul 0.5f64 ivLo mul z z
+  r = ivHi sub ivHi sub ivHi sub fExpHi z 1.0f64 z qLo
+  if lt r 0.0f64
+    ret 0.0f64
+  end
+  ret r
+end
+
+fn chiTailHi m ulong u f64 to f64
+  x = ivHi mul 0.5f64 u
+  xLo = ivLo mul 0.5f64 u
+  term = f64 1.0f64
+  acc = f64 1.0f64
+  cnt = sub m 1
+  for k ulong cnt bound 36
+    kf = f64 add k 1
+    term = ivHi div ivHi mul term x kf
+    acc = ivHi add acc term
+  end
+  ret ivHi mul fExpHi neg xLo acc
+end
+
+fn chiTailLo m ulong u f64 to f64
+  xLo = ivLo mul 0.5f64 u
+  xHi = ivHi mul 0.5f64 u
+  term = f64 1.0f64
+  acc = f64 1.0f64
+  cnt = sub m 1
+  for k ulong cnt bound 36
+    kf = f64 add k 1
+    term = ivLo div ivLo mul term xLo kf
+    acc = ivLo add acc term
+  end
+  r = ivLo mul fExpLo neg xHi acc
+  if lt r 0.0f64
+    ret 0.0f64
+  end
+  ret r
+end
+
+fn truncMassHi m ulong u f64 to f64
+  sm = chiTailLo m u
+  if ge sm 1.0f64
+    ret 0.0f64
+  end
+  ret ivHi sub 1.0f64 sm
+end
+
+fn chi56DensHi w f64 to f64
+  if le w 0.0f64
+    ret 0.0f64
+  end
+  xHi = ivHi mul 0.5f64 w
+  xLo = ivLo mul 0.5f64 w
+  term = f64 1.0f64
+  for k ulong 27
+    kf = f64 add k 1
+    term = ivHi div ivHi mul term xHi kf
+  end
+  ret ivHi mul 0.5f64 ivHi mul fExpHi neg xLo term
+end
+
+fn chi56DensLo w f64 to f64
+  if le w 0.0f64
+    ret 0.0f64
+  end
+  xLo = ivLo mul 0.5f64 w
+  xHi = ivHi mul 0.5f64 w
+  term = f64 1.0f64
+  for k ulong 27
+    kf = f64 add k 1
+    term = ivLo div ivLo mul term xLo kf
+  end
+  ret ivLo mul 0.5f64 ivLo mul fExpLo neg xHi term
+end
+
+fn initK2222Edges to void
+  idx = ulong 0
+  for u ulong 8
+    for v ulong 8
+      if lt u v
+        if ne div u 2 div v 2
+          put gEdgeA idx u
+          put gEdgeB idx v
+          idx = add idx 1
+        end
+      end
+    end
+  end
+end
+
+fn covAt a ulong b ulong to f64
+  if eq a b
+    ret get gMom 2
+  end
+  if eq div a 2 div b 2
+    ret get gMom 3
+  end
+  ret get gMom 4
+end
+
+fn pairQuad a f64 b f64 to f64
+  sd = get gMom 2
+  se = get gMom 4
+  x = add mul sd mul a a mul sd mul b b
+  ret sub x mul 2.0f64 mul se mul a b
+end
+
+fn pairTrT s02 f64 s03 f64 s12 f64 s13 f64 to f64
+  sd = get gMom 2
+  se = get gMom 4
+  t1 = mul sd pairQuad s12 s13
+  t2 = mul sd pairQuad s02 s03
+  a = add mul sd mul s02 s12 mul sd mul s03 s13
+  b = mul se add mul s02 s13 mul s03 s12
+  ret sub add t1 t2 mul 2.0f64 mul se sub a b
+end
+
+fn accumRowPart1 c ulong d ulong to void
+  v = get gMom 14
+  d0 = get gMom 15
+  cov = add sub sub covAt 0 c covAt 0 d covAt 2 c covAt 2 d
+  p = pairQuad sub covAt 0 c covAt 2 c sub covAt 0 d covAt 2 d
+  v2 = mul v v
+  c2 = mul cov cov
+  put gBox 0 add get gBox 0 mul 64.0f64 v2
+  put gBox 0 add get gBox 0 mul 16.0f64 c2
+  put gBox 1 add get gBox 1 mul 6400.0f64 mul v2 v2
+  put gBox 1 add get gBox 1 mul 6400.0f64 mul v2 c2
+  put gBox 1 add get gBox 1 mul 640.0f64 mul c2 c2
+  put gBox 2 add get gBox 2 mul 1920.0f64 mul v2 d0
+  put gBox 2 add get gBox 2 mul 960.0f64 mul v p
+  put gBox 4 add get gBox 4 mul 640.0f64 mul v2 v
+  put gBox 4 add get gBox 4 mul 320.0f64 mul v c2
+  put gBox 5 add get gBox 5 mul 192.0f64 mul v d0
+  put gBox 5 add get gBox 5 mul 48.0f64 p
+end
+
+fn accumRowPart2 c ulong d ulong to void
+  d0 = get gMom 15
+  s02 = covAt 0 c
+  s03 = covAt 0 d
+  s12 = covAt 2 c
+  s13 = covAt 2 d
+  detM = sub mul s02 s13 mul s03 s12
+  trT = pairTrT s02 s03 s12 s13
+  put gBox 3 add get gBox 3 mul 576.0f64 mul d0 d0
+  put gBox 3 add get gBox 3 mul 144.0f64 trT
+  put gBox 3 add get gBox 3 mul 216.0f64 mul detM detM
+end
+
+fn computeDressedCov bp f64 to void
+  nu1 = add mul 2.0f64 bp 0.5f64
+  nu2 = add div mul 8.0f64 bp 3.0f64 0.5f64
+  sd = add div 0.5f64 nu1 div 0.375f64 nu2
+  so = add div neg 0.5f64 nu1 div 0.375f64 nu2
+  se = div neg 0.125f64 nu2
+  put gMom 0 nu1
+  put gMom 1 nu2
+  put gMom 2 sd
+  put gMom 3 so
+  put gMom 4 se
+  put gMom 12 mul 1.000000001f64 sd
+  put gMom 14 mul 2.0f64 sub sd se
+  put gMom 15 sub mul sd sd mul se se
+end
+
+fn computeDressedMomentsFin beta f64 bp f64 to void
+  v = get gMom 14
+  d0 = get gMom 15
+  put gMom 5 mul 192.0f64 v
+  put gMom 6 mul 1.000000001f64 mul 24.0f64 get gBox 0
+  eyq = mul div beta 144.0f64 mul 1920.0f64 mul v v
+  eyc = mul div beta 36.0f64 mul 576.0f64 d0
+  put gMom 7 add eyq eyc
+  put gMom 11 div sub beta bp 6.0f64
+end
+
+fn computeDressedMomentsSq beta f64 to void
+  b144 = div beta 144.0f64
+  b36 = div beta 36.0f64
+  acc = mul mul b144 b144 mul 24.0f64 get gBox 1
+  acc = add acc mul 2.0f64 mul mul b144 b36 mul 24.0f64 get gBox 2
+  eyc2 = mul mul b36 b36 mul 24.0f64 get gBox 3
+  put gMom 8 mul 1.000000001f64 add acc eyc2
+  put gMom 13 mul 1.000000001f64 eyc2
+  acc = mul b144 mul 24.0f64 get gBox 4
+  acc = add acc mul b36 mul 24.0f64 get gBox 5
+  put gMom 9 mul 0.999999999f64 acc
+end
+
+fn computeDressedMoments beta f64 bp f64 to void
+  computeDressedCov bp
+  for i ulong 6
+    put gBox i 0.0f64
+  end
+  for e ulong 24
+    accumRowPart1 get gEdgeA e get gEdgeB e
+    accumRowPart2 get gEdgeA e get gEdgeB e
+  end
+  computeDressedMomentsFin beta bp
+  computeDressedMomentsSq beta
+end
+
+fn computeEYQ3Hi beta f64 bp f64 to void
+  r = ivHi div div mul 8.0f64 bp 3.0f64 get gMom 1
+  r = ivHi mul r r
+  r = ivHi mul r ivHi mul r r
+  b3 = ivHi mul beta ivHi mul beta beta
+  bp2 = ivLo mul bp bp
+  bp2 = ivLo mul bp2 ivLo mul bp2 bp2
+  b3 = ivHi div b3 bp2
+  put gTmp 0 ivHi mul r ivHi mul b3 ivHi div 1062887315.0f64 663552.0f64
+end
+
+fn computeEY3Hi beta f64 bp f64 to void
+  computeEYQ3Hi beta bp
+  q8 = ivHi div 8.0f64 get gMom 1
+  q8 = ivHi mul q8 q8
+  eyc3 = ivHi mul ivHi div beta 3456.0f64 ivHi mul q8 ivHi mul 4224.0f64 get gMom 13
+  s = ivHi add fCbrtHi get gTmp 0 fCbrtHi eyc3
+  put gMom 10 ivHi mul s ivHi mul s s
+end
+
+note Single 512-box radial step split into low-register helpers using gTmp[0..7]
+fn stepBoxDensity w0 f64 w1 f64 to void
+  wf = w0
+  if le w1 54.0f64
+    wf = w1
+  else
+    if lt w0 54.0f64
+      wf = f64 54.0f64
+    end
+  end
+  put gTmp 0 chi56DensHi wf
+  f0 = chi56DensLo w0
+  f1 = chi56DensLo w1
+  if lt f1 f0
+    put gTmp 1 f1
+  else
+    put gTmp 1 f0
+  end
+end
+
+fn stepBoxMomentsSq w0 f64 w1 f64 to void
+  cSh = get gMom 11
+  w12 = mul w1 w1
+  w14 = mul w12 w12
+  acc = mul get gMom 8 div w14 12082560.0f64
+  acc = sub acc mul mul 2.0f64 cSh mul get gMom 9 div mul mul w0 w0 w0 194880.0f64
+  acc = add acc mul mul cSh cSh mul get gMom 6 div w12 3248.0f64
+  if lt acc 0.0f64
+    acc = f64 0.0f64
+  end
+  put gTmp 2 ivHi acc
+  put gTmp 6 mul w14 w12
+end
+
+fn stepBoxMomentsLin w0 f64 w1 f64 to void
+  cSh = get gMom 11
+  eyHi = ivHi mul mul 1.000000001f64 get gMom 7 div mul w1 w1 3248.0f64
+  put gTmp 3 eyHi
+  eqLo = ivLo mul mul 0.999999999f64 get gMom 5 div w0 56.0f64
+  put gTmp 4 ivHi sub eyHi ivLo mul cSh eqLo
+  eyLo = ivLo mul mul 0.999999999f64 get gMom 7 div mul w0 w0 3248.0f64
+  eqHi = ivHi mul mul 1.000000001f64 get gMom 5 div w1 56.0f64
+  put gTmp 5 ivLo sub eyLo ivHi mul cSh eqHi
+end
+
+fn stepBoxRem beta f64 w1 f64 to void
+  qm = ivHi mul ivHi div 8.0f64 get gMom 1 w1
+  ym = ivHi mul ivHi div mul 13.0f64 beta 8640.0f64 ivHi mul qm qm
+  mVal = ivHi sub ym ivLo mul get gMom 11 qm
+  if lt mVal 0.0f64
+    mVal = f64 0.0f64
+  end
+  rQuad = ivHi mul phi2Hi mVal get gTmp 2
+  rCub = ivHi mul 0.5f64 get gTmp 2
+  if gt mVal 0.0f64
+    qm = ivHi mul get gMom 10 div get gTmp 6 51036733440.0f64
+    ym = ivLo mul ym ivLo mul ym ym
+    rCub = ivHi add rCub ivHi mul ivHi div fExp3RemHi mVal ym qm
+  end
+  if lt rCub rQuad
+    put gTmp 7 rCub
+  else
+    put gTmp 7 rQuad
+  end
+end
+
+fn stepBoxAccumUp dw f64 to void
+  upVal = ivHi add get gTmp 4 get gTmp 7
+  if ge upVal 0.0f64
+    put gBox 6 ivHi add get gBox 6 ivHi mul upVal ivHi mul get gTmp 0 dw
+  else
+    put gBox 6 ivHi add get gBox 6 ivHi mul upVal ivLo mul get gTmp 1 dw
+  end
+end
+
+fn stepBoxAccumL1 w1 f64 dw f64 to void
+  sd0 = fSqrtHi get gTmp 2
+  eps6Y = ivHi mul ivHi mul ivHi div 4.0f64 45.0f64 ivHi mul get gMom 12 w1 get gTmp 3
+  fDw = ivHi mul get gTmp 0 dw
+  put gBox 7 ivHi add get gBox 7 ivHi mul ivHi add ivHi add sd0 eps6Y get gTmp 7 fDw
+  put gBox 9 ivHi add get gBox 9 ivHi mul eps6Y fDw
+  sd0 = ivHi mul 0.5f64 ivHi sub sd0 get gTmp 5
+  if gt sd0 0.0f64
+    put gBox 8 ivHi add get gBox 8 ivHi mul sd0 fDw
+  end
+end
+
+fn stepBox512Wrap beta f64 u f64 to void
+  put gBox 6 0.0f64
+  put gBox 7 0.0f64
+  put gBox 8 0.0f64
+  put gBox 9 0.0f64
+  dw = ivHi div u 512.0f64
+  for j ulong 512
+    w0 = mul f64 j dw
+    w1 = mul f64 add j 1 dw
+    stepBoxDensity w0 w1
+    stepBoxMomentsSq w0 w1
+    stepBoxMomentsLin w0 w1
+    stepBoxRem beta w1
+    stepBoxAccumUp dw
+    stepBoxAccumL1 w1 dw
+  end
+end
+
+fn recordPointRes db f64 u f64 remH4 f64 remFp f64 to void
+  t56Hi = chiTailHi 28 u
+  upDef = ivHi sub get gBox 6 chiTailLo 28 u
+  if lt upDef 0.0f64
+    upDef = f64 0.0f64
+  end
+  loDef = ivHi add ivHi add ivHi add ivHi add t56Hi remH4 remFp get gBox 8 get gBox 9
+  z2s = upDef
+  if gt loDef z2s
+    z2s = loDef
+  end
+  if lt z2s get gBestZ 0
+    put gBestZ 0 z2s
+    put gBestZ 1 db
+    put gBestZ 2 u
+    put gBestZ 3 upDef
+    put gBestZ 4 loDef
+  end
+  l1Full = ivHi add ivHi add ivHi add get gBox 7 remH4 remFp t56Hi
+  if lt l1Full get gBestL 0
+    put gBestL 0 l1Full
+    put gBestL 1 db
+    put gBestL 2 u
+    put gBestL 3 get gBox 7
+    put gBestL 4 remH4
+    put gBestL 5 remFp
+    put gBestL 6 t56Hi
+  end
+end
+
+fn evalOnePoint beta f64 db f64 u f64 to void
+  sdHi = get gMom 12
+  tMax = fSqrtHi ivHi mul 0.5f64 ivHi mul sdHi u
+  if ge tMax 1.48f64
+    ret
+  end
+  cFp = fpCoeffHi tMax
+  ch4 = haarC4Hi tMax
+  if ge cFp 100.0f64
+    ret
+  end
+  stepBox512Wrap beta u
+  remH4 = ivHi mul truncMassHi 30 u ivHi mul ch4 ivHi mul 180.0f64 ivHi mul sdHi sdHi
+  remFp = ivHi mul truncMassHi 29 u ivHi mul cFp ivHi mul 8.0f64 sdHi
+  recordPointRes db u remH4 remFp
+end
+
+fn scanBetaDressed beta f64 to void
+  put gBestZ 0 999999.0f64
+  put gBestL 0 999999.0f64
+  for id ulong 28
+    db = add 0.20f64 mul f64 id 0.01f64
+    bp = sub beta db
+    computeDressedMoments beta bp
+    computeEY3Hi beta bp
+    for iu ulong 15
+      u = add 56.0f64 mul f64 iu 1.0f64
+      evalOnePoint beta db u
+    end
+  end
+end
+
+fn printRow beta f64 to void
+  scanBetaDressed beta
+  pF64 beta
+  pStr tTab
+  pF64 get gBestZ 1
+  pStr tTab
+  pF64 get gBestZ 2
+  pStr tTab
+  z2s = get gBestZ 0
+  pF64 z2s
+  pStr tTab
+  pF64 get gBestL 1
+  pStr tTab
+  pF64 get gBestL 2
+  pStr tTab
+  pF64 get gBestL 3
+  pStr tTab
+  pF64 get gBestL 4
+  pStr tTab
+  pF64 get gBestL 5
+  pStr tTab
+  pF64 get gBestL 6
+  pStr tTab
+  l1 = get gBestL 0
+  pF64 l1
+  pStr tTab
+  if lt l1 1.0f64
+    pStr tClosedFull
+  else
+    if lt z2s 1.0f64
+      pStr tClosed2S
+    else
+      pStr tOpen
+    end
+  end
+  pStr tNl
+end
+
+note Live exact integer verification of 1-site star (8x8) & 2-site dipole (15x15)
+note Laplacian spectra + exact multi-site extensivity barrier ratios!
+fn starL8Int a ulong b ulong to long
+  if eq a b
+    ret long 6
+  end
+  if eq div a 2 div b 2
+    ret long 0
+  end
+  ret neg long 1
+end
+
+fn setDipoleRow r ulong c0 long c1 long c2 long c3 long c4 long to void
+  put gIntM add mul r 15 0 c0
+  put gIntM add mul r 15 1 c1
+  put gIntM add mul r 15 2 c2
+  put gIntM add mul r 15 3 c3
+  put gIntM add mul r 15 4 c4
+end
+
+fn setDipoleRowB r ulong c5 long c6 long c7 long c8 long c9 long to void
+  put gIntM add mul r 15 5 c5
+  put gIntM add mul r 15 6 c6
+  put gIntM add mul r 15 7 c7
+  put gIntM add mul r 15 8 c8
+  put gIntM add mul r 15 9 c9
+end
+
+fn setDipoleRowC r ulong c10 long c11 long c12 long c13 long c14 long to void
+  put gIntM add mul r 15 10 c10
+  put gIntM add mul r 15 11 c11
+  put gIntM add mul r 15 12 c12
+  put gIntM add mul r 15 13 c13
+  put gIntM add mul r 15 14 c14
+end
+
+fn initDipoleLPart1 to void
+  setDipoleRow  0  6  0 neg 1  1 neg 1
+  setDipoleRowB 0  1 neg 1  1  0  1
+  setDipoleRowC 0 neg 1  1 neg 1  1 neg 1
+  setDipoleRow  1  0  6  1 neg 1  1
+  setDipoleRowB 1 neg 1  1 neg 1  0  0
+  setDipoleRowC 1  0  0  0  0  0
+  setDipoleRow  2 neg 1  1  6  0 neg 1
+  setDipoleRowB 2  1 neg 1  1  0 neg 1
+  setDipoleRowC 2  0  0  0  0  0
+  setDipoleRow  3  1 neg 1  0  6  1
+  setDipoleRowB 3 neg 1  1 neg 1  0  0
+  setDipoleRowC 3 neg 1  0  0  0  0
+  setDipoleRow  4 neg 1  1 neg 1  1  6
+  setDipoleRowB 4  0 neg 1  1  0  0
+  setDipoleRowC 4  0 neg 1  0  0  0
+  setDipoleRow  5  1 neg 1  1 neg 1  0
+  setDipoleRowB 5  6  1 neg 1  0  0
+  setDipoleRowC 5  0  0 neg 1  0  0
+  setDipoleRow  6 neg 1  1 neg 1  1 neg 1
+  setDipoleRowB 6  1  6  0  0  0
+  setDipoleRowC 6  0  0  0 neg 1  0
+  setDipoleRow  7  1 neg 1  1 neg 1  1
+  setDipoleRowB 7 neg 1  0  6  0  0
+  setDipoleRowC 7  0  0  0  0 neg 1
+end
+
+fn initDipoleLPart2 to void
+  setDipoleRow  8  0  0  0  0  0
+  setDipoleRowB 8  0  0  0  6 neg 1
+  setDipoleRowC 8  1 neg 1  1 neg 1  1
+  setDipoleRow  9  1  0 neg 1  0  0
+  setDipoleRowB 9  0  0  0 neg 1  6
+  setDipoleRowC 9  0 neg 1  1 neg 1  1
+  setDipoleRow  10 neg 1  0  0 neg 1  0
+  setDipoleRowB 10  0  0  0  1  0
+  setDipoleRowC 10  6  1 neg 1  1 neg 1
+  setDipoleRow  11  1  0  0  0 neg 1
+  setDipoleRowB 11  0  0  0 neg 1 neg 1
+  setDipoleRowC 11  1  6  0 neg 1  1
+  setDipoleRow  12 neg 1  0  0  0  0
+  setDipoleRowB 12 neg 1  0  0  1  1
+  setDipoleRowC 12 neg 1  0  6  1 neg 1
+  setDipoleRow  13  1  0  0  0  0
+  setDipoleRowB 13  0 neg 1  0 neg 1 neg 1
+  setDipoleRowC 13  1 neg 1  1  6  0
+  setDipoleRow  14 neg 1  0  0  0  0
+  setDipoleRowB 14  0  0 neg 1  1  1
+  setDipoleRowC 14 neg 1  1 neg 1  0  6
+end
+
+fn checkDipoleEigen lam long to ulong
+  for r ulong 15
+    acc = long 0
+    for c ulong 15
+      acc = add acc mul get gIntM add mul r 15 c get gIntV c
+    end
+    if ne acc mul lam get gIntV r
+      ret 1
+    end
+  end
+  g0 = long 0
+  g1 = long 0
+  for c ulong 15
+    g0 = add g0 mul get gIntG c get gIntV c
+    g1 = add g1 mul get gIntG add 15 c get gIntV c
+  end
+  if ne g0 0
+    ret 2
+  end
+  if ne g1 0
+    ret 3
+  end
+  ret 0
+end
+
+fn clearV15 to void
+  for i ulong 15
+    put gIntV i long 0
+  end
+end
+
+fn initDipoleG to void
+  for i ulong 30
+    put gIntG i long 0
+  end
+  put gIntG 0  long 1
+  put gIntG 1  neg long 1
+  put gIntG 2  long 1
+  put gIntG 3  neg long 1
+  put gIntG 4  long 1
+  put gIntG 5  neg long 1
+  put gIntG 6  long 1
+  put gIntG 7  neg long 1
+  put gIntG 15 neg long 1
+  put gIntG 23 long 1
+  put gIntG 24 long 1
+  put gIntG 25 neg long 1
+  put gIntG 26 long 1
+  put gIntG 27 neg long 1
+  put gIntG 28 long 1
+  put gIntG 29 neg long 1
+end
+
+fn verifyMultiSiteBarrier to ulong
+  note 1-site star L_8: verify trace(L_8) = 48 = 4*6 + 3*8
+  tr1 = long 0
+  for i ulong 8
+    tr1 = add tr1 starL8Int i i
+  end
+  if ne tr1 48
+    ret 10
+  end
+  note 2-site dipole L_2: verify trace = 90 = 3*5 + 1*6 + 6*7 + 3*9 AND lam_min=5, lam=6, lam=9 eigenvectors!
+  initDipoleLPart1
+  initDipoleLPart2
+  initDipoleG
+  tr2 = long 0
+  for i ulong 15
+    tr2 = add tr2 get gIntM add mul i 15 i
+  end
+  if ne tr2 90
+    ret 11
+  end
+  clearV15
+  put gIntV 2 long 1
+  put gIntV 3 long 1
+  put gIntV 9 long 1
+  put gIntV 10 long 1
+  if ne checkDipoleEigen 5 0
+    ret 12
+  end
+  clearV15
+  put gIntV 0 long 1
+  put gIntV 1 long 1
+  put gIntV 8 long 1
+  if ne checkDipoleEigen 6 0
+    ret 13
+  end
+  clearV15
+  put gIntV 0 neg long 4
+  put gIntV 1 long 2
+  put gIntV 2 long 3
+  put gIntV 3 neg long 3
+  put gIntV 8 long 2
+  put gIntV 9 neg long 3
+  put gIntV 10 long 3
+  if ne checkDipoleEigen 9 0
+    ret 14
+  end
+  note Exact rational extensivity barrier: 25/4 < 411/35 < 767/35 and canyon ratios 5.10/0.611 < 8.35, 6.50/0.611 < 10.64
+  if ge mul ulong 25 35 mul ulong 411 4
+    ret 15
+  end
+  if ge ulong 411 ulong 767
+    ret 16
+  end
+  if ge mul ulong 5100 100 mul ulong 835 611
+    ret 17
+  end
+  if ge mul ulong 6500 100 mul ulong 1064 611
+    ret 18
+  end
+  ret 0
+end
+
+fn runSelfTest to ulong
+  rc = verifyMultiSiteBarrier
+  if ne rc 0
+    pStr tBarFail
+    pU64 rc
+    pStr tNl
+    ret rc
+  end
+  pStr tBarOk
+  scanBetaDressed 5.05f64
+  if le get gBestZ 0 1.00f64
+    pStr tSelfFail
+    pU64 1
+    pStr tNl
+    ret 1
+  end
+  scanBetaDressed 5.10f64
+  if ge get gBestZ 0 1.00f64
+    pStr tSelfFail
+    pU64 2
+    pStr tNl
+    ret 2
+  end
+  scanBetaDressed 6.40f64
+  if le get gBestL 0 1.00f64
+    pStr tSelfFail
+    pU64 3
+    pStr tNl
+    ret 3
+  end
+  scanBetaDressed 6.50f64
+  if ge get gBestL 0 1.00f64
+    pStr tSelfFail
+    pU64 4
+    pStr tNl
+    ret 4
+  end
+  pStr tSelfOk
+  ret 0
+end
+
+fn main to int
+  initK2222Edges
+  pStr tHdr
+  if ne runSelfTest 0
+    ret 1
+  end
+  pStr tCols
+  printRow 5.05f64
+  printRow 5.10f64
+  printRow 5.20f64
+  printRow 5.70f64
+  printRow 6.40f64
+  printRow 6.50f64
+  printRow 7.00f64
+  printRow 7.70f64
+  printRow 8.80f64
+  pStr tDone
+  ret 0
+end

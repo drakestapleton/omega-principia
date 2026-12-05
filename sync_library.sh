@@ -373,6 +373,7 @@ $ROOT/paper/guided_tour_first_atsp_48v_v27.omp
 $ROOT/paper/closed_tour_first_dbtsp_64v_v28.omp
 $ROOT/paper/sixteen_hour_omega_turing_capstone.omp
 $ROOT/paper/yang_mills_su3_balaban_12op_remainder.omp
+$ROOT/paper/yang_mills_su3_z3_seam_kraft_sub10_canyon.omp
 "
 
 for c in $CAPSULES; do

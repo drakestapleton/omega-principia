@@ -887,4 +887,64 @@ S3M_CNT_HASH="$(hash_file "$WORK_DIR/tm_s3m_cnt.out")"
 echo "tm_s3m_cnt_sha256=$S3M_CNT_HASH"
 test "$S3M_CNT_HASH" = "9a45de395add873e3c252494167154cf466c64fb4ffc329c674eb63f859a0350"
 
+echo "[20] Compile and self-test tm5_sep_bench.om (Phase M: Width-5 F(5)=380 Order-Gated k=3 + CRT384)"
+compile_om "$SCRIPT_DIR/tm5_sep_bench.om" "$WORK_DIR/tm5_sep_bench"
+"$WORK_DIR/tm5_sep_bench" --self-test | tee "$WORK_DIR/tm5_st.out"
+grep -q "TM5_SEP_SELF_TEST: PASS mm=0" "$WORK_DIR/tm5_st.out"
+
+echo "[21] Generate SEP5_VERIFY (40 maps) and SEP5_SCALE (20 maps, n=20..60)"
+"$WORK_DIR/tm5_sep_bench" --gen-sep5-verify > "$WORK_DIR/sep5_verify.txt"
+"$WORK_DIR/tm5_sep_bench" --gen-sep5-scale > "$WORK_DIR/sep5_scale.txt"
+grep -v '^#' "$WORK_DIR/sep5_verify.txt" > "$WORK_DIR/sep5_verify_clean.txt"
+grep -v '^#' "$WORK_DIR/sep5_scale.txt" > "$WORK_DIR/sep5_scale_clean.txt"
+S5V_GEN_HASH="$(hash_file "$WORK_DIR/sep5_verify.txt")"
+S5S_GEN_HASH="$(hash_file "$WORK_DIR/sep5_scale.txt")"
+echo "sep5_verify_sha256=$S5V_GEN_HASH"
+echo "sep5_scale_sha256=$S5S_GEN_HASH"
+test "$S5V_GEN_HASH" = "b1a17081e54efd8fa3970616629d53467be6695dead7e9550f51993bf3411545"
+test "$S5S_GEN_HASH" = "f04f3f15a4afa13f00fe7a291ac76e2c29cee235b1f9a86f6c2d6a1b2b3a28fe"
+
+echo "[22] SEP5_VERIFY exact decision + witness verification + #P count + 3 broken-model ablations"
+"$WORK_DIR/tm5_sep_bench" --mode tm5_exact < "$WORK_DIR/sep5_verify.txt" > "$WORK_DIR/tm5_s5v_ex.out"
+"$WORK_DIR/tm5_sep_bench" --mode tm5_count < "$WORK_DIR/sep5_verify.txt" > "$WORK_DIR/tm5_s5v_cnt.out"
+"$WORK_DIR/tm5_sep_bench" --mode tm5_ungated < "$WORK_DIR/sep5_verify.txt" > "$WORK_DIR/tm5_s5v_ung.out"
+"$WORK_DIR/tm5_sep_bench" --mode tm5_k2_only < "$WORK_DIR/sep5_verify.txt" > "$WORK_DIR/tm5_s5v_k2.out"
+"$WORK_DIR/tm5_sep_bench" --mode tm5_k1_only < "$WORK_DIR/sep5_verify.txt" > "$WORK_DIR/tm5_s5v_k1.out"
+test "$(hash_file "$WORK_DIR/tm5_s5v_ex.out")" = "d7b21f51607a15e869cb10e4e1dec2c765d7fbf362da333881f3b3c53dcf567f"
+test "$(hash_file "$WORK_DIR/tm5_s5v_cnt.out")" = "a3eb5e32d2377eb36a170a438b595b11de3b0737591118f4fe188d5db74e8070"
+test "$(hash_file "$WORK_DIR/tm5_s5v_ung.out")" = "d4f92ffef654c51c456aca2f24a4cf6d7056b7b2f53cba234d228f8fe49d68d7"
+test "$(hash_file "$WORK_DIR/tm5_s5v_k2.out")" = "16e47d39b09ed215e1c2fe6cffa0f3b8ffdea04e39046852a5d97ef2887887f2"
+test "$(hash_file "$WORK_DIR/tm5_s5v_k1.out")" = "2e26c1fe747322921084508373dc3e553f906d0d72c0542a6aa16e57c8e009c1"
+
+paste "$WORK_DIR/sep5_verify_clean.txt" "$WORK_DIR/tm5_s5v_ex.out" | awk -F'\t' '{
+  g=$1; r=$2; vd=0; w="NONE"; n=split(r, f, " ");
+  for(i=1;i<=n;i++){
+    if(f[i]=="verdict=YES") vd=1;
+    else if(f[i]=="verdict=UNDECIDED" || f[i]=="verdict=UNKNOWN") vd=2;
+    else if(index(f[i], "witness=")==1) w=substr(f[i], 9);
+  }
+  if(w=="NONE") { print g, vd, 0 }
+  else { nw=split(w, wa, "-"); gsub(/-/," ",w); print g, vd, nw, w }
+}' | "$WORK_DIR/verify_large" | tee "$WORK_DIR/tm5_s5v_ver.out"
+grep -q "VERIFY_LARGE: PASS checked=40 yes_ok=37 no_hk_ok=3 no_large=0 unk=0 fail=0" "$WORK_DIR/tm5_s5v_ver.out"
+
+echo "[23] SEP5_SCALE (n=20..60, chain_m=2..10) exact decision + witness verification"
+"$WORK_DIR/tm5_sep_bench" --mode tm5_exact < "$WORK_DIR/sep5_scale.txt" > "$WORK_DIR/tm5_s5s_ex.out"
+test "$(hash_file "$WORK_DIR/tm5_s5s_ex.out")" = "f0792855878b04a7e5e70386ddc89448041003f1b26f56fd69168209efdf79a8"
+paste "$WORK_DIR/sep5_scale_clean.txt" "$WORK_DIR/tm5_s5s_ex.out" | awk -F'\t' '{
+  g=$1; r=$2; vd=0; w="NONE"; n=split(r, f, " ");
+  for(i=1;i<=n;i++){
+    if(f[i]=="verdict=YES") vd=1;
+    else if(f[i]=="verdict=UNDECIDED" || f[i]=="verdict=UNKNOWN") vd=2;
+    else if(index(f[i], "witness=")==1) w=substr(f[i], 9);
+  }
+  if(w=="NONE") { print g, vd, 0 }
+  else { nw=split(w, wa, "-"); gsub(/-/," ",w); print g, vd, nw, w }
+}' | "$WORK_DIR/verify_large" | tee "$WORK_DIR/tm5_s5s_ver.out"
+grep -q "VERIFY_LARGE: PASS checked=20 yes_ok=18 no_hk_ok=0 no_large=2 unk=0 fail=0" "$WORK_DIR/tm5_s5s_ver.out"
+
+echo "[24] SEP5_SCALE CRT prime shard 0 bit-exact parity"
+"$WORK_DIR/tm5_sep_bench" --mode tm5_prime --prime 0 < "$WORK_DIR/sep5_scale.txt" > "$WORK_DIR/tm5_s5s_p0.out"
+test "$(hash_file "$WORK_DIR/tm5_s5s_p0.out")" = "51b752f9634e4e4974fa9e91b06b512e22f5c7c6a7dd1ba49a71175b9ea9b5bf"
+
 echo "REPLAY_MERGE_QUOTIENT: PASS"

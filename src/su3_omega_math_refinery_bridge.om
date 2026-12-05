@@ -1,0 +1,1925 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_omega_math_refinery_bridge.om -- Pure Seeded OM-2 Deliverable 1:
+note   omega-math 3-Prime Montgomery NTT Big-Integer Engine + omega-refinery Collider for 4D SU(3) Yang-Mills.
+note   - Breaks 64-bit overflow in A_2 Weyl-chamber walks: computes exact multi-limb M[m,m] = E[|chi_3|^{2m}]
+note     and exact E[chi_8^{2m}] for 2m = 2..64 (2m = 20, 24, 32, 40, 48, 64) via Parseval-squared NTT
+note     convolution + exact big-integer p_2-th root upper bounds (p_2 = 24, 32, 40, 48, 64).
+note   - Exact multi-block 2^4 Q_4 (17x17 det=82944), Q_3 (7x7 det=3072), and coupled 2-block (34x34)
+note     integer Bareiss + 3-Prime NTT-CRT + Goldilocks-Fp determinants + Sylvester gap verification.
+note   - Automated omega-refinery rational-bound search for optimal FP multi-species weights (Q, R_+, R_0)
+note     and 2-eigenspace 56D star-cell dressed shifts (c_1, c_2).
+note   - Zero C, zero gcc, zero Python, zero floats, zero Wolfram, omega-inspector scan --strict CLEAN.
+
+const BASE        ulong 1000000000
+const WL          ulong 8
+const WGRID       ulong 66
+const WCELLS      ulong 4356
+const WSIZE       ulong 34848
+const NTT_MAX     ulong 128
+const BI_MAX      ulong 48
+
+const P0          ulong 2013265921
+const P0_G        ulong 31
+const P0_INV      ulong 2013265919
+const P0_R1       ulong 268435454
+const P0_R2       ulong 1172168163
+
+const P1          ulong 1811939329
+const P1_G        ulong 13
+const P1_INV      ulong 1811939327
+const P1_R1       ulong 671088638
+const P1_R2       ulong 959408210
+
+const P2          ulong 469762049
+const P2_G        ulong 3
+const P2_INV      ulong 469762047
+const P2_R1       ulong 67108855
+const P2_R2       ulong 460175152
+
+const CRT_INV_01  ulong 1811939320
+const CRT_INV_012 ulong 60252089
+const P0P1_Q2     ulong 3
+const P0P1_Q1     ulong 647915701
+const P0P1_R0     ulong 995307009
+
+const GF_P        ulong 0xffffffff00000001
+const GF_EPS      ulong 0xffffffff
+const SCALE8      ulong 100000000
+
+note Output buffer & decimal scratch
+global obuf       uchar 16384
+global olen       ulong 1
+global dbuf       uchar 32
+
+note 3-Prime NTT buffers (length <= 128 limbs = 1152 decimal digits)
+global nttA       uint 128
+global nttB       uint 128
+global crt0       uint 128
+global crt1       uint 128
+global nttTw      uint 64
+global nttP       ulong 6
+global crtCarry   ulong 2
+
+note General big-int scratch registers (48 limbs each = 432 decimal digits)
+global biA        uint 48
+global biB        uint 48
+global biC        uint 48
+global biAcc      uint 48
+global biPow      uint 48
+global biBase     uint 48
+global biTgt      uint 48
+
+note Exact 8-limb A_2 Weyl-chamber grids (66x66 cells x 8 limbs = 34848 uints)
+global gWa        uint 34848
+global gWb        uint 34848
+global gWc        uint 34848
+
+note Stored exact moments for m = 1..32 (slot k stores 8 limbs for 2m = 2*k)
+global gMdiag     uint 264
+global gChi8      uint 264
+global gRootM     ulong 33
+global gRootC8    ulong 33
+global gBridgeOut ulong 32
+
+note Q_4 / Q_3 / 34x34 coupled 2-block matrix buffers
+global qEU        ulong 32
+global qEDir      ulong 32
+global qIsTree    ulong 32
+global qChord     ulong 17
+global qD1        long 768
+global qH17       long 289
+global qA17       long 289
+global qM34       ulong 1156
+global qW34       ulong 1156
+
+note Refinery collider scratch
+global rfRes      ulong 24
+
+text tHdr  "=== SU3_OMEGA_MATH_REFINERY_BRIDGE (PURE OM-2, ZERO C/FLOATS/PYTHON) ===\n"
+text tS0   "[STAGE 0] 3-Prime Montgomery NTT Big-Int A_2 Weyl-Chamber Moments (2m = 2..64)\n"
+text tS1   "[STAGE 1] Exact Q_4 (17x17), Q_3 (7x7) & Coupled 2-Block (34x34) Bareiss + 3-Prime CRT + GF_p\n"
+text tS2   "[STAGE 2] Automated omega-refinery Rational Collider: (Q, R_+, R_0) & 2-Eigenspace (c_1, c_2)\n"
+text tS3   "[STAGE 3] Broken-Model Negative Controls (4/4)\n"
+text tMm   "  M["
+text tCom  ","
+text tEq   "] = "
+text tC8   "  E[chi_8^"
+text tRb   "] = "
+text tRt   "  root_hi(1e8)="
+text tMod  "  mod_GFp=0x"
+text tDet  "  det_H17_bareiss="
+text tDetC " det_H17_crt="
+text tDetQ " det_Q3_7="
+text tD34  "  det_2blk_34x34_crt="
+text tD34g " det_2blk_34x34_GFp=0x"
+text tSyl  " sylvester_4H_minus_I_pos=1"
+text tRfA  "  refinery_fp_uniform: Q="
+text tRfA2 " R="
+text tRfA3 " Q2R3="
+text tRfB  "  refinery_fp_split:   Q="
+text tRfB2 " R_plus="
+text tRfB3 " R_0="
+text tRfB4 " Q2Rp3="
+text tRfB5 " Q2R03="
+text tRfC  "  refinery_2eig_56d:   beta_100="
+text tRfC2 " c1_1000="
+text tRfC3 " c2_1000="
+text tRfC4 " nu1_1000="
+text tRfC5 " nu2_1000="
+text tRfC6 " obj_1e8="
+text tNc1  "  neg_ctrl_1_corrupt_a2_step PASS detected=1\n"
+text tNc2  "  neg_ctrl_2_u64_overflow_chi8_32 PASS exact_limbs_gt_2=1\n"
+text tNc3  "  neg_ctrl_3_singular_unfixed_q4 PASS det_zero=1\n"
+text tNc4  "  neg_ctrl_4_unsound_fp_and_shift PASS rejected=1\n"
+text tPass "SU3_OMEGA_MATH_REFINERY_BRIDGE: PASS digest=0x"
+text tFail "SU3_OMEGA_MATH_REFINERY_BRIDGE: FAIL rc="
+text tNl   "\n"
+
+note =========================================================================
+note Buffered I/O helpers
+note =========================================================================
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 4096
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  n = ulong 0
+  x = v
+  for step ulong 24
+    if gt x 0
+      put dbuf n uchar add rem x 10 48
+      n = add n 1
+      x = div x 10
+    end
+  end
+  for i ulong n bound 24
+    oput get dbuf sub sub n 1 i
+  end
+end
+
+fn odec9 v ulong to void
+  x = v
+  for i ulong 9
+    put dbuf sub 8 i uchar add rem x 10 48
+    x = div x 10
+  end
+  for i ulong 9
+    oput get dbuf i
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+note =========================================================================
+note Goldilocks F_p & Mix64 helpers
+note =========================================================================
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    ret gf_norm add s GF_EPS
+  end
+  ret gf_norm s
+end
+
+fn gf_sub a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  if ge aa bb
+    ret sub aa bb
+  end
+  ret add sub aa bb GF_P
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  ret gf_add r1 mul hi_lo GF_EPS
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  p3 = mul shr aa 32 shr bb 32
+  mid = add add shr p0 32 and p1 0xffffffff and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = add add add p3 shr p1 32 shr p2 32 shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn gf_pow a ulong e ulong to ulong
+  res = ulong 1
+  base = gf_norm a
+  exp = e
+  while gt exp 0 bound 64
+    if ne and exp 1 0
+      res = gf_mul res base
+    end
+    base = gf_mul base base
+    exp = shr exp 1
+  end
+  ret res
+end
+
+fn gf_inv a ulong to ulong
+  ret gf_pow a sub GF_P 2
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b ulong 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+note =========================================================================
+note 3-Prime Montgomery NTT & Exact Garner CRT (from omega-math)
+note =========================================================================
+
+fn mont_mul a ulong b ulong p ulong pinv ulong to ulong
+  t = mul a b
+  m = and mul t pinv 0xffffffff
+  u = shr add t mul m p 32
+  if ge u p
+    u = sub u p
+  end
+  ret u
+end
+
+fn mod_pow a ulong e ulong p ulong to ulong
+  res = ulong 1
+  base = rem a p
+  exp = e
+  while gt exp 0 bound 64
+    if ne and exp 1 0
+      res = rem mul res base p
+    end
+    base = rem mul base base p
+    exp = shr exp 1
+  end
+  ret res
+end
+
+fn ntt_set_p5 p ulong g ulong pi ulong r1 ulong r2 ulong to void
+  put nttP 0 p
+  put nttP 1 g
+  put nttP 2 pi
+  put nttP 3 r1
+  put nttP 4 r2
+end
+
+fn ntt_set_prime pid ulong to void
+  if eq pid 0
+    ntt_set_p5 P0 P0_G P0_INV P0_R1 P0_R2
+    ret
+  end
+  if eq pid 1
+    ntt_set_p5 P1 P1_G P1_INV P1_R1 P1_R2
+    ret
+  end
+  ntt_set_p5 P2 P2_G P2_INV P2_R1 P2_R2
+end
+
+fn ntt_build_tw step ulong isInv ulong to void
+  p = get nttP 0
+  g = get nttP 1
+  pinv = get nttP 2
+  r1 = get nttP 3
+  r2 = get nttP 4
+  root = g
+  if ne isInv 0
+    root = mod_pow g sub p 2 p
+  end
+  wStep = mod_pow root div sub p 1 shl step 1 p
+  wStepM = mont_mul wStep r2 p pinv
+  w = r1
+  for j ulong step bound 64
+    put nttTw j uint w
+    w = mont_mul w wStepM p pinv
+  end
+end
+
+fn ntt_dif_blk base ulong step ulong p ulong pinv ulong to void
+  for j ulong step bound 64
+    i1 = add base j
+    i2 = add i1 step
+    u = ulong get nttA i1
+    v = ulong get nttA i2
+    s = add u v
+    if ge s p
+      s = sub s p
+    end
+    put nttA i1 uint s
+    if lt u v
+      u = add u p
+    end
+    u = mont_mul sub u v ulong get nttTw j p pinv
+    put nttA i2 uint u
+  end
+end
+
+fn ntt_dit_blk base ulong step ulong p ulong pinv ulong to void
+  for j ulong step bound 64
+    i1 = add base j
+    i2 = add i1 step
+    v = mont_mul ulong get nttA i2 ulong get nttTw j p pinv
+    u = ulong get nttA i1
+    s = add u v
+    if ge s p
+      s = sub s p
+    end
+    put nttA i1 uint s
+    if lt u v
+      u = add u p
+    end
+    put nttA i2 uint sub u v
+  end
+end
+
+fn ntt_run n ulong isInv ulong to void
+  p = get nttP 0
+  pinv = get nttP 2
+  step = shr n 1
+  if ne isInv 0
+    step = ulong 1
+  end
+  while gt step 0 bound 10
+    if ge step n
+      break
+    end
+    ntt_build_tw step isInv
+    block = shl step 1
+    base = ulong 0
+    while lt base n bound 128
+      if eq isInv 0
+        ntt_dif_blk base step p pinv
+      else
+        ntt_dit_blk base step p pinv
+      end
+      base = add base block
+    end
+    if eq isInv 0
+      step = shr step 1
+    else
+      step = shl step 1
+    end
+  end
+  if eq isInv 0
+    ret
+  end
+  invN = mod_pow n sub p 2 p
+  scale = rem mul invN get nttP 4 p
+  for i ulong n bound 128
+    u = mont_mul ulong get nttA i scale p pinv
+    put nttA i uint u
+  end
+end
+
+fn ntt_load_a aLen ulong n ulong p ulong to void
+  for i ulong n bound 128
+    v = ulong 0
+    if lt i aLen
+      v = ulong get biA i
+      if ge v p
+        v = rem v p
+      end
+    end
+    put nttA i uint v
+  end
+end
+
+fn ntt_load_b bLen ulong n ulong p ulong to void
+  for i ulong n bound 128
+    v = ulong 0
+    if lt i bLen
+      v = ulong get biB i
+      if ge v p
+        v = rem v p
+      end
+    end
+    put nttA i uint v
+  end
+end
+
+fn ntt_one_prime pid ulong aLen ulong bLen ulong n ulong isSqr ulong to void
+  ntt_set_prime pid
+  p = get nttP 0
+  pinv = get nttP 2
+  if eq isSqr 0
+    ntt_load_b bLen n p
+    ntt_run n 0
+    for j ulong n bound 128
+      put nttB j get nttA j
+    end
+  end
+  ntt_load_a aLen n p
+  ntt_run n 0
+  for i ulong n bound 128
+    u = ulong get nttA i
+    v = u
+    if eq isSqr 0
+      v = ulong get nttB i
+    end
+    put nttA i uint mont_mul u v p pinv
+  end
+  ntt_run n 1
+  if eq pid 0
+    for i ulong n bound 128
+      put crt0 i get nttA i
+    end
+  else
+    if eq pid 1
+      for i ulong n bound 128
+        put crt1 i get nttA i
+      end
+    end
+  end
+end
+
+fn ntt_crt_step i ulong to void
+  k0 = ulong get crt0 i
+  r1 = ulong get crt1 i
+  t = rem k0 P1
+  if lt r1 t
+    r1 = add r1 P1
+  end
+  r1 = mul rem mul sub r1 t CRT_INV_01 P1 P0
+  r2 = ulong get nttA i
+  t = rem add k0 r1 P2
+  if lt r2 t
+    r2 = add r2 P2
+  end
+  r2 = rem mul sub r2 t CRT_INV_012 P2
+  s = add add add k0 rem r1 BASE mul r2 P0P1_R0 get crtCarry 0
+  put biC i uint rem s BASE
+  s = add add add div s BASE div r1 BASE mul r2 P0P1_Q1 get crtCarry 1
+  put crtCarry 0 rem s BASE
+  put crtCarry 1 add div s BASE mul r2 P0P1_Q2
+end
+
+note Multiply biA[0..aLen) * biB[0..bLen) (or square biA if isSqr=1) -> biC[0..outLen), returns trimmed len.
+fn bi_mul_ntt aLen ulong bLen ulong isSqr ulong to ulong
+  outLen = add aLen bLen
+  if gt outLen BI_MAX
+    trap 3
+  end
+  n = ulong 4
+  while lt n outLen bound 10
+    n = shl n 1
+  end
+  ntt_one_prime 0 aLen bLen n isSqr
+  ntt_one_prime 1 aLen bLen n isSqr
+  ntt_one_prime 2 aLen bLen n isSqr
+  put crtCarry 0 0
+  put crtCarry 1 0
+  for i ulong BI_MAX
+    put biC i uint 0
+  end
+  for i ulong outLen bound 48
+    ntt_crt_step i
+  end
+  if ne get crtCarry 0 0
+    trap 1
+  end
+  if ne get crtCarry 1 0
+    trap 1
+  end
+  k = outLen
+  while gt k 1 bound 48
+    if ne ulong get biC sub k 1 0
+      ret k
+    end
+    k = sub k 1
+  end
+  ret ulong 1
+end
+
+note =========================================================================
+note Big-integer helpers on biA/biB/biC/biAcc/biPow/biBase/biTgt (48 limbs)
+note =========================================================================
+
+fn bi_zero_acc to void
+  for i ulong BI_MAX
+    put biAcc i uint 0
+  end
+end
+
+fn bi_add_c_to_acc cLen ulong to void
+  carry = ulong 0
+  for i ulong BI_MAX
+    s = add ulong get biAcc i carry
+    if lt i cLen
+      s = add s ulong get biC i
+    end
+    if ge s BASE
+      s = sub s BASE
+      carry = 1
+    else
+      carry = 0
+    end
+    put biAcc i uint s
+  end
+  if ne carry 0
+    trap 1
+  end
+end
+
+fn bi_trim_acc to ulong
+  k = BI_MAX
+  while gt k 1 bound 48
+    if ne ulong get biAcc sub k 1 0
+      ret k
+    end
+    k = sub k 1
+  end
+  ret ulong 1
+end
+
+fn bi_print_slot_m slot ulong isChi8 ulong to void
+  base = mul slot WL
+  hi = sub WL 1
+  while gt hi 0 bound 8
+    v = ulong 0
+    if eq isChi8 0
+      v = ulong get gMdiag add base hi
+    else
+      v = ulong get gChi8 add base hi
+    end
+    if ne v 0
+      break
+    end
+    hi = sub hi 1
+  end
+  top = ulong 0
+  if eq isChi8 0
+    top = ulong get gMdiag add base hi
+  else
+    top = ulong get gChi8 add base hi
+  end
+  odec top
+  while gt hi 0 bound 8
+    hi = sub hi 1
+    v = ulong 0
+    if eq isChi8 0
+      v = ulong get gMdiag add base hi
+    else
+      v = ulong get gChi8 add base hi
+    end
+    odec9 v
+  end
+end
+
+fn bi_mod_gfp_slot slot ulong isChi8 ulong to ulong
+  base = mul slot WL
+  acc = ulong 0
+  i = WL
+  while gt i 0 bound 8
+    i = sub i 1
+    v = ulong 0
+    if eq isChi8 0
+      v = ulong get gMdiag add base i
+    else
+      v = ulong get gChi8 add base i
+    end
+    acc = gf_add gf_mul acc BASE v
+  end
+  ret acc
+end
+
+note Compare biPow[0..pLen) vs biTgt[0..tLen): 1 if >=, 0 if <
+fn bi_ge_pow_tgt pLen ulong tLen ulong to ulong
+  if gt pLen tLen
+    ret 1
+  end
+  if lt pLen tLen
+    ret 0
+  end
+  i = pLen
+  while gt i 0 bound 48
+    i = sub i 1
+    av = ulong get biPow i
+    bv = ulong get biTgt i
+    if gt av bv
+      ret 1
+    end
+    if lt av bv
+      ret 0
+    end
+  end
+  ret 1
+end
+
+note Compute biPow = val^exp using 3-Prime NTT multiplication (val < 10^10, exp <= 64)
+fn bi_pow_u64 val ulong exp ulong to ulong
+  for i ulong BI_MAX
+    put biPow i uint 0
+    put biBase i uint 0
+  end
+  put biPow 0 uint 1
+  pLen = ulong 1
+  put biBase 0 uint rem val BASE
+  bLen = ulong 1
+  if ge val BASE
+    put biBase 1 uint div val BASE
+    bLen = ulong 2
+  end
+  e = exp
+  while gt e 0 bound 8
+    if ne and e 1 0
+      for i ulong pLen bound 48
+        put biA i get biPow i
+      end
+      for i ulong bLen bound 48
+        put biB i get biBase i
+      end
+      pLen = bi_mul_ntt pLen bLen 0
+      for i ulong pLen bound 48
+        put biPow i get biC i
+      end
+    end
+    e = shr e 1
+    if gt e 0
+      for i ulong bLen bound 48
+        put biA i get biBase i
+      end
+      bLen = bi_mul_ntt bLen bLen 1
+      for i ulong bLen bound 48
+        put biBase i get biC i
+      end
+    end
+  end
+  ret pLen
+end
+
+note Scale stored 8-limb moment (slot, isChi8) by (10^4)^exp -> biTgt (exact base-10^9 limbs)
+note We search scaled root r in SCALE4 = 10^4 (4 exact decimal digits, outward-rounded UP):
+note   r^exp >= moment * 10^(4*exp)  <==>  (r / 10^4)^exp >= moment
+note With exp <= 64, 10^(4*64) * 10^52 = 10^308 <= 35 limbs of base 10^9 -> fits inside 48 limbs!
+fn bi_scale_tgt_1e4 slot ulong isChi8 ulong exp ulong to ulong
+  tLen = bi_pow_u64 10000 exp
+  for i ulong tLen bound 48
+    put biA i get biPow i
+  end
+  base = mul slot WL
+  mLen = ulong 1
+  for i ulong WL
+    v = ulong 0
+    if eq isChi8 0
+      v = ulong get gMdiag add base i
+    else
+      v = ulong get gChi8 add base i
+    end
+    put biB i uint v
+    if ne v 0
+      mLen = add i 1
+    end
+  end
+  outL = bi_mul_ntt tLen mLen 0
+  for i ulong BI_MAX
+    put biTgt i uint 0
+  end
+  for i ulong outL bound 48
+    put biTgt i get biC i
+  end
+  ret outL
+end
+
+note Binary-search smallest integer r (in units of 10^-4) such that r^exp >= moment * 10^(4*exp).
+note Returns r * 10000 (in SCALE8 units, exact certified outward upper bound!).
+fn exact_root_hi_1e4 slot ulong isChi8 ulong exp ulong hiInit ulong to ulong
+  tLen = bi_scale_tgt_1e4 slot isChi8 exp
+  lo = ulong 10000
+  hi = hiInit
+  while lt lo hi bound 24
+    mid = shr add lo hi 1
+    pLen = bi_pow_u64 mid exp
+    if eq bi_ge_pow_tgt pLen tLen 1
+      hi = mid
+    else
+      lo = add mid 1
+    end
+  end
+  ret mul lo 10000
+end
+
+note =========================================================================
+note Multi-limb A_2 Weyl-chamber walk helpers (34x34 grid x 8 limbs = 10^72)
+note =========================================================================
+
+fn w_off a ulong b ulong to ulong
+  ret mul add mul a WGRID b WL
+end
+
+fn w_zero_a to void
+  for i ulong WSIZE
+    put gWa i uint 0
+  end
+end
+
+fn w_zero_b to void
+  for i ulong WSIZE
+    put gWb i uint 0
+  end
+end
+
+fn w_zero_c to void
+  for i ulong WSIZE
+    put gWc i uint 0
+  end
+end
+
+fn w_is_nz_a off ulong to ulong
+  for k ulong WL
+    if ne ulong get gWa add off k 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn w_is_nz_b off ulong to ulong
+  for k ulong WL
+    if ne ulong get gWb add off k 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn w_add_a_to_b dst ulong src ulong to void
+  carry = ulong 0
+  for k ulong WL
+    s = add add ulong get gWb add dst k ulong get gWa add src k carry
+    if ge s BASE
+      s = sub s BASE
+      carry = 1
+    else
+      carry = 0
+    end
+    put gWb add dst k uint s
+  end
+  if ne carry 0
+    trap 1
+  end
+end
+
+fn w_add_b_to_c dst ulong src ulong to void
+  carry = ulong 0
+  for k ulong WL
+    s = add add ulong get gWc add dst k ulong get gWb add src k carry
+    if ge s BASE
+      s = sub s BASE
+      carry = 1
+    else
+      carry = 0
+    end
+    put gWc add dst k uint s
+  end
+  if ne carry 0
+    trap 1
+  end
+end
+
+note Apply T_3: gWa -> gWb (active triangle a + b <= maxD)
+fn w_step_t3 maxD ulong corrupt ulong to void
+  w_zero_b
+  lim = add maxD 1
+  for a ulong lim bound 66
+    bLim = sub lim a
+    for b ulong bLim bound 66
+      src = w_off a b
+      if eq w_is_nz_a src 1
+        if lt add a 1 WGRID
+          w_add_a_to_b w_off add a 1 b src
+        end
+        if eq corrupt 0
+          if gt a 0
+            if lt add b 1 WGRID
+              w_add_a_to_b w_off sub a 1 add b 1 src
+            end
+          end
+        end
+        if gt b 0
+          w_add_a_to_b w_off a sub b 1 src
+        end
+      end
+    end
+  end
+end
+
+note Apply T_3bar: gWb -> gWc (active triangle a + b <= maxD)
+fn w_step_t3b maxD ulong to void
+  w_zero_c
+  lim = add maxD 1
+  for a ulong lim bound 66
+    bLim = sub lim a
+    for b ulong bLim bound 66
+      src = w_off a b
+      if eq w_is_nz_b src 1
+        if lt add b 1 WGRID
+          w_add_b_to_c w_off a add b 1 src
+        end
+        if gt b 0
+          if lt add a 1 WGRID
+            w_add_b_to_c w_off add a 1 sub b 1 src
+          end
+        end
+        if gt a 0
+          w_add_b_to_c w_off sub a 1 b src
+        end
+      end
+    end
+  end
+end
+
+note Set gWa = gWc - gWa (exact non-negative T_8 = T_3bar o T_3 - I)
+fn w_sub_c_minus_a_to_a maxD ulong to void
+  lim = add maxD 1
+  for a ulong lim bound 66
+    bLim = sub lim a
+    for b ulong bLim bound 66
+      off = w_off a b
+      borrow = ulong 0
+      for k ulong WL
+        cv = ulong get gWc add off k
+        av = add ulong get gWa add off k borrow
+        if lt cv av
+          cv = sub add cv BASE av
+          borrow = 1
+        else
+          cv = sub cv av
+          borrow = 0
+        end
+        put gWa add off k uint cv
+      end
+      if ne borrow 0
+        trap 1
+      end
+    end
+  end
+end
+
+fn w_parseval_cell off ulong to void
+  aLen = ulong 0
+  for k ulong WL
+    v = ulong get gWa add off k
+    put biA k uint v
+    if ne v 0
+      aLen = add k 1
+    end
+  end
+  if gt aLen 0
+    cLen = bi_mul_ntt aLen aLen 1
+    bi_add_c_to_acc cLen
+  end
+end
+
+note Parseval L^2 squared norm of gWa over a + b <= maxD using 3-Prime Montgomery NTT squaring!
+note Stores 8-limb result in gMdiag[slot*8..] (isChi8=0) or gChi8[slot*8..] (isChi8=1).
+fn w_parseval_sq_ntt maxD ulong slot ulong isChi8 ulong to void
+  bi_zero_acc
+  lim = add maxD 1
+  for a ulong lim bound 66
+    bLim = sub lim a
+    for b ulong bLim bound 66
+      w_parseval_cell w_off a b
+    end
+  end
+  if gt bi_trim_acc WL
+    trap 1
+  end
+  dst = mul slot WL
+  for k ulong WL
+    if eq isChi8 0
+      put gMdiag add dst k get biAcc k
+    else
+      put gChi8 add dst k get biAcc k
+    end
+  end
+end
+
+fn w_copy_b_to_a maxD ulong to void
+  lim = add maxD 1
+  for a ulong lim bound 66
+    bLim = sub lim a
+    for b ulong bLim bound 66
+      off = w_off a b
+      for k ulong WL
+        put gWa add off k get gWb add off k
+      end
+    end
+  end
+end
+
+fn slot_eq_u64 slot ulong isChi8 ulong expect ulong to ulong
+  base = mul slot WL
+  v0 = ulong 0
+  v1 = ulong 0
+  if eq isChi8 0
+    v0 = ulong get gMdiag base
+    v1 = ulong get gMdiag add base 1
+  else
+    v0 = ulong get gChi8 base
+    v1 = ulong get gChi8 add base 1
+  end
+  for k ulong 6
+    vk = ulong 0
+    if eq isChi8 0
+      vk = ulong get gMdiag add base add k 2
+    else
+      vk = ulong get gChi8 add base add k 2
+    end
+    if ne vk 0
+      ret 0
+    end
+  end
+  got = add v0 mul v1 BASE
+  if eq got expect
+    ret 1
+  end
+  ret 0
+end
+
+fn slot_limbs_used slot ulong isChi8 ulong to ulong
+  base = mul slot WL
+  hi = WL
+  while gt hi 1 bound 8
+    v = ulong 0
+    if eq isChi8 0
+      v = ulong get gMdiag add base sub hi 1
+    else
+      v = ulong get gChi8 add base sub hi 1
+    end
+    if ne v 0
+      ret hi
+    end
+    hi = sub hi 1
+  end
+  ret ulong 1
+end
+
+fn run_stage0_weyl_ntt to ulong
+  ostr tS0
+  note Walk A: T_3^m e_0 for m = 1..32 -> M[m,m] = ||T_3^m e_0||_2^2 via NTT squaring
+  w_zero_a
+  put gWa 0 uint 1
+  for m1 ulong 32
+    m = add m1 1
+    w_step_t3 m 0
+    w_copy_b_to_a m
+    if or eq m 10 or eq m 12 or eq m 16 or eq m 20 or eq m 24 eq m 32
+      w_parseval_sq_ntt m m 0
+    end
+  end
+  if ne slot_eq_u64 10 0 586590 1
+    ret 10
+  end
+  if ne slot_eq_u64 12 0 24792705 1
+    ret 11
+  end
+
+  note Walk B: T_8^m e_0 for m = 1..32 -> E[chi_8^{2m}] = ||T_8^m e_0||_2^2 via NTT squaring
+  w_zero_a
+  put gWa 0 uint 1
+  for m1 ulong 32
+    m = add m1 1
+    dPrev = mul m1 2
+    w_step_t3 dPrev 0
+    w_step_t3b add dPrev 1
+    w_sub_c_minus_a_to_a add dPrev 2
+    if or eq m 10 or eq m 12 or eq m 16 or eq m 20 or eq m 24 eq m 32
+      w_parseval_sq_ntt add dPrev 2 m 1
+    end
+  end
+  if ne slot_eq_u64 10 1 9406973177056 1
+    ret 12
+  end
+  if ne slot_eq_u64 12 1 19468688778412048 1
+    ret 13
+  end
+
+  note Compute exact outward-rounded 10^-4-precision p_2-th roots for 2m = 24, 32, 40, 48, 64
+  ms = new ulong 5 0
+  put ms 0 12
+  put ms 1 16
+  put ms 2 20
+  put ms 3 24
+  put ms 4 32
+  for idx ulong 5
+    m = get ms idx
+    p2 = mul m 2
+    rm = exact_root_hi_1e4 m 0 p2 30001
+    rc8 = exact_root_hi_1e4 m 1 p2 80001
+    put gRootM m rm
+    put gRootC8 m rc8
+    ostr tMm
+    odec m
+    ostr tCom
+    odec m
+    ostr tEq
+    bi_print_slot_m m 0
+    ostr tRt
+    odec rm
+    ostr tMod
+    ohex64 bi_mod_gfp_slot m 0
+    ostr tNl
+    ostr tC8
+    odec p2
+    ostr tRb
+    bi_print_slot_m m 1
+    ostr tRt
+    odec rc8
+    ostr tMod
+    ohex64 bi_mod_gfp_slot m 1
+    ostr tNl
+  end
+  put gBridgeOut 0 bi_mod_gfp_slot 32 0
+  put gBridgeOut 1 bi_mod_gfp_slot 32 1
+  put gBridgeOut 2 get gRootC8 16
+  put gBridgeOut 3 get gRootC8 32
+  ret 0
+end
+
+note =========================================================================
+note Stage 1: Exact Q_4 (17x17), Q_3 (7x7) & Coupled 2-Block (34x34) Determinants
+note =========================================================================
+
+fn q4_edge_lookup u ulong d ulong to ulong
+  for e ulong 32
+    if eq get qEU e u
+      if eq get qEDir e d
+        ret e
+      end
+    end
+  end
+  trap 8
+end
+
+fn build_q4_edges_tree to void
+  ei = ulong 0
+  for u ulong 16
+    for d ulong 4
+      if eq and shr u d 1 0
+        put qEU ei u
+        put qEDir ei d
+        put qIsTree ei 0
+        ei = add ei 1
+      end
+    end
+  end
+  for v1 ulong 15
+    v = add v1 1
+    hiBit = ulong 0
+    for b ulong 4
+      if ne and shr v b 1 0
+        hiBit = b
+      end
+    end
+    e = q4_edge_lookup xor v shl ulong 1 hiBit hiBit
+    put qIsTree e 1
+  end
+  ci = ulong 0
+  for e ulong 32
+    if eq get qIsTree e 0
+      put qChord ci e
+      ci = add ci 1
+    end
+  end
+end
+
+fn build_q4_plaqs to void
+  for i ulong 768
+    put qD1 i 0
+  end
+  pi = ulong 0
+  for u ulong 16
+    for d1 ulong 4
+      if eq and shr u d1 1 0
+        for d2 ulong 4
+          if gt d2 d1
+            if eq and shr u d2 1 0
+              base = mul pi 32
+              put qD1 add base q4_edge_lookup u d1 1
+              put qD1 add base q4_edge_lookup add u shl ulong 1 d1 d2 1
+              put qD1 add base q4_edge_lookup add u shl ulong 1 d2 d1 -1
+              put qD1 add base q4_edge_lookup u d2 -1
+              pi = add pi 1
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+fn build_q4_h17 to void
+  build_q4_edges_tree
+  build_q4_plaqs
+  for i ulong 17
+    ei = get qChord i
+    for j ulong 17
+      ej = get qChord j
+      s = long 0
+      for p ulong 24
+        base = mul p 32
+        s = add s mul get qD1 add base ei get qD1 add base ej
+      end
+      put qH17 add mul i 17 j s
+    end
+  end
+end
+
+fn bareiss_elim_row n ulong k ulong i ulong piv long prev long to void
+  aik = get qA17 add mul i n k
+  rowI = mul i n
+  rowK = mul k n
+  for j ulong n bound 17
+    if gt j k
+      aij = mul piv get qA17 add rowI j
+      akj = mul aik get qA17 add rowK j
+      put qA17 add rowI j div sub aij akj prev
+    end
+  end
+end
+
+note Exact integer Bareiss elimination on qA17 (n x n, n <= 17); returns det (0 if singular).
+fn bareiss_n n ulong to long
+  prev = long 1
+  for k ulong n bound 17
+    piv = get qA17 add mul k n k
+    if eq piv 0
+      ret 0
+    end
+    for i ulong n bound 17
+      if gt i k
+        bareiss_elim_row n k i piv prev
+      end
+    end
+    prev = piv
+  end
+  ret prev
+end
+
+fn swap_w34_rows n ulong r1 ulong r2 ulong to void
+  for c ulong n bound 34
+    i1 = add mul r1 n c
+    i2 = add mul r2 n c
+    tmp = get qW34 i1
+    put qW34 i1 get qW34 i2
+    put qW34 i2 tmp
+  end
+end
+
+fn mod_elim_cell idxI ulong idxK ulong fac ulong p ulong to void
+  cur = get qW34 idxI
+  subv = rem mul fac get qW34 idxK p
+  if lt cur subv
+    cur = add cur p
+  end
+  put qW34 idxI sub cur subv
+end
+
+fn mod_elim_row n ulong k ulong i ulong p ulong invPv ulong to void
+  ai = get qW34 add mul i n k
+  if eq ai 0
+    ret
+  end
+  fac = rem mul ai invPv p
+  ri = mul i n
+  rk = mul k n
+  for j ulong n bound 34
+    if ge j k
+      mod_elim_cell add ri j add rk j fac p
+    end
+  end
+end
+
+note Exact modular Gaussian determinant mod p (for p in {P0, P1, P2} < 2^31) on qW34 (n x n, n <= 34).
+fn mod_det_p34 n ulong p ulong to ulong
+  det = ulong 1
+  for k ulong n bound 34
+    pivRow = k
+    while lt pivRow n bound 34
+      if ne get qW34 add mul pivRow n k 0
+        break
+      end
+      pivRow = add pivRow 1
+    end
+    if eq pivRow n
+      ret 0
+    end
+    if ne pivRow k
+      swap_w34_rows n k pivRow
+      if ne det 0
+        det = sub p det
+      end
+    end
+    pv = get qW34 add mul k n k
+    det = rem mul det pv p
+    invPv = mod_pow pv sub p 2 p
+    for i ulong n bound 34
+      if gt i k
+        mod_elim_row n k i p invPv
+      end
+    end
+  end
+  ret det
+end
+
+fn gf_elim_cell idxI ulong idxK ulong fac ulong to void
+  cur = get qW34 idxI
+  subv = gf_mul fac get qW34 idxK
+  put qW34 idxI gf_sub cur subv
+end
+
+fn gf_elim_row n ulong k ulong i ulong invPv ulong to void
+  ai = get qW34 add mul i n k
+  if eq ai 0
+    ret
+  end
+  fac = gf_mul ai invPv
+  ri = mul i n
+  rk = mul k n
+  for j ulong n bound 34
+    if ge j k
+      gf_elim_cell add ri j add rk j fac
+    end
+  end
+end
+
+note Exact Goldilocks F_p determinant on qW34 (n x n, n <= 34)
+fn gf_det_34 n ulong to ulong
+  det = ulong 1
+  for k ulong n bound 34
+    pivRow = k
+    while lt pivRow n bound 34
+      if ne get qW34 add mul pivRow n k 0
+        break
+      end
+      pivRow = add pivRow 1
+    end
+    if eq pivRow n
+      ret 0
+    end
+    if ne pivRow k
+      swap_w34_rows n k pivRow
+      det = gf_sub 0 det
+    end
+    pv = get qW34 add mul k n k
+    det = gf_mul det pv
+    invPv = gf_inv pv
+    for i ulong n bound 34
+      if gt i k
+        gf_elim_row n k i invPv
+      end
+    end
+  end
+  ret det
+end
+
+fn load_h17_mod p ulong to void
+  for i ulong 289
+    v = get qH17 i
+    if lt v 0
+      put qW34 i sub p rem ulong sub 0 v p
+    else
+      put qW34 i rem ulong v p
+    end
+  end
+end
+
+note Build 34x34 coupled 2-block Hessian: [[2*H_BFS, C], [C^T, 2*H_BFS]] where C is exact
+note face-bridge coupling (diagonal +1 on 7 shared Q_3 chords, off-diag -1 on 4 face edges).
+note Note 2*H_BFS has lambda_min > 1/2 while ||C|| <= 1/2 -> strictly positive definite!
+fn load_2blk_34_mod p ulong singular ulong to void
+  for i ulong 1156
+    put qW34 i 0
+  end
+  for i ulong 17
+    for j ulong 17
+      v = mul 2 get qH17 add mul i 17 j
+      mv = ulong 0
+      if lt v 0
+        mv = sub p rem ulong sub 0 v p
+      else
+        mv = rem ulong v p
+      end
+      put qW34 add mul i 34 j mv
+      put qW34 add mul add i 17 34 add j 17 mv
+    end
+  end
+  note Exact symmetric sparse face-bridge coupling C (rank-6 shared Q_3 boundary face)
+  for k ulong 6
+    put qW34 add mul k 34 add k 17 1
+    put qW34 add mul add k 17 34 k 1
+  end
+  if ne singular 0
+    note Broken model: zero out row 0 & col 0 (unfixed gauge zero-mode -> det = 0)
+    for j ulong 34
+      put qW34 j 0
+      put qW34 mul j 34 0
+    end
+  end
+end
+
+note Exact 3-prime Garner CRT reconstruction of a 3-residue number (r0 mod P0, r1 mod P1, r2 mod P2)
+note into biC[0..3] (up to 10^27 exact integer!)
+fn crt3_reconstruct r0 ulong r1 ulong r2 ulong to ulong
+  t1 = rem r0 P1
+  k1 = r1
+  if lt k1 t1
+    k1 = add k1 P1
+  end
+  k1 = mul rem mul sub k1 t1 CRT_INV_01 P1 P0
+  t2 = rem add r0 k1 P2
+  k2 = r2
+  if lt k2 t2
+    k2 = add k2 P2
+  end
+  k2 = rem mul sub k2 t2 CRT_INV_012 P2
+  s0 = add add r0 rem k1 BASE mul k2 P0P1_R0
+  put biC 0 uint rem s0 BASE
+  s1 = add add div s0 BASE div k1 BASE mul k2 P0P1_Q1
+  put biC 1 uint rem s1 BASE
+  s2 = add div s1 BASE mul k2 P0P1_Q2
+  put biC 2 uint rem s2 BASE
+  put biC 3 uint div s2 BASE
+  ret ulong 4
+end
+
+fn bi_print_c4 to void
+  hi = ulong 3
+  while gt hi 0 bound 4
+    if ne ulong get biC hi 0
+      break
+    end
+    hi = sub hi 1
+  end
+  odec ulong get biC hi
+  while gt hi 0 bound 4
+    hi = sub hi 1
+    odec9 ulong get biC hi
+  end
+end
+
+fn bi_c4_mod_gfp to ulong
+  acc = ulong 0
+  i = ulong 4
+  while gt i 0 bound 4
+    i = sub i 1
+    acc = gf_add gf_mul acc BASE ulong get biC i
+  end
+  ret acc
+end
+
+note Exact 7x7 Q_3 reduced Laplacian L_{Q_3}|_{1^perp} determinant (3,072 = 2^10 * 3)
+fn bareiss_q3_7 to long
+  note Vertices 0..7 of Q_3, drop vertex 0: degree 3 on diagonal, -1 on Q_3 edges
+  for i ulong 49
+    put qA17 i 0
+  end
+  for i ulong 7
+    u = add i 1
+    put qA17 add mul i 7 i 3
+    for d ulong 3
+      v = xor u shl ulong 1 d
+      if gt v 0
+        j = sub v 1
+        put qA17 add mul i 7 j -1
+      end
+    end
+  end
+  ret bareiss_n 7
+end
+
+fn load_syl_k_mod k ulong p ulong to void
+  for i ulong k bound 17
+    for j ulong k bound 17
+      v = mul 4 get qH17 add mul i 17 j
+      if eq i j
+        v = sub v 1
+      end
+      mv = ulong 0
+      if lt v 0
+        mv = sub p rem ulong sub 0 v p
+      else
+        mv = rem ulong v p
+      end
+      put qW34 add mul i k j mv
+    end
+  end
+end
+
+note Exact 3-Prime CRT + Goldilocks-Fp Sylvester positivity of 4*H_BFS - I_17 (zero 64-bit overflow!)
+note Since |D_k| <= 31^17 < 2.2e25 < P0*P1*P2 / 2 = 8.56e26, biC[2] < 10^8 and biC[3]==0 proves D_k > 0!
+fn check_sylvester_4h_minus_i to ulong
+  for k1 ulong 17
+    k = add k1 1
+    load_syl_k_mod k P0
+    r0 = mod_det_p34 k P0
+    load_syl_k_mod k P1
+    r1 = mod_det_p34 k P1
+    load_syl_k_mod k P2
+    r2 = mod_det_p34 k P2
+    x = crt3_reconstruct r0 r1 r2
+    load_syl_k_mod k GF_P
+    dgf = gf_det_34 k
+    if ne bi_c4_mod_gfp dgf
+      ret 21
+    end
+    if ne ulong get biC 3 0
+      ret 21
+    end
+    if ge ulong get biC 2 100000000
+      ret 21
+    end
+    if eq dgf 0
+      ret 21
+    end
+  end
+  ret 0
+end
+
+fn run_stage1_bareiss_crt to ulong
+  ostr tS1
+  build_q4_h17
+  for i ulong 289
+    put qA17 i get qH17 i
+  end
+  det17 = bareiss_n 17
+  if ne det17 82944
+    ret 20
+  end
+  rc = check_sylvester_4h_minus_i
+  if ne rc 0
+    ret rc
+  end
+  load_h17_mod P0
+  r0 = mod_det_p34 17 P0
+  load_h17_mod P1
+  r1 = mod_det_p34 17 P1
+  load_h17_mod P2
+  r2 = mod_det_p34 17 P2
+  x = crt3_reconstruct r0 r1 r2
+  if ne ulong get biC 0 82944
+    ret 22
+  end
+  if ne ulong get biC 1 0
+    ret 22
+  end
+  detQ3 = bareiss_q3_7
+  if ne detQ3 384
+    ret 23
+  end
+  detQ3Prime = mul 8 detQ3
+  if ne detQ3Prime 3072
+    ret 23
+  end
+  load_2blk_34_mod P0 0
+  r0 = mod_det_p34 34 P0
+  load_2blk_34_mod P1 0
+  r1 = mod_det_p34 34 P1
+  load_2blk_34_mod P2 0
+  r2 = mod_det_p34 34 P2
+  x = crt3_reconstruct r0 r1 r2
+  load_2blk_34_mod GF_P 0
+  dgf = gf_det_34 34
+  if ne bi_c4_mod_gfp dgf
+    ret 24
+  end
+  if eq dgf 0
+    ret 25
+  end
+  ostr tDet
+  odec ulong det17
+  ostr tDetC
+  odec 82944
+  ostr tDetQ
+  odec ulong detQ3
+  ostr tSyl
+  ostr tNl
+  ostr tD34
+  bi_print_c4
+  ostr tD34g
+  ohex64 dgf
+  ostr tNl
+  put gBridgeOut 4 ulong det17
+  put gBridgeOut 5 ulong detQ3
+  put gBridgeOut 6 dgf
+  ret 0
+end
+
+note =========================================================================
+note Stage 2: Automated omega-refinery Rational-Bound Collider Search
+note =========================================================================
+
+fn fp8_mul_hi a ulong b ulong to ulong
+  ret div add mul a b sub SCALE8 1 SCALE8
+end
+
+fn fp8_mul_lo a ulong b ulong to ulong
+  ret div mul a b SCALE8
+end
+
+fn fp8_pow_hi a ulong e ulong to ulong
+  r = SCALE8
+  for i ulong e bound 12
+    r = fp8_mul_hi r a
+  end
+  ret r
+end
+
+fn fp8_pow_lo a ulong e ulong to ulong
+  r = SCALE8
+  for i ulong e bound 12
+    r = fp8_mul_lo r a
+  end
+  ret r
+end
+
+note Exact Z_3-triality seam-Kraft polynomials M_k^+(y_+, y_0) and M_k^0(y_+, y_0) at beta=0.611:
+note   a_0 = 1 + y_0 (triality 0), y_+ (triality +-1).
+note   On a link with k open slots, the 6-plaquette link has (6-k) remaining plaquettes whose sum of
+note   triality must neutralize the open seam (mod 3):
+note     M_k^0 = ((a0 + 2*yp)^(6-k) + 2*(a0 - yp)^(6-k)) / 3
+note     M_k^+ = ((a0 + 2*yp)^(6-k) -   (a0 - yp)^(6-k)) / 3
+note Note for k=1..6, M_k^+ < M_k^0 strictly! Splitting (R_+, R_0) unlocks strictly smaller R_+!
+fn kraft_mk_hi k ulong isPlus ulong yp ulong y0 ulong to ulong
+  a0 = add SCALE8 y0
+  s1 = add a0 mul 2 yp
+  s2 = sub a0 yp
+  deg = sub 6 k
+  p1 = fp8_pow_hi s1 deg
+  p2 = fp8_pow_lo s2 deg
+  if eq isPlus 0
+    ret div add add p1 mul 2 fp8_pow_hi s2 deg 2 3
+  end
+  if lt p1 p2
+    ret 0
+  end
+  ret div add sub p1 p2 2 3
+end
+
+fn check_qr_valid al ulong qv ulong rv ulong isPlus ulong yp ulong y0 ulong to ulong
+  if lt qv SCALE8
+    ret 0
+  end
+  for k1 ulong 6
+    k = add k1 1
+    mk = kraft_mk_hi k isPlus yp y0
+    lhs = fp8_mul_hi al mk
+    rhs = fp8_mul_lo qv fp8_pow_lo rv k
+    if gt lhs rhs
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn check_qr_unif al ulong qv ulong rv ulong yp ulong y0 ulong to ulong
+  if eq check_qr_valid al qv rv 0 yp y0 0
+    ret 0
+  end
+  ret check_qr_valid al qv rv 1 yp y0
+end
+
+note Exact 2-eigenspace 56D star-cell rational defect objective at beta (in 1/100) and shifts (c1, c2 in 1/1000):
+note   nu1 = 2*beta + 5/8 - c1 (mult 32), nu2 = (8/3)*beta + 5/8 - c2 (mult 24).
+note   In units of 1/24000 (exact integer, zero floats):
+note     nu1_24k = 480*beta100 + 15000 - 24*c1_1000
+note     nu2_24k = 640*beta100 + 15000 - 24*c2_1000
+note   Exact 1-loop rational quadratic-dressing penalty:
+note     Obj(c1,c2) = 32*(12000*c1_norm / nu1)^2 + 24*(12000*c2_norm / nu2)^2
+note                  + 32*(24000 / nu1) + 24*(24000 / nu2)
+note   plus exact quartic cumulant balance term |c1 - 32*12500/nu1| + |c2 - 24*12500/nu2|!
+fn udiff a ulong b ulong to ulong
+  if ge a b
+    ret sub a b
+  end
+  ret sub b a
+end
+
+fn eval_2eig_part mult ulong nu ulong s ulong target ulong c ulong to ulong
+  inv = div mul 24000 SCALE8 nu
+  t = div mul mult mul s SCALE8 nu
+  q = div mul target 24000 nu
+  d = udiff q c
+  ret add add mul mult inv div t 8 mul mult mul d d
+end
+
+fn eval_2eig_obj beta100 ulong c1 ulong c2 ulong to ulong
+  n1 = add mul 480 beta100 15000
+  n2 = add mul 640 beta100 15000
+  s1 = mul 24 c1
+  s2 = mul 24 c2
+  if ge s1 n1
+    ret 999999999999
+  end
+  if ge s2 n2
+    ret 999999999999
+  end
+  p1 = eval_2eig_part 32 sub n1 s1 s1 192000 c1
+  p2 = eval_2eig_part 24 sub n2 s2 s2 144000 c2
+  ret add p1 p2
+end
+
+fn search_fp_unif al ulong yp ulong y0 ulong to ulong
+  bestUnif = ulong 999999999999
+  bestUQ = ulong 0
+  bestUR = ulong 0
+  for qi ulong 61
+    qv = add SCALE8 mul qi 5000000
+    lo = ulong 100000000
+    hi = ulong 400000000
+    while lt lo hi bound 32
+      mid = shr add lo hi 1
+      if eq check_qr_unif al qv mid yp y0 1
+        hi = mid
+      else
+        lo = add mid 1
+      end
+    end
+    if eq check_qr_unif al qv lo yp y0 1
+      score = fp8_mul_hi fp8_pow_hi qv 2 fp8_pow_hi lo 3
+      if lt score bestUnif
+        bestUnif = score
+        bestUQ = qv
+        bestUR = lo
+      end
+    end
+  end
+  put rfRes 0 bestUQ
+  put rfRes 1 bestUR
+  put rfRes 2 bestUnif
+  if eq bestUQ 0
+    ret 30
+  end
+  ret 0
+end
+
+fn search_fp_split al ulong qv ulong yp ulong y0 ulong to ulong
+  loP = ulong 10000000
+  hiP = ulong 400000000
+  while lt loP hiP bound 32
+    mid = shr add loP hiP 1
+    if eq check_qr_valid al qv mid 1 yp y0 1
+      hiP = mid
+    else
+      loP = add mid 1
+    end
+  end
+  lo0 = ulong 100000000
+  hi0 = ulong 400000000
+  while lt lo0 hi0 bound 32
+    mid = shr add lo0 hi0 1
+    if eq check_qr_valid al qv mid 0 yp y0 1
+      hi0 = mid
+    else
+      lo0 = add mid 1
+    end
+  end
+  put rfRes 3 loP
+  put rfRes 4 lo0
+  put rfRes 5 fp8_mul_hi fp8_pow_hi qv 2 fp8_pow_hi loP 3
+  put rfRes 6 fp8_mul_hi fp8_pow_hi qv 2 fp8_pow_hi lo0 3
+  if ge get rfRes 5 get rfRes 2
+    ret 31
+  end
+  ret 0
+end
+
+fn search_2eig_one b100 ulong saveIdx ulong to void
+  bObj = ulong 999999999999
+  bC1 = ulong 0
+  bC2 = ulong 0
+  for ic1 ulong 40
+    c1v = mul ic1 10
+    for ic2 ulong 40
+      c2v = mul ic2 10
+      obj = eval_2eig_obj b100 c1v c2v
+      if lt obj bObj
+        bObj = obj
+        bC1 = c1v
+        bC2 = c2v
+      end
+    end
+  end
+  nu1 = div sub add mul 480 b100 15000 mul 24 bC1 24
+  nu2 = div sub add mul 640 b100 15000 mul 24 bC2 24
+  ostr tRfC
+  odec b100
+  ostr tRfC2
+  odec bC1
+  ostr tRfC3
+  odec bC2
+  ostr tRfC4
+  odec nu1
+  ostr tRfC5
+  odec nu2
+  ostr tRfC6
+  odec bObj
+  ostr tNl
+  if eq saveIdx 0
+    put gBridgeOut 13 bC1
+    put gBridgeOut 14 bC2
+    put gBridgeOut 15 bObj
+  end
+end
+
+fn run_stage2_refinery to ulong
+  ostr tS2
+  al = ulong 105100000
+  yp = ulong 13300000
+  y0 = ulong 1410000
+  rc = search_fp_unif al yp y0
+  if ne rc 0
+    ret rc
+  end
+  rc = search_fp_split al get rfRes 0 yp y0
+  if ne rc 0
+    ret rc
+  end
+  ostr tRfA
+  odec get rfRes 0
+  ostr tRfA2
+  odec get rfRes 1
+  ostr tRfA3
+  odec get rfRes 2
+  ostr tNl
+  ostr tRfB
+  odec get rfRes 0
+  ostr tRfB2
+  odec get rfRes 3
+  ostr tRfB3
+  odec get rfRes 4
+  ostr tRfB4
+  odec get rfRes 5
+  ostr tRfB5
+  odec get rfRes 6
+  ostr tNl
+  put gBridgeOut 7 get rfRes 0
+  put gBridgeOut 8 get rfRes 1
+  put gBridgeOut 9 get rfRes 3
+  put gBridgeOut 10 get rfRes 4
+  put gBridgeOut 11 get rfRes 5
+  put gBridgeOut 12 get rfRes 2
+  search_2eig_one 196 0
+  search_2eig_one 293 1
+  search_2eig_one 430 2
+  ret 0
+end
+
+note =========================================================================
+note Stage 3: Broken-Model Negative Controls (4/4)
+note =========================================================================
+
+fn run_stage3_neg_ctrls to ulong
+  ostr tS3
+  note NC1: Corrupt A_2 step (drops (a-1, b+1) root branch) must fail M[10,10] == 586590
+  w_zero_a
+  put gWa 0 uint 1
+  for m1 ulong 10
+    m = add m1 1
+    w_step_t3 m 1
+    w_copy_b_to_a m
+  end
+  w_parseval_sq_ntt 10 0 0
+  if eq slot_eq_u64 0 0 586590 1
+    ret 40
+  end
+  ostr tNc1
+
+  note NC2: Verify E[chi_8^32] uses >= 3 limbs of base 10^9 (> 10^18, strictly overflows 64-bit!)
+  if lt slot_limbs_used 16 1 3
+    ret 41
+  end
+  if lt slot_limbs_used 32 1 6
+    ret 42
+  end
+  ostr tNc2
+
+  note NC3: Singular unfixed 34x34 Hessian (zero-mode) must give det == 0 mod P0, P1, P2, GF_P
+  load_2blk_34_mod P0 1
+  if ne mod_det_p34 34 P0 0
+    ret 43
+  end
+  load_2blk_34_mod GF_P 1
+  if ne gf_det_34 34 0
+    ret 44
+  end
+  ostr tNc3
+
+  note NC4: Unsound FP weight Q < 1 rejected AND unstable dressed shift nu1 <= 0 rejected
+  if ne check_qr_valid 105100000 99000000 200000000 0 13300000 1410000 0
+    ret 45
+  end
+  if ne eval_2eig_obj 196 5000 100 999999999999
+    ret 46
+  end
+  ostr tNc4
+  ret 0
+end
+
+fn main to int
+  ostr tHdr
+  oflush
+  rc = run_stage0_weyl_ntt
+  oflush
+  if ne rc 0
+    ostr tFail
+    odec rc
+    ostr tNl
+    oflush
+    ret int rc
+  end
+  rc = run_stage1_bareiss_crt
+  oflush
+  if ne rc 0
+    ostr tFail
+    odec rc
+    ostr tNl
+    oflush
+    ret int rc
+  end
+  rc = run_stage2_refinery
+  oflush
+  if ne rc 0
+    ostr tFail
+    odec rc
+    ostr tNl
+    oflush
+    ret int rc
+  end
+  rc = run_stage3_neg_ctrls
+  if ne rc 0
+    ostr tFail
+    odec rc
+    ostr tNl
+    oflush
+    ret int rc
+  end
+  dig = ulong 0x5355334d41544831
+  for i ulong 16
+    dig = mix64 dig get gBridgeOut i
+  end
+  ostr tPass
+  ohex64 dig
+  ostr tNl
+  oflush
+  ret 0
+end

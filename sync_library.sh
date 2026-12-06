@@ -411,6 +411,7 @@ $ROOT/paper/yang_mills_su3_balaban_polymer_reblock.omp
 $ROOT/paper/su3_mag_monopole_dominance.omp
 $ROOT/paper/yang_mills_su3_balaban_parity_uv_collapse.omp
 $ROOT/paper/yang_mills_su3_balaban_sharp_uv_collapse.omp
+$ROOT/paper/su3_middle_canyon_osrp_benchmark.omp
 "
 
 for c in $CAPSULES; do

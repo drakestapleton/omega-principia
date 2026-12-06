@@ -1,0 +1,1221 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_middle_canyon_agg.om
+note Pure Seeded OM-2 20-Chain Independent Jackknife Aggregator for su3_middle_canyon_probe:
+note   - Aggregates MC_LOOP, MC_ACT, MC_MOP, MC_CORR, MC_CORE, MC_PEIR across <= 32 chains
+note   - Computes exact Cold-vs-Hot dP3_hc thermalization diagnostic
+note   - Computes exact specific heat c_V(beta,L), Binder cumulant B_4, Polyakov <|L_3|^2>
+note   - Computes exact connected C_0(dt), C_1(dt), C_2(dt), C_E(dt), ratios C_a(1)/C_a(0),
+note     effective masses a m_eff(0->1), & 3x3 bare OS-RP variational GEVP (t0=0 -> t=1)
+note   - Optional Ferrenberg-Swendsen complex-beta |Z(beta_R+i*beta_I)/Z(beta_0)|^2 Fisher-zero scan
+note     over all CFG_ACT records (up to 4,096 configs)
+note Zero C, zero gcc, zero Python, zero libc.
+
+const MAXCH  ulong 32
+const MAXCFG ulong 4096
+
+global gLArg   ulong 1
+global gBMilli ulong 1
+global gNch    ulong 1
+global gChId   ulong 32
+global gChNcfg ulong 32
+global gLoop   f64   352
+global gAct    f64   256
+global gMop    f64   160
+global gCor    f64   1440
+global gCorE   f64   160
+global gPTot   ulong 1
+global gPMax   f64   1
+global gPCnt   ulong 6
+
+note Per-config global P3 stream for Ferrenberg-Swendsen complex-beta scan
+global gNCfg   ulong 1
+global gCfgP3  f64   4096
+
+note Jackknife scratch & 3x3 GEVP matrices
+global gJkVal  f64 32
+global gA3     f64 9
+global gB3     f64 9
+global gL3     f64 9
+global gU3     f64 9
+global gM3     f64 9
+global gMeanOut f64 1
+global gErrOut  f64 1
+global gFsTmp   f64 4
+
+note Stdin line parser buffers
+global inbuf  uchar 8192
+global inpos  ulong 1
+global inlen  ulong 1
+global ineof  ulong 1
+global lineb  uchar 2048
+global llen   ulong 1
+global tokPos ulong 1
+global tokEnd ulong 1
+
+global obuf   uchar 8192
+global olen   ulong 1
+global ndig   ulong 32
+global argbuf uchar 128
+
+text tMinus "-"
+text tDot   "."
+text tTab   "\t"
+text tNl    "\n"
+text tInf   "INF"
+text tNa    "NA"
+text tUsage "usage: su3_middle_canyon_agg <L> <beta_milli> [fs_scan:0|1]\n"
+text tHdr   "=== MIDDLE-CANYON 20-CHAIN JACKKNIFE SUMMARY (PURE SEEDED OM-2) ===\n"
+text tMeta  "MC_META\tL="
+text tBeta  "\tbeta="
+text tNch   "\tNch="
+text tNcfg  "\tNcfg="
+text tDhc   "\tdP3_hc="
+text tLoops "MC_LOOPS_JK\t"
+text tTherm "MC_THERMO_JK\t"
+text tC0    "MC_C0_JK\t"
+text tC1    "MC_C1_JK\t"
+text tC2    "MC_C2_JK\t"
+text tCE    "MC_CE_JK\t"
+text tGevp  "MC_GEVP3_BARE\t"
+text tPeir  "MC_PEIERLS_TOT\t"
+text tFZero "MC_FISHER_SCAN\t"
+text tDone  "SU3_MIDDLE_CANYON_AGG_DONE status=PASS\n"
+
+text kLoop "MC_LOOP"
+text kAct  "MC_ACT"
+text kMop  "MC_MOP"
+text kCor  "MC_CORR"
+text kCorE "MC_CORE"
+text kPeir "MC_PEIR"
+text kCfg  "CFG_ACT"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = ulong 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  d = ulong 0
+  x = v
+  while gt x 0 bound 32
+    put ndig d rem x 10
+    x = div x 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get ndig d
+  end
+end
+
+fn of64 v f64 to void
+  x = v
+  if lt x 0.0f64
+    ostr tMinus
+    x = sub 0.0f64 x
+  end
+  if gt x 100000000000.0f64
+    ostr tInf
+    ret
+  end
+  sc = ulong add mul x 1000000.0f64 0.5f64
+  odec div sc 1000000
+  ostr tDot
+  f = rem sc 1000000
+  d = ulong 100000
+  for k ulong 6
+    oput uchar add 48 rem div f d 10
+    d = div d 10
+  end
+end
+
+fn of64_8 v f64 to void
+  x = v
+  if lt x 0.0f64
+    ostr tMinus
+    x = sub 0.0f64 x
+  end
+  if gt x 100000000.0f64
+    ostr tInf
+    ret
+  end
+  sc = ulong add mul x 100000000.0f64 0.5f64
+  odec div sc 100000000
+  ostr tDot
+  f = rem sc 100000000
+  d = ulong 10000000
+  for k ulong 8
+    oput uchar add 48 rem div f d 10
+    d = div d 10
+  end
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret sub 0.0f64 x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  ret fsqrt x
+end
+
+fn cPi to f64
+  ret bitcast f64 ulong 0x400921fb54442d18
+end
+
+fn cTwoPi to f64
+  ret bitcast f64 ulong 0x401921fb54442d18
+end
+
+fn cHalfPi to f64
+  ret bitcast f64 ulong 0x3ff921fb54442d18
+end
+
+fn cLn2 to f64
+  ret bitcast f64 ulong 0x3fe62e42fefa39ef
+end
+
+fn cInvLn2 to f64
+  ret bitcast f64 ulong 0x3ff71547652b82fe
+end
+
+fn fExp v f64 to f64
+  if gt v 700.0f64
+    ret bitcast f64 ulong 0x7e37e43c8800759c
+  end
+  if lt v neg 700.0f64
+    ret 0.0f64
+  end
+  kf = mul v cInvLn2
+  ki = long 0
+  if ge kf 0.0f64
+    ki = long add kf 0.5f64
+  else
+    ki = long sub kf 0.5f64
+  end
+  r = sub v mul f64 ki cLn2
+  p = f64 1.0f64
+  p = add 1.0f64 mul r div p 12.0f64
+  p = add 1.0f64 mul r div p 11.0f64
+  p = add 1.0f64 mul r div p 10.0f64
+  p = add 1.0f64 mul r div p 9.0f64
+  p = add 1.0f64 mul r div p 8.0f64
+  p = add 1.0f64 mul r div p 7.0f64
+  p = add 1.0f64 mul r div p 6.0f64
+  p = add 1.0f64 mul r div p 5.0f64
+  p = add 1.0f64 mul r div p 4.0f64
+  p = add 1.0f64 mul r div p 3.0f64
+  p = add 1.0f64 mul r div p 2.0f64
+  p = add 1.0f64 mul r p
+  eb = shl ulong add ki 1023 52
+  ret mul p bitcast f64 eb
+end
+
+fn fLog x f64 to f64
+  if le x 0.0f64
+    ret neg 700.0f64
+  end
+  bits = bitcast ulong x
+  e = sub long and shr bits 52 2047 1023
+  mbits = or and bits 0x000fffffffffffff 0x3ff0000000000000
+  m = bitcast f64 mbits
+  if gt m 1.4142135623730951f64
+    m = mul m 0.5f64
+    e = add e 1
+  end
+  t = div sub m 1.0f64 add m 1.0f64
+  t2 = mul t t
+  s = div 1.0f64 15.0f64
+  s = add div 1.0f64 13.0f64 mul t2 s
+  s = add div 1.0f64 11.0f64 mul t2 s
+  s = add div 1.0f64 9.0f64 mul t2 s
+  s = add div 1.0f64 7.0f64 mul t2 s
+  s = add div 1.0f64 5.0f64 mul t2 s
+  s = add div 1.0f64 3.0f64 mul t2 s
+  s = add 1.0f64 mul t2 s
+  ret add mul f64 e cLn2 mul 2.0f64 mul t s
+end
+
+fn fSin theta f64 to f64
+  pi = cPi
+  tp = cTwoPi
+  hp = cHalfPi
+  k = long div theta tp
+  x = sub theta mul f64 k tp
+  while gt x pi bound 8
+    x = sub x tp
+  end
+  while lt x neg pi bound 8
+    x = add x tp
+  end
+  if gt x hp
+    x = sub pi x
+  end
+  if lt x neg hp
+    x = sub neg pi x
+  end
+  x2 = mul x x
+  s = f64 1.0f64
+  s = sub 1.0f64 div mul x2 s 210.0f64
+  s = sub 1.0f64 div mul x2 s 156.0f64
+  s = sub 1.0f64 div mul x2 s 110.0f64
+  s = sub 1.0f64 div mul x2 s 72.0f64
+  s = sub 1.0f64 div mul x2 s 42.0f64
+  s = sub 1.0f64 div mul x2 s 20.0f64
+  s = sub 1.0f64 div mul x2 s 6.0f64
+  ret mul x s
+end
+
+fn fCos theta f64 to f64
+  ret fSin add theta cHalfPi
+end
+
+note ============================================================
+note Stdin Line & Token Parser
+note ============================================================
+fn nextByte to int
+  if ge get inpos 0 get inlen 0
+    if ne get ineof 0 0
+      ret neg 1
+    end
+    nr = read 0 inbuf 0 8192
+    if le nr 0
+      put ineof 0 1
+      ret neg 1
+    end
+    put inpos 0 0
+    put inlen 0 ulong nr
+  end
+  p = get inpos 0
+  c = int get inbuf p
+  put inpos 0 add p 1
+  ret c
+end
+
+fn readLine to bool
+  put llen 0 0
+  for i ulong 2048
+    c = nextByte
+    if lt c 0
+      ret gt get llen 0 0
+    end
+    if eq c 10
+      ret true
+    end
+    if ne c 13
+      p = get llen 0
+      if lt p 2040
+        put lineb p uchar c
+        put llen 0 add p 1
+      end
+    end
+  end
+  ret true
+end
+
+fn nextTok to bool
+  L = get llen 0
+  p = get tokPos 0
+  while lt p L bound 2048
+    c = get lineb p
+    if and ne c 32 ne c 9
+      break
+    end
+    p = add p 1
+  end
+  if ge p L
+    put tokPos 0 p
+    put tokEnd 0 p
+    ret false
+  end
+  q = p
+  while lt q L bound 2048
+    c2 = get lineb q
+    if or eq c2 32 eq c2 9
+      break
+    end
+    q = add q 1
+  end
+  put tokPos 0 p
+  put tokEnd 0 q
+  ret true
+end
+
+fn tokIs s view uchar * to bool
+  p = get tokPos 0
+  q = get tokEnd 0
+  if ne sub q p len s
+    ret false
+  end
+  for i ulong len s bound 64
+    if ne get lineb add p i get s i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn tokU64 to ulong
+  p = get tokPos 0
+  q = get tokEnd 0
+  r = ulong 0
+  for i ulong sub q p bound 32
+    c = get lineb add p i
+    if and ge c 48 le c 57
+      r = add mul r 10 ulong sub c 48
+    end
+  end
+  put tokPos 0 q
+  ret r
+end
+
+fn tokF64 to f64
+  p = get tokPos 0
+  q = get tokEnd 0
+  sgn = f64 1.0f64
+  idx = p
+  if lt idx q
+    if eq get lineb idx 45
+      sgn = f64 neg 1.0f64
+      idx = add idx 1
+    end
+  end
+  ip = f64 0.0f64
+  fp = f64 0.0f64
+  divf = f64 1.0f64
+  inFrac = ulong 0
+  while lt idx q bound 64
+    c = get lineb idx
+    if eq c 46
+      inFrac = ulong 1
+    else
+      if and ge c 48 le c 57
+        d = f64 sub c 48
+        if eq inFrac 0
+          ip = add mul ip 10.0f64 d
+        else
+          divf = mul divf 10.0f64
+          fp = add fp div d divf
+        end
+      end
+    end
+    idx = add idx 1
+  end
+  put tokPos 0 q
+  ret mul sgn add ip fp
+end
+
+fn findOrAddCh chId ulong to ulong
+  n = get gNch 0
+  for i ulong n bound 32
+    if eq get gChId i chId
+      ret i
+    end
+  end
+  if lt n MAXCH
+    put gChId n chId
+    put gNch 0 add n 1
+    ret n
+  end
+  ret 0
+end
+
+fn parseLoopLine to void
+  if not nextTok
+    ret
+  end
+  ci = findOrAddCh tokU64
+  if not nextTok
+    ret
+  end
+  put gChNcfg ci tokU64
+  base = mul ci 11
+  for k ulong 11
+    if nextTok
+      put gLoop add base k tokF64
+    end
+  end
+end
+
+fn parseActLine to void
+  if not nextTok
+    ret
+  end
+  ci = findOrAddCh tokU64
+  base = mul ci 8
+  for k ulong 8
+    if nextTok
+      put gAct add base k tokF64
+    end
+  end
+end
+
+fn parseMopLine to void
+  if not nextTok
+    ret
+  end
+  ci = findOrAddCh tokU64
+  base = mul ci 5
+  for k ulong 5
+    if nextTok
+      put gMop add base k tokF64
+    end
+  end
+end
+
+fn parseCorLine to void
+  if not nextTok
+    ret
+  end
+  ci = findOrAddCh tokU64
+  if not nextTok
+    ret
+  end
+  a = tokU64
+  if not nextTok
+    ret
+  end
+  b = tokU64
+  base = add mul ci 45 mul add mul a 3 b 5
+  for dt ulong 5
+    if nextTok
+      put gCor add base dt tokF64
+    end
+  end
+end
+
+fn parseCorELine to void
+  if not nextTok
+    ret
+  end
+  ci = findOrAddCh tokU64
+  base = mul ci 5
+  for dt ulong 5
+    if nextTok
+      put gCorE add base dt tokF64
+    end
+  end
+end
+
+fn parsePeirLine to void
+  if not nextTok
+    ret
+  end
+  ci = tokU64
+  if not nextTok
+    ret
+  end
+  put gPTot 0 add get gPTot 0 tokU64
+  if not nextTok
+    ret
+  end
+  mx = tokF64
+  if gt mx get gPMax 0
+    put gPMax 0 mx
+  end
+  for p ulong 6
+    if nextTok
+      put gPCnt p add get gPCnt p tokU64
+    end
+  end
+end
+
+fn parseCfgLine to void
+  if not nextTok
+    ret
+  end
+  c0 = tokU64
+  if not nextTok
+    ret
+  end
+  c1 = tokU64
+  if not nextTok
+    ret
+  end
+  p3 = tokF64
+  nc = get gNCfg 0
+  if lt nc MAXCFG
+    put gCfgP3 nc p3
+    put gNCfg 0 add nc 1
+  end
+end
+
+fn processLine to void
+  put tokPos 0 0
+  if not nextTok
+    ret
+  end
+  if tokIs kLoop
+    put tokPos 0 get tokEnd 0
+    parseLoopLine
+    ret
+  end
+  if tokIs kAct
+    put tokPos 0 get tokEnd 0
+    parseActLine
+    ret
+  end
+  if tokIs kMop
+    put tokPos 0 get tokEnd 0
+    parseMopLine
+    ret
+  end
+  if tokIs kCor
+    put tokPos 0 get tokEnd 0
+    parseCorLine
+    ret
+  end
+  if tokIs kCorE
+    put tokPos 0 get tokEnd 0
+    parseCorELine
+    ret
+  end
+  if tokIs kPeir
+    put tokPos 0 get tokEnd 0
+    parsePeirLine
+    ret
+  end
+  if tokIs kCfg
+    put tokPos 0 get tokEnd 0
+    parseCfgLine
+  end
+end
+
+note ============================================================
+note Jackknife Engine & 3x3 Symmetric Cholesky GEVP Solver
+note ============================================================
+fn jkStats fullVal f64 to void
+  n = get gNch 0
+  put gMeanOut 0 fullVal
+  if le n 1
+    put gErrOut 0 0.0f64
+    ret
+  end
+  mu = f64 0.0f64
+  for i ulong n bound 32
+    mu = add mu get gJkVal i
+  end
+  mu = div mu f64 n
+  ss = f64 0.0f64
+  for j ulong n bound 32
+    d = sub get gJkVal j mu
+    ss = add ss mul d d
+  end
+  fac = div f64 sub n 1 f64 n
+  put gErrOut 0 fSqrt mul fac ss
+end
+
+fn evalLoopAvg excl ulong idx ulong to f64
+  n = get gNch 0
+  s = f64 0.0f64
+  cnt = ulong 0
+  for i ulong n bound 32
+    if ne i excl
+      s = add s get gLoop add mul i 11 idx
+      cnt = add cnt 1
+    end
+  end
+  ret div s f64 cnt
+end
+
+fn evalActAvg excl ulong idx ulong to f64
+  n = get gNch 0
+  s = f64 0.0f64
+  cnt = ulong 0
+  for i ulong n bound 32
+    if ne i excl
+      s = add s get gAct add mul i 8 idx
+      cnt = add cnt 1
+    end
+  end
+  ret div s f64 cnt
+end
+
+fn evalCv excl ulong to f64
+  L = f64 get gLArg 0
+  vol6 = mul 6.0f64 mul mul L L mul L L
+  m1 = evalActAvg excl 0
+  m2 = evalActAvg excl 1
+  ret mul vol6 sub m2 mul m1 m1
+end
+
+fn evalBinder excl ulong to f64
+  m1 = evalActAvg excl 0
+  m2 = evalActAvg excl 1
+  m3 = evalActAvg excl 2
+  m4 = evalActAvg excl 3
+  note Central moments of S = 1 - Pbar -> identical central moments to Pbar
+  c2 = sub m2 mul m1 m1
+  if le c2 0.000000000000000001f64
+    ret 0.0f64
+  end
+  m1_2 = mul m1 m1
+  c4 = sub add sub m4 mul 4.0f64 mul m1 m3 mul 6.0f64 mul m1_2 m2 mul 3.0f64 mul m1_2 m1_2
+  ret sub 1.0f64 div c4 mul 3.0f64 mul c2 c2
+end
+
+fn evalMeanOp excl ulong ch ulong to f64
+  n = get gNch 0
+  s = f64 0.0f64
+  cnt = ulong 0
+  for i ulong n bound 32
+    if ne i excl
+      s = add s get gMop add mul i 5 ch
+      cnt = add cnt 1
+    end
+  end
+  ret div s f64 cnt
+end
+
+fn evalConnC excl ulong a ulong b ulong dt ulong to f64
+  if gt dt div get gLArg 0 2
+    ret 0.0f64
+  end
+  n = get gNch 0
+  sab = f64 0.0f64
+  cnt = ulong 0
+  off = add mul add mul a 3 b 5 dt
+  for i ulong n bound 32
+    if ne i excl
+      sab = add sab get gCor add mul i 45 off
+      cnt = add cnt 1
+    end
+  end
+  ret sub div sab f64 cnt mul evalMeanOp excl a evalMeanOp excl b
+end
+
+fn evalConnE excl ulong dt ulong to f64
+  n = get gNch 0
+  se = f64 0.0f64
+  cnt = ulong 0
+  for i ulong n bound 32
+    if ne i excl
+      se = add se get gCorE add mul i 5 dt
+      cnt = add cnt 1
+    end
+  end
+  ret div se f64 cnt
+end
+
+fn buildCholeskyInv to bool
+  a00 = get gA3 0
+  if le a00 0.0000000000000001f64
+    ret false
+  end
+  l00 = fSqrt a00
+  l10 = div get gA3 3 l00
+  l20 = div get gA3 6 l00
+  d1 = sub get gA3 4 mul l10 l10
+  if le d1 0.0000000000000001f64
+    ret false
+  end
+  l11 = fSqrt d1
+  l21 = div sub get gA3 7 mul l20 l10 l11
+  d2 = sub sub get gA3 8 mul l20 l20 mul l21 l21
+  if le d2 0.0000000000000001f64
+    ret false
+  end
+  put gL3 0 l00
+  put gL3 1 l10
+  put gL3 2 l20
+  put gL3 3 l11
+  put gL3 4 l21
+  put gL3 5 fSqrt d2
+  ret true
+end
+
+fn fillU3FromL3 to void
+  u00 = div 1.0f64 get gL3 0
+  u11 = div 1.0f64 get gL3 3
+  u22 = div 1.0f64 get gL3 5
+  u10 = mul neg u11 mul get gL3 1 u00
+  u21 = mul neg u22 mul get gL3 4 u11
+  u20 = mul neg u22 add mul get gL3 2 u00 mul get gL3 4 u10
+  put gU3 0 u00
+  put gU3 1 0.0f64
+  put gU3 2 0.0f64
+  put gU3 3 u10
+  put gU3 4 u11
+  put gU3 5 0.0f64
+  put gU3 6 u20
+  put gU3 7 u21
+  put gU3 8 u22
+end
+
+fn shiftM3Row r ulong v0 f64 v1 f64 v2 f64 to f64
+  b = mul r 3
+  m0 = get gM3 b
+  m1 = get gM3 add b 1
+  m2 = get gM3 add b 2
+  if eq r 0
+    m0 = add m0 2.0f64
+  end
+  if eq r 1
+    m1 = add m1 2.0f64
+  end
+  if eq r 2
+    m2 = add m2 2.0f64
+  end
+  ret add add mul m0 v0 mul m1 v1 mul m2 v2
+end
+
+fn powerMaxM3 to f64
+  v0 = f64 1.0f64
+  v1 = f64 0.1f64
+  v2 = f64 0.1f64
+  lam = f64 0.0f64
+  for it ulong 40
+    w0 = shiftM3Row 0 v0 v1 v2
+    w1 = shiftM3Row 1 v0 v1 v2
+    w2 = shiftM3Row 2 v0 v1 v2
+    nrm = fSqrt add add mul w0 w0 mul w1 w1 mul w2 w2
+    if le nrm 0.000000000001f64
+      ret 0.0f64
+    end
+    v0 = div w0 nrm
+    v1 = div w1 nrm
+    v2 = div w2 nrm
+    lam = sub nrm 2.0f64
+  end
+  ret lam
+end
+
+fn calcM3Cell r ulong c ulong to f64
+  s = f64 0.0f64
+  for p ulong 3
+    urp = get gU3 add mul r 3 p
+    for q ulong 3
+      bpq = get gB3 add mul p 3 q
+      ucq = get gU3 add mul c 3 q
+      s = add s mul urp mul bpq ucq
+    end
+  end
+  ret s
+end
+
+fn solveGevp3 excl ulong to f64
+  for a ulong 3
+    for b ulong 3
+      ca = mul 0.5f64 add evalConnC excl a b 0 evalConnC excl b a 0
+      cb = mul 0.5f64 add evalConnC excl a b 1 evalConnC excl b a 1
+      put gA3 add mul a 3 b ca
+      put gB3 add mul a 3 b cb
+    end
+  end
+  if not buildCholeskyInv
+    if gt get gA3 0 0.0000000000000001f64
+      ret div get gB3 0 get gA3 0
+    end
+    ret 0.0f64
+  end
+  fillU3FromL3
+  for r ulong 3
+    for c ulong 3
+      put gM3 add mul r 3 c calcM3Cell r c
+    end
+  end
+  ret powerMaxM3
+end
+
+fn emitChRatMass ch ulong to void
+  n = get gNch 0
+  c0 = evalConnC 999 ch ch 0
+  c1 = evalConnC 999 ch ch 1
+  if and gt c0 0.0f64 gt c1 0.0f64
+    rat = div c1 c0
+    for i2 ulong n bound 32
+      rc0 = evalConnC i2 ch ch 0
+      rc1 = evalConnC i2 ch ch 1
+      if and gt rc0 0.0f64 gt rc1 0.0f64
+        put gJkVal i2 div rc1 rc0
+      else
+        put gJkVal i2 rat
+      end
+    end
+    jkStats rat
+    of64 get gMeanOut 0
+    ostr tTab
+    of64 get gErrOut 0
+    ostr tTab
+    m0 = neg fLog rat
+    for i3 ulong n bound 32
+      put gJkVal i3 neg fLog get gJkVal i3
+    end
+    jkStats m0
+    of64 get gMeanOut 0
+    ostr tTab
+    of64 get gErrOut 0
+  else
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+  end
+end
+
+fn emitChannelRow tag view uchar * ch ulong to void
+  n = get gNch 0
+  ostr tag
+  for dt ulong 5
+    full = evalConnC 999 ch ch dt
+    for i ulong n bound 32
+      put gJkVal i evalConnC i ch ch dt
+    end
+    jkStats full
+    of64_8 get gMeanOut 0
+    ostr tTab
+    of64_8 get gErrOut 0
+    ostr tTab
+  end
+  emitChRatMass ch
+  ostr tNl
+end
+
+fn emitERatMass to void
+  n = get gNch 0
+  e0 = evalConnE 999 0
+  e1 = evalConnE 999 1
+  if and gt e0 0.0f64 gt e1 0.0f64
+    rat = div e1 e0
+    for i2 ulong n bound 32
+      re0 = evalConnE i2 0
+      re1 = evalConnE i2 1
+      if and gt re0 0.0f64 gt re1 0.0f64
+        put gJkVal i2 div re1 re0
+      else
+        put gJkVal i2 rat
+      end
+    end
+    jkStats rat
+    of64 get gMeanOut 0
+    ostr tTab
+    of64 get gErrOut 0
+    ostr tTab
+    m0 = neg fLog rat
+    for i3 ulong n bound 32
+      put gJkVal i3 neg fLog get gJkVal i3
+    end
+    jkStats m0
+    of64 get gMeanOut 0
+    ostr tTab
+    of64 get gErrOut 0
+  else
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+    ostr tTab
+    ostr tNa
+  end
+end
+
+fn emitERow to void
+  n = get gNch 0
+  ostr tCE
+  for dt ulong 5
+    full = evalConnE 999 dt
+    for i ulong n bound 32
+      put gJkVal i evalConnE i dt
+    end
+    jkStats full
+    of64_8 get gMeanOut 0
+    ostr tTab
+    of64_8 get gErrOut 0
+    ostr tTab
+  end
+  emitERatMass
+  ostr tNl
+end
+
+fn evalFisherMaxA dRe f64 vol6 f64 pMean f64 to f64
+  nc = get gNCfg 0
+  maxA = f64 neg 1000000000.0f64
+  for i ulong nc bound 4096
+    a = mul dRe mul vol6 sub get gCfgP3 i pMean
+    if gt a maxA
+      maxA = a
+    end
+  end
+  ret maxA
+end
+
+fn evalFisherStep j ulong dRe f64 bIm f64 pMean f64 to f64
+  dp = mul get gFsTmp 0 sub get gCfgP3 j pMean
+  w = fExp sub mul dRe dp get gFsTmp 1
+  th = mul bIm dp
+  ct = fCos th
+  st = fSin th
+  put gFsTmp 2 add get gFsTmp 2 mul w ct
+  put gFsTmp 3 add get gFsTmp 3 mul w st
+  ret w
+end
+
+fn evalFisherNorm dRe f64 bIm f64 pMean f64 to f64
+  nc = get gNCfg 0
+  L = f64 get gLArg 0
+  put gFsTmp 0 mul 6.0f64 mul mul L L mul L L
+  put gFsTmp 1 evalFisherMaxA dRe get gFsTmp 0 pMean
+  put gFsTmp 2 0.0f64
+  put gFsTmp 3 0.0f64
+  sw = f64 0.0f64
+  for j ulong nc bound 4096
+    sw = add sw evalFisherStep j dRe bIm pMean
+  end
+  if le sw 0.000000000001f64
+    ret 1.0f64
+  end
+  sr = get gFsTmp 2
+  si = get gFsTmp 3
+  ret div add mul sr sr mul si si mul sw sw
+end
+
+fn runFisherScan to void
+  nc = get gNCfg 0
+  if lt nc 16
+    ret
+  end
+  pMean = f64 0.0f64
+  for i ulong nc bound 4096
+    pMean = add pMean get gCfgP3 i
+  end
+  pMean = div pMean f64 nc
+  bestZ2 = f64 10.0f64
+  bestRe = f64 0.0f64
+  bestIm = f64 0.0f64
+  for ir ulong 21
+    dRe = mul sub f64 ir 10.0f64 0.01f64
+    for ii ulong 60
+      bIm = mul f64 add ii 1 0.005f64
+      z2 = evalFisherNorm dRe bIm pMean
+      if lt z2 bestZ2
+        bestZ2 = z2
+        bestRe = dRe
+        bestIm = bIm
+      end
+    end
+  end
+  ostr tFZero
+  odec nc
+  ostr tTab
+  of64 add div f64 get gBMilli 0 1000.0f64 bestRe
+  ostr tTab
+  of64 bestIm
+  ostr tTab
+  of64_8 bestZ2
+  ostr tNl
+end
+
+fn emitColdHot to f64
+  n = get gNch 0
+  sc = f64 0.0f64
+  sh = f64 0.0f64
+  nc = ulong 0
+  nh = ulong 0
+  for i ulong n bound 32
+    p = get gLoop mul i 11
+    if eq rem get gChId i 2 0
+      sc = add sc p
+      nc = add nc 1
+    else
+      sh = add sh p
+      nh = add nh 1
+    end
+  end
+  if or eq nc 0 eq nh 0
+    ret 0.0f64
+  end
+  ret sub div sc f64 nc div sh f64 nh
+end
+
+fn parseU64Arg idx ulong to ulong
+  n = argread idx argbuf 0 120
+  if le n 0
+    exit 64
+  end
+  r = ulong 0
+  for i ulong ulong n bound 24
+    c = get argbuf i
+    if or lt c 48 gt c 57
+      exit 64
+    end
+    r = add mul r 10 ulong sub c 48
+  end
+  ret r
+end
+
+fn emitLoops to void
+  n = get gNch 0
+  ostr tLoops
+  for k ulong 11
+    full = evalLoopAvg 999 k
+    for j ulong n bound 32
+      put gJkVal j evalLoopAvg j k
+    end
+    jkStats full
+    of64 get gMeanOut 0
+    ostr tTab
+    of64 get gErrOut 0
+    if lt k 10
+      ostr tTab
+    end
+  end
+  ostr tNl
+end
+
+fn emitThermo to void
+  n = get gNch 0
+  ostr tTherm
+  cvF = evalCv 999
+  for j2 ulong n bound 32
+    put gJkVal j2 evalCv j2
+  end
+  jkStats cvF
+  of64 get gMeanOut 0
+  ostr tTab
+  of64 get gErrOut 0
+  ostr tTab
+  b4F = evalBinder 999
+  for j3 ulong n bound 32
+    put gJkVal j3 evalBinder j3
+  end
+  jkStats b4F
+  of64 get gMeanOut 0
+  ostr tTab
+  of64 get gErrOut 0
+  ostr tTab
+  lsqF = evalActAvg 999 6
+  for j4 ulong n bound 32
+    put gJkVal j4 evalActAvg j4 6
+  end
+  jkStats lsqF
+  of64 get gMeanOut 0
+  ostr tTab
+  of64 get gErrOut 0
+  ostr tNl
+end
+
+fn emitLoopsAndThermo to void
+  emitLoops
+  emitThermo
+end
+
+fn emitGevpAndPeierls to void
+  n = get gNch 0
+  ostr tGevp
+  gLam = solveGevp3 999
+  if gt gLam 0.0f64
+    for j5 ulong n bound 32
+      gl = solveGevp3 j5
+      if gt gl 0.0f64
+        put gJkVal j5 gl
+      else
+        put gJkVal j5 gLam
+      end
+    end
+    jkStats gLam
+    of64 get gMeanOut 0
+    ostr tTab
+    of64 get gErrOut 0
+    ostr tTab
+    gm = neg fLog gLam
+    for j6 ulong n bound 32
+      put gJkVal j6 neg fLog get gJkVal j6
+    end
+    jkStats gm
+    of64 get gMeanOut 0
+    ostr tTab
+    of64 get gErrOut 0
+  else
+    ostr tNa
+  end
+  ostr tNl
+  ostr tPeir
+  odec get gPTot 0
+  ostr tTab
+  of64 get gPMax 0
+  for p ulong 6
+    ostr tTab
+    odec get gPCnt p
+  end
+  ostr tNl
+end
+
+fn main to int
+  ac = argcnt
+  if lt ac 3
+    ostr tUsage
+    oflush
+    ret 64
+  end
+  put gLArg 0 parseU64Arg 1
+  put gBMilli 0 parseU64Arg 2
+  doFS = ulong 0
+  if ge ac 4
+    doFS = parseU64Arg 3
+  end
+  while readLine bound 200000
+    processLine
+  end
+  n = get gNch 0
+  totCfg = ulong 0
+  for i ulong n bound 32
+    totCfg = add totCfg get gChNcfg i
+  end
+  ostr tHdr
+  ostr tMeta
+  odec get gLArg 0
+  ostr tBeta
+  of64 div f64 get gBMilli 0 1000.0f64
+  ostr tNch
+  odec n
+  ostr tNcfg
+  odec totCfg
+  ostr tDhc
+  of64 emitColdHot
+  ostr tNl
+  emitLoopsAndThermo
+  emitChannelRow tC0 0
+  emitChannelRow tC1 1
+  emitChannelRow tC2 2
+  emitERow
+  emitGevpAndPeierls
+  if ne doFS 0
+    runFisherScan
+  end
+  ostr tDone
+  oflush
+  ret 0
+end

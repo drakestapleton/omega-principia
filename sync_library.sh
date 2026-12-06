@@ -440,6 +440,7 @@ $ROOT/paper/su3_gb10_v6_full_lat16_million_matmul.omp
 $ROOT/paper/su3_balaban_2step_rg16.omp
 $ROOT/paper/su3_gb10_v6_balaban_8path_k1_16to8.omp
 $ROOT/paper/su3_balaban_hyp_q4_beta6.omp
+$ROOT/paper/goldbach_sm121_nvfp4.omp
 "
 
 for c in $CAPSULES; do

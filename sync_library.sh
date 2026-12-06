@@ -471,6 +471,7 @@ $ROOT/paper/su3_beta1_cluster_v3_10070.omp
 $ROOT/paper/yang_mills_su3_balaban_nonlinear_edge_mayer_factor.omp
 $ROOT/paper/su3_plaquette4_uniform_lower_bound.omp
 $ROOT/paper/phase4_records_1pflop.omp
+$ROOT/paper/su3_balaban_3op_lw_mayer_rg16.omp
 "
 
 for c in $CAPSULES; do

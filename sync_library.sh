@@ -423,6 +423,7 @@ $ROOT/paper/brouwer_cwc_multi_d_world_records.omp
 $ROOT/paper/yang_mills_su3_balaban_sub10k_uv_collapse.omp
 $ROOT/paper/su3_landau_gluon_positivity.omp
 $ROOT/paper/su3_thermal_fisher_first_order.omp
+$ROOT/paper/su3_mm_osrp_gap_m4.omp
 "
 
 for c in $CAPSULES; do

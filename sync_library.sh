@@ -410,6 +410,7 @@ $ROOT/paper/su3_wilson_flow_topology.omp
 $ROOT/paper/yang_mills_su3_balaban_polymer_reblock.omp
 $ROOT/paper/su3_mag_monopole_dominance.omp
 $ROOT/paper/yang_mills_su3_balaban_parity_uv_collapse.omp
+$ROOT/paper/yang_mills_su3_balaban_sharp_uv_collapse.omp
 "
 
 for c in $CAPSULES; do

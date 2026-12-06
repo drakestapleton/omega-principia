@@ -193,6 +193,26 @@ def scalar_scan():
         w, x3, K, u3, _, _ = class_setup(0.70, n=n, pmax=pm)
         v = [rho_class(w, x3, K, t * 0.70 / 3, t * 0.70 / 3)[0] for t in (4.5, 4.75, 5.0)]
         print(f"n={n} pmax={pm}: " + " ".join(f"{x:.7f}" for x in v) + f"   ratio(4.5/5) = {v[0]/v[2]:.5f}")
+    # complex scalar fields: two identity staples + the three cyclic permutations of diag(e^{ia}, e^{ib}, e^{-i(a+b)})
+    # sum to z*1 with z = 2 + e^{ia} + e^{ib} + e^{-i(a+b)}.  Link 2 gets conj(z) or z.  18x18 torus grid.
+    om = np.exp(2j * np.pi / 3); g = np.linspace(-1.2, 1.2, 25)
+    print("# complex scalar fields z*1 (25x25 grid in (a,b), |a|,|b| <= 1.2), and the central pair (4,0,1)/(4,1,0)")
+    for b in (0.70, 0.75):
+        w, x3, K, u3, _, _ = class_setup(b, n=18, pmax=7); bb = {}
+        for a1 in g:
+            for a2 in g:
+                z = 2 + np.exp(1j * a1) + np.exp(1j * a2) + np.exp(-1j * (a1 + a2))
+                for lab, z2 in (("conj", np.conj(z)), ("same", z)):
+                    r = rho_class(w, x3, K, z * b / 3, z2 * b / 3)[0]
+                    if lab not in bb or r > bb[lab][0]: bb[lab] = (r, z)
+        t, r, r5, _ = best(b); c41 = rho_class(w, x3, K, (4 + om ** 2) * b / 3, (4 + om) * b / 3)[0]
+        print(f"beta={b}: best real scalar {r:.6f} | best complex, link2=conj: {bb['conj'][0]:.6f} at z={bb['conj'][1]:.3f} | link2=same: "
+              f"{bb['same'][0]:.6f} at z={bb['same'][1]:.3f} | central (4,0,1)/(4,1,0): {c41:.6f}", flush=True)
+    def c41f(b):
+        w, x3, K, _, _, _ = class_setup(b, n=18, pmax=7)
+        return rho_class(w, x3, K, (4 + om ** 2) * b / 3, (4 + om) * b / 3)[0]
+    print(f"central (4,0,1)/(4,1,0) overtakes the best real scalar at beta = {brentq(lambda b: c41f(b) - best(b)[1], 0.70, 0.80, xtol=1e-4):.3f}")
+    print(f"18*rho_class(central (4,0,1)/(4,1,0)) = 1 at beta = {brentq(lambda b: 18 * c41f(b) - 1, 0.68, 0.75, xtol=1e-5):.4f}")
 
 def refine(beta, steps=480, n_rand=3, n_scal=2, n_search=40000, n_final=400000):
     """Second-stage search.  (i) exact (quadrature) class-function scan of the real scalar fields

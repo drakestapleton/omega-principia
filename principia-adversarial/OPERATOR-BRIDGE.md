@@ -194,18 +194,22 @@ configurations that actually occur. Values are converged to seven digits across 
   arbitrary product tilts, and any improvement must use the bound `|S| ≤ 5β/3` on the field.
 
 * **Non-central fields were searched** (`EXPERIMENT-RESULTS.md` E10; Monte Carlo, exploratory).
-  Two findings. (i) For β > 0.65 the worst *scalar* field is not the fully ordered boundary but an
-  interior one, `S = (β/3)·t·1` with `t·β/3 ≈ 1.07` (`t` = 4.6 at β = 0.70); it is admissible only
-  through non-central staples. Computed exactly and reproduced in Wolfram, it raises `ρ` by 0.2%
-  at β = 0.70 and 0.9% at β = 0.75 over the central value. (ii) Beyond that family — 231 central
-  pairs with the full `ρ`, torus-aligned and Haar-random staples, local climbs from random and
-  from structured starts — nothing exceeded the best scalar/central configuration within the
-  resolution of about 0.3%. Apparent gains of 1–2% from long climbs turned out to be fits to the
-  fixed search sample and vanished on independent samples. This is a search, not a bound.
-* **Zero field is near the minimum, not the maximum.** Every one of 500 Haar-random staple sets
-  gave a larger `ρ` than zero field (7.5–13% larger on average). For SU(3) the disordered
-  neighbourhood is the most favourable one for a local criterion, the ordered one close to the
-  least favourable.
+  Two findings. (i) For β > 0.65 the worst *real* scalar field is not the fully ordered boundary
+  but an interior one, `S = (β/3)·t·1` with `t·β/3 ≈ 1.07` (`t` = 4.6 at β = 0.70); it is admissible
+  only through non-central staples. By deterministic quadrature of the class-function lower bound
+  (three values at β = 0.70 reproduced in Wolfram; Monte Carlo ratios of the full `ρ` agree) it
+  lies 0.2% above the fully ordered value (5,0,0)/(5,0,0) at β = 0.70 and 0.9% above it at
+  β = 0.75. From β ≈ 0.745 the central pair (4,0,1)/(4,1,0) is worse still, by under 0.1%.
+  (ii) Beyond that family — 231 central pairs with the full `ρ`, torus-aligned and Haar-random
+  staples, local climbs from random and from structured starts — no configuration visited
+  exceeded the best scalar/central one. Apparent gains of 1–3% from long climbs turned out to be
+  fits to the fixed search sample: on independent samples no endpoint exceeded the scalar
+  optimum. The search is weak — from random starts the climbs did not even reach the known
+  maximum — so this is an absence of a counterexample among the fields tried, not a bound.
+* **Zero field is not the worst boundary and lies below every random one.** Every one of 500
+  Haar-random staple sets gave a larger `ρ` than zero field on the same sample (7.5–13% larger on
+  average), and ordered boundaries give 31–34% more. Whether zero field is the minimum was not
+  investigated.
 
 Consequences, with the three statements kept apart:
 
@@ -214,14 +218,16 @@ Consequences, with the three statements kept apart:
 | Worst-case `ρ ≤ tanh(3β/4)` (Hopf–Birkhoff) ⇒ `18ρ < 1` | `β < 0.0742` | rigorous (classical inequality; not formalized here) |
 | Repository Paper #392 (Dobrushin/Wasserstein) | `β ≤ 0.451` | Lean-verified upstream |
 | `18·u₃(β) < 1` as a sufficient condition | — | **FAIL**: the hypothesis (zero-field extremality) is false for SU(3) |
-| Best the pair criterion could possibly certify | `β < 0.709` at most | measured upper limit: an admissible scalar field gives `18ρ ≥ 1` from β = 0.7090 (exact quadrature of a lower bound on `ρ`; 0.7113 with central staples only) |
+| Best the pair criterion could possibly certify | `β < 0.709` at most | measured upper limit: an admissible scalar field gives `18ρ ≥ 1` from β = 0.7090 (deterministic quadrature of a lower bound on `ρ`, not a proof; 0.7113 with central staples only). The true limit may be lower |
 | Pair criterion on `0.451 < β < 0.709` | — | **open**: the search found no admissible field with `18ρ ≥ 1` there (largest value found: `18ρ = 0.917` at β = 0.65, `0.988` at β = 0.70), but no upper bound on `ρ` was proved |
 
 At β = 0.451 the worst value found is `18ρ = 0.61 < 1`, consistent with the repository's theorem
 there. Whether the pair criterion holds for **all** admissible fields on `0.451 < β < 0.709` is
 open; it needs a bound on `ρ` over fields with `|S| ≤ 5β/3`. The numerics indicate the size such a
-bound would need: `ρ ≤ 1.34·u₃(β)`, which every value found respects (largest ratio 1.337), would
-carry the criterion to β ≈ 0.70. No such bound was attempted.
+bound would need: `ρ ≤ 1.34·u₃(β)` would carry the criterion to β ≈ 0.70. For β ≤ 0.75 the
+quadrature ratios found stay at or below 1.337 and the three-seed Monte Carlo means at or below
+1.339, so the margin to 1.34 is smaller than the Monte Carlo resolution (single seeds reach
+1.343), and at β = 0.9289 the ratio is 1.36. No such bound was attempted.
 
 The zero-field statement remains numerically supported for U(1) (β ∈ [0.02, 1.0]) and SU(2)
 (β ∈ {0.5, 1, 2, 4}; exact value `I₂/I₁` reproduced), where it is still only a conjecture.
@@ -264,8 +270,9 @@ See `CONTINUUM-OBSTRUCTIONS.md`.
 * FAIL (own hypothesis, refuted): zero-field extremality does not hold for SU(3); the criterion
   `18·u₃(β) < 1` is not sufficient. Cause: the cubic invariant of SU(3). The pair criterion cannot
   certify anything beyond `β ≈ 0.71` (0.709 once non-central fields are included).
-* EXERCISED (numerics, a search and not a bound): over admissible non-central fields nothing worse
-  than the best scalar/central configuration was found, so the criterion is not ruled out on
+* EXERCISED (numerics, a weak search and not a bound): among the admissible non-central fields
+  visited nothing worse than the best scalar/central configuration was found, so the criterion is
+  not ruled out on
   `0.451 < β < 0.709`; proving it there needs an upper bound on `ρ` that was not attempted.
 * NOT established: any SU(3) gap beyond the repository's `β ≤ 0.451`; any statement at the
   crossover; any continuum statement.

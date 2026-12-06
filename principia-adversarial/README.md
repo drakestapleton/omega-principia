@@ -26,13 +26,15 @@ modified.
   SU(2) but **fails for SU(3)**: admissible central fields raise the pair correlation by up to
   36%, because SU(3) has a cubic invariant (`E[(Re tr U)³] = 1/4`). The pair criterion cannot
   certify anything beyond `β ≈ 0.71`.
-* **Non-central boundary fields searched (Monte Carlo, exploratory):** nothing worse than the
-  best scalar/central configuration was found within about 0.3%. The one real effect is exact: for
-  β > 0.65 the worst scalar field is an interior, non-central one, which moves the break point of
-  the criterion from β = 0.711 to 0.709. Apparent 1–2% gains from long hill-climbs were fits to
-  the search sample and vanished on independent samples. Zero field turns out to be near the
-  *minimum* of the pair correlation, not the maximum. Whether the criterion holds on
-  `0.451 < β < 0.709` remains open: a search is not a bound.
+* **Non-central boundary fields searched (Monte Carlo, exploratory):** among the configurations
+  visited, nothing worse than the best scalar/central one was found. One effect is established by
+  deterministic quadrature of a lower bound: for β > 0.65 the worst *real* scalar field is an
+  interior, non-central one, which lowers the smallest coupling with an exhibited violating field
+  from β = 0.7113 to 0.7090. Apparent 1–3% gains from long hill-climbs were fits to the search
+  sample; on independent samples none exceeded the scalar optimum. Zero field is not the worst
+  boundary and lies below every random boundary drawn. The search is weak (random-start climbs
+  did not reach the known maximum) and is not a bound: whether the criterion holds on
+  `0.451 < β < 0.709` remains open.
 
 ## Documents
 
@@ -116,7 +118,11 @@ findings. All were applied: among them the refutation of the zero-field hypothes
 independently by the reviewer and by the author, with agreeing numbers: `18ρ = 0.985` at
 β = 0.70 and `1.012` at β = 0.72), a misstated block-criterion hypothesis, a vacuous negative
 control (replaced), several overclaims, and a too-harsh reading of Paper #404, which is candid
-about its own scope. This is an internal review by an agent, **not** a second-party reproduction.
+about its own scope. A second such review covered the non-central field search (E10): numbers,
+hashes and code were confirmed, and 14 findings were applied — three statements the receipts
+contradicted (among them "zero field is near the minimum" and "the worst scalar field is interior"
+without the restriction to real fields) and several places where a weak Monte Carlo search was
+worded like a bound. These are internal reviews by an agent, **not** second-party reproductions.
 
 ## Limits
 

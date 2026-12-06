@@ -154,7 +154,8 @@ O4, with O2 as its technical face. Everything verified in the repository lives a
 ends (strong coupling: a genuine theorem; ultraviolet: a model of the expected recursion).
 Nothing rigorous spans the region in between. The local criteria studied here do not span it
 either: their hypothesis is uniform over boundary conditions, it already fails for SU(3) near
-β ≈ 0.71 (pair form; 0.709 from an exact scalar-field computation, and a Monte Carlo search over non-central fields found nothing worse), and the same hypothesis fails for U(1) well before its
+β ≈ 0.71 (pair form; 0.709 from a quadrature of a scalar-field lower bound, and a Monte Carlo
+search found nothing worse among the non-central fields it visited), and the same hypothesis fails for U(1) well before its
 massless phase — as it must, which is a consistency check on the criteria, not a route forward.
 
 ## What would count as real progress

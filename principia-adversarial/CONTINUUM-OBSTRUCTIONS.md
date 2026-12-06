@@ -41,8 +41,8 @@ Paper #392 is a theorem about `β ≤ 0.451`. Nothing connects it to larger β:
 
 Every argument of Dobrushin / cluster-expansion / pair-criterion type treats the plaquette term
 as a perturbation of the product measure (`COLLECTIVE-DYNAMICS.md` §3). Such arguments cannot
-cross the crossover, because beyond it the vacuum is not close to a product state. The
-conjectural improvement `β < 0.929` in `OPERATOR-BRIDGE.md` is subject to the same limit.
+cross the crossover, because beyond it the vacuum is not close to a product state. The pair
+criterion of `OPERATOR-BRIDGE.md` is subject to the same limit (its reach is at most `β ≈ 0.71`).
 
 ## O2. The ultraviolet analysis is not attached to the Wilson measure (missing link; verified)
 

@@ -15,12 +15,13 @@ are standard mathematics not formalized here, and which are open.
 | A | all-time, uniform-rate decay on a dense family ⇒ operator-norm bound; constants drop out | **PROVED** (Lean, `DenseDecayBridge.lean`) |
 | B | finite local "angle" checks ⇒ gap of the heat-bath generator, in any volume | **PROVED** as abstract operator theorems (Lean, `KnabeGibbsBridge.lean`) |
 | B→A | heat-bath gap ⇒ exponential clustering ⇒ hypothesis of A for the transfer operator | standard (finite propagation speed); **NOT formalized here** |
-| C | verifying the local hypothesis of B for the SU(3) Wilson measure | rigorous only for β < 0.0742 here; larger range **PROPOSED**, not proved |
+| C | verifying the local hypothesis of B for the SU(3) Wilson measure | rigorous only for β < 0.0742 here; the proposed zero-field shortcut was tested and **FAILED** |
 
 Honest position: this does **not** extend the rigorous SU(3) range beyond the repository's
 `β ≤ 0.451` (Paper #392). What it adds is the correct shape of the missing statement, a proof that
 this shape suffices, a finite criterion whose hypothesis is a compact-group integral, and
-numerical evidence on where that criterion can and cannot reach.
+numerical evidence on where that criterion can and cannot reach — including the refutation of a
+shortcut proposed in the course of this work.
 
 ---
 
@@ -144,40 +145,59 @@ for a definite coupling window, not a route to criticality.
 * Both are below the deconfinement transition `β_c ≈ 1.01`, as they must be: U(1) has no gap beyond
   it. The criterion passes the abelian sanity check — it never certifies a gap where none exists.
 
-### C3. SU(3)
+### C3. SU(3): the zero-field shortcut is false
 
 At zero boundary field the two-link conditional law is a convolution kernel on SU(3); its maximal
 correlation is the largest non-trivial normalized character coefficient, `u₃(β)` (fundamental
-representation; numerically `u₃ ≥ u₈, u₆, u₁₀, u₁₅` on `0.05 ≤ β ≤ 30`).
+representation; numerically `u₃ ≥ u₈, u₆, u₁₀, u₁₅` on `0.05 ≤ β ≤ 30`). In U(1) and SU(2) the zero
+field was the worst case in every test, which suggested the one-line criterion `18·u₃(β) < 1`
+(`β < 0.9289`) for SU(3).
 
-| β | `u₃(β)` | `18·u₃` |
-|---|---|---|
-| 0.451 | 0.02600 | 0.468 |
-| 0.75 | 0.04425 | 0.797 |
-| 0.9289 | 0.05556 | 1.000 |
-| 1.0 | 0.06013 | 1.082 |
-| 6.0 | 0.42253 | 7.6 |
+**That hypothesis was tested and is refuted** (`experiments/su3_central_field.py`, receipt
+`su3_central_field.txt`). For central boundary fields the problem reduces exactly to class
+functions on the maximal torus, which gives a lower bound on the true maximal correlation `ρ`:
 
-Three different statements must be kept apart:
+| β | `u₃` (zero field) | `ρ` at the worst admissible central field | ratio | `18·ρ` |
+|---|---|---|---|---|
+| 0.05 | 0.002789 | 0.002905 | 1.04 | 0.052 |
+| 0.20 | 0.011296 | 0.013103 | 1.16 | 0.236 |
+| 0.451 | 0.025995 | 0.033923 | 1.31 | 0.611 |
+| 0.60 | 0.034993 | 0.046774 | 1.34 | 0.842 |
+| 0.75 | 0.044253 | 0.058877 | 1.33 | 1.060 |
+| 0.9289 | 0.055557 | 0.075315 | 1.36 | 1.356 |
+
+"Admissible" means the field is `(β/3)·(sum of five staples)` with each staple a centre element —
+configurations that actually occur. Values are converged to seven digits across four grid sizes.
+
+* **Cause (derived, checked numerically).** `3 ⊗ 3 ⊗ 3` contains the singlet, so under Haar measure
+  `E[(Re tr U)³] = 1/4 ≠ 0`. A central field therefore changes the variance of `Re tr U` at first
+  order, and a positive field increases it. U(1) and SU(2) have no cubic invariant, which is why
+  their numerics did not show the effect. The simplest boundary — all five staples equal to the
+  identity, i.e. an ordered neighbourhood — is already worse than zero field.
+* **Unbounded fields saturate the classical bound.** A field `−s·1` concentrates each link on the
+  two non-trivial centre elements; as `s → ∞` the pair becomes a two-state system with
+  `ρ → tanh(3β/4)` (derived). Measured at β = 0.451: `ρ = 0.038, 0.081, 0.234, 0.284` for
+  `s = 1, 5, 20, 40`, against `tanh(3β/4) = 0.326`. So the Hopf–Birkhoff bound is sharp for
+  arbitrary product tilts, and any improvement must use the bound `|S| ≤ 5β/3` on the field.
+
+Consequences, with the three statements kept apart:
 
 | Statement | Range | Status |
 |---|---|---|
-| Worst-case `ρ ≤ tanh(3β/4)` (Hopf–Birkhoff oscillation bound) ⇒ `18ρ < 1` | `β < 0.0742` | rigorous (classical inequality; not formalized here) |
-| Repository Paper #392 (Dobrushin/Wasserstein, sharper constants) | `β ≤ 0.451` | Lean-verified upstream; reproduced in the audit |
-| `18·u₃(β) < 1`, **if** zero boundary field maximizes the two-link maximal correlation | `β < 0.9289` | **PROPOSED**; conditional on the conjecture below |
+| Worst-case `ρ ≤ tanh(3β/4)` (Hopf–Birkhoff) ⇒ `18ρ < 1` | `β < 0.0742` | rigorous (classical inequality; not formalized here) |
+| Repository Paper #392 (Dobrushin/Wasserstein) | `β ≤ 0.451` | Lean-verified upstream |
+| `18·u₃(β) < 1` as a sufficient condition | — | **FAIL**: the hypothesis (zero-field extremality) is false for SU(3) |
+| Best the pair criterion could possibly certify | `β < 0.71` at most | measured upper limit: central fields alone already give `18ρ ≥ 1` near β ≈ 0.71; non-central fields were not searched and can only lower it |
 
-**Zero-field extremality conjecture.** For `G = U(1), SU(2), SU(3)` and the two-link law
-`∝ exp(β·Re tr(U₁U₂)/N + Re tr(U₁S₁) + Re tr(U₂S₂))`, the maximal correlation is largest at
-`S₁ = S₂ = 0`.
+At β = 0.451 the central-field value is `18ρ = 0.61 < 1`, consistent with the repository's theorem
+there. Whether the pair criterion holds for **all** admissible fields on some range
+`0.451 < β < 0.71` is open; it would require a bound on `ρ` over fields with `|S| ≤ 5β/3`, which was
+not attempted.
 
-Evidence: U(1), all β tested in `[0.02, 1.0]`; SU(2), β ∈ {0.5, 1, 2, 4} on a grid of field
-strengths and relative orientations (zero field was the maximizer in every case, matching the exact
-value `I₂(β)/I₁(β)`). Not tested for SU(3) (a 16-dimensional quadrature; **NOT_RUN**).
-
-Caveats that keep this a conjecture: (i) arbitrary product tilts *can* increase maximal correlation
-(explicit 3×3 example: 0.250 → 0.332, `receipts/tilt_counterexample.txt`), so any proof must use the specific `exp(Re tr(U S))` form;
-(ii) the grids are finite; (iii) even if true, `β < 0.93` is still deep in the strong-coupling
-regime — the pair criterion cannot reach the crossover (`β ≈ 5.7–6`), where `18·u₃ ≈ 7`.
+The zero-field statement remains numerically supported for U(1) (β ∈ [0.02, 1.0]) and SU(2)
+(β ∈ {0.5, 1, 2, 4}; exact value `I₂/I₁` reproduced), where it is still only a conjecture.
+For general kernels product tilts can raise the maximal correlation (explicit 3×3 example:
+0.250 → 0.332, `receipts/tilt_counterexample.txt`).
 
 ### C4. What the block form would need
 
@@ -211,7 +231,8 @@ See `CONTINUUM-OBSTRUCTIONS.md`.
   finite-size criteria for sums of projections, with negative controls.
 * EXERCISED (numerics): the criteria are valid and conservative on Ising; they correctly fail for
   weakly coupled U(1).
-* PROPOSED: zero-field extremality, which would give a clean SU(3) window `β < 0.9289` with a
-  one-line criterion `18·u₃(β) < 1`.
+* FAIL (own hypothesis, refuted): zero-field extremality does not hold for SU(3); the criterion
+  `18·u₃(β) < 1` is not sufficient. Cause: the cubic invariant of SU(3). The pair criterion cannot
+  certify anything beyond `β ≈ 0.71`.
 * NOT established: any SU(3) gap beyond the repository's `β ≤ 0.451`; any statement at the
   crossover; any continuum statement.

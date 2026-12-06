@@ -17,8 +17,11 @@ modified.
   Lean content.
 * **New, proved (Lean):** dense all-time decay ⇒ `‖QTQ‖ ≤ q` with constants dropping out;
   finite-size (pair and block) criteria for the gap of the heat-bath generator; negative controls.
-* **New, proposed:** zero-field extremality conjecture, which would give the one-line SU(3)
-  criterion `18·u₃(β) < 1`, i.e. `β < 0.9289`. Supported numerically for U(1) and SU(2) only.
+* **Own hypothesis, refuted:** the shortcut "zero boundary field is the worst case", which would
+  have given the SU(3) criterion `18·u₃(β) < 1` (`β < 0.9289`), holds numerically for U(1) and
+  SU(2) but **fails for SU(3)**: admissible central fields raise the pair correlation by up to
+  36%, because SU(3) has a cubic invariant (`E[(Re tr U)³] = 1/4`). The pair criterion cannot
+  certify anything beyond `β ≈ 0.71`.
 
 ## Documents
 

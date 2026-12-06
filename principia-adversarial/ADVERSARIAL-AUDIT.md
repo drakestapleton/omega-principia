@@ -66,8 +66,12 @@ values in `yang/evidence/su3_lean_suite_receipt.md`:
 lake build SU3CasimirW1TightGap SU3MakeenkoMigdalCerts SU3MakeenkoMigdalMathlib SU3BalabanTwoLoopUVBridge
 ```
 
-Result: see `receipts/lean_headline_rebuild.txt` and §5 (status recorded there, with the exact
-log tail; if the build had not finished when this branch was pushed, that is stated there).
+Result: **completed, exit code 0, no errors.** The first run was cut off by a machine restart; the
+second, resumed from cached objects, finished in 1203 s. Across both runs 1029 `#print axioms`
+lines were emitted (modules replayed from cache are counted in both) and the only axiom names that occur are `propext`, `Classical.choice`,
+`Quot.sound`. All four headline modules built, including the two headline theorems
+(`su3_w1_tight_unconditional_spectral_mass_gap_at_0451`,
+`su3_beta05_effective_mass_contraction_real`). Receipt: `receipts/lean_headline_rebuild.txt`.
 
 Source-level hygiene, by reading and grep over all 98 `yang` proofs: no `axiom`, `sorry`,
 `native_decide`, `opaque`, `unsafe` or `implemented_by` in code (only in prose/comments).

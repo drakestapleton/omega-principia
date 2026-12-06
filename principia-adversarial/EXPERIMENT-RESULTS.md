@@ -39,16 +39,18 @@ Source scan for `sorry`, `admit`, `axiom` declarations, `native_decide`: 0 match
 Negative controls proved in Lean: `neg_ctrl_contraction_fails_at_t1`, `neg_ctrl_finite_horizon`,
 `neg_ctrl_kappa_one_no_gap`, `neg_ctrl_pair_equality`.
 
-## E2. Lean: rebuild of upstream headline modules — see receipt for final status
+## E2. Lean: rebuild of upstream headline modules — EXERCISED (completed, exit code 0)
 
 ```
 lake build SU3CasimirW1TightGap SU3MakeenkoMigdalCerts SU3MakeenkoMigdalMathlib SU3BalabanTwoLoopUVBridge
 ```
 
 in a reconstructed project (the suite is not buildable from `omega-principia` alone; audit finding
-R1). Status, counts and any errors are recorded in `receipts/lean_headline_rebuild.txt`, which is
-authoritative. The first run was cut off by a machine restart with 418 axiom lines emitted and no
-errors; a second run was started from the cached state.
+R1). Receipt `receipts/lean_headline_rebuild.txt`. Run 1 was cut off by a machine restart (418
+axiom lines, 0 errors). Run 2, resumed from cached objects: `LAKE_BUILD_RC=0`, 1203 s, 611 axiom
+lines, 0 errors; all four headline modules built. Only `propext`, `Classical.choice`, `Quot.sound`
+occur in either log. A rebuild certifies the proofs against the stated theorems only; what those
+theorems mean is the subject of `ADVERSARIAL-AUDIT.md`.
 
 ## E3. Omega: exact certificate of the abstract counterexample — QUALIFIED
 
@@ -223,9 +225,40 @@ SU(2) two-link maximal correlation, grid over boundary fields (600 quadrature no
 
 Generic product tilts can increase maximal correlation: explicit 3×3 kernel, 0.250 → 0.332; in
 2000 seeded random 3×3 trials the tilt increased it in 204. So zero-field extremality is not a
-general fact about tilts.
+general fact about tilts — and E9 shows it fails for SU(3) itself.
 
-SU(3) boundary-field search and SU(3) block gaps: **NOT_RUN**.
+## E9. SU(3) pair correlation with central boundary fields — EXERCISED; refutes the zero-field shortcut
+
+```
+python3 experiments/su3_central_field.py
+```
+
+Receipt `su3_central_field.txt`. Central fields make every factor a class function, so the
+maximal correlation restricted to class functions is an exact two-dimensional torus computation
+(Weyl integration, orbital integral by characters) and a lower bound on the true value.
+
+| β | `u₃` = ρ(zero field) | ρ, worst admissible central field | ratio | `18·ρ` | maximizing staples (link 1 / link 2) |
+|---|---|---|---|---|---|
+| 0.05 | 0.002789 | 0.002905 | 1.041 | 0.0523 | (5,0,0) / (5,0,0) |
+| 0.10 | 0.005602 | 0.006063 | 1.082 | 0.1091 | (5,0,0) / (5,0,0) |
+| 0.20 | 0.011296 | 0.013103 | 1.160 | 0.2358 | (5,0,0) / (5,0,0) |
+| 0.30 | 0.017083 | 0.020987 | 1.229 | 0.3778 | (5,0,0) / (5,0,0) |
+| 0.451 | 0.025995 | 0.033923 | 1.305 | 0.6106 | (5,0,0) / (5,0,0) |
+| 0.60 | 0.034993 | 0.046774 | 1.337 | 0.8419 | (0,0,5) / (0,5,0) |
+| 0.75 | 0.044253 | 0.058877 | 1.330 | 1.0598 | (1,0,4) / (1,4,0) |
+| 0.9289 | 0.055557 | 0.075315 | 1.356 | 1.3557 | (0,2,3) / (0,3,2) |
+
+`(n₀,n₁,n₂)` = number of the five staples equal to `1, ω, ω²`. `18·ρ = 1` is crossed near β ≈ 0.71
+(linear interpolation between 0.60 and 0.75).
+
+Checks in the receipt: zero field reproduces `u₃` to all digits; values identical to seven digits
+on 18², 24², 30², 36² grids; Haar moments `E[(Re tr U)²] = 0.500000`, `E[(Re tr U)³] = 0.250000`
+(exact 1/2, 1/4); strong field `−s·1` at β = 0.451 gives 0.0382, 0.0493, 0.0814, 0.1420, 0.2340,
+0.2836 for `s = 1, 2, 5, 10, 20, 40`, approaching `tanh(3β/4) = 0.3259` from below.
+
+Limits: central fields only (a lower bound on the supremum over all admissible fields); the
+maximizer over the 231 pairs of central staple configurations is located on an 18² grid and
+re-evaluated on 30². Non-central fields and SU(3) block gaps: **NOT_RUN**.
 
 ## Status summary
 
@@ -233,10 +266,11 @@ SU(3) boundary-field search and SU(3) block gaps: **NOT_RUN**.
 |---|---|
 | New Lean modules (3 files, 24 audited theorems) | QUALIFIED |
 | Omega exact certificate | QUALIFIED |
-| Upstream headline rebuild | see `receipts/lean_headline_rebuild.txt` |
-| `Z_N`, photon, Ising, U(1), SU(2), SU(3)-coefficient numerics | EXERCISED (exploratory) |
-| Zero-field extremality for SU(3) | PROPOSED |
-| Ising `3×3` block threshold; SU(3) field search; SU(3) block gaps; Omega ports of numerics | NOT_RUN |
+| Upstream headline rebuild (4 modules) | EXERCISED: exit code 0, standard axioms only |
+| `Z_N`, photon, Ising, U(1), SU(2), SU(3)-coefficient and SU(3) central-field numerics | EXERCISED (exploratory) |
+| Zero-field extremality for SU(3) (own hypothesis) | FAIL — refuted by E9 |
+| Zero-field extremality for U(1), SU(2) | PROPOSED (numerical support only) |
+| Ising `3×3` block threshold; SU(3) non-central field search; SU(3) block gaps; Omega ports of numerics | NOT_RUN |
 | Any GPU run | NOT_RUN (no hardware) |
 | Independent reproduction by a second party | NOT_RUN |
 | Publication to Interplane | NOT_RUN (no credentials in this session) |

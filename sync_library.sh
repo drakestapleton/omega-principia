@@ -451,6 +451,7 @@ $ROOT/paper/su3_balaban_polymer_percolation.omp
 $ROOT/paper/su3_gb10_v6_knabe_gibbs_counterexample.omp
 $ROOT/paper/su3_knabe_zero_field_falsification.omp
 $ROOT/paper/goldbach_r2_mechanisms_1pflop.omp
+$ROOT/paper/yang_mills_su3_balaban_sub100_uv_collapse.omp
 "
 
 for c in $CAPSULES; do

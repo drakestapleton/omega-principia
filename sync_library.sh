@@ -425,6 +425,7 @@ $ROOT/paper/su3_landau_gluon_positivity.omp
 $ROOT/paper/su3_thermal_fisher_first_order.omp
 $ROOT/paper/su3_mm_osrp_gap_m4.omp
 $ROOT/paper/su3_beta1_cluster_breakthrough_06990.omp
+$ROOT/paper/su3_instanton_bps_flow.omp
 "
 
 for c in $CAPSULES; do

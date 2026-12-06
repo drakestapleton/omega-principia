@@ -405,6 +405,7 @@ $ROOT/paper/yang_mills_su3_gb10_1pflop_48_12op_24gevp.omp
 $ROOT/paper/yang_mills_su3_nonzero_polymer_handoff.omp
 $ROOT/paper/yang_mills_su3_mm_osrp_mathlib.omp
 $ROOT/paper/yang_mills_su3_balaban_haar_jacobian.omp
+$ROOT/paper/su3_dmcg_center_dominance.omp
 "
 
 for c in $CAPSULES; do

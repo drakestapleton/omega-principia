@@ -1,0 +1,1325 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_z31_independent/cwc32_bspace_opt.om
+note Pure Seeded OM-2 Analytic Core-Marginalized B-Space Solver for A(32, 12, 15)!
+note Exploits exact bipartite reduction around any 572-word coset core572 (bit_fix = 0):
+note   For ANY mutually compatible set I_B of bit_fix=1 words (d >= 12),
+note   M(I_B) = 572 + |I_B| - |N_core(I_B)| is achieved by I_B U (core572 \ N_core(I_B))!
+note Compresses 565.7M hypercube -> 27,675 (deg_core<=2) or 73,495 (deg_core<=3) B-space words
+note with zero core572 gravity-well barrier (core words can melt freely via delta_F=0 moves!).
+note Usage: cwc32_bspace_opt <exp: 3|7|11> <in_seed> <max_dc: 2|3> <seed> <max_iters> <drift_cap> <out_witness>
+
+const MAX_B    ulong 96000
+const MAX_IB   ulong 512
+const MAX_C    ulong 600
+const MAX_Q0   ulong 4096
+const MAX_Q1   ulong 16384
+const MAX_Q2   ulong 32768
+
+global g_exp     ulong 1
+global g_maxdc   ulong 1
+global g_seed0   ulong 1
+global g_rng     ulong 1
+global g_miters  ulong 1
+global g_drift   ulong 1
+global g_t0      long  1
+global g_n527    ulong 1
+global g_core_n  ulong 1
+global g_bfix    ulong 1
+global g_NB      ulong 1
+global g_nb      ulong 1
+global g_dead_c  ulong 1
+global g_cur_f   ulong 1
+global g_best_m  ulong 1
+global g_iter    ulong 1
+global g_q0_n    ulong 1
+global g_q1_n    ulong 1
+global g_q2_n    ulong 1
+global g_tmp_c0  ulong 1
+global g_tmp_c1  ulong 1
+global g_tmp_c2  ulong 1
+
+global pop16    uchar 65536
+global num_dig  ulong 32
+global argbuf   uchar 256
+global inpath   uchar 256
+global inplen   ulong 1
+global outpath  uchar 256
+global outplen  ulong 1
+global rbuf     uchar 131072
+global wbuf     uchar 131072
+global wpos     ulong 1
+global obuf     uchar 8192
+global opos     ulong 1
+
+note Algebra arrays
+global b11      uint  16
+global c11      uint  2048
+global rref_p   uchar 32
+global rref_r   uint  32
+global rref_n   ulong 1
+global ns_v     uint  32
+global ns_n     ulong 1
+global q_bas    uint  16
+global q_n      ulong 1
+global g527_v   uint  1024
+global seed_cw  uint  1024
+global seed_n   ulong 1
+
+note Core572 and B-space arrays
+global core_w   uint  600
+global core_hit ushort 600
+global b_w      uint  96000
+global b_dc     uchar 96000
+global b_c0     ushort 96000
+global b_c1     ushort 96000
+global b_c2     ushort 96000
+global in_b     uchar 96000
+global b_blk    ushort 96000
+global b_xor    uint  96000
+global b_freq   ushort 96000
+global b_tabu   uint  96000
+
+note Active set I_B and best snapshot
+global ib_lst   uint  512
+global best_ib  uint  512
+global best_nb  ulong 1
+global q0_lst   uint  4096
+global q1_lst   uint  16384
+global q2_lst   uint  32768
+global full_cw  uint  1024
+global kick_rm  uint  128
+
+text s_init  "BOPT_INIT exp="
+text s_NB    " NB="
+text s_bf    " bfix="
+text s_im    " init_M="
+text s_ib    " ib="
+text s_dc    " dead_c="
+text s_hit   "BOPT_HIT M="
+text s_it    " iter="
+text s_ms    " ms="
+text s_prog  "BOPT_PROG F="
+text s_best  " best="
+text s_q0    " q0="
+text s_q1    " q1="
+text s_fin   "FINAL_BOPT best_M="
+text s_nl    "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn wput c uchar to void
+  p = get wpos 0
+  if lt p 131000
+    put wbuf p c
+    put wpos 0 add p 1
+  end
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn read_path_arg idx ulong is_out ulong to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  nr = argread idx argbuf 0 250
+  if le nr 0
+    ret 0
+  end
+  for i ulong ulong nr bound 256
+    if eq is_out 1
+      put outpath i get argbuf i
+    else
+      put inpath i get argbuf i
+    end
+  end
+  ret ulong nr
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      put pop16 i uchar add ulong get pop16 shr i 1 and i 1
+    end
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  ret add ulong get pop16 and x 65535 ulong get pop16 and shr x 16 65535
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 ulong 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = s
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn gf_mul a ulong b ulong to ulong
+  r = ulong 0
+  aa = a
+  bb = b
+  for k ulong 5 bound 6
+    if ne and bb 1 0
+      r = xor r aa
+    end
+    aa = shl aa 1
+    if ne and aa 32 0
+      aa = xor aa 37
+    end
+    bb = shr bb 1
+  end
+  ret r
+end
+
+fn gf_pow a ulong e ulong to ulong
+  r = ulong 1
+  for k ulong e bound 33
+    r = gf_mul r a
+  end
+  ret r
+end
+
+fn gf_tr a ulong to ulong
+  t = a
+  x = a
+  for k ulong 4 bound 5
+    x = gf_mul x x
+    t = xor t x
+  end
+  ret and t 1
+end
+
+fn lsb_idx x ulong to ulong
+  for b ulong 32 bound 33
+    if ne and shr x b 1 0
+      ret b
+    end
+  end
+  ret 32
+end
+
+fn build_ab_c11 exp ulong to void
+  put b11 0 uint 0xffffffff
+  for i ulong 5 bound 6
+    a = shl ulong 1 i
+    w1 = ulong 0
+    w2 = ulong 0
+    for x ulong 32 bound 33
+      if ne gf_tr gf_mul a x 0
+        w1 = or w1 shl ulong 1 x
+      end
+      if ne gf_tr gf_mul a gf_pow x exp 0
+        w2 = or w2 shl ulong 1 x
+      end
+    end
+    put b11 add i 1 uint w1
+    put b11 add i 6 uint w2
+  end
+  put c11 0 uint 0
+  sz = ulong 1
+  for i ulong 11 bound 12
+    bi = ulong get b11 i
+    for j ulong sz bound 2049
+      put c11 add sz j uint xor ulong get c11 j bi
+    end
+    sz = shl sz 1
+  end
+end
+
+fn rref_insert v ulong to ulong
+  x = v
+  rn = get rref_n 0
+  for i ulong rn bound 33
+    p = ulong get rref_p i
+    if ne and shr x p 1 0
+      x = xor x ulong get rref_r i
+    end
+  end
+  if eq x 0
+    ret 0
+  end
+  p = lsb_idx x
+  for i ulong rn bound 33
+    r = ulong get rref_r i
+    if ne and shr r p 1 0
+      put rref_r i uint xor r x
+    end
+  end
+  put rref_p rn uchar p
+  put rref_r rn uint x
+  put rref_n 0 add rn 1
+  ret 1
+end
+
+fn is_pivot_bit b ulong to ulong
+  rn = get rref_n 0
+  for i ulong rn bound 33
+    if eq ulong get rref_p i b
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn build_quotient_10 to void
+  put rref_n 0 0
+  for i ulong 11 bound 12
+    ok = rref_insert ulong get b11 i
+  end
+  nn = ulong 0
+  rn = get rref_n 0
+  for f ulong 32 bound 33
+    if eq is_pivot_bit f 0
+      v = shl ulong 1 f
+      for i ulong rn bound 33
+        r = ulong get rref_r i
+        if ne and shr r f 1 0
+          v = or v shl ulong 1 ulong get rref_p i
+        end
+      end
+      put ns_v nn uint v
+      nn = add nn 1
+    end
+  end
+  put ns_n 0 nn
+  qn = ulong 0
+  for i ulong nn bound 33
+    v = ulong get ns_v i
+    if eq rref_insert v 1
+      put q_bas qn uint v
+      qn = add qn 1
+    end
+  end
+  put q_n 0 qn
+end
+
+fn min_wt_coset_c11 v ulong to ulong
+  mw = ulong 32
+  for i ulong 2048 bound 2049
+    w = popcnt32 xor v ulong get c11 i
+    if lt w mw
+      mw = w
+      if lt mw 8
+        ret mw
+      end
+    end
+  end
+  ret mw
+end
+
+fn find_good_527_cosets to void
+  gn = ulong 0
+  m = ulong 1
+  while lt m 1024 bound 1025
+    v = ulong 0
+    for k ulong 10 bound 11
+      if ne and shr m k 1 0
+        v = xor v ulong get q_bas k
+      end
+    end
+    if eq and popcnt32 v 3 0
+      if ge min_wt_coset_c11 v 8
+        put g527_v gn uint v
+        gn = add gn 1
+      end
+    end
+    m = add m 1
+  end
+  put g_n527 0 gn
+end
+
+fn load_seed_witness to ulong
+  pl = get inplen 0
+  if eq pl 0
+    ret 0
+  end
+  fd = int fopen inpath 0 pl 0 0
+  if lt fd 0
+    ret 0
+  end
+  nr = read fd rbuf 0 131072
+  sc = fclose fd
+  if le nr 0
+    ret 0
+  end
+  m = ulong 0
+  cur = ulong 0
+  bc = ulong 0
+  for i ulong ulong nr bound 131073
+    ch = ulong get rbuf i
+    if eq ch 10
+      if eq bc 32
+        if eq popcnt32 cur 15
+          if lt m 1024
+            put seed_cw m uint cur
+            m = add m 1
+          end
+        end
+      end
+      cur = ulong 0
+      bc = ulong 0
+    else
+      if eq ch 48
+        cur = shl cur 1
+        bc = add bc 1
+      else
+        if eq ch 49
+          cur = or shl cur 1 1
+          bc = add bc 1
+        end
+      end
+    end
+  end
+  put seed_n 0 m
+  ret m
+end
+
+fn count_core_blockers w ulong max_dc ulong to ulong
+  cn = get g_core_n 0
+  dc = ulong 0
+  put g_tmp_c0 0 999
+  put g_tmp_c1 0 999
+  put g_tmp_c2 0 999
+  for k ulong cn bound 601
+    if lt popcnt32 xor w ulong get core_w k 12
+      if eq dc 0
+        put g_tmp_c0 0 k
+      else
+        if eq dc 1
+          put g_tmp_c1 0 k
+        else
+          if eq dc 2
+            put g_tmp_c2 0 k
+          end
+        end
+      end
+      dc = add dc 1
+      if gt dc max_dc
+        ret dc
+      end
+    end
+  end
+  ret dc
+end
+
+fn append_b_word w ulong dc ulong to void
+  nb = get g_NB 0
+  if lt nb MAX_B
+    put b_w nb uint w
+    put b_dc nb uchar dc
+    put b_c0 nb ushort get g_tmp_c0 0
+    put b_c1 nb ushort get g_tmp_c1 0
+    put b_c2 nb ushort get g_tmp_c2 0
+    put in_b nb uchar 0
+    put b_blk nb ushort 0
+    put b_xor nb uint 0
+    put b_freq nb ushort 0
+    put b_tabu nb uint 0
+    put g_NB 0 add nb 1
+  end
+end
+
+fn build_core_and_b_space s0 ulong to void
+  cn = ulong 0
+  or_c = ulong 0
+  for j ulong 2048 bound 2049
+    w = xor s0 ulong get c11 j
+    if eq popcnt32 w 15
+      put core_w cn uint w
+      put core_hit cn ushort 0
+      or_c = or or_c w
+      cn = add cn 1
+    end
+  end
+  put g_core_n 0 cn
+  bf = ulong 99
+  for b ulong 32 bound 33
+    if eq and shr or_c b 1 0
+      bf = b
+      break
+    end
+  end
+  put g_bfix 0 bf
+  put g_NB 0 0
+  gn = get g_n527 0
+  mdc = get g_maxdc 0
+  for ci ulong gn bound 1025
+    sv = xor s0 ulong get g527_v ci
+    for j ulong 2048 bound 2049
+      w = xor sv ulong get c11 j
+      if eq popcnt32 w 15
+        if ne and shr w bf 1 0
+          dc = count_core_blockers w mdc
+          if le dc mdc
+            append_b_word w dc
+          end
+        end
+      end
+    end
+  end
+  note Also append P(W16) words with deg_core <= max_dc!
+  if lt bf 32
+    s_even = xor s0 shl ulong 1 bf
+    for j ulong 2048 bound 2049
+      w16 = xor s_even ulong get c11 j
+      if eq popcnt32 w16 16
+        for b ulong 32 bound 33
+          if ne b bf
+            if ne and shr w16 b 1 0
+              w15 = xor w16 shl ulong 1 b
+              dc = count_core_blockers w15 mdc
+              if le dc mdc
+                append_b_word w15 dc
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+fn inc_core_hit c ulong to void
+  if ge c 600
+    ret
+  end
+  h = ulong get core_hit c
+  if eq h 0
+    put g_dead_c 0 add get g_dead_c 0 1
+  end
+  put core_hit c ushort add h 1
+end
+
+fn dec_core_hit c ulong to void
+  if ge c 600
+    ret
+  end
+  h = sub ulong get core_hit c 1
+  put core_hit c ushort h
+  if eq h 0
+    put g_dead_c 0 sub get g_dead_c 0 1
+  end
+end
+
+fn recompute_f to void
+  put g_cur_f 0 sub add get g_core_n 0 get g_nb 0 get g_dead_c 0
+end
+
+fn add_to_ib u ulong to void
+  if ne ulong get in_b u 0
+    ret
+  end
+  m = get g_nb 0
+  if ge m MAX_IB
+    ret
+  end
+  put in_b u uchar 1
+  put ib_lst m uint u
+  put g_nb 0 add m 1
+  fr = ulong get b_freq u
+  if lt fr 65000
+    put b_freq u ushort add fr 1
+  end
+  dc = ulong get b_dc u
+  if ge dc 1
+    inc_core_hit ulong get b_c0 u
+  end
+  if ge dc 2
+    inc_core_hit ulong get b_c1 u
+  end
+  if ge dc 3
+    inc_core_hit ulong get b_c2 u
+  end
+  recompute_f
+  wu = ulong get b_w u
+  nb = get g_NB 0
+  for i ulong nb bound 96001
+    if lt popcnt32 xor wu ulong get b_w i 12
+      if ne i u
+        put b_blk i ushort add ulong get b_blk i 1
+        put b_xor i uint xor ulong get b_xor i u
+      end
+    end
+  end
+end
+
+fn rem_from_ib_by_u u ulong to void
+  if eq ulong get in_b u 0
+    ret
+  end
+  m = get g_nb 0
+  for k ulong m bound 513
+    if eq ulong get ib_lst k u
+      last = sub m 1
+      put ib_lst k get ib_lst last
+      put g_nb 0 last
+      break
+    end
+  end
+  put in_b u uchar 0
+  dc = ulong get b_dc u
+  if ge dc 1
+    dec_core_hit ulong get b_c0 u
+  end
+  if ge dc 2
+    dec_core_hit ulong get b_c1 u
+  end
+  if ge dc 3
+    dec_core_hit ulong get b_c2 u
+  end
+  recompute_f
+  wu = ulong get b_w u
+  nb = get g_NB 0
+  for i ulong nb bound 96001
+    if lt popcnt32 xor wu ulong get b_w i 12
+      if ne i u
+        put b_blk i ushort sub ulong get b_blk i 1
+        put b_xor i uint xor ulong get b_xor i u
+      end
+    end
+  end
+end
+
+fn mark_ib_blockers u ulong to void
+  wu = ulong get b_w u
+  nb = get g_NB 0
+  for i ulong nb bound 96001
+    if lt popcnt32 xor wu ulong get b_w i 12
+      if ne i u
+        put b_blk i ushort add ulong get b_blk i 1
+        put b_xor i uint xor ulong get b_xor i u
+      end
+    end
+  end
+end
+
+fn rebuild_from_ib to void
+  nb = get g_NB 0
+  for i ulong nb bound 96001
+    put in_b i uchar 0
+    put b_blk i ushort 0
+    put b_xor i uint 0
+  end
+  cn = get g_core_n 0
+  for c ulong cn bound 601
+    put core_hit c ushort 0
+  end
+  put g_dead_c 0 0
+  m = get g_nb 0
+  for k ulong m bound 513
+    u = ulong get ib_lst k
+    put in_b u uchar 1
+    dc = ulong get b_dc u
+    if ge dc 1
+      inc_core_hit ulong get b_c0 u
+    end
+    if ge dc 2
+      inc_core_hit ulong get b_c1 u
+    end
+    if ge dc 3
+      inc_core_hit ulong get b_c2 u
+    end
+    mark_ib_blockers u
+  end
+  recompute_f
+end
+
+fn new_core_kills v ulong to ulong
+  dc = ulong get b_dc v
+  k = ulong 0
+  if ge dc 1
+    if eq ulong get core_hit ulong get b_c0 v 0
+      k = add k 1
+    end
+  end
+  if ge dc 2
+    if eq ulong get core_hit ulong get b_c1 v 0
+      k = add k 1
+    end
+  end
+  if ge dc 3
+    if eq ulong get core_hit ulong get b_c2 v 0
+      k = add k 1
+    end
+  end
+  ret k
+end
+
+fn unique_core_freed u ulong to ulong
+  dc = ulong get b_dc u
+  f = ulong 0
+  if ge dc 1
+    if eq ulong get core_hit ulong get b_c0 u 1
+      f = add f 1
+    end
+  end
+  if ge dc 2
+    if eq ulong get core_hit ulong get b_c1 u 1
+      f = add f 1
+    end
+  end
+  if ge dc 3
+    if eq ulong get core_hit ulong get b_c2 u 1
+      f = add f 1
+    end
+  end
+  ret f
+end
+
+fn has_core_blocker v ulong c ulong to ulong
+  dc = ulong get b_dc v
+  if ge dc 1
+    if eq ulong get b_c0 v c
+      ret 1
+    end
+  end
+  if ge dc 2
+    if eq ulong get b_c1 v c
+      ret 1
+    end
+  end
+  if ge dc 3
+    if eq ulong get b_c2 v c
+      ret 1
+    end
+  end
+  ret 0
+end
+
+note Exact delta_F + 10 for swap (rem u, add v): >10 means strict improvement!
+fn swap11_df_plus10 u ulong v ulong to ulong
+  freed = ulong 0
+  dcu = ulong get b_dc u
+  if ge dcu 1
+    c = ulong get b_c0 u
+    if eq ulong get core_hit c 1
+      if eq has_core_blocker v c 0
+        freed = add freed 1
+      end
+    end
+  end
+  if ge dcu 2
+    c = ulong get b_c1 u
+    if eq ulong get core_hit c 1
+      if eq has_core_blocker v c 0
+        freed = add freed 1
+      end
+    end
+  end
+  if ge dcu 3
+    c = ulong get b_c2 u
+    if eq ulong get core_hit c 1
+      if eq has_core_blocker v c 0
+        freed = add freed 1
+      end
+    end
+  end
+  killed = new_core_kills v
+  ret sub add 10 freed killed
+end
+
+fn write_word_32 w ulong to void
+  for b ulong 32 bound 33
+    bit = and shr w sub 31 b 1
+    wput uchar add 48 bit
+  end
+  wput uchar 10
+end
+
+fn verify_and_save_best to ulong
+  f = get g_cur_f 0
+  if le f get g_best_m 0
+    ret 0
+  end
+  m = ulong 0
+  cn = get g_core_n 0
+  for c ulong cn bound 601
+    if eq ulong get core_hit c 0
+      put full_cw m get core_w c
+      m = add m 1
+    end
+  end
+  nb = get g_nb 0
+  for k ulong nb bound 513
+    put full_cw m get b_w ulong get ib_lst k
+    m = add m 1
+  end
+  if ne m f
+    ret 0
+  end
+  for i ulong m bound 1025
+    wi = ulong get full_cw i
+    if ne popcnt32 wi 15
+      ret 0
+    end
+    j = add i 1
+    while lt j m bound 1025
+      if lt popcnt32 xor wi ulong get full_cw j 12
+        ret 0
+      end
+      j = add j 1
+    end
+  end
+  put g_best_m 0 m
+  put best_nb 0 nb
+  for k ulong nb bound 513
+    put best_ib k get ib_lst k
+  end
+  pl = get outplen 0
+  if gt pl 0
+    put wpos 0 0
+    for i ulong m bound 1025
+      write_word_32 ulong get full_cw i
+    end
+    fd = int fopen outpath 0 pl 577 420
+    if ge fd 0
+      nw = write fd wbuf 0 get wpos 0
+      sc = fclose fd
+    end
+  end
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_hit
+  odec m
+  ostr s_ib
+  odec nb
+  ostr s_dc
+  odec get g_dead_c 0
+  ostr s_it
+  odec get g_iter 0
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+  ret 1
+end
+
+fn restore_best_ib to void
+  bn = get best_nb 0
+  put g_nb 0 bn
+  for k ulong bn bound 513
+    put ib_lst k get best_ib k
+  end
+  rebuild_from_ib
+end
+
+fn scan_b_queues to void
+  nb = get g_NB 0
+  n0 = ulong 0
+  n1 = ulong 0
+  n2 = ulong 0
+  for i ulong nb bound 96001
+    if eq ulong get in_b i 0
+      bl = ulong get b_blk i
+      if le bl 2
+        if eq bl 0
+          if lt n0 MAX_Q0
+            put q0_lst n0 uint i
+            n0 = add n0 1
+          end
+        else
+          if eq bl 1
+            if lt n1 MAX_Q1
+              put q1_lst n1 uint i
+              n1 = add n1 1
+            end
+          else
+            if lt n2 MAX_Q2
+              put q2_lst n2 uint i
+              n2 = add n2 1
+            end
+          end
+        end
+      end
+    end
+  end
+  put g_q0_n 0 n0
+  put g_q1_n 0 n1
+  put g_q2_n 0 n2
+end
+
+fn try_greedy_strict_gain to ulong
+  note 1) Any q0 word with 0 new core kills gives +1!
+  n0 = get g_q0_n 0
+  for i ulong n0 bound 4097
+    v = ulong get q0_lst i
+    if eq new_core_kills v 0
+      add_to_ib v
+      sv = verify_and_save_best
+      ret 1
+    end
+  end
+  note 2) Any ib word uniquely blocking >= 2 core words gives +(freed-1)!
+  m = get g_nb 0
+  for k ulong m bound 513
+    u = ulong get ib_lst k
+    if ge unique_core_freed u 2
+      rem_from_ib_by_u u
+      sv = verify_and_save_best
+      ret 1
+    end
+  end
+  note 3) Any (1,1) swap in q1 with delta_F > 0!
+  n1 = get g_q1_n 0
+  for i ulong n1 bound 16385
+    v = ulong get q1_lst i
+    u = ulong get b_xor v
+    if gt swap11_df_plus10 u v 10
+      rem_from_ib_by_u u
+      add_to_ib v
+      sv = verify_and_save_best
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn apply_core_hits_inc u ulong to void
+  dc = ulong get b_dc u
+  if ge dc 1
+    inc_core_hit ulong get b_c0 u
+  end
+  if ge dc 2
+    inc_core_hit ulong get b_c1 u
+  end
+  if ge dc 3
+    inc_core_hit ulong get b_c2 u
+  end
+end
+
+fn apply_core_hits_dec u ulong to void
+  dc = ulong get b_dc u
+  if ge dc 1
+    dec_core_hit ulong get b_c0 u
+  end
+  if ge dc 2
+    dec_core_hit ulong get b_c1 u
+  end
+  if ge dc 3
+    dec_core_hit ulong get b_c2 u
+  end
+end
+
+fn try_1for2_pair u ulong v1 ulong v2 ulong to ulong
+  d0 = get g_dead_c 0
+  apply_core_hits_dec u
+  apply_core_hits_inc v1
+  apply_core_hits_inc v2
+  d1 = get g_dead_c 0
+  apply_core_hits_dec v2
+  apply_core_hits_dec v1
+  apply_core_hits_inc u
+  if le d1 d0
+    rem_from_ib_by_u u
+    add_to_ib v1
+    add_to_ib v2
+    sv = verify_and_save_best
+    ret 1
+  end
+  ret 0
+end
+
+fn try_1for2_from_a a ulong lim ulong off ulong n1 ulong to ulong
+  v1 = ulong get q1_lst rem add a off n1
+  if gt new_core_kills v1 1
+    ret 0
+  end
+  u = ulong get b_xor v1
+  w1 = ulong get b_w v1
+  b = add a 1
+  while lt b lim bound 1501
+    v2 = ulong get q1_lst rem add b off n1
+    if eq ulong get b_xor v2 u
+      if ge popcnt32 xor w1 ulong get b_w v2 12
+        if eq try_1for2_pair u v1 v2 1
+          ret 1
+        end
+      end
+    end
+    b = add b 1
+  end
+  ret 0
+end
+
+fn try_1for2_ib_gain to ulong
+  n1 = get g_q1_n 0
+  if lt n1 2
+    ret 0
+  end
+  lim = n1
+  if gt lim 500
+    lim = ulong 500
+  end
+  off = rem rng_next n1
+  for a ulong lim bound 1501
+    if eq try_1for2_from_a a lim off n1 1
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn score_cand v ulong to ulong
+  r = and rng_next 7
+  ret add mul ulong get b_freq v 4 r
+end
+
+fn try_zero_loss_add_core_melt to ulong
+  n0 = get g_q0_n 0
+  if eq n0 0
+    ret 0
+  end
+  it = get g_iter 0
+  best_v = ulong 999999
+  best_sc = ulong 999999999
+  off = rem rng_next n0
+  for k ulong n0 bound 4097
+    v = ulong get q0_lst rem add k off n0
+    if le ulong get b_tabu v it
+      if eq new_core_kills v 1
+        sc = score_cand v
+        if lt sc best_sc
+          best_sc = sc
+          best_v = v
+        end
+      end
+    end
+  end
+  if ne best_v 999999
+    add_to_ib best_v
+    sv = verify_and_save_best
+    ret 1
+  end
+  ret 0
+end
+
+fn set_tabu u ulong to void
+  r = add 10 rem rng_next 24
+  put b_tabu u uint add get g_iter 0 r
+end
+
+fn try_zero_loss_rem_core_heal to ulong
+  m = get g_nb 0
+  if eq m 0
+    ret 0
+  end
+  off = rem rng_next m
+  for k ulong m bound 513
+    u = ulong get ib_lst rem add k off m
+    if eq unique_core_freed u 1
+      rem_from_ib_by_u u
+      set_tabu u
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn try_zero_loss_swap11 to ulong
+  n1 = get g_q1_n 0
+  if eq n1 0
+    ret 0
+  end
+  it = get g_iter 0
+  best_v = ulong 999999
+  best_sc = ulong 999999999
+  tries = ulong 160
+  if lt n1 tries
+    tries = n1
+  end
+  for tr ulong tries bound 161
+    v = ulong get q1_lst rem rng_next n1
+    if le ulong get b_tabu v it
+      u = ulong get b_xor v
+      if eq swap11_df_plus10 u v 10
+        sc = score_cand v
+        if lt sc best_sc
+          best_sc = sc
+          best_v = v
+        end
+      end
+    end
+  end
+  if eq best_v 999999
+    ret 0
+  end
+  u = ulong get b_xor best_v
+  rem_from_ib_by_u u
+  set_tabu u
+  add_to_ib best_v
+  sv = verify_and_save_best
+  ret 1
+end
+
+fn force_add_b v ulong to void
+  if ne ulong get in_b v 0
+    ret
+  end
+  wv = ulong get b_w v
+  m = get g_nb 0
+  rn = ulong 0
+  for k ulong m bound 513
+    u = ulong get ib_lst k
+    if lt popcnt32 xor wv ulong get b_w u 12
+      if lt rn 120
+        put kick_rm rn uint u
+        rn = add rn 1
+      end
+    end
+  end
+  for k ulong rn bound 121
+    rem_from_ib_by_u ulong get kick_rm k
+  end
+  add_to_ib v
+end
+
+fn perturb_b_step k_steps ulong to void
+  for s ulong k_steps bound 8
+    scan_b_queues
+    pick_mode = rem rng_next 4
+    if eq pick_mode 0
+      n0 = get g_q0_n 0
+      if gt n0 0
+        v = ulong get q0_lst rem rng_next n0
+        add_to_ib v
+      end
+    else
+      if eq pick_mode 1
+        n1 = get g_q1_n 0
+        if gt n1 0
+          v = ulong get q1_lst rem rng_next n1
+          force_add_b v
+        end
+      else
+        if eq pick_mode 2
+          n2 = get g_q2_n 0
+          if gt n2 0
+            v = ulong get q2_lst rem rng_next n2
+            if eq new_core_kills v 0
+              force_add_b v
+            else
+              v2 = ulong get q2_lst rem rng_next n2
+              force_add_b v2
+            end
+          end
+        else
+          m = get g_nb 0
+          if gt m 10
+            u = ulong get ib_lst rem rng_next m
+            rem_from_ib_by_u u
+          end
+        end
+      end
+    end
+  end
+end
+
+fn find_word_in_b w ulong to ulong
+  nb = get g_NB 0
+  for i ulong nb bound 96001
+    if eq ulong get b_w i w
+      ret i
+    end
+  end
+  ret 999999
+end
+
+fn init_ib_from_seed to void
+  sn = get seed_n 0
+  bf = get g_bfix 0
+  m = ulong 0
+  for i ulong sn bound 1025
+    w = ulong get seed_cw i
+    if ne and shr w bf 1 0
+      idx = find_word_in_b w
+      if ne idx 999999
+        put ib_lst m uint idx
+        m = add m 1
+      end
+    end
+  end
+  put g_nb 0 m
+  rebuild_from_ib
+end
+
+fn main to int
+  init_pop16
+  put g_t0 0 monons
+  put g_exp 0 parse_u64_arg 1 11
+  put inplen 0 read_path_arg 2 0
+  put g_maxdc 0 parse_u64_arg 3 2
+  put g_seed0 0 parse_u64_arg 4 610001
+  put g_rng 0 get g_seed0 0
+  put g_miters 0 parse_u64_arg 5 200000
+  put g_drift 0 parse_u64_arg 6 5
+  put outplen 0 read_path_arg 7 1
+  put g_best_m 0 0
+  put g_iter 0 0
+
+  build_ab_c11 get g_exp 0
+  build_quotient_10
+  find_good_527_cosets
+  sn = load_seed_witness
+  if eq sn 0
+    ret 1
+  end
+  s0 = ulong get seed_cw 0
+  build_core_and_b_space s0
+  init_ib_from_seed
+  sv0 = verify_and_save_best
+
+  ostr s_init
+  odec get g_exp 0
+  ostr s_NB
+  odec get g_NB 0
+  ostr s_bf
+  odec get g_bfix 0
+  ostr s_im
+  odec get g_cur_f 0
+  ostr s_ib
+  odec get g_nb 0
+  ostr s_dc
+  odec get g_dead_c 0
+  ostr s_nl
+  oflush
+
+  mit = get g_miters 0
+  dr = get g_drift 0
+  for it ulong mit bound 5000001
+    put g_iter 0 add it 1
+    scan_b_queues
+    if eq try_greedy_strict_gain 0
+      if eq and it 7 0
+        r2 = try_1for2_ib_gain
+      end
+      mv = rem rng_next 10
+      did = ulong 0
+      if lt mv 4
+        did = try_zero_loss_add_core_melt
+      else
+        if lt mv 8
+          did = try_zero_loss_swap11
+        else
+          did = try_zero_loss_rem_core_heal
+        end
+      end
+      if eq did 0
+        did = try_zero_loss_swap11
+      end
+      if eq did 0
+        did = try_zero_loss_add_core_melt
+      end
+      if eq did 0
+        perturb_b_step 1
+      end
+    end
+
+    if eq rem add it 1 120 0
+      ks = add 1 rem rng_next 3
+      if gt dr 6
+        ks = add 2 rem rng_next 4
+      end
+      perturb_b_step ks
+    end
+    if gt get g_best_m 0 add get g_cur_f 0 dr
+      restore_best_ib
+      perturb_b_step 1
+    end
+    if eq rem add it 1 2000 0
+      ostr s_prog
+      odec get g_cur_f 0
+      ostr s_best
+      odec get g_best_m 0
+      ostr s_ib
+      odec get g_nb 0
+      ostr s_dc
+      odec get g_dead_c 0
+      ostr s_q0
+      odec get g_q0_n 0
+      ostr s_q1
+      odec get g_q1_n 0
+      ostr s_it
+      odec add it 1
+      ostr s_nl
+      oflush
+    end
+  end
+
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_fin
+  odec get g_best_m 0
+  ostr s_it
+  odec get g_iter 0
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+  ret 0
+end

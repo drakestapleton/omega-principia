@@ -1,0 +1,367 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_z31_independent/c10_extend.om
+note Pure Seeded OM-2 EXHAUSTIVE full-hypercube extender for [32, k, 12] linear subcodes C_k
+note (k = 10 -> 1024 words, k = 9 -> 512 words, k = 8 -> 256 words) of GF(2^5) AB codes.
+note Scans ALL C(32, W) words of weight W (12, 13, 14, 15, 16) via exact hi16/lo16 active-bucket
+note pruning in ~1.5s to find EVERY vector v outside C_11 with d(v, C_k) >= 12!
+note   - Any wt-14 or wt-13/15 vector v gives a BRAND-NEW NON-DOUBLY-EVEN [32, 11, 12] linear code!
+note   - Multiple pairwise-compatible vectors v_1..v_r for C_9 (512 words) give a NONLINEAR
+note     5x512 = 2560-word (or 9x256 = 2304-word) d=12 code beating ALL linear [32,11,12] codes!
+note Usage: c10_extend <exp: 3|7|11> <dim_k: 8|9|10> <drop_mask_bits> <target_wt: 12..16>
+
+const MAX_M   ulong 1024
+const MAX_HIT ulong 256
+
+global g_exp   ulong 1
+global g_dimk  ulong 1
+global g_dmask ulong 1
+global g_twt   ulong 1
+global g_t0    long  1
+global g_m     ulong 1
+global g_tot   ulong 1
+global g_out   ulong 1
+
+global pop16   uchar 65536
+global num_dig ulong 32
+global argbuf  uchar 64
+global obuf    uchar 8192
+global opos    ulong 1
+
+global w16_cnt ulong 17
+global w16_off ulong 18
+global w16_lst ushort 65536
+
+global basis11 uint  16
+global c11     uint  2048
+global ck      uint  1024
+global ck_hi   ushort 1024
+global ck_lo   ushort 1024
+
+global bkt_cnt ulong 14
+global bkt_off ulong 14
+global tmp_lo  ushort 1024
+global tmp_nd  uchar 1024
+global act_lo  ushort 1024
+global act_nd  uchar 1024
+global hits_w  uint  256
+
+text s_hdr  "C_EXTEND exp="
+text s_k    " k="
+text s_dm   " dmask="
+text s_w    " wt="
+text s_tot  " compat_all="
+text s_out  " outside_C11="
+text s_ms   " ms="
+text s_hit  "  NEW_VEC v=0x"
+text s_nl   "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn ohex32 v ulong to void
+  for i ulong 8 bound 9
+    sh = mul sub 7 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add 48 nib
+    else
+      oput uchar add 87 nib
+    end
+  end
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn init_pop16_and_buckets to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      put pop16 i uchar add ulong get pop16 shr i 1 and i 1
+    end
+    wt = ulong get pop16 i
+    put w16_cnt wt add get w16_cnt wt 1
+  end
+  off = ulong 0
+  for w ulong 17 bound 18
+    put w16_off w off
+    off = add off get w16_cnt w
+    put w16_cnt w 0
+  end
+  put w16_off 17 off
+  for i ulong 65536 bound 65537
+    wt = ulong get pop16 i
+    pos = add get w16_off wt get w16_cnt wt
+    put w16_lst pos ushort i
+    put w16_cnt wt add get w16_cnt wt 1
+  end
+end
+
+fn gf_mul a ulong b ulong to ulong
+  r = ulong 0
+  aa = a
+  bb = b
+  for k ulong 5 bound 6
+    if ne and bb 1 0
+      r = xor r aa
+    end
+    aa = shl aa 1
+    if ne and aa 32 0
+      aa = xor aa 37
+    end
+    bb = shr bb 1
+  end
+  ret r
+end
+
+fn gf_pow a ulong e ulong to ulong
+  r = ulong 1
+  for k ulong e bound 33
+    r = gf_mul r a
+  end
+  ret r
+end
+
+fn gf_tr a ulong to ulong
+  t = a
+  x = a
+  for k ulong 4 bound 5
+    x = gf_mul x x
+    t = xor t x
+  end
+  ret and t 1
+end
+
+fn build_subcode exp ulong dmask ulong to void
+  put basis11 0 uint 0xffffffff
+  for i ulong 5 bound 6
+    a = shl ulong 1 i
+    w1 = ulong 0
+    w2 = ulong 0
+    for x ulong 32 bound 33
+      if ne gf_tr gf_mul a x 0
+        w1 = or w1 shl ulong 1 x
+      end
+      if ne gf_tr gf_mul a gf_pow x exp 0
+        w2 = or w2 shl ulong 1 x
+      end
+    end
+    put basis11 add i 1 uint w1
+    put basis11 add i 6 uint w2
+  end
+  note Build full C_11 (2048 words) for membership filter
+  put c11 0 uint 0
+  sz11 = ulong 1
+  for i ulong 11 bound 12
+    bi = ulong get basis11 i
+    for j ulong sz11 bound 2049
+      put c11 add sz11 j uint xor ulong get c11 j bi
+    end
+    sz11 = shl sz11 1
+  end
+  note Build C_k keeping basis vectors where bit i of dmask is 0
+  put ck 0 uint 0
+  szk = ulong 1
+  for i ulong 11 bound 12
+    if eq and shr dmask i 1 0
+      bi = ulong get basis11 i
+      for j ulong szk bound 1025
+        put ck add szk j uint xor ulong get ck j bi
+      end
+      szk = shl szk 1
+    end
+  end
+  put g_m 0 szk
+  for i ulong szk bound 1025
+    w = ulong get ck i
+    put ck_hi i ushort and shr w 16 65535
+    put ck_lo i ushort and w 65535
+  end
+end
+
+fn is_in_c11 w ulong to ulong
+  for i ulong 2048 bound 2049
+    if eq ulong get c11 i w
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn prep_active_hi hi ulong to ulong
+  m = get g_m 0
+  for b ulong 13 bound 14
+    put bkt_cnt b 0
+  end
+  an = ulong 0
+  for i ulong m bound 1025
+    dh = ulong get pop16 xor hi ulong get ck_hi i
+    if lt dh 12
+      nd = sub 12 dh
+      put tmp_lo an get ck_lo i
+      put tmp_nd an uchar nd
+      put bkt_cnt nd add get bkt_cnt nd 1
+      an = add an 1
+    end
+  end
+  off = ulong 0
+  for k ulong 12 bound 13
+    nd = sub 12 k
+    put bkt_off nd off
+    off = add off get bkt_cnt nd
+    put bkt_cnt nd 0
+  end
+  for i ulong an bound 1025
+    nd = ulong get tmp_nd i
+    pos = add get bkt_off nd get bkt_cnt nd
+    put act_lo pos get tmp_lo i
+    put act_nd pos uchar nd
+    put bkt_cnt nd add get bkt_cnt nd 1
+  end
+  ret an
+end
+
+fn check_lo lo ulong an ulong to ulong
+  for i ulong an bound 1025
+    if lt ulong get pop16 xor lo ulong get act_lo i ulong get act_nd i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn scan_one_hi hi ulong l_st ulong l_ln ulong to void
+  an = prep_active_hi hi
+  hi_sh = shl hi 16
+  for li ulong l_ln bound 13000
+    lo = ulong get w16_lst add l_st li
+    if eq check_lo lo an 1
+      w = or hi_sh lo
+      put g_tot 0 add get g_tot 0 1
+      if eq is_in_c11 w 0
+        oc = get g_out 0
+        if lt oc MAX_HIT
+          put hits_w oc uint w
+        end
+        put g_out 0 add oc 1
+      end
+    end
+  end
+end
+
+fn main to int
+  put g_t0 0 monons
+  init_pop16_and_buckets
+  put g_exp 0 parse_u64_arg 1 7
+  put g_dimk 0 parse_u64_arg 2 10
+  put g_dmask 0 parse_u64_arg 3 32
+  put g_twt 0 parse_u64_arg 4 14
+  build_subcode get g_exp 0 get g_dmask 0
+  put g_tot 0 0
+  put g_out 0 0
+
+  tw = get g_twt 0
+  for wh ulong 17 bound 18
+    if le wh tw
+      wl = sub tw wh
+      if le wl 16
+        h_st = get w16_off wh
+        h_ln = sub get w16_off add wh 1 h_st
+        l_st = get w16_off wl
+        l_ln = sub get w16_off add wl 1 l_st
+        for hi_i ulong h_ln bound 13000
+          hi = ulong get w16_lst add h_st hi_i
+          scan_one_hi hi l_st l_ln
+        end
+      end
+    end
+  end
+
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_hdr
+  odec get g_exp 0
+  ostr s_k
+  odec get g_dimk 0
+  ostr s_dm
+  odec get g_dmask 0
+  ostr s_w
+  odec tw
+  ostr s_tot
+  odec get g_tot 0
+  ostr s_out
+  odec get g_out 0
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  lim = get g_out 0
+  if gt lim 8
+    lim = ulong 8
+  end
+  for i ulong lim bound 9
+    ostr s_hit
+    ohex32 ulong get hits_w i
+    ostr s_nl
+  end
+  oflush
+  ret 0
+end

@@ -1,0 +1,349 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_z31_independent/kasami32_coset.om
+note Pure Seeded OM-2 from-scratch GF(2^5) Almost-Bent (AB) [32, 11, 12] linear code
+note generator and weight-15 odd-coset optimizer for A(32, 12, 15).
+note Zero prior codeword lists, patches, or external seeds.
+note Builds GF(2^5) via x^5 + x^2 + 1 (0x25), constructs RM(1, 5) = {a0 + Tr(a*x)},
+note and adds Tr(b * x^exp) for Gold (exp=3, 5), Cubic Kasami (exp=7), or Cubic Welch (exp=11),
+note yielding inequivalent [32, 11, 12] codes (2048 words, wt_dist 0:1, 12:496, 16:1054, 20:496, 32:1).
+note Optimizes odd shift u via SplitMix64 sampling + 2-bit-flip hill climb to find max weight-15
+note odd cosets (M=572) and exports the exact 572-word witness.
+note Usage: kasami32_coset <exp: 3|5|7|11> <seed> <random_trials> <out_witness_path>
+
+global g_exp    ulong 1
+global g_seed0  ulong 1
+global g_rng    ulong 1
+global g_trials ulong 1
+global g_t0     long  1
+
+global pop16    uchar 65536
+global num_dig  ulong 32
+global argbuf   uchar 256
+global outpath  uchar 256
+global outplen  ulong 1
+global wbuf     uchar 65536
+global wpos     ulong 1
+global obuf     uchar 8192
+global opos     ulong 1
+
+global rm1      uint  64
+global reps     uint  32
+global cw       uint  2048
+
+text s_hdr  "AB32_COSET exp="
+text s_dmin " d_min="
+text s_m    " best_wt15="
+text s_u    " best_u=0x"
+text s_ms   " ms="
+text s_nl   "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn ohex32 v ulong to void
+  for i ulong 8 bound 9
+    sh = mul sub 7 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add 48 nib
+    else
+      oput uchar add 87 nib
+    end
+  end
+end
+
+fn wput c uchar to void
+  p = get wpos 0
+  if lt p 65000
+    put wbuf p c
+    put wpos 0 add p 1
+  end
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn read_outpath idx ulong to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  nr = argread idx argbuf 0 250
+  if le nr 0
+    ret 0
+  end
+  for i ulong ulong nr bound 256
+    put outpath i get argbuf i
+  end
+  ret ulong nr
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      put pop16 i uchar add ulong get pop16 shr i 1 and i 1
+    end
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  ret add ulong get pop16 and x 65535 ulong get pop16 and shr x 16 65535
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 ulong 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = s
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn gf_mul a ulong b ulong to ulong
+  r = ulong 0
+  aa = a
+  bb = b
+  for k ulong 5 bound 6
+    if ne and bb 1 0
+      r = xor r aa
+    end
+    aa = shl aa 1
+    if ne and aa 32 0
+      aa = xor aa 37
+    end
+    bb = shr bb 1
+  end
+  ret r
+end
+
+fn gf_pow a ulong e ulong to ulong
+  r = ulong 1
+  for k ulong e bound 33
+    r = gf_mul r a
+  end
+  ret r
+end
+
+fn gf_tr a ulong to ulong
+  t = a
+  x = a
+  for k ulong 4 bound 5
+    x = gf_mul x x
+    t = xor t x
+  end
+  ret and t 1
+end
+
+fn build_ab_code exp ulong to ulong
+  idx = ulong 0
+  for a0 ulong 2 bound 3
+    for a ulong 32 bound 33
+      w = ulong 0
+      for x ulong 32 bound 33
+        bit = xor a0 gf_tr gf_mul a x
+        if ne bit 0
+          w = or w shl ulong 1 x
+        end
+      end
+      put rm1 idx uint w
+      idx = add idx 1
+    end
+  end
+  for b ulong 32 bound 33
+    w = ulong 0
+    for x ulong 32 bound 33
+      bit = gf_tr gf_mul b gf_pow x exp
+      if ne bit 0
+        w = or w shl ulong 1 x
+      end
+    end
+    put reps b uint w
+  end
+  k = ulong 0
+  dmin = ulong 32
+  for b ulong 32 bound 33
+    rb = ulong get reps b
+    for i ulong 64 bound 65
+      w = xor rb ulong get rm1 i
+      put cw k uint w
+      if gt w 0
+        wt = popcnt32 w
+        if lt wt dmin
+          dmin = wt
+        end
+      end
+      k = add k 1
+    end
+  end
+  ret dmin
+end
+
+fn count_wt15 u ulong to ulong
+  c = ulong 0
+  for i ulong 2048 bound 2049
+    if eq popcnt32 xor u ulong get cw i 15
+      c = add c 1
+    end
+  end
+  ret c
+end
+
+fn hill_climb_u u0 ulong to ulong
+  u = u0
+  best = count_wt15 u
+  for pass ulong 32 bound 33
+    imp = ulong 0
+    for i ulong 32 bound 33
+      j = add i 1
+      while lt j 32 bound 33
+        nu = xor xor u shl ulong 1 i shl ulong 1 j
+        c = count_wt15 nu
+        if gt c best
+          best = c
+          u = nu
+          imp = ulong 1
+          break
+        end
+        j = add j 1
+      end
+      if eq imp 1
+        break
+      end
+    end
+    if eq imp 0
+      break
+    end
+  end
+  ret u
+end
+
+fn write_word_32 w ulong to void
+  for b ulong 32 bound 33
+    bit = and shr w sub 31 b 1
+    wput uchar add 48 bit
+  end
+  wput uchar 10
+end
+
+fn export_coset u ulong to void
+  pl = get outplen 0
+  if eq pl 0
+    ret
+  end
+  put wpos 0 0
+  for i ulong 2048 bound 2049
+    w = xor u ulong get cw i
+    if eq popcnt32 w 15
+      write_word_32 w
+    end
+  end
+  fd = int fopen outpath 0 pl 577 420
+  if ge fd 0
+    nw = write fd wbuf 0 get wpos 0
+    sc = fclose fd
+  end
+end
+
+fn main to int
+  init_pop16
+  put g_t0 0 monons
+  put g_exp 0 parse_u64_arg 1 7
+  put g_seed0 0 parse_u64_arg 2 55507
+  put g_rng 0 get g_seed0 0
+  put g_trials 0 parse_u64_arg 3 2000
+  put outplen 0 read_outpath 4
+
+  dmin = build_ab_code get g_exp 0
+  best_m = ulong 0
+  best_u = ulong 1
+  tr = get g_trials 0
+  for t ulong tr bound 100001
+    u = and rng_next ulong 0xffffffff
+    if eq and popcnt32 u 1 0
+      u = xor u 1
+    end
+    c = count_wt15 u
+    if gt c best_m
+      best_m = c
+      best_u = u
+    end
+  end
+  best_u = hill_climb_u best_u
+  best_m = count_wt15 best_u
+  export_coset best_u
+
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_hdr
+  odec get g_exp 0
+  ostr s_dmin
+  odec dmin
+  ostr s_m
+  odec best_m
+  ostr s_u
+  ohex32 best_u
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+  ret 0
+end

@@ -1,0 +1,1165 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_z31_independent/cwc32_orbit_gls.om
+note Pure Seeded OM-2 Multi-Group Orbit-Space 256-State Gibbs Heat-Bath + GLS + Teleport Solver
+note for A(32, 12, 15). Zero prior codeword lists, patches, or external seeds.
+note Supports 15 symmetry groups acting on 32 coordinates (via unified perm[g][bit] table):
+note   0: Z_31   (L=31, 1 fixed + 31-cycle)            -> 21*31 = 651
+note   1: Z_16   (L=16, 2 x 16-cycles)                -> 41*16 = 656
+note   2: Z_2^4  (L=16, 2 x GF(2)^4 XOR blocks)       -> 41*16 = 656
+note   3: Z_4x4  (L=16, 2 x 4x4 torus shifts)         -> 41*16 = 656
+note   4: Z_15   (L=15, 2 x 15-cycles + 2 fixed)      -> 44*15 = 660
+note   5: Z_8    (L=8,  4 x 8-cycles)                 -> 81*8  = 648
+note   6: Z_2^3  (L=8,  4 x GF(2)^3 XOR blocks)       -> 81*8  = 648
+note   7: Z_4    (L=4,  8 x 4-cycles)                 -> 162*4 = 648
+note   8: Z_2^2  (L=4,  8 x Klein-4 XOR blocks)       -> 162*4 = 648
+note   9: Z_32   (L=32, 1 x 32-cycle)                 -> 21*32 = 672
+note  10: Z_2^5  (L=32, 1 x GF(2)^5 XOR block)        -> 21*32 = 672
+note  11: Z_10   (L=10, 3 x 10-cycles + 2 fixed)      -> 65*10 = 650
+note  12: Z_7    (L=7,  4 x 7-cycles + 4 fixed)       -> 93*7  = 651
+note  13: Z_5    (L=5,  6 x 5-cycles + 2 fixed)       -> 130*5 = 650
+note  14: Z_3    (L=3, 10 x 3-cycles + 2 fixed)       -> 216*3 = 648
+note Usage: cwc32_orbit_gls <gid 0..14> <seed> <target_M> <cycles_per_K> <spc> <tmax_q8> <tmin_q8> <out_witness>
+
+const MAX_K   ulong 256
+const PAIR_SZ ulong 65536
+const ORB_SZ  ulong 8192
+
+global g_gid    ulong 1
+global g_L      ulong 1
+global g_seed0  ulong 1
+global g_rng    ulong 1
+global g_t0     long  1
+global g_K      ulong 1
+global g_target ulong 1
+global g_cycles ulong 1
+global g_spc    ulong 1
+global g_tmax   ulong 1
+global g_tmin   ulong 1
+global g_steps  ulong 1
+global g_best_m ulong 1
+
+global pop16    uchar 65536
+global debruijn ulong 64
+global num_dig  ulong 32
+global argbuf   uchar 256
+global outpath  uchar 256
+global outplen  ulong 1
+global wbuf     uchar 131072
+global wpos     ulong 1
+global obuf     uchar 8192
+global opos     ulong 1
+
+note perm[g*32 + b] = image of bit b under group element g (0..L-1)
+global perm     uchar 1024
+note rep[i] = representative word for orbit i (0..K-1)
+global rep      uint  256
+global snap_rep uint  256
+global best_cw  uint  1024
+note orb[i*32 + g] = perm_apply(g, rep[i])
+global orb      uint  8192
+
+note Exact unweighted energies: self_e[i], pair_e[i*256 + j], node_e[i], total_e
+global self_e   uint  256
+global pair_e   uint  65536
+global wpair    uchar 65536
+global node_e   uint  256
+global total_e  ulong 1
+global wnode_e  uint  256
+global wtotal_e ulong 1
+global conf_lst uint  256
+global conf_n   ulong 1
+
+global dgrid    uint  1024
+global b_a      uchar 32
+global b_b      uchar 32
+global b_c      uchar 32
+global b_d      uchar 32
+global pos1     uchar 32
+global pos0     uchar 32
+global mv_p_arr uchar 256
+global mv_q_arr uchar 256
+global mv_dg    uint  256
+global exp_w    ulong 16
+global hb_p     ulong 1
+global hb_q     ulong 1
+global hb_stay  ulong 1
+
+text s_hit   "ORB_HIT gid="
+text s_L     " L="
+text s_K     " K="
+text s_M     " M="
+text s_stp   " steps="
+text s_seed  " seed="
+text s_ms    " ms="
+text s_prog  "ORB_PROG gid="
+text s_cyc   " cyc="
+text s_mine  " min_E="
+text s_cure  " cur_E="
+text s_we    " wE="
+text s_fin   "FINAL_ORB gid="
+text s_bm    " best_M="
+text s_nl    "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn wput c uchar to void
+  p = get wpos 0
+  if lt p 131000
+    put wbuf p c
+    put wpos 0 add p 1
+  end
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn read_out_arg idx ulong to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  nr = argread idx argbuf 0 250
+  if le nr 0
+    ret 0
+  end
+  for i ulong ulong nr bound 256
+    put outpath i get argbuf i
+  end
+  ret ulong nr
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      put pop16 i uchar add ulong get pop16 shr i 1 and i 1
+    end
+  end
+end
+
+fn init_debruijn to void
+  magic = ulong 0x03f79d71b4cb0a89
+  for i ulong 64 bound 65
+    idx = shr mul shl ulong 1 i magic 58
+    put debruijn idx i
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  ret add ulong get pop16 and x 65535 ulong get pop16 and shr x 16 65535
+end
+
+fn ctz64 x ulong to ulong
+  lsb = and x sub 0 x
+  idx = shr mul lsb ulong 0x03f79d71b4cb0a89 58
+  ret get debruijn idx
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 ulong 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = s
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn rand_wt15 to ulong
+  w = ulong 0
+  c = ulong 0
+  while lt c 15 bound 256
+    b = and rng_next 31
+    bit = shl ulong 1 b
+    if eq and w bit 0
+      w = or w bit
+      c = add c 1
+    end
+  end
+  ret w
+end
+
+fn map_bit_cyc b ulong g ulong blksz ulong nblk ulong to ulong
+  lim = mul blksz nblk
+  if ge b lim
+    ret b
+  end
+  blk = div b blksz
+  off = rem b blksz
+  ret add mul blk blksz rem add off g blksz
+end
+
+fn map_bit_xor b ulong g ulong blksz ulong to ulong
+  blk = div b blksz
+  off = rem b blksz
+  ret add mul blk blksz xor off g
+end
+
+fn map_bit_torus4 b ulong g ulong to ulong
+  blk = shr b 4
+  off = and b 15
+  r = shr off 2
+  c = and off 3
+  gr = shr g 2
+  gc = and g 3
+  nr = and add r gr 3
+  nc = and add c gc 3
+  ret add shl blk 4 add shl nr 2 nc
+end
+
+fn map_bit_gid gid ulong g ulong b ulong to ulong
+  if eq gid 0
+    ret map_bit_cyc b g 31 1
+  end
+  if eq gid 1
+    ret map_bit_cyc b g 16 2
+  end
+  if eq gid 2
+    ret map_bit_xor b g 16
+  end
+  if eq gid 3
+    ret map_bit_torus4 b g
+  end
+  if eq gid 4
+    ret map_bit_cyc b g 15 2
+  end
+  if eq gid 5
+    ret map_bit_cyc b g 8 4
+  end
+  if eq gid 6
+    ret map_bit_xor b g 8
+  end
+  if eq gid 7
+    ret map_bit_cyc b g 4 8
+  end
+  if eq gid 8
+    ret map_bit_xor b g 4
+  end
+  if eq gid 9
+    ret map_bit_cyc b g 32 1
+  end
+  if eq gid 10
+    ret map_bit_xor b g 32
+  end
+  if eq gid 11
+    ret map_bit_cyc b g 10 3
+  end
+  if eq gid 12
+    ret map_bit_cyc b g 7 4
+  end
+  if eq gid 13
+    ret map_bit_cyc b g 5 6
+  end
+  ret map_bit_cyc b g 3 10
+end
+
+fn group_order gid ulong to ulong
+  if eq gid 0
+    ret 31
+  end
+  if le gid 3
+    ret 16
+  end
+  if eq gid 4
+    ret 15
+  end
+  if le gid 6
+    ret 8
+  end
+  if le gid 8
+    ret 4
+  end
+  if le gid 10
+    ret 32
+  end
+  if eq gid 11
+    ret 10
+  end
+  if eq gid 12
+    ret 7
+  end
+  if eq gid 13
+    ret 5
+  end
+  ret 3
+end
+
+fn init_group gid ulong to void
+  L = group_order gid
+  put g_L 0 L
+  for g ulong L bound 33
+    base = shl g 5
+    for b ulong 32 bound 33
+      put perm add base b uchar map_bit_gid gid g b
+    end
+  end
+end
+
+fn apply_perm g ulong w ulong to ulong
+  base = shl g 5
+  res = ulong 0
+  x = w
+  while ne x 0 bound 33
+    b = ctz64 x
+    x = and x sub x 1
+    nb = ulong get perm add base b
+    res = or res shl ulong 1 nb
+  end
+  ret res
+end
+
+fn fill_orbit i ulong to void
+  w = ulong get rep i
+  L = get g_L 0
+  base = shl i 5
+  put orb base uint w
+  g = ulong 1
+  while lt g L bound 33
+    put orb add base g uint apply_perm g w
+    g = add g 1
+  end
+end
+
+fn pen_d d ulong to ulong
+  if lt d 12
+    ret shr sub 12 d 1
+  end
+  ret 0
+end
+
+fn compute_self_e i ulong to ulong
+  L = get g_L 0
+  base = shl i 5
+  w0 = ulong get orb base
+  se = ulong 0
+  g = ulong 1
+  while lt g L bound 33
+    d = popcnt32 xor w0 ulong get orb add base g
+    if lt d 12
+      se = add se shr sub 12 d 1
+    end
+    g = add g 1
+  end
+  ret se
+end
+
+fn compute_pair_e i ulong j ulong to ulong
+  L = get g_L 0
+  w0 = ulong get rep i
+  basej = shl j 5
+  pe = ulong 0
+  for g ulong L bound 33
+    d = popcnt32 xor w0 ulong get orb add basej g
+    if lt d 12
+      pe = add pe shr sub 12 d 1
+    end
+  end
+  ret pe
+end
+
+fn reset_wpair to void
+  K = get g_K 0
+  for i ulong K bound 257
+    row = mul i MAX_K
+    for j ulong K bound 257
+      put wpair add row j uchar 1
+    end
+  end
+end
+
+fn add_pair_rebuild i ulong j ulong pe ulong to void
+  idx = add mul i MAX_K j
+  put pair_e idx uint pe
+  put pair_e add mul j MAX_K i uint pe
+  if gt pe 0
+    wm = ulong get wpair idx
+    wp = mul pe wm
+    put node_e i uint add ulong get node_e i pe
+    put node_e j uint add ulong get node_e j pe
+    put wnode_e i uint add ulong get wnode_e i wp
+    put wnode_e j uint add ulong get wnode_e j wp
+    put total_e 0 add get total_e 0 pe
+    put wtotal_e 0 add get wtotal_e 0 wp
+  end
+end
+
+fn rebuild_all_energy to void
+  K = get g_K 0
+  for i ulong K bound 257
+    fill_orbit i
+    put node_e i uint 0
+    put wnode_e i uint 0
+  end
+  put total_e 0 0
+  put wtotal_e 0 0
+  for i ulong K bound 257
+    se = compute_self_e i
+    put self_e i uint se
+    put node_e i uint add ulong get node_e i se
+    put wnode_e i uint add ulong get wnode_e i mul se 2
+    put total_e 0 add get total_e 0 se
+    put wtotal_e 0 add get wtotal_e 0 mul se 2
+    j = add i 1
+    while lt j K bound 257
+      add_pair_rebuild i j compute_pair_e i j
+      j = add j 1
+    end
+  end
+end
+
+fn write_word_32 w ulong to void
+  for b ulong 32 bound 33
+    bit = and shr w sub 31 b 1
+    wput uchar add 48 bit
+  end
+  wput uchar 10
+end
+
+fn verify_and_save_orbits to ulong
+  K = get g_K 0
+  L = get g_L 0
+  M = mul K L
+  if gt M 1024
+    ret 0
+  end
+  idx = ulong 0
+  for i ulong K bound 257
+    base = shl i 5
+    for g ulong L bound 33
+      w = ulong get orb add base g
+      if ne popcnt32 w 15
+        ret 0
+      end
+      put best_cw idx uint w
+      idx = add idx 1
+    end
+  end
+  for i ulong M bound 1025
+    wi = ulong get best_cw i
+    j = add i 1
+    while lt j M bound 1025
+      if lt popcnt32 xor wi ulong get best_cw j 12
+        ret 0
+      end
+      j = add j 1
+    end
+  end
+  put g_best_m 0 M
+  pl = get outplen 0
+  if gt pl 0
+    put wpos 0 0
+    for i ulong M bound 1025
+      write_word_32 ulong get best_cw i
+    end
+    fd = int fopen outpath 0 pl 577 420
+    if ge fd 0
+      nw = write fd wbuf 0 get wpos 0
+      sc = fclose fd
+    end
+  end
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_hit
+  odec get g_gid 0
+  ostr s_L
+  odec L
+  ostr s_K
+  odec K
+  ostr s_M
+  odec M
+  ostr s_stp
+  odec get g_steps 0
+  ostr s_seed
+  odec get g_seed0 0
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+  ret 1
+end
+
+fn save_snap to void
+  K = get g_K 0
+  for i ulong K bound 257
+    put snap_rep i get rep i
+  end
+end
+
+fn restore_snap to void
+  K = get g_K 0
+  for i ulong K bound 257
+    put rep i get snap_rep i
+  end
+  rebuild_all_energy
+end
+
+fn bump_one_pair i ulong j ulong pe ulong to void
+  idx = add mul i MAX_K j
+  old_w = ulong get wpair idx
+  if lt old_w 10
+    nw = add old_w 1
+    put wpair idx uchar nw
+    put wpair add mul j MAX_K i uchar nw
+    put wnode_e i uint add ulong get wnode_e i pe
+    put wnode_e j uint add ulong get wnode_e j pe
+    put wtotal_e 0 add get wtotal_e 0 pe
+  end
+end
+
+fn gls_bump_pairs to void
+  K = get g_K 0
+  for i ulong K bound 257
+    if gt ulong get node_e i 0
+      row = mul i MAX_K
+      j = add i 1
+      while lt j K bound 257
+        pe = ulong get pair_e add row j
+        if gt pe 0
+          bump_one_pair i j pe
+        end
+        j = add j 1
+      end
+    end
+  end
+end
+
+fn gls_decay_wpair to void
+  K = get g_K 0
+  for i ulong K bound 257
+    row = mul i MAX_K
+    j = add i 1
+    while lt j K bound 257
+      idx = add row j
+      w = ulong get wpair idx
+      if gt w 1
+        nw = sub w 1
+        put wpair idx uchar nw
+        put wpair add mul j MAX_K i uchar nw
+      end
+      j = add j 1
+    end
+  end
+  rebuild_all_energy
+end
+
+fn build_conf_list to ulong
+  K = get g_K 0
+  cn = ulong 0
+  for i ulong K bound 257
+    if gt ulong get node_e i 0
+      put conf_lst cn uint i
+      cn = add cn 1
+    end
+  end
+  put conf_n 0 cn
+  ret cn
+end
+
+fn extract_bits_into mask ulong which ulong to ulong
+  n = ulong 0
+  x = mask
+  while ne x 0 bound 33
+    b = ctz64 x
+    x = and x sub x 1
+    if eq which 0
+      put b_a n uchar b
+    else
+      if eq which 1
+        put b_b n uchar b
+      else
+        if eq which 2
+          put b_c n uchar b
+        else
+          put b_d n uchar b
+        end
+      end
+    end
+    n = add n 1
+  end
+  ret n
+end
+
+fn add_grid_rect na ulong nb ulong wm ulong to void
+  for ia ulong na bound 33
+    pa = shl ulong get b_a ia 5
+    for ib ulong nb bound 33
+      idx = add pa ulong get b_b ib
+      put dgrid idx uint add ulong get dgrid idx wm
+    end
+  end
+end
+
+fn sub_grid_rect nc ulong nd ulong wm ulong to void
+  for ic ulong nc bound 33
+    pc = shl ulong get b_c ic 5
+    for id ulong nd bound 33
+      idx = add pc ulong get b_d id
+      put dgrid idx uint sub ulong get dgrid idx wm
+    end
+  end
+end
+
+fn accum_word_deltas wi ulong wj ulong d ulong wm ulong to void
+  m_a = and wi xor wj ulong 0xffffffff
+  m_b = and xor wi ulong 0xffffffff wj
+  na = extract_bits_into m_a 0
+  nb = extract_bits_into m_b 1
+  add_grid_rect na nb wm
+  if le d 10
+    m_c = and wi wj
+    m_d = and xor wi ulong 0xffffffff xor wj ulong 0xffffffff
+    nc = extract_bits_into m_c 2
+    nd = extract_bits_into m_d 3
+    sub_grid_rect nc nd wm
+  end
+end
+
+fn fill_pos10 wi ulong to void
+  n1 = ulong 0
+  n0 = ulong 0
+  for b ulong 32 bound 33
+    if ne and shr wi b 1 0
+      put pos1 n1 uchar b
+      n1 = add n1 1
+    else
+      put pos0 n0 uchar b
+      n0 = add n0 1
+    end
+  end
+end
+
+fn clear_dgrid wi ulong to void
+  fill_pos10 wi
+  for i1 ulong 15 bound 16
+    p = shl ulong get pos1 i1 5
+    for i0 ulong 17 bound 18
+      q = ulong get pos0 i0
+      put dgrid add p q uint 16384
+    end
+  end
+end
+
+fn accum_cross_for_orb i ulong to void
+  wi = ulong get rep i
+  clear_dgrid wi
+  K = get g_K 0
+  L = get g_L 0
+  row = mul i MAX_K
+  for j ulong K bound 257
+    if ne j i
+      wm = ulong get wpair add row j
+      basej = shl j 5
+      for g ulong L bound 33
+        wj = ulong get orb add basej g
+        d = popcnt32 xor wi wj
+        if le d 12
+          accum_word_deltas wi wj d wm
+        end
+      end
+    end
+  end
+end
+
+fn self_e_one_g base ulong g ulong nw ulong p ulong q ulong to ulong
+  pbase = shl g 5
+  ngw = xor ulong get orb add base g shl ulong 1 ulong get perm add pbase p
+  ngw = xor ngw shl ulong 1 ulong get perm add pbase q
+  d = popcnt32 xor nw ngw
+  if lt d 12
+    ret shr sub 12 d 1
+  end
+  ret 0
+end
+
+fn self_e_for_swap i ulong wi ulong p ulong q ulong to ulong
+  L = get g_L 0
+  base = shl i 5
+  nw = xor xor wi shl ulong 1 p shl ulong 1 q
+  se = ulong 0
+  g = ulong 1
+  while lt g L bound 33
+    se = add se self_e_one_g base g nw p q
+    g = add g 1
+  end
+  ret se
+end
+
+fn eval_mv_dg i ulong p ulong q ulong to ulong
+  dg = ulong get dgrid add shl p 5 q
+  se = mul self_e_for_swap i ulong get rep i p q 2
+  old2 = mul ulong get self_e i 2
+  ret sub add dg se old2
+end
+
+fn collect_row_with_self i ulong i1 ulong min_in ulong to ulong
+  p = ulong get pos1 i1
+  idx = mul i1 17
+  min_dg = min_in
+  for i0 ulong 17 bound 18
+    q = ulong get pos0 i0
+    dg = eval_mv_dg i p q
+    put mv_p_arr idx uchar p
+    put mv_q_arr idx uchar q
+    put mv_dg idx uint dg
+    if lt dg min_dg
+      min_dg = dg
+    end
+    idx = add idx 1
+  end
+  ret min_dg
+end
+
+fn collect_255_with_self i ulong to ulong
+  min_dg = ulong 16384
+  for i1 ulong 15 bound 16
+    min_dg = collect_row_with_self i i1 min_dg
+  end
+  put mv_dg 255 uint 16384
+  ret min_dg
+end
+
+fn update_exp_table t_q8 ulong to void
+  tq = t_q8
+  if lt tq 16
+    tq = ulong 16
+  end
+  num = mul ulong 65536 mul ulong 64 tq
+  den = add mul ulong 64 tq ulong 256
+  step_f = div num den
+  r1 = ulong 65536
+  for k ulong 64 bound 65
+    r1 = shr mul r1 step_f 16
+  end
+  put exp_w 0 ulong 65536
+  cur = ulong 65536
+  for k ulong 15 bound 16
+    cur = shr mul cur r1 16
+    put exp_w add k 1 cur
+  end
+end
+
+fn sample_255_heatbath min_dg ulong to void
+  put hb_stay 0 0
+  tot_w = ulong 0
+  for k ulong 256 bound 257
+    diff = sub ulong get mv_dg k min_dg
+    if lt diff 16
+      tot_w = add tot_w get exp_w diff
+    end
+  end
+  if eq tot_w 0
+    put hb_stay 0 1
+    ret
+  end
+  r = rem rng_next tot_w
+  acc = ulong 0
+  for k ulong 256 bound 257
+    diff = sub ulong get mv_dg k min_dg
+    if lt diff 16
+      acc = add acc get exp_w diff
+      if gt acc r
+        if eq k 255
+          put hb_stay 0 1
+          ret
+        end
+        put hb_p 0 ulong get mv_p_arr k
+        put hb_q 0 ulong get mv_q_arr k
+        ret
+      end
+    end
+  end
+  put hb_stay 0 1
+end
+
+fn update_pair_entry i ulong j ulong new_pe ulong to void
+  idx = add mul i MAX_K j
+  old_pe = ulong get pair_e idx
+  if eq old_pe new_pe
+    ret
+  end
+  put pair_e idx uint new_pe
+  put pair_e add mul j MAX_K i uint new_pe
+  wm = ulong get wpair idx
+  if gt new_pe old_pe
+    df = sub new_pe old_pe
+    wdf = mul df wm
+    put node_e i uint add ulong get node_e i df
+    put node_e j uint add ulong get node_e j df
+    put total_e 0 add get total_e 0 df
+    put wnode_e i uint add ulong get wnode_e i wdf
+    put wnode_e j uint add ulong get wnode_e j wdf
+    put wtotal_e 0 add get wtotal_e 0 wdf
+  else
+    df = sub old_pe new_pe
+    wdf = mul df wm
+    put node_e i uint sub ulong get node_e i df
+    put node_e j uint sub ulong get node_e j df
+    put total_e 0 sub get total_e 0 df
+    put wnode_e i uint sub ulong get wnode_e i wdf
+    put wnode_e j uint sub ulong get wnode_e j wdf
+    put wtotal_e 0 sub get wtotal_e 0 wdf
+  end
+end
+
+fn update_self_entry i ulong new_se ulong to void
+  old_se = ulong get self_e i
+  if eq old_se new_se
+    ret
+  end
+  put self_e i uint new_se
+  if gt new_se old_se
+    df = sub new_se old_se
+    wdf = mul df 2
+    put node_e i uint add ulong get node_e i df
+    put total_e 0 add get total_e 0 df
+    put wnode_e i uint add ulong get wnode_e i wdf
+    put wtotal_e 0 add get wtotal_e 0 wdf
+  else
+    df = sub old_se new_se
+    wdf = mul df 2
+    put node_e i uint sub ulong get node_e i df
+    put total_e 0 sub get total_e 0 df
+    put wnode_e i uint sub ulong get wnode_e i wdf
+    put wtotal_e 0 sub get wtotal_e 0 wdf
+  end
+end
+
+fn replace_orbit i ulong nw ulong to void
+  put rep i uint nw
+  fill_orbit i
+  update_self_entry i compute_self_e i
+  K = get g_K 0
+  for j ulong K bound 257
+    if ne j i
+      update_pair_entry i j compute_pair_e i j
+    end
+  end
+end
+
+fn eval_self_cand w ulong cap ulong to ulong
+  L = get g_L 0
+  pe = ulong 0
+  g = ulong 1
+  while lt g L bound 33
+    d = popcnt32 xor w apply_perm g w
+    if lt d 12
+      pe = add pe mul shr sub 12 d 1 2
+      if ge pe cap
+        ret pe
+      end
+    end
+    g = add g 1
+  end
+  ret pe
+end
+
+fn eval_cross_one_orb w ulong j ulong wm ulong to ulong
+  L = get g_L 0
+  basej = shl j 5
+  pe = ulong 0
+  for g2 ulong L bound 33
+    d2 = popcnt32 xor w ulong get orb add basej g2
+    if lt d2 12
+      pe = add pe mul shr sub 12 d2 1 wm
+    end
+  end
+  ret pe
+end
+
+fn eval_cand_orbit_wpen w ulong skip_i ulong cap ulong to ulong
+  pe = eval_self_cand w cap
+  if ge pe cap
+    ret pe
+  end
+  K = get g_K 0
+  row = mul skip_i MAX_K
+  for j ulong K bound 257
+    if ne j skip_i
+      wm = ulong get wpair add row j
+      pe = add pe eval_cross_one_orb w j wm
+      if ge pe cap
+        ret pe
+      end
+    end
+  end
+  ret pe
+end
+
+fn try_teleport_orbit i ulong ntrials ulong to void
+  old_we = ulong get wnode_e i
+  best_w = ulong 0
+  best_p = add old_we 2
+  found = ulong 0
+  for t ulong ntrials bound 257
+    w = rand_wt15
+    pe = eval_cand_orbit_wpen w i best_p
+    if lt pe best_p
+      best_p = pe
+      best_w = w
+      found = ulong 1
+      if eq best_p 0
+        break
+      end
+    end
+  end
+  if eq found 0
+    ret
+  end
+  if le best_p old_we
+    replace_orbit i best_w
+    ret
+  end
+  diff = sub best_p old_we
+  if lt diff 16
+    if lt and rng_next 65535 get exp_w diff
+      replace_orbit i best_w
+    end
+  end
+end
+
+fn heatbath_step_orb i ulong to void
+  accum_cross_for_orb i
+  min_dg = collect_255_with_self i
+  sample_255_heatbath min_dg
+  if eq get hb_stay 0 0
+    wi = ulong get rep i
+    nw = xor xor wi shl ulong 1 get hb_p 0 shl ulong 1 get hb_q 0
+    replace_orbit i nw
+  end
+end
+
+fn eval_append_cand w ulong K ulong cap ulong to ulong
+  pe = eval_self_cand w cap
+  if ge pe cap
+    ret pe
+  end
+  for j ulong K bound 257
+    pe = add pe eval_cross_one_orb w j 1
+    if ge pe cap
+      ret pe
+    end
+  end
+  ret pe
+end
+
+fn append_best_orbit to void
+  K = get g_K 0
+  best_w = rand_wt15
+  best_p = ulong 999999
+  for t ulong 40000 bound 40001
+    w = rand_wt15
+    pe = eval_append_cand w K best_p
+    if lt pe best_p
+      best_p = pe
+      best_w = w
+      if eq best_p 0
+        break
+      end
+    end
+  end
+  put rep K uint best_w
+  put g_K 0 add K 1
+  reset_wpair
+  rebuild_all_energy
+end
+
+fn pick_active_orb cn ulong to ulong
+  r = and rng_next 15
+  if lt r 11
+    ret ulong get conf_lst rem rng_next cn
+  end
+  ret rem rng_next get g_K 0
+end
+
+fn run_orb_cycle spc ulong min_e ulong to ulong
+  tmax = get g_tmax 0
+  tmin = get g_tmin 0
+  cur_min = min_e
+  update_exp_table tmax
+  for s ulong spc bound 5000001
+    if eq get total_e 0 0
+      ret 0
+    end
+    if eq and s 511 0
+      span = sub tmax tmin
+      tq = sub tmax div mul span s spc
+      update_exp_table tq
+    end
+    cn = build_conf_list
+    if eq cn 0
+      ret 0
+    end
+    if eq and s 63 0
+      ci = ulong get conf_lst rem rng_next cn
+      try_teleport_orbit ci 32
+    else
+      i = pick_active_orb cn
+      heatbath_step_orb i
+    end
+    put g_steps 0 add get g_steps 0 1
+    ce = get total_e 0
+    if lt ce cur_min
+      cur_min = ce
+      save_snap
+      if eq cur_min 0
+        ret 0
+      end
+    end
+    if eq rem add s 1 15000 0
+      gls_bump_pairs
+    end
+  end
+  ret cur_min
+end
+
+fn run_orb_at_current_k to ulong
+  min_e = get total_e 0
+  save_snap
+  cycles = get g_cycles 0
+  spc = get g_spc 0
+  for cyc ulong cycles bound 10001
+    if eq get total_e 0 0
+      ret 1
+    end
+    min_e = run_orb_cycle spc min_e
+    if eq min_e 0
+      ret 1
+    end
+    gls_bump_pairs
+    if eq and cyc 3 3
+      gls_decay_wpair
+      if gt get total_e 0 add min_e 120
+        restore_snap
+      end
+    end
+    if eq rem add cyc 1 4 0
+      ostr s_prog
+      odec get g_gid 0
+      ostr s_K
+      odec get g_K 0
+      ostr s_M
+      odec mul get g_K 0 get g_L 0
+      ostr s_cyc
+      odec add cyc 1
+      ostr s_mine
+      odec min_e
+      ostr s_cure
+      odec get total_e 0
+      ostr s_we
+      odec get wtotal_e 0
+      ostr s_stp
+      odec get g_steps 0
+      ostr s_nl
+      oflush
+    end
+  end
+  ret 0
+end
+
+fn main to int
+  init_pop16
+  init_debruijn
+  put g_t0 0 monons
+  put g_gid 0 parse_u64_arg 1 0
+  put g_seed0 0 parse_u64_arg 2 50500001
+  put g_rng 0 get g_seed0 0
+  put g_target 0 parse_u64_arg 3 660
+  put g_cycles 0 parse_u64_arg 4 80
+  put g_spc 0 parse_u64_arg 5 60000
+  put g_tmax 0 parse_u64_arg 6 240
+  put g_tmin 0 parse_u64_arg 7 20
+  put outplen 0 read_out_arg 8
+  put g_steps 0 0
+  put g_best_m 0 0
+  put g_K 0 0
+
+  init_group get g_gid 0
+  L = get g_L 0
+  target_k = div add get g_target 0 sub L 1 L
+  if gt target_k MAX_K
+    target_k = MAX_K
+  end
+
+  while lt get g_K 0 target_k bound 257
+    append_best_orbit
+    ok = run_orb_at_current_k
+    if eq ok 0
+      break
+    end
+    sv = verify_and_save_orbits
+  end
+
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_fin
+  odec get g_gid 0
+  ostr s_bm
+  odec get g_best_m 0
+  ostr s_stp
+  odec get g_steps 0
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+  ret 0
+end

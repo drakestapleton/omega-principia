@@ -416,6 +416,7 @@ $ROOT/paper/su3_flux_tube_string_widening.omp
 $ROOT/paper/yang_mills_su3_balaban_twoloop_uv_bridge.omp
 $ROOT/paper/su3_mcrg_step_scaling_flow.omp
 $ROOT/paper/su3_kstring_casimir_nality.omp
+$ROOT/paper/su3_gb10_v6_closure_crossover_ape.omp
 "
 
 for c in $CAPSULES; do

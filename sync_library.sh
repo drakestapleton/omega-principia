@@ -395,6 +395,7 @@ $ROOT/paper/yang_mills_su3_casimir_w1_gap_0451.omp
 $ROOT/paper/yang_mills_su3_balaban_multistep_induct.omp
 $ROOT/paper/su3_fund_adj_fisher_detachment.omp
 $ROOT/paper/su3_thooft_vortex_string_tension.omp
+$ROOT/paper/yang_mills_su3_balaban_sharp_lie_peierls.omp
 "
 
 for c in $CAPSULES; do

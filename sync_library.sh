@@ -402,6 +402,7 @@ $ROOT/paper/yang_mills_su3_balaban_averaged_block_spin.omp
 $ROOT/paper/su3_polyakov_deconfinement_canyon.omp
 $ROOT/paper/su3_static_potential_casimir.omp
 $ROOT/paper/yang_mills_su3_gb10_1pflop_48_12op_24gevp.omp
+$ROOT/paper/yang_mills_su3_nonzero_polymer_handoff.omp
 "
 
 for c in $CAPSULES; do

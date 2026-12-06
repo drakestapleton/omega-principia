@@ -476,6 +476,7 @@ $ROOT/paper/su3_gb10_v6_equil_symanzik2op_rg16.omp
 $ROOT/paper/su3_balaban_nonlocal_cov_mayer_rg16.omp
 $ROOT/paper/yang_mills_su3_balaban_multistep_symanzik_mayer.omp
 $ROOT/paper/su3_gb10_v6_stochastic_hyp_lw6_rg16.omp
+$ROOT/paper/yang_mills_su3_balaban_nonlocal_cov_saddle_mayer.omp
 "
 
 for c in $CAPSULES; do

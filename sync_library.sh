@@ -424,6 +424,7 @@ $ROOT/paper/yang_mills_su3_balaban_sub10k_uv_collapse.omp
 $ROOT/paper/su3_landau_gluon_positivity.omp
 $ROOT/paper/su3_thermal_fisher_first_order.omp
 $ROOT/paper/su3_mm_osrp_gap_m4.omp
+$ROOT/paper/su3_beta1_cluster_breakthrough_06990.omp
 "
 
 for c in $CAPSULES; do

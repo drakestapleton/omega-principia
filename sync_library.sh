@@ -421,6 +421,7 @@ $ROOT/paper/su3_glueball_mass_canyon.omp
 $ROOT/paper/brouwer_cwc_d4_world_records.omp
 $ROOT/paper/brouwer_cwc_multi_d_world_records.omp
 $ROOT/paper/yang_mills_su3_balaban_sub10k_uv_collapse.omp
+$ROOT/paper/su3_landau_gluon_positivity.omp
 "
 
 for c in $CAPSULES; do

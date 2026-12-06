@@ -16,7 +16,7 @@ import subprocess
 import sys
 from collections import Counter
 
-BCH_BASIS = [
+BCH_BASIS_MSB = [
     0x967C6EA0,
     0x2CF8DD42,
     0x59F1BA84,
@@ -29,6 +29,23 @@ BCH_BASIS = [
     0x327DC568,
     0xFFFFFFFF,
 ]
+
+BCH_BASIS_Z5 = [
+    0x6B208368,
+    0x25A4063A,
+    0x11E3881A,
+    0x08368D64,
+    0x05E02785,
+    0x03F6C26E,
+    0x011086FD,
+    0x009E142F,
+    0x0075F3E5,
+    0x002CAEA3,
+    0xFFFFFFFF,
+]
+
+BCH_BASIS = BCH_BASIS_MSB
+BCH_BASES = [("msb", BCH_BASIS_MSB), ("z5_cyclic", BCH_BASIS_Z5)]
 
 FNV_OFF = 14695981039346656037
 FNV_PRM = 1099511628211
@@ -120,22 +137,26 @@ def gf2_affine_dim(words: list[int]) -> int:
     return len(basis)
 
 
-def build_bch_table() -> tuple[list[int], dict[int, int]]:
+def build_bch_table(basis: list[int] | None = None) -> tuple[list[int], dict[int, int]]:
+    if basis is None:
+        basis = BCH_BASIS
     table = [0] * 2048
     for m in range(2048):
         v = 0
         for k in range(11):
             if (m >> k) & 1:
-                v ^= BCH_BASIS[k]
+                v ^= basis[k]
         table[m] = v
     inv = {v: m for m, v in enumerate(table)}
     return table, inv
 
 
-def build_bch_parity_check() -> list[int]:
-    """Return 21 parity-check rows H_r (as 32-bit ints) such that H_r . x = 0 iff x in BCH_BASIS span."""
+def build_bch_parity_check(basis: list[int] | None = None) -> list[int]:
+    """Return 21 parity-check rows H_r (as 32-bit ints) such that H_r . x = 0 iff x in basis span."""
+    if basis is None:
+        basis = BCH_BASIS
     # Row-reduce the 11x32 generator matrix G
-    rows = list(BCH_BASIS)
+    rows = list(basis)
     pivots: list[int] = []
     r = 0
     for col in range(31, -1, -1):
@@ -163,7 +184,7 @@ def build_bch_parity_check() -> list[int]:
         h_rows.append(h)
     # Sanity check: H * G^T = 0
     for hr in h_rows:
-        for bv in BCH_BASIS:
+        for bv in basis:
             assert ((hr & bv).bit_count() & 1) == 0
     return h_rows
 
@@ -180,36 +201,37 @@ def detect_bch_coset(n: int, words: list[int]) -> dict | None:
     """Detect maximum-cardinality subset belonging to a single [32,11,12] BCH coset (for n=32)."""
     if n != 32:
         return None
-    bch_table, bch_inv = build_bch_table()
-    h_rows = build_bch_parity_check()
-    groups: dict[int, list[int]] = {}
-    for x in words:
-        s = bch_syndrome(x, h_rows)
-        groups.setdefault(s, []).append(x)
-    best_s, best_grp = max(groups.items(), key=lambda kv: len(kv[1]))
-    if len(best_grp) < 64:
-        return None
-    # Canonical coset shift e = minimum word in best_grp (or first word)
-    e = best_grp[0]
-    idxs: list[int] = []
-    base_words: list[int] = []
-    base_set = set(best_grp)
-    for x in best_grp:
-        m = bch_inv[x ^ e]
-        idxs.append(m)
-    idxs.sort()
-    base_words = [e ^ bch_table[m] for m in idxs]
-    ext_words = sorted(x for x in words if x not in base_set)
-    assert len(base_words) + len(ext_words) == len(words)
-    assert set(base_words) | set(ext_words) == set(words)
-    return {
-        "e": e,
-        "smask": 0,
-        "svals": 0,
-        "idxs": idxs,
-        "base_words": base_words,
-        "ext_words": ext_words,
-    }
+    best_res: dict | None = None
+    for bname, basis in BCH_BASES:
+        bch_table, bch_inv = build_bch_table(basis)
+        h_rows = build_bch_parity_check(basis)
+        groups: dict[int, list[int]] = {}
+        for x in words:
+            s = bch_syndrome(x, h_rows)
+            groups.setdefault(s, []).append(x)
+        _, best_grp = max(groups.items(), key=lambda kv: len(kv[1]))
+        if len(best_grp) < 64:
+            continue
+        if best_res is not None and len(best_grp) <= len(best_res["base_words"]):
+            continue
+        e = best_grp[0]
+        base_set = set(best_grp)
+        idxs = sorted(bch_inv[x ^ e] for x in best_grp)
+        base_words = [e ^ bch_table[m] for m in idxs]
+        ext_words = sorted(x for x in words if x not in base_set)
+        assert len(base_words) + len(ext_words) == len(words)
+        assert set(base_words) | set(ext_words) == set(words)
+        best_res = {
+            "basis_name": bname,
+            "basis": basis,
+            "e": e,
+            "smask": 0,
+            "svals": 0,
+            "idxs": idxs,
+            "base_words": base_words,
+            "ext_words": ext_words,
+        }
+    return best_res
 
 
 def export_brouwer_hex(n: int, d: int, w: int, words: list[int], out_dir: str) -> tuple[str, str]:
@@ -435,7 +457,7 @@ theorem weightN_eq_popcount32_of_lt (n x : Nat) (hn : n ≤ 32) (hx : x < 2 ^ n)
 -- ============================================================
 
 def bchBasis : List Nat :=
-  [0x967c6ea0, 0x2cf8dd42, 0x59f1ba84, 0xb3e37508, 0x67c6ea12, 0xfb8ad0c8, 0x193ee2b4, 0x56864fb8, 0xf715a192, 0x327dc568, 0xffffffff]
+  [{bch_basis_lean}]
 
 def linComb : Nat → List Nat → Nat
   | _, [] => 0
@@ -842,11 +864,26 @@ def generate_lean_file(
             f"  {i}. A({r['n']}, {r['d']}, {r['w']}) >= {r['M']} "
             f"(beats live Brouwer {r['brouwer_lb']} by +{r['M'] - r['brouwer_lb']}{extra})"
         )
+    # Pick dominant BCH basis among records
+    chosen_bname = "msb"
+    chosen_basis = BCH_BASIS_MSB
+    bcounts: dict[str, int] = {}
+    for r in records:
+        b = r.get("bch")
+        if b is not None:
+            bn = b["basis_name"]
+            bcounts[bn] = bcounts.get(bn, 0) + len(b["base_words"])
+    if bcounts:
+        chosen_bname = max(bcounts.items(), key=lambda kv: kv[1])[0]
+        chosen_basis = dict(BCH_BASES)[chosen_bname]
+    bch_basis_lean = ", ".join(f"0x{v:08x}" for v in chosen_basis)
+
     parts = [
         LEAN_PREAMBLE.format(
             lean_rel_path=lean_out_path,
             header_summary="\n".join(header_lines),
             namespace=namespace,
+            bch_basis_lean=bch_basis_lean,
         )
     ]
 
@@ -861,7 +898,7 @@ def generate_lean_file(
             f"-- ============================================================\n"
         )
         bch = r.get("bch")
-        if bch is not None and n == 32 and d == 12:
+        if bch is not None and bch.get("basis_name") == chosen_bname and n == 32 and d == 12:
             e = bch["e"]
             idxs = bch["idxs"]
             base_words = bch["base_words"]

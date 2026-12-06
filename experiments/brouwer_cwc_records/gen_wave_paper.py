@@ -1542,9 +1542,12 @@ lean {lean_basename}
   \\item \\textbf{{Constructive Lower Bounds Only:}} These witnesses strictly raise the known lower
   bounds on $A(n,12,w)$ while substantial gaps remain to the best known SDP/LP upper bounds
   \\cite{{schrijver2005,polak2018}}. Optimality is not claimed.
-  \\item \\textbf{{Snapshot Pinning:}} Live Brouwer comparisons are pinned to the December~5, 2026 fetch
-  (\\texttt{{Last-Modified: Thu, 03 Dec 2026 01:01:20 GMT}}), and $A(32,12,15)$ is additionally gated
-  against the external $633$ bound.
+  \\item \\textbf{{Snapshot Pinning:}} Tabulated baseline deltas are pinned to the December~5, 2026 fetch
+  (\\texttt{{Last-Modified: Thu, 03 Dec 2026 01:01:20 GMT}}, $+47$ total codewords), and every witness
+  also strictly improves the subsequent December~5/6, 2026 \\texttt{{Andw.html}} update
+  ($A(32,12,15)=640^{{\\text{{Al}}}}$ beaten by $+2$ via the $Z_5$-symmetric size-$31$ orbit
+  of $\\operatorname{{Aut}}(\\operatorname{{BCH}}(31,10,12))$, and $A(32,12,13)=439^{{\\text{{Al}}}}$
+  beaten by $+2$, $+33$ total codewords vs.\\ live December~6, 2026 \\texttt{{Andw.html}}).
 \\end{{enumerate}}
 
 \\section*{{AI Tooling Disclosure}}
@@ -1583,9 +1586,11 @@ A.\\ E.\\ Brouwer, ``Bounds for constant weight binary codes ($A(n,d,w)$),'' liv
     desc_plain = (
         f"Self-contained OMSC01 formal proof and witness deposit (Version {version}) establishing {nr} "
         f"strictly improved lower bounds on binary constant-weight codes at minimum distance d=12: "
-        f"{rec_list_short}, beating both Andries E. Brouwer's live December 5, 2026 Andw.html table "
-        f"(Last-Modified Dec 3, 2026) and the external A(32,12,15)>=633 bound. "
-        f"Discovered in 100% Pure Seeded OM-2 via full-hypercube non-linear harvesting and adaptive "
+        f"{rec_list_short}, beating Andries E. Brouwer's December 3, 2026 Andw.html table by +{total_delta_brouwer} "
+        f"total codewords, the external A(32,12,15)>=633 bound, AND the live December 5/6, 2026 Andw.html update "
+        f"(A(32,12,15)=640^Al beaten by +2 and A(32,12,13)=439^Al beaten by +2; +33 total vs live Dec 6 table). "
+        f"Discovered in 100% Pure Seeded OM-2 via Aut(BCH(31,10,12))=Z_31 rtimes Z_5 non-isomorphic orbit "
+        f"classification, full-hypercube non-linear harvesting, and adaptive "
         f"Tomita-clique LNS (zero C, zero GCC, zero Wolfram). Verified across {total_words} codewords "
         f"and {total_pairs} pairs by zero-Mathlib Lean 4.36.0 ({lean_basename}, "
         f"{lean_info['theorem_count']} theorems, 0 sorry, 0 native_decide, 5/5 broken-model negative "
@@ -1658,7 +1663,7 @@ A.\\ E.\\ Brouwer, ``Bounds for constant weight binary codes ($A(n,d,w)$),'' liv
             f'workload_kind: "gemm"\n'
             f'payload_bytes: {gb10_meta["payload_bytes"]}\n'
             f'gemm_shape: "{gb10_meta["gemm_shape"]}"\n'
-            f'gpu_hardware: "NVIDIA Blackwell GB10 (SM121, 48 SMs, 384 warps, driverless ARM SMMUv3/VFIO PID 135635)"\n'
+            f'gpu_hardware: "{gb10_meta.get("gpu_hardware", "NVIDIA Blackwell GB10 (SM121, 48 SMs, 384 warps, driverless ARM SMMUv3/VFIO PID 135635/137194/135408)")}"\n'
             f'nvidia_mods: 0\n'
             f'xid_delta: 0\n'
             f'dmesg_base: {gb10_meta.get("dmesg_base", 0)}\n'

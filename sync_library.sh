@@ -468,6 +468,7 @@ $ROOT/paper/su3_gb10_v6_lat24_3step_hyp_rec15_rg.omp
 $ROOT/paper/su3_true_joint_kyfan_block_ds_0672.omp
 $ROOT/paper/su3_balaban_2op_symanzik_mayer_rg16.omp
 $ROOT/paper/su3_beta1_cluster_v3_10070.omp
+$ROOT/paper/yang_mills_su3_balaban_nonlinear_edge_mayer_factor.omp
 "
 
 for c in $CAPSULES; do

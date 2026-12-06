@@ -265,7 +265,145 @@ on 18², 24², 30², 36² grids; Haar moments `E[(Re tr U)²] = 0.500000`, `E[(R
 
 Limits: central fields only (a lower bound on the supremum over all admissible fields); the
 maximizer over the 231 pairs of central staple configurations is located on an 18² grid and
-re-evaluated on 30². Non-central fields and SU(3) block gaps: **NOT_RUN**.
+re-evaluated on 30². Non-central fields: E10. SU(3) block gaps: **NOT_RUN**.
+
+## E10. SU(3) pair correlation with non-central boundary fields — EXERCISED (exploratory Monte Carlo; a search, not a bound)
+
+```
+python3 experiments/su3_noncentral_field.py validate
+python3 experiments/su3_noncentral_field.py search 0.451 0.60 0.65 0.70 0.75
+python3 experiments/su3_noncentral_field.py scalar
+python3 experiments/su3_noncentral_field.py refine 0.70 480 3 2     # "400 2 1" at the other four couplings
+```
+
+Receipts `su3_noncentral_validate.txt`, `su3_noncentral_b<β>.txt` (stage 1),
+`su3_noncentral_scalar.txt`, `su3_noncentral_refine_b<β>.txt` (stage 2), and the addendum of
+`wolfram_crosscheck.txt`; hashes of scripts and outputs in `su3_noncentral_SHA256.txt`. About
+6 CPU-hours in total (1.7 hours of wall time on 4 cores).
+
+**Question.** E9 allowed only centre-valued staples. Does any admissible field
+`S_i = (β/3)·(A_i1 + … + A_i5)`, `A_ik ∈ SU(3)` arbitrary, give a larger two-link maximal
+correlation `ρ`? (Every 10-tuple of staples occurs on a lattice of side ≥ 3; `ρ` depends on the
+staples only through `S₁, S₂`.)
+
+**Method.** The two-link law is `p ∝ k(U₁U₂)·w₁(U₁)·w₂(U₂)`, `k(V) = exp((β/3) Re tr V)`,
+`w_i(U) = exp(Re tr(U S_i))`. `k` is replaced by its character expansion through the irreps
+`1, 3, 3̄, 8, 6, 6̄`, which is bilinear in 262 polynomial features of `U`. The squared singular
+values of the conditional-expectation operator are then exactly the eigenvalues of a 262×262
+matrix built from one-link integrals; no subspace of test functions is singled out (unlike E9).
+The one-link integrals are Monte Carlo averages over `N` Haar samples.
+
+**Validation** (`validate`): bilinear form equals the character formula to `1.8·10⁻¹⁵`; the
+degree-2 truncation moves the exactly computable class-function value by 0.04% at β = 0.70
+(0.054693 against 0.054717) and 0.25% at β = 0.9289; the Monte Carlo value at zero field (exact
+answer `u₃`, an 18-fold degenerate level) is biased upward by 2.6% at `N` = 40 000, 1.3% at
+200 000 and 0.8% at 400 000; at the central field `5β/3` it is within 0.7% of the E9 value.
+Spectrum at β = 0.451, central field: one singlet 0.0338, eight values near 0.0305, then 0.0206 —
+the top function is a class function, so E9's lower bound is the full value there.
+
+**Stage 1** (`search`; per coupling: all 231 pairs of central configurations with the full `ρ`,
+49 aligned-torus configurations, 100 Haar-random staple sets, four 70-step hill-climbs; search
+sample `N` = 40 000 with fixed seed, re-evaluation of the leaders on three fresh samples of
+400 000):
+
+| β | exact `u₃` | zero field (MC) | central (5,0,0)/(5,0,0) | worst found | `18·ρ` | worst configuration | Haar-random staples: mean / max of 100, relative to zero field |
+|---|---|---|---|---|---|---|---|
+| 0.451 | 0.025995 | 0.026211 | 0.033966 | 0.033966 ± 0.000103 | 0.6114 | central (5,0,0)/(5,0,0) | 1.075 / 1.110 |
+| 0.60 | 0.034993 | 0.035282 | 0.046843 | 0.046843 ± 0.000124 | 0.8432 | central (5,0,0)/(5,0,0) | 1.101 / 1.175 |
+| 0.65 | 0.038057 | 0.038372 | 0.050924 | 0.050924 ± 0.000124 | 0.9166 | central (5,0,0)/(5,0,0) | 1.113 / 1.179 |
+| 0.70 | 0.041144 | 0.041484 | 0.054792 | 0.054863 ± 0.000131 | 0.9875 | climb from the central one (+0.1%, within noise) | 1.118 / 1.188 |
+| 0.75 | 0.044253 | 0.044618 | 0.058397 | 0.058957 ± 0.000165 | 1.0612 | central (4,0,1)/(4,1,0) | 1.131 / 1.197 |
+
+± is the spread over the three fresh samples. The full-`ρ` Monte Carlo values for the central
+configurations agree with the E9 class-function values (0.033923, 0.046774, 0.050851, 0.054717,
+0.058326 for (5,0,0)/(5,0,0)). The 70-step climbs from random starts rose but stopped below the
+central value (e.g. β = 0.75: 0.0487 → 0.0572).
+
+**A longer climb contradicted stage 1 — and the contradiction was an artefact.** 480-step climbs
+from Haar-random staples at β = 0.70 ended 1.3–2.2% *above* the central configuration on the
+search sample. Before accepting that, the endpoints were re-evaluated on independent samples,
+paired with the central configuration on the same sample (stage 2). The excess disappeared: it was
+the optimizer fitting the fixed 40 000-point sample. This is recorded as a negative control on the
+method: **a fixed-sample search value is not evidence; only the fresh-sample, paired ratios below
+are.**
+
+**Stage 2a — real scalar fields, exact** (`scalar`; deterministic torus quadrature, no Monte
+Carlo). The climb endpoints all had mean staples near `0.9·1`, which pointed at fields
+`S₁ = S₂ = (β/3)·t·1` with non-integer `t`. These are admissible but not central: two identity
+staples plus the three cyclic permutations of `diag(e^{ia}, e^{−ia}, 1)` sum to
+`(3 + 2 cos a)·1`, any `t ∈ [1, 5]`.
+
+| β | maximizing `t` | `ρ` there | `ρ` at `t = 5` (central) | ratio | `18·ρ` |
+|---|---|---|---|---|---|
+| 0.451 | 5 | 0.033923 | 0.033923 | 1.0000 | 0.6106 |
+| 0.60 | 5 | 0.046774 | 0.046774 | 1.0000 | 0.8419 |
+| 0.65 | 4.997 | 0.050851 | 0.050851 | 1.0000 | 0.9153 |
+| 0.68 | 4.761 | 0.053241 | 0.053199 | 1.0008 | 0.9583 |
+| 0.70 | 4.615 | 0.054837 | 0.054717 | 1.0022 | 0.9871 |
+| 0.72 | 4.477 | 0.056435 | 0.056194 | 1.0043 | 1.0158 |
+| 0.75 | 4.284 | 0.058834 | 0.058326 | 1.0087 | 1.0590 |
+| 0.9289 | 3.394 | 0.073210 | 0.068577 | 1.0675 | 1.3178 |
+
+The maximum sits at an almost β-independent field strength `t·β/3 ≈ 1.05–1.08`; for β < 0.65 the
+admissible range ends before it (`5β/3 < 1.08`), so the central, fully ordered boundary is the
+worst scalar one, and for β > 0.65 the worst scalar field is in the interior. These are
+class-function values, hence lower bounds on `ρ`. `18·ρ = 1` at **β = 0.7090** for the best scalar
+field, against 0.7113 for `t = 5`. Identical to seven digits on four grids; reproduced in Wolfram
+by a separate implementation (0.0548265, 0.0548225, 0.0547173 at `t` = 4.5, 4.75, 5; ratio
+1.0019961).
+
+**Stage 2b — long climbs, re-evaluated on fresh samples** (`refine`; climbs in staple space from
+Haar-random staples and from the best scalar field; three fresh samples of 400 000, ratio to the
+central configuration taken on the same sample):
+
+| β | best real scalar `t` (grid step 0.25) | scalar field: fresh-sample ratio to central | climbs from Haar-random staples: search-sample ratio → fresh-sample ratio | climbs from the best scalar field: search → fresh |
+|---|---|---|---|---|
+| 0.451 | 5 (the central one) | 1 | 0.989 → 0.987 ± 0.004; 0.991 → 0.983 ± 0.002 | 1.000 → 1.000 (no step accepted in 400) |
+| 0.60 | 5 | 1 | 1.009 → 0.990 ± 0.003; 1.009 → 0.990 ± 0.003 | 1.000 → 1.000 (4 steps accepted) |
+| 0.65 | 5 | 1 | 1.010 → 0.996 ± 0.004; 1.008 → 0.994 ± 0.004 | 1.008 → 0.997 ± 0.001 |
+| 0.70 | 4.5 | 1.0020 ± 0.0004 | 1.013 → 1.002 ± 0.002; 1.019 → 1.000 ± 0.004; 1.022 → 0.998 ± 0.003 | 1.017 → 1.001 ± 0.000; 1.006 → 1.002 ± 0.002 |
+| 0.75 | 4.25 | 1.0088 ± 0.0007 | 1.029 → 1.007 ± 0.002; 1.025 → 1.007 ± 0.001 | 1.027 → 1.006 ± 0.002 |
+
+Every ratio is to the central configuration (5,0,0)/(5,0,0); ± is the spread over the three fresh
+samples. The scalar-field ratios reproduce the exact ones (1.0020, 1.0087). No climb endpoint
+exceeds the best scalar field on fresh samples: at β ≤ 0.65 they fall short of the central value,
+at β ≥ 0.70 they land within noise of the scalar optimum. Every endpoint is a strongly ordered
+field (singular values of the mean staple between 0.68 and 1.00). The maximum is broad: at
+β = 0.75 visibly anisotropic fields (singular values 0.96, 0.73, 0.69) come within 0.2% of the
+scalar optimum. At β = 0.451 the central configuration is a strict local maximum on the search
+sample.
+
+**Result.** Largest `ρ` found at each coupling:
+
+| β | largest `ρ` found (fresh samples) | `18·ρ` | configuration | exact class-function value for it |
+|---|---|---|---|---|
+| 0.451 | 0.033966 ± 0.000103 | 0.6114 | central (5,0,0)/(5,0,0) | 0.033923 |
+| 0.60 | 0.046843 ± 0.000124 | 0.8432 | central (5,0,0)/(5,0,0) | 0.046774 |
+| 0.65 | 0.050924 ± 0.000124 | 0.9166 | central (5,0,0)/(5,0,0) | 0.050851 |
+| 0.70 | 0.054904 ± 0.000138 | 0.9883 | scalar `t` = 4.5 (non-central staples) | 0.054826 (0.054837 at the optimum `t` = 4.615) |
+| 0.75 | 0.058957 ± 0.000165 | 1.0612 | central (4,0,1)/(4,1,0); scalar `t` = 4.25 gives 0.058913 ± 0.000145 | 0.058877; 0.058833 |
+
+The Monte Carlo values sit about 0.15% above the exact ones (residual bias at `N` = 400 000); where
+both exist the exact value is the better number.
+
+No admissible non-central field was found that exceeds the best scalar/central configuration
+beyond the Monte Carlo resolution. Non-central fields do lower the coupling at which the pair
+criterion provably breaks, but only from 0.711 to 0.709.
+
+**Typical boundaries.** With Haar-random staples (the boundary distribution of the β → 0 limit —
+*not* the Gibbs distribution at the given β, which was not sampled) `ρ` was 7.5–13% above the
+zero-field value on average, and every one of the 500 draws exceeded the zero-field value on its
+sample. So in SU(3) zero field is near the *minimum* of `ρ` over boundaries, the opposite of the
+hypothesis refuted in E9; the worst case found is 31–34% above it.
+
+**Limits.** Monte Carlo quadrature and a degree-2 character truncation (both quantified above);
+float64. `ρ` depends on `(S₁, S₂)`, 36 real parameters, 20 after the symmetry
+`(S₁,S₂) → (B S₁ A, A⁻¹ S₂ B⁻¹)`. Of these the real scalar family is covered exactly, the central
+lattice exhaustively, and the rest by 100 random points and a handful of local climbs per
+coupling. Fresh-sample ratios resolve differences of about 0.3%; a non-central field exceeding
+the scalar optimum by less than that, or a narrow maximum far from every start, is not excluded.
+Nothing here is an upper bound on `ρ` over admissible fields, and none is claimed. SU(3) block
+gaps: **NOT_RUN**.
 
 ## Status summary
 
@@ -275,9 +413,10 @@ re-evaluated on 30². Non-central fields and SU(3) block gaps: **NOT_RUN**.
 | Omega exact certificate | QUALIFIED |
 | Upstream headline rebuild (4 modules) | EXERCISED: exit code 0, standard axioms only |
 | `Z_N`, photon, Ising, U(1), SU(2), SU(3)-coefficient and SU(3) central-field numerics | EXERCISED (exploratory) |
+| SU(3) non-central boundary-field search (E10) | EXERCISED (exploratory Monte Carlo; scalar family exact and cross-checked in Wolfram). Outcome: nothing above the best scalar/central field within ≈0.3%; break point of the pair criterion 0.711 → 0.709 |
 | Zero-field extremality for SU(3) (own hypothesis) | FAIL — refuted by E9 |
 | Zero-field extremality for U(1), SU(2) | PROPOSED (numerical support only) |
-| Ising `3×3` block threshold; SU(3) non-central field search; SU(3) block gaps; Omega ports of numerics | NOT_RUN |
+| Ising `3×3` block threshold; SU(3) block gaps; Omega ports of numerics; an upper bound on `ρ` over admissible fields | NOT_RUN |
 | Any GPU run | NOT_RUN (no hardware) |
 | Independent reproduction by a second party | NOT_RUN |
 | Publication to Interplane | NOT_RUN (no credentials in this session) |

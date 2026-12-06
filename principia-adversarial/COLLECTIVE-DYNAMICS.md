@@ -71,7 +71,8 @@ This explains the range of every "contraction of `K` beats growth of `M`" argume
 Wasserstein, cluster expansion, and the pair criterion of `OPERATOR-BRIDGE.md` alike. They treat
 `M` as a perturbation of a product state. They work while the vacuum is close to the product
 (strong-coupling) vacuum and are expected to fail before the crossover. The repository's `β ≤ 0.451` is of this
-type, and so is the pair criterion studied here, whose reach is at most `β ≈ 0.71`.
+type, and so is the pair criterion studied here, whose reach is at most `β ≈ 0.71` (0.709 with
+non-central boundary fields included).
 
 ## 4. Makeenko–Migdal as a coupled hierarchy
 
@@ -135,8 +136,8 @@ produces a lower bound.
 |---|---|---|
 | Sector-resolved gap: prove `q_vac` and `q_e` separately | They have different physics (glueball vs string tension); `q_e` is accessible to centre-vortex / 't Hooft-loop duality arguments | PROPOSED |
 | Poincaré inequality on loop space (gap of `𝓛`) | Upgrades loop equations from stationarity to dynamics; has a finite-size criterion | abstract criterion PROVED; SU(3) hypothesis open beyond strong coupling |
-| Criteria restricted to typical rather than worst-case boundary conditions | Worst-case (frustrated) boundaries are what kills the block criterion (U(1) experiment) while being atypical (their probability was not quantified) | PROPOSED; no formulation proved |
-| Cubic invariant of SU(3) (`3 ⊗ 3 ⊗ 3 ∋ 1`, `E[(Re tr U)³] = 1/4`) | A structure U(1) and SU(2) lack; it couples the centre-like part of a neighbourhood to link fluctuations at first order | **measured** (`EXPERIMENT-RESULTS.md` E9): it makes ordered and centre-valued neighbourhoods *more* correlated than disordered ones, so it works against local criteria rather than for them |
+| Criteria restricted to typical rather than worst-case boundary conditions | Worst-case (frustrated) boundaries are what kills the block criterion (U(1) experiment) while being atypical (their probability was not quantified) | PROPOSED; no formulation proved. **Measured** for the SU(3) pair (E10): Haar-random staples give a correlation 7.5–13% above zero field on average, the worst boundary found 31–34% above — a margin of roughly 20%, with the worst case found being the ordered or nearly ordered neighbourhood. The Gibbs distribution of boundaries was not sampled |
+| Cubic invariant of SU(3) (`3 ⊗ 3 ⊗ 3 ∋ 1`, `E[(Re tr U)³] = 1/4`) | A structure U(1) and SU(2) lack; it couples the centre-like part of a neighbourhood to link fluctuations at first order | **measured** (`EXPERIMENT-RESULTS.md` E9, E10): it makes ordered and centre-valued neighbourhoods *more* correlated than disordered ones, so it works against local criteria rather than for them; the effect saturates at a field strength `|S| ≈ 1.07`, beyond which more order lowers the correlation again |
 | Using non-abelian structure explicitly | Every tool above also applies to U(1), where the conclusion is false at weak coupling; a successful argument must fail for U(1) | necessary condition; no such argument found here |
 
 No new mechanism for the weak-coupling gap was established in this work.

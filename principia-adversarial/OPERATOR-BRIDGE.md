@@ -193,6 +193,20 @@ configurations that actually occur. Values are converged to seven digits across 
   `s = 1, 5, 20, 40`, against `tanh(3β/4) = 0.326`. So the Hopf–Birkhoff bound is sharp for
   arbitrary product tilts, and any improvement must use the bound `|S| ≤ 5β/3` on the field.
 
+* **Non-central fields were searched** (`EXPERIMENT-RESULTS.md` E10; Monte Carlo, exploratory).
+  Two findings. (i) For β > 0.65 the worst *scalar* field is not the fully ordered boundary but an
+  interior one, `S = (β/3)·t·1` with `t·β/3 ≈ 1.07` (`t` = 4.6 at β = 0.70); it is admissible only
+  through non-central staples. Computed exactly and reproduced in Wolfram, it raises `ρ` by 0.2%
+  at β = 0.70 and 0.9% at β = 0.75 over the central value. (ii) Beyond that family — 231 central
+  pairs with the full `ρ`, torus-aligned and Haar-random staples, local climbs from random and
+  from structured starts — nothing exceeded the best scalar/central configuration within the
+  resolution of about 0.3%. Apparent gains of 1–2% from long climbs turned out to be fits to the
+  fixed search sample and vanished on independent samples. This is a search, not a bound.
+* **Zero field is near the minimum, not the maximum.** Every one of 500 Haar-random staple sets
+  gave a larger `ρ` than zero field (7.5–13% larger on average). For SU(3) the disordered
+  neighbourhood is the most favourable one for a local criterion, the ordered one close to the
+  least favourable.
+
 Consequences, with the three statements kept apart:
 
 | Statement | Range | Status |
@@ -200,12 +214,14 @@ Consequences, with the three statements kept apart:
 | Worst-case `ρ ≤ tanh(3β/4)` (Hopf–Birkhoff) ⇒ `18ρ < 1` | `β < 0.0742` | rigorous (classical inequality; not formalized here) |
 | Repository Paper #392 (Dobrushin/Wasserstein) | `β ≤ 0.451` | Lean-verified upstream |
 | `18·u₃(β) < 1` as a sufficient condition | — | **FAIL**: the hypothesis (zero-field extremality) is false for SU(3) |
-| Best the pair criterion could possibly certify | `β < 0.71` at most | measured upper limit: central fields alone already give `18ρ ≥ 1` near β ≈ 0.71; non-central fields were not searched and can only lower it |
+| Best the pair criterion could possibly certify | `β < 0.709` at most | measured upper limit: an admissible scalar field gives `18ρ ≥ 1` from β = 0.7090 (exact quadrature of a lower bound on `ρ`; 0.7113 with central staples only) |
+| Pair criterion on `0.451 < β < 0.709` | — | **open**: the search found no admissible field with `18ρ ≥ 1` there (largest value found: `18ρ = 0.917` at β = 0.65, `0.988` at β = 0.70), but no upper bound on `ρ` was proved |
 
-At β = 0.451 the central-field value is `18ρ = 0.61 < 1`, consistent with the repository's theorem
-there. Whether the pair criterion holds for **all** admissible fields on some range
-`0.451 < β < 0.71` is open; it would require a bound on `ρ` over fields with `|S| ≤ 5β/3`, which was
-not attempted.
+At β = 0.451 the worst value found is `18ρ = 0.61 < 1`, consistent with the repository's theorem
+there. Whether the pair criterion holds for **all** admissible fields on `0.451 < β < 0.709` is
+open; it needs a bound on `ρ` over fields with `|S| ≤ 5β/3`. The numerics indicate the size such a
+bound would need: `ρ ≤ 1.34·u₃(β)`, which every value found respects (largest ratio 1.337), would
+carry the criterion to β ≈ 0.70. No such bound was attempted.
 
 The zero-field statement remains numerically supported for U(1) (β ∈ [0.02, 1.0]) and SU(2)
 (β ∈ {0.5, 1, 2, 4}; exact value `I₂/I₁` reproduced), where it is still only a conjecture.
@@ -247,6 +263,9 @@ See `CONTINUUM-OBSTRUCTIONS.md`.
   weakly coupled U(1).
 * FAIL (own hypothesis, refuted): zero-field extremality does not hold for SU(3); the criterion
   `18·u₃(β) < 1` is not sufficient. Cause: the cubic invariant of SU(3). The pair criterion cannot
-  certify anything beyond `β ≈ 0.71`.
+  certify anything beyond `β ≈ 0.71` (0.709 once non-central fields are included).
+* EXERCISED (numerics, a search and not a bound): over admissible non-central fields nothing worse
+  than the best scalar/central configuration was found, so the criterion is not ruled out on
+  `0.451 < β < 0.709`; proving it there needs an upper bound on `ρ` that was not attempted.
 * NOT established: any SU(3) gap beyond the repository's `β ≤ 0.451`; any statement at the
   crossover; any continuum statement.

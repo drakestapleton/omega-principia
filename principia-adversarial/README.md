@@ -26,6 +26,13 @@ modified.
   SU(2) but **fails for SU(3)**: admissible central fields raise the pair correlation by up to
   36%, because SU(3) has a cubic invariant (`E[(Re tr U)³] = 1/4`). The pair criterion cannot
   certify anything beyond `β ≈ 0.71`.
+* **Non-central boundary fields searched (Monte Carlo, exploratory):** nothing worse than the
+  best scalar/central configuration was found within about 0.3%. The one real effect is exact: for
+  β > 0.65 the worst scalar field is an interior, non-central one, which moves the break point of
+  the criterion from β = 0.711 to 0.709. Apparent 1–2% gains from long hill-climbs were fits to
+  the search sample and vanished on independent samples. Zero field turns out to be near the
+  *minimum* of the pair correlation, not the maximum. Whether the criterion holds on
+  `0.451 < β < 0.709` remains open: a search is not a bound.
 
 ## Documents
 
@@ -75,6 +82,14 @@ python3 knabe_u1.py block
 
 ```bash
 python3 su3_link_coeffs.py
+```
+
+```bash
+python3 su3_noncentral_field.py scalar
+```
+
+```bash
+python3 su3_noncentral_field.py refine 0.70 480 3 2
 ```
 
 Full list and expected outputs: `EXPERIMENT-RESULTS.md`.

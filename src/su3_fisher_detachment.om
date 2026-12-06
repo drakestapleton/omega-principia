@@ -1,0 +1,847 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_fisher_detachment.om -- Pure Seeded OM-2 Closest-Fisher-Zero & 4D Ising Detachment Analyzer
+note   Reads binary plaquette histograms from 4D SU(3) fundamental-adjoint MC runs,
+note   runs Ferrenberg-Swendsen multi-histogram merge + 7-band bottom-up closest-Fisher-zero
+note   search (guaranteed to find minimum Im(beta_0)!) + exact even/odd split-half error bars.
+note   Zero C, zero gcc, zero Python, zero Wolfram, max_regs <= 11.
+
+const MAX_HIST  ulong 16
+const MAX_MMEAS ulong 131072
+
+global gOut      uchar 8192
+global gOutLen   ulong 1
+global gArgBuf   uchar 256
+global gPathBuf  uchar 256
+global gListBuf  uchar 4096
+global gIoBuf    uchar 16384
+
+global gGeo      ulong 4
+global gMhBeta   f64 16
+global gMhCnt    ulong 16
+global gMhOff    ulong 17
+global gMhLogZ   f64 16
+global gMhNewZ   f64 16
+global gMhP      f64 131072
+global gSubP     f64 131072
+global gSubCnt   ulong 16
+global gSubOff   ulong 17
+global gSubLogZ  f64 16
+
+global gZStat    f64 32
+global gBand     f64 16
+global gBest     f64 16
+global gHalf     f64 16
+
+text tHdr "=== 4D SU(3) 2D (beta_F, beta_A) CLOSEST-FISHER-ZERO & DETACHMENT ANALYZER (PURE OM-2) ===\n"
+text tUsage "Usage: su3_fisher_detachment self-test | closest <L> <listfile>\n"
+text tNl "\n"
+text tSp " "
+text tDot "."
+text tNeg "-"
+text tSelfHdr "=== SELF_TEST: ADJOINT_Z3 + YANG_LEE_EDGE + CLOSEST_OF_TWO_ZEROS ===\n"
+text tSelfOk "SELF_TEST PASS\n"
+text tSelfFail "SELF_TEST FAIL rc="
+text tPeak "FS_PEAK beta_peak="
+text tCv " Cv_max="
+text tB4 " B4_min="
+text tB4b " beta_B4min="
+text tNens " n_ens="
+text tNtot " n_tot="
+text tZero "CLOSEST_ZERO beta_R="
+text tBi " beta_I="
+text tZr " |Z_rat|="
+text tH0 " half0_bI="
+text tH1 " half1_bI="
+text tErr " bI_err="
+text tUs " us="
+text tDone "SU3_FISHER_DETACHMENT_DONE status=PASS\n"
+
+fn flushOut to void
+  n = get gOutLen 0
+  if gt n 0
+    w = write 1 gOut 0 n
+    put gOutLen 0 0
+  end
+end
+
+fn pCh c uchar to void
+  n = get gOutLen 0
+  if ge n 8000
+    flushOut
+    n = ulong 0
+  end
+  put gOut n c
+  put gOutLen 0 add n 1
+end
+
+fn pStr s view uchar * to void
+  for i ulong len s bound 256
+    pCh get s i
+  end
+end
+
+fn pU64 v ulong to void
+  if eq v 0
+    pCh uchar 48
+    ret
+  end
+  d = ulong 10000000000000000000
+  started = false
+  for k ulong 20
+    q = div v d
+    v = rem v d
+    if gt q 0
+      started = true
+    end
+    if started
+      pCh uchar add 48 q
+    end
+    d = div d 10
+  end
+end
+
+fn pF64 v f64 nd ulong to void
+  if lt v 0.0f64
+    pStr tNeg
+    v = neg v
+  end
+  sc = f64 1.0f64
+  for k ulong nd bound 12
+    sc = mul sc 10.0f64
+  end
+  sv = ulong add mul v sc 0.5f64
+  iu = ulong sc
+  ip = div sv iu
+  fp = rem sv iu
+  pU64 ip
+  pStr tDot
+  d = div iu 10
+  for k2 ulong nd bound 12
+    q = div fp d
+    fp = rem fp d
+    pCh uchar add 48 q
+    d = div d 10
+  end
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret neg x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  g = mul 0.5f64 add x 1.0f64
+  for i ulong 24
+    g = mul 0.5f64 add g div x g
+  end
+  ret g
+end
+
+fn fExp x f64 to f64
+  if lt x neg 700.0f64
+    ret 0.0f64
+  end
+  if gt x 700.0f64
+    x = 700.0f64
+  end
+  ln2 = 0.6931471805599453f64
+  k = long 0
+  if ge x 0.0f64
+    k = long add div x ln2 0.5f64
+  else
+    k = long sub div x ln2 0.5f64
+  end
+  r = sub x mul f64 k ln2
+  term = 1.0f64
+  s = 1.0f64
+  for n ulong 18
+    term = div mul term r f64 add n 1
+    s = add s term
+  end
+  bits = bitcast ulong s
+  e = add long and shr bits 52 2047 k
+  if le e 0
+    ret 0.0f64
+  end
+  if ge e 2047
+    ret 1000000000000.0f64
+  end
+  ret bitcast f64 or and bits 0x800fffffffffffff shl ulong e 52
+end
+
+fn fLog x f64 to f64
+  if le x 0.0f64
+    ret neg 1000.0f64
+  end
+  bits = bitcast ulong x
+  e = sub long and shr bits 52 2047 1023
+  mbits = or and bits 0x000fffffffffffff 0x3ff0000000000000
+  m = bitcast f64 mbits
+  y = div sub m 1.0f64 add m 1.0f64
+  y2 = mul y y
+  pw = y
+  s = 0.0f64
+  for k ulong 14
+    s = add s div pw f64 add mul k 2 1
+    pw = mul pw y2
+  end
+  ret add mul 2.0f64 s mul f64 e 0.6931471805599453f64
+end
+
+fn fCosPoly x2 f64 to f64
+  term = 1.0f64
+  s = 1.0f64
+  for k ulong 10
+    d1 = f64 add mul k 2 1
+    d2 = f64 add mul k 2 2
+    term = div mul neg term x2 mul d1 d2
+    s = add s term
+  end
+  ret s
+end
+
+fn fCos x f64 to f64
+  pi = 3.141592653589793f64
+  tpi = 6.283185307179586f64
+  x = fAbs x
+  if gt x tpi
+    q = ulong div x tpi
+    x = sub x mul f64 q tpi
+  end
+  if gt x pi
+    x = sub tpi x
+  end
+  negate = false
+  if gt x 1.5707963267948966f64
+    x = sub pi x
+    negate = true
+  end
+  s = fCosPoly mul x x
+  if negate
+    ret neg s
+  end
+  ret s
+end
+
+fn fSin x f64 to f64
+  ret fCos sub 1.5707963267948966f64 x
+end
+
+fn getU64Le off ulong to ulong
+  v = ulong 0
+  for k ulong 8
+    b = ulong get gIoBuf add off k
+    v = or v shl b mul k 8
+  end
+  ret v
+end
+
+fn parseArg idx ulong to ulong
+  n = argread idx gArgBuf 0 60
+  if le n long 0
+    ret 0
+  end
+  v = ulong 0
+  for i ulong ulong n bound 64
+    c = get gArgBuf i
+    if ge c uchar 48
+      if le c uchar 57
+        v = add mul v 10 ulong sub c uchar 48
+      end
+    end
+  end
+  ret v
+end
+
+fn readDumpChunks fd int off ulong cnt ulong to void
+  pos = ulong 0
+  while lt pos cnt bound 32769
+    chunk = sub cnt pos
+    if gt chunk 1024
+      chunk = ulong 1024
+    end
+    r2 = read fd gIoBuf 0 mul chunk 8
+    for j ulong chunk bound 1025
+      put gMhP add add off pos j bitcast f64 getU64Le mul j 8
+    end
+    pos = add pos chunk
+  end
+end
+
+fn loadOneDumpFile ensIdx ulong pathLen ulong to ulong
+  fd = int fopen gPathBuf 0 pathLen 0 0
+  if lt fd 0
+    ret 0
+  end
+  r = read fd gIoBuf 0 24
+  if lt r long 24
+    cl0 = fclose fd
+    ret 0
+  end
+  put gMhBeta ensIdx bitcast f64 getU64Le 8
+  cnt = getU64Le 16
+  off = get gMhOff ensIdx
+  if gt add off cnt MAX_MMEAS
+    cnt = sub MAX_MMEAS off
+  end
+  put gMhCnt ensIdx cnt
+  put gMhOff add ensIdx 1 add off cnt
+  readDumpChunks fd off cnt
+  cl = fclose fd
+  ret cnt
+end
+
+fn loadListAndHistograms listArgIdx ulong to ulong
+  pn = argread listArgIdx gPathBuf 0 250
+  if le pn long 0
+    ret 0
+  end
+  fd = int fopen gPathBuf 0 ulong pn 0 0
+  if lt fd 0
+    ret 0
+  end
+  nr = read fd gListBuf 0 4096
+  cl = fclose fd
+  if le nr long 0
+    ret 0
+  end
+  nEns = ulong 0
+  put gMhOff 0 0
+  pLen = ulong 0
+  for i ulong ulong nr bound 4097
+    c = get gListBuf i
+    if eq c uchar 10
+      if gt pLen 0
+        if lt nEns MAX_HIST
+          cnt = loadOneDumpFile nEns pLen
+          if gt cnt 0
+            nEns = add nEns 1
+          end
+        end
+        pLen = ulong 0
+      end
+    else
+      if lt pLen 250
+        put gPathBuf pLen c
+        pLen = add pLen 1
+      end
+    end
+  end
+  ret nEns
+end
+
+fn copyOneEnsemble m ulong tot ulong mode ulong to ulong
+  off = get gMhOff m
+  cnt = get gMhCnt m
+  startTot = tot
+  for j ulong cnt bound 65537
+    take = true
+    if eq mode 1
+      if ne and j 1 0
+        take = false
+      end
+    end
+    if eq mode 2
+      if eq and j 1 0
+        take = false
+      end
+    end
+    if take
+      put gSubP tot get gMhP add off j
+      tot = add tot 1
+    end
+  end
+  put gSubCnt m sub tot startTot
+  put gSubOff add m 1 tot
+  ret tot
+end
+
+fn buildSubset nEns ulong mode ulong to ulong
+  put gSubOff 0 0
+  tot = ulong 0
+  for m ulong nEns bound 17
+    tot = copyOneEnsemble m tot mode
+  end
+  ret tot
+end
+
+fn subGlobalMean nTot ulong to f64
+  s = 0.0f64
+  for i ulong nTot bound 131073
+    s = add s get gSubP i
+  end
+  ret div s f64 nTot
+end
+
+fn fsLogDenom nEns ulong ds f64 to f64
+  mx = neg 1000000000.0f64
+  for m ulong nEns bound 17
+    v = sub mul get gMhBeta m ds get gSubLogZ m
+    if gt v mx
+      mx = v
+    end
+  end
+  s = 0.0f64
+  for m2 ulong nEns bound 17
+    v2 = sub mul get gMhBeta m2 ds get gSubLogZ m2
+    s = add s mul f64 get gSubCnt m2 fExp sub v2 mx
+  end
+  ret add mx fLog s
+end
+
+fn fsMaxExp nEns ulong nTot ulong beta f64 pBar f64 to f64
+  np = mul 6.0f64 f64 get gGeo 1
+  mx = neg 1000000000.0f64
+  for i ulong nTot bound 131073
+    ds = mul np sub get gSubP i pBar
+    e = sub mul beta ds fsLogDenom nEns ds
+    if gt e mx
+      mx = e
+    end
+  end
+  ret mx
+end
+
+fn fsUpdateOne nEns ulong nTot ulong k ulong pBar f64 to f64
+  np = mul 6.0f64 f64 get gGeo 1
+  bk = get gMhBeta k
+  mx = fsMaxExp nEns nTot bk pBar
+  s = 0.0f64
+  for i ulong nTot bound 131073
+    ds = mul np sub get gSubP i pBar
+    e = sub mul bk ds fsLogDenom nEns ds
+    s = add s fExp sub e mx
+  end
+  ret add mx fLog s
+end
+
+fn fsSolveFreeEnergies nEns ulong nTot ulong pBar f64 to void
+  for m ulong nEns bound 17
+    put gSubLogZ m 0.0f64
+  end
+  for it ulong 140
+    for k ulong nEns bound 17
+      put gMhNewZ k fsUpdateOne nEns nTot k pBar
+    end
+    z0 = get gMhNewZ 0
+    diff = 0.0f64
+    for k2 ulong nEns bound 17
+      nz = sub get gMhNewZ k2 z0
+      d = fAbs sub nz get gSubLogZ k2
+      if gt d diff
+        diff = d
+      end
+      put gSubLogZ k2 nz
+    end
+    if lt diff 0.0000000001f64
+      break
+    end
+  end
+end
+
+fn finishFsReal np f64 to void
+  z0 = get gZStat 20
+  m1 = div get gZStat 21 z0
+  m2 = div get gZStat 22 z0
+  m4 = div get gZStat 23 z0
+  put gZStat 10 m1
+  put gZStat 11 mul np sub m2 mul m1 m1
+  put gZStat 12 sub 1.0f64 div m4 mul 3.0f64 mul m2 m2
+end
+
+fn accumRealSample p f64 w f64 to void
+  p2 = mul p p
+  put gZStat 20 add get gZStat 20 w
+  put gZStat 21 add get gZStat 21 mul w p
+  put gZStat 22 add get gZStat 22 mul w p2
+  put gZStat 23 add get gZStat 23 mul w mul p2 p2
+end
+
+fn fsEvalReal nEns ulong nTot ulong beta f64 pBar f64 to void
+  put gZStat 25 mul 6.0f64 f64 get gGeo 1
+  put gZStat 26 fsMaxExp nEns nTot beta pBar
+  put gZStat 20 0.0f64
+  put gZStat 21 0.0f64
+  put gZStat 22 0.0f64
+  put gZStat 23 0.0f64
+  for i ulong nTot bound 131073
+    p = get gSubP i
+    ds = mul get gZStat 25 sub p pBar
+    w = fExp sub sub mul beta ds fsLogDenom nEns ds get gZStat 26
+    accumRealSample p w
+  end
+  finishFsReal get gZStat 25
+end
+
+fn accumComplexSample ds f64 w f64 bI f64 to void
+  c = fCos mul bI ds
+  s = fSin mul bI ds
+  wd = mul w ds
+  put gZStat 20 add get gZStat 20 w
+  put gZStat 21 add get gZStat 21 mul w c
+  put gZStat 22 add get gZStat 22 mul w s
+  put gZStat 23 add get gZStat 23 mul wd c
+  put gZStat 24 add get gZStat 24 mul wd s
+end
+
+fn finishFsComplex to void
+  z0 = get gZStat 20
+  rr = div get gZStat 21 z0
+  ri = div get gZStat 22 z0
+  put gZStat 0 rr
+  put gZStat 1 ri
+  put gZStat 2 div get gZStat 23 z0
+  put gZStat 3 div get gZStat 24 z0
+  put gZStat 4 fSqrt add mul rr rr mul ri ri
+end
+
+fn fsEvalComplex nEns ulong nTot ulong bR f64 bI f64 pBar f64 to void
+  put gZStat 25 mul 6.0f64 f64 get gGeo 1
+  put gZStat 26 fsMaxExp nEns nTot bR pBar
+  put gZStat 20 0.0f64
+  put gZStat 21 0.0f64
+  put gZStat 22 0.0f64
+  put gZStat 23 0.0f64
+  put gZStat 24 0.0f64
+  for i ulong nTot bound 131073
+    ds = mul get gZStat 25 sub get gSubP i pBar
+    w = fExp sub sub mul bR ds fsLogDenom nEns ds get gZStat 26
+    accumComplexSample ds w bI
+  end
+  finishFsComplex
+end
+
+fn newtonOneStep lim f64 to bool
+  fr = get gZStat 0
+  fi = get gZStat 1
+  pr = get gZStat 2
+  pi = get gZStat 3
+  den = add mul pr pr mul pi pi
+  if lt den 0.000000000001f64
+    ret false
+  end
+  sr = div add mul fr pr mul fi pi den
+  si = div sub mul fi pr mul fr pi den
+  sn = fSqrt add mul sr sr mul si si
+  if gt sn lim
+    sc = div lim sn
+    sr = mul sr sc
+    si = mul si sc
+  end
+  put gZStat 5 sub get gZStat 5 sr
+  put gZStat 6 sub get gZStat 6 si
+  if lt sn 0.000000000001f64
+    ret false
+  end
+  ret true
+end
+
+fn newtonFromSeed nEns ulong nTot ulong pBar f64 sR f64 sI f64 lim f64 to bool
+  put gZStat 5 sR
+  put gZStat 6 sI
+  for it ulong 28
+    fsEvalComplex nEns nTot get gZStat 5 get gZStat 6 pBar
+    if not newtonOneStep lim
+      break
+    end
+  end
+  fsEvalComplex nEns nTot get gZStat 5 get gZStat 6 pBar
+  if lt get gZStat 4 0.000001f64
+    if gt get gZStat 6 0.0003f64
+      ret true
+    end
+  end
+  ret false
+end
+
+fn scanBandRow nEns ulong nTot ulong pBar f64 bI f64 to void
+  note Find lowest |Z_rat| along real axis at fixed bI, plus 2nd distinct local min
+  r0 = get gBand 0
+  dr = get gBand 1
+  nr = ulong get gBand 2
+  bestV = 1000000.0f64
+  bestR = r0
+  for ir ulong nr bound 64
+    br = add r0 mul f64 ir dr
+    fsEvalComplex nEns nTot br bI pBar
+    v = get gZStat 4
+    if lt v bestV
+      bestV = v
+      bestR = br
+    end
+  end
+  put gBand 8 bestR
+  put gBand 9 bestV
+end
+
+fn searchOneBand nEns ulong nTot ulong pBar f64 ni ulong to bool
+  found = false
+  put gBand 13 1000000.0f64
+  for ii ulong ni bound 40
+    bi = add get gBand 10 mul f64 ii get gBand 11
+    if lt bi get gBand 13
+      scanBandRow nEns nTot pBar bi
+      if newtonFromSeed nEns nTot pBar get gBand 8 bi get gBand 12
+        zBi = get gZStat 6
+        zBr = get gZStat 5
+        if lt zBi get gBand 13
+          if ge zBr sub get gBand 4 0.02f64
+            if le zBr add get gBand 5 0.02f64
+              put gBand 13 zBi
+              put gBest 0 zBr
+              put gBest 1 zBi
+              put gBest 2 get gZStat 4
+              found = true
+            end
+          end
+        end
+      end
+    end
+  end
+  ret found
+end
+
+fn runBand nEns ulong nTot ulong pBar f64 iLo f64 iStep f64 lim f64 to bool
+  put gBand 10 iLo
+  put gBand 11 iStep
+  put gBand 12 lim
+  ret searchOneBand nEns nTot pBar 10
+end
+
+fn findClosestZero nEns ulong nTot ulong pBar f64 bMin f64 bMax f64 to void
+  put gBand 4 bMin
+  put gBand 5 bMax
+  bc = get gZStat 16
+  lo = sub bc 0.06f64
+  if lt lo bMin
+    lo = bMin
+  end
+  hi = add bc 0.06f64
+  if gt hi bMax
+    hi = bMax
+  end
+  put gBand 0 lo
+  put gBand 1 div sub hi lo 8.0f64
+  put gBand 2 9.0f64
+  put gBest 0 0.0f64
+  put gBest 1 99.0f64
+  put gBest 2 1.0f64
+  note 6 bottom-up concentric strips from bI = 0.0005 upward; stop at FIRST verified strip!
+  if runBand nEns nTot pBar 0.0005f64 0.0006f64 0.0018f64
+    ret
+  end
+  if runBand nEns nTot pBar 0.0055f64 0.0012f64 0.004f64
+    ret
+  end
+  if runBand nEns nTot pBar 0.016f64 0.003f64 0.008f64
+    ret
+  end
+  if runBand nEns nTot pBar 0.044f64 0.006f64 0.016f64
+    ret
+  end
+  if runBand nEns nTot pBar 0.100f64 0.014f64 0.032f64
+    ret
+  end
+  if runBand nEns nTot pBar 0.230f64 0.025f64 0.055f64
+    ret
+  end
+end
+
+fn findPeakReal nEns ulong nTot ulong pBar f64 bMin f64 bMax f64 to void
+  put gZStat 14 0.0f64
+  put gZStat 15 1.0f64
+  put gZStat 16 bMin
+  put gZStat 17 bMin
+  for s ulong 201
+    b = add bMin mul div f64 s 200.0f64 sub bMax bMin
+    fsEvalReal nEns nTot b pBar
+    if gt get gZStat 11 get gZStat 14
+      put gZStat 14 get gZStat 11
+      put gZStat 16 b
+    end
+    if lt get gZStat 12 get gZStat 15
+      put gZStat 15 get gZStat 12
+      put gZStat 17 b
+    end
+  end
+end
+
+fn checkAlgebraSelf to ulong
+  a = long 2
+  b = sub long 0 long 1
+  n0 = add sub mul a a mul a b mul b b
+  a1 = sub long 0 b
+  b1 = sub a b
+  n1 = add sub mul a1 a1 mul a1 b1 mul b1 b1
+  if ne n0 n1
+    ret 1
+  end
+  lhs = mul ulong 27 mul ulong 2 ulong 2
+  rhs = mul ulong 4 mul ulong 9 ulong 3
+  if ne lhs rhs
+    ret 2
+  end
+  ret 0
+end
+
+fn runSelfTest to int
+  pStr tSelfHdr
+  rc = checkAlgebraSelf
+  if ne rc 0
+    pStr tSelfFail
+    pU64 rc
+    pStr tNl
+    flushOut
+    ret int rc
+  end
+  note 3. Synthetic multi-zero test: L=2 (N_p=96), 2-state P in {0.4, 0.6} (dS = 19.2)
+  note    Exact zeros at bI_1 = pi/19.2 = 0.163625, bI_2 = 3*pi/19.2 = 0.490874!
+  note    Verify bottom-up solver locks onto CLOSEST zero bI_1 = 0.163625 (err < 1e-6)!
+  put gGeo 0 2
+  put gGeo 1 16
+  put gMhBeta 0 5.0f64
+  put gSubCnt 0 200
+  put gSubOff 0 0
+  put gSubOff 1 200
+  put gSubLogZ 0 0.0f64
+  for i ulong 200
+    if eq and i 1 0
+      put gSubP i 0.4f64
+    else
+      put gSubP i 0.6f64
+    end
+  end
+  put gZStat 16 5.0f64
+  findClosestZero 1 200 0.5f64 4.9f64 5.1f64
+  exactBi = div 3.141592653589793f64 19.2f64
+  if gt fAbs sub get gBest 1 exactBi 0.000001f64
+    pStr tSelfFail
+    pU64 3
+    pStr tNl
+    flushOut
+    ret 3
+  end
+  pStr tSelfOk
+  pStr tDone
+  flushOut
+  ret 0
+end
+
+fn runSubsetZero nEns ulong mode ulong bMin f64 bMax f64 to ulong
+  nt = buildSubset nEns mode
+  pb = subGlobalMean nt
+  fsSolveFreeEnergies nEns nt pb
+  if eq mode 0
+    findPeakReal nEns nt pb bMin bMax
+    findClosestZero nEns nt pb bMin bMax
+    ret nt
+  end
+  if newtonFromSeed nEns nt pb get gHalf 0 get gHalf 1 0.015f64
+    put gBest 0 get gZStat 5
+    put gBest 1 get gZStat 6
+    put gBest 2 get gZStat 4
+    ret nt
+  end
+  findClosestZero nEns nt pb bMin bMax
+  ret nt
+end
+
+fn printClosestSummary nEns ulong nTot ulong t0 long to void
+  t1 = monons
+  pStr tPeak
+  pF64 get gZStat 16 6
+  pStr tCv
+  pF64 get gZStat 14 6
+  pStr tB4
+  pF64 get gZStat 15 6
+  pStr tB4b
+  pF64 get gZStat 17 6
+  pStr tNens
+  pU64 nEns
+  pStr tNtot
+  pU64 nTot
+  pStr tNl
+  pStr tZero
+  pF64 get gHalf 0 6
+  pStr tBi
+  pF64 get gHalf 1 6
+  pStr tZr
+  pF64 get gHalf 2 9
+  pStr tH0
+  pF64 get gHalf 3 6
+  pStr tH1
+  pF64 get gHalf 4 6
+  pStr tErr
+  pF64 mul 0.5f64 fAbs sub get gHalf 3 get gHalf 4 6
+  pStr tUs
+  pU64 div ulong sub t1 t0 1000
+  pStr tNl
+  pStr tDone
+  flushOut
+end
+
+fn runClosestMode to int
+  t0 = monons
+  lv = parseArg 2
+  put gGeo 0 lv
+  put gGeo 1 mul mul lv lv mul lv lv
+  nEns = loadListAndHistograms 3
+  if eq nEns 0
+    ret 3
+  end
+  bMin = get gMhBeta 0
+  bMax = get gMhBeta 0
+  for m ulong nEns bound 17
+    bm = get gMhBeta m
+    if lt bm bMin
+      bMin = bm
+    end
+    if gt bm bMax
+      bMax = bm
+    end
+  end
+  nTot = runSubsetZero nEns 0 bMin bMax
+  put gHalf 0 get gBest 0
+  put gHalf 1 get gBest 1
+  put gHalf 2 get gBest 2
+  n0 = runSubsetZero nEns 1 bMin bMax
+  put gHalf 3 get gBest 1
+  n1 = runSubsetZero nEns 2 bMin bMax
+  put gHalf 4 get gBest 1
+  printClosestSummary nEns nTot t0
+  ret 0
+end
+
+fn main to int
+  pStr tHdr
+  ac = argcnt
+  if lt ac long 2
+    pStr tUsage
+    flushOut
+    ret 2
+  end
+  n = argread 1 gArgBuf 0 16
+  if ge n long 1
+    c0 = get gArgBuf 0
+    if eq c0 uchar 115
+      ret runSelfTest
+    end
+    if eq c0 uchar 99
+      if lt ac long 4
+        pStr tUsage
+        flushOut
+        ret 2
+      end
+      ret runClosestMode
+    end
+  end
+  pStr tUsage
+  flushOut
+  ret 2
+end

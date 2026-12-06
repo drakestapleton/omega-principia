@@ -433,6 +433,7 @@ $ROOT/paper/su3_polyakov_debye_free_energy.omp
 $ROOT/paper/su3_balaban_8path_k1_beta6.omp
 $ROOT/paper/su3_mm_osrp_gap_m5.omp
 $ROOT/paper/su3_landau_ghost_taylor_coupling.omp
+$ROOT/paper/su3_middle_canyon_unified_synthesis.omp
 "
 
 for c in $CAPSULES; do

@@ -463,6 +463,7 @@ $ROOT/paper/yang_mills_su3_balaban_small_field_bridge_discharge.omp
 $ROOT/paper/su3_balaban_3step_rec15_unified_capstone.omp
 $ROOT/paper/su3_balaban_mayer_polymer_activity_rg16.omp
 $ROOT/paper/yang_mills_su3_balaban_volume_uniform_mayer_reexpansion.omp
+$ROOT/paper/sieve_erdos_1pflop.omp
 "
 
 for c in $CAPSULES; do

@@ -473,6 +473,7 @@ $ROOT/paper/su3_plaquette4_uniform_lower_bound.omp
 $ROOT/paper/phase4_records_1pflop.omp
 $ROOT/paper/su3_balaban_3op_lw_mayer_rg16.omp
 $ROOT/paper/su3_gb10_v6_equil_symanzik2op_rg16.omp
+$ROOT/paper/su3_balaban_nonlocal_cov_mayer_rg16.omp
 "
 
 for c in $CAPSULES; do

@@ -390,6 +390,7 @@ $ROOT/paper/su3_sub2x_z2s_sub3p4x_l1fp_canyon.omp
 $ROOT/paper/su3_mm_osrp_bootstrap.omp
 $ROOT/paper/su3_thooft_z3_vortex_canyon.omp
 $ROOT/paper/su3_mm_osrp_gap_m2.omp
+$ROOT/paper/su3_fisher_zeros_analyticity_canyon.omp
 "
 
 for c in $CAPSULES; do

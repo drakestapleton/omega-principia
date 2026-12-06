@@ -408,6 +408,7 @@ $ROOT/paper/yang_mills_su3_balaban_haar_jacobian.omp
 $ROOT/paper/su3_dmcg_center_dominance.omp
 $ROOT/paper/su3_wilson_flow_topology.omp
 $ROOT/paper/yang_mills_su3_balaban_polymer_reblock.omp
+$ROOT/paper/su3_mag_monopole_dominance.omp
 "
 
 for c in $CAPSULES; do

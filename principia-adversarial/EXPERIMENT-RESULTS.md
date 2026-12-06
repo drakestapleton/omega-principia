@@ -1,6 +1,6 @@
 # EXPERIMENT-RESULTS — what was run, with what, and what came out
 
-All runs: one cloud container, `Linux 6.18 x86_64`, 4 CPU cores, 16 GB RAM, **no GPU**
+All runs: one cloud container, `Linux 6.18 x86_64`, 4 CPU cores, 16 GB (15.7 GiB) RAM, **no GPU**
 (`nvidia-smi` absent). Base repository commit `694c74b85d1f4c0380ee3e7a2717dad80cbe5101`.
 Date 2026-12-06 (UTC). Raw outputs are in `receipts/`; nothing in this file is quoted from memory.
 
@@ -26,18 +26,22 @@ GPU execution: **NOT_RUN** (no hardware in this environment). No GPU result is r
 cd principia-adversarial/lean && lake exe cache get && lake build
 ```
 
-Receipt `receipts/lean_principia_build.txt`: `LAKE_BUILD_RC=0`, 8658 jobs, 477 s (Mathlib
-pre-built). 24 `#print axioms` lines, every one `[propext, Classical.choice, Quot.sound]`.
-Source scan for `sorry`, `admit`, `axiom` declarations, `native_decide`: 0 matches.
+Receipt `receipts/lean_principia_build.txt`: `LAKE_BUILD_RC=0`, 8658 jobs (Mathlib pre-built; the
+first full build of the three modules took 477 s). 26 `#print axioms` lines, every one
+`[propext, Classical.choice, Quot.sound]`. Source scan for `sorry`, `admit`, `axiom` declarations
+and `native_decide`: 0 code matches (the scan and its result are in the receipt).
 
-| File | SHA-256 | Theorems (axiom-audited) |
+| File | Theorems (axiom-audited) | Level |
 |---|---|---|
-| `HiddenSlowMode.lean` | `8be81c52…3f9c` | 10 |
-| `DenseDecayBridge.lean` | `0f2118f2…683f` | 6 |
-| `KnabeGibbsBridge.lean` | `35ec8ba9…3a9e` | 8 |
+| `HiddenSlowMode.lean` | 10 | real sequences (spectral data of one observable) |
+| `DenseDecayBridge.lean` | 6 | bounded symmetric operators on a real Hilbert space |
+| `KnabeGibbsBridge.lean` | 10 | vectors and orthogonal projections, finite index set |
 
-Negative controls proved in Lean: `neg_ctrl_contraction_fails_at_t1`, `neg_ctrl_finite_horizon`,
-`neg_ctrl_kappa_one_no_gap`, `neg_ctrl_pair_equality`.
+File hashes are in the receipt. Negative controls and sharpness lemmas proved in Lean:
+`neg_ctrl_contraction_fails_at_t1`, `neg_ctrl_finite_horizon`, `neg_ctrl_kappa_one_no_gap`,
+`pair_bound_attained`. An earlier "negative control" (`neg_ctrl_pair_equality`) was an algebraic
+identity true for every `c` and proved nothing about sharpness; the independent review caught it
+and it was replaced.
 
 ## E2. Lean: rebuild of upstream headline modules — EXERCISED (completed, exit code 0)
 
@@ -128,9 +132,12 @@ python3 experiments/u1_free_photon.py
 Receipt `u1_free_photon.txt`. `32³×128`: `β·C_F(0) = 0.499999`, `β·C_F(1) = 0.068874`;
 `r_F(t)`, `t = 0..9`: 0.1377, 0.1619, 0.2028, 0.2674, 0.3515, 0.4367, 0.5081, 0.5633, 0.6057, 0.6390.
 `16³×64` gives 0.1377, 0.1618, 0.2023 for `t = 0..2`. Cosine-plaquette ratio at large β: 0.019 at
-`t = 0`, 0.026 at `t = 1`, 0.19 at `t = 5`. `t⁴·β·C_F(t)` approaches a constant near 0.10 (power law).
+`t = 0`, 0.026 at `t = 1`, 0.19 at `t = 5`. `t⁴·β·C_F(t)` = 0.1056, 0.1029, 0.1003, 0.0977 at
+`t = 8..11`: still drifting down through the continuum value `1/π² = 0.1013`, no clean plateau
+(power law, with finite-size distortion).
 
-Limits: Gaussian (non-compact) model; ratios at `t ≳ 10` are affected by the finite time extent.
+Limits: Gaussian (non-compact) model; the drift at large `t` comes from the finite spatial extent
+(lowest momentum `2π/32`).
 
 ## E6. Finite-size criterion, 2D Ising calibration — EXERCISED (exploratory)
 
@@ -264,7 +271,7 @@ re-evaluated on 30². Non-central fields and SU(3) block gaps: **NOT_RUN**.
 
 | Item | Status |
 |---|---|
-| New Lean modules (3 files, 24 audited theorems) | QUALIFIED |
+| New Lean modules (3 files, 26 audited theorems) | QUALIFIED |
 | Omega exact certificate | QUALIFIED |
 | Upstream headline rebuild (4 modules) | EXERCISED: exit code 0, standard axioms only |
 | `Z_N`, photon, Ising, U(1), SU(2), SU(3)-coefficient and SU(3) central-field numerics | EXERCISED (exploratory) |

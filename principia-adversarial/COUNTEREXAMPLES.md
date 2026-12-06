@@ -6,10 +6,11 @@ Target: the inference behind Paper #404's "`β = 0.5` single-plaquette one-step 
 **Result.** The inference is invalid, at three levels of concreteness:
 
 1. an exact abstract counterexample (machine-checked in Lean, and in seeded Omega);
-2. a general theorem: no finite-horizon data on finitely many observables bounds a gap from below;
+2. scalar spectral-data theorems (Lean): a one-step ratio fixes nothing about the asymptotic
+   rate, and a slow mode of arbitrarily small weight changes no correlator value by more than ε;
 3. two gauge-theory realizations that satisfy reflection positivity, gauge invariance and loop
    equations of the same type, where the one-step plaquette ratio is tiny while the full-space
-   contraction constant is ≈ 1 (finite `Z_3`/`Z_2` gauge theory, exact numerics) or the theory is
+   contraction constant is ≈ 1 (finite `Z_3`/`Z_2` gauge theory, full-spectrum float64 numerics) or the theory is
    exactly massless (free lattice photon, model calculation).
 
 None of this is a counterexample to the SU(3) theory having a gap. It shows that the listed
@@ -40,19 +41,24 @@ The `0.60` contraction holds for exactly one step and already fails at the next.
 
 ## 2. The general statements (Lean, `lean/HiddenSlowMode.lean`)
 
-All unconditional; axioms `[propext, Classical.choice, Quot.sound]` only.
+All unconditional; axioms `[propext, Classical.choice, Quot.sound]` only. Scope: these are
+statements about real sequences `C(t) = Σ w_k λ_k^t` (spectral data of one observable), not about
+operators or several observables at once. The operator-level versions of log-convexity and ratio
+monotonicity are `log_convex` and `ratio_mono` in `lean/DenseDecayBridge.lean`.
 
 * **`one_step_ratio_no_gap`.** For every `0 < q < s < 1` there is a two-mode correlator with
   nonnegative weights, nonnegative spectrum, `C(0) = 1`, one-step ratio **exactly** `q`, and
-  asymptotic ratio `s`. Letting `s → 1` at fixed `q` makes the mass arbitrarily small.
+  asymptotic ratio `s` (the witness has modes `0` and `s`, so the transfer operator has a kernel). Letting `s → 1` at fixed `q` makes the mass arbitrarily small.
 * **`ratio_tendsto_hidden`.** Take *any* correlator decaying at rate `a`. Adding spectral weight
   `ε > 0` at `s > a` forces the asymptotic ratio to `s`, however small `ε` is.
 * **`hidden_mode_uniformly_small`.** That perturbation changes every `C(t)` by at most `ε`. So any
   finite set of correlator values, known to any finite precision, is consistent with a slow mode
-  arbitrarily close to 1.
-* **`corr_log_convex`.** `C(t+1)² ≤ C(t)·C(t+2)`: ratios are non-decreasing. An upper bound on the
+  arbitrarily close to 1. (The perturbation changes `C(0)` by ε too; it does not preserve exact
+  identities among the values.)
+* **`corr_log_convex`** (two-mode case; the general case is Cauchy–Schwarz for a positive spectral
+  measure). `C(t+1)² ≤ C(t)·C(t+2)`: ratios are non-decreasing. An upper bound on the
   first ratio is the weakest of all the ratio bounds.
-* **`one_step_ratio_le_top`.** What a one-step ratio does give: `C(1)/C(0)` is a *lower* bound on
+* **`one_step_ratio_le_top`** (two-mode case). What a one-step ratio does give: `C(1)/C(0)` is a *lower* bound on
   the top of the spectral support, hence an *upper* bound on the mass.
 
 Paper #404 itself proves the log-convexity (`C_c(1)² ≤ C_c(0)·C_c(2)` on the torus), so within its
@@ -95,13 +101,19 @@ ratio of the centered single-plaquette operator.
 Reading:
 
 * At every coupling the one-step plaquette ratio satisfies a "contraction" far stronger than 0.60.
-* For β ≳ 1.1 the full-space contraction constant is within 10⁻¹–10⁻⁵ of 1. The slow modes are the
+* On the deconfined side the full-space contraction constant approaches 1: `1 − q = 0.17` at
+  β = 1.1, `0.04` at 1.3, `10⁻³` at 2.0, `10⁻⁵` at 3.0. The slow modes are the
   **electric-flux sectors**: states carrying centre flux around the torus. Every contractible
   Wilson loop commutes with the centre symmetry, so acting on the vacuum it never leaves the
   zero-flux sector. These modes are invisible to *every* local loop observable, not just the
   plaquette — an exact gauge-theory realization of the hidden mode of §1.
 * Their degeneracy with the vacuum sharpens with `L` (compare `2×2`: 0.985 at β = 2; `3×3`: 0.99885),
   the finite-volume signature of deconfinement.
+* **Small-torus caveat.** On the confined side (β ≲ 0.9) the flux sector also has the larger
+  eigenvalue in these tables, but that is an artefact of `L ≤ 4`: at strong coupling a winding loop
+  costs `u^L` and a plaquette `u⁴`, so for `L < 4` the torelon is trivially lighter. It is not
+  evidence of a hidden slow mode at large `L`, where the torelon decays like `exp(−σL)`. The
+  hidden-mode statement rests on the deconfined-side rows.
 * Even inside the zero-flux sector, near the transition (β ≈ 0.9–1.1) the plaquette ratios climb
   with `t` (0.076, 0.092, 0.114, 0.135 at β = 0.9) toward `q_vac = 0.166`: slow modes hidden from the
   one-step ratio exist within the vacuum sector too.
@@ -119,11 +131,14 @@ calculation, exact for the Gaussian measure). For the spatial plaquette at time 
 | field-strength ratio `C_F(t+1)/C_F(t)` | 0.138 | 0.162 | 0.203 | 0.267 | 0.437 | 0.639 |
 | cos-plaquette ratio (β → ∞) | 0.019 | 0.026 | 0.041 | 0.072 | 0.191 | 0.408 |
 
-(`32³×128`; the first three columns agree with `16³×64` to three digits.) `t⁴·C_F(t)` tends to a
-constant: power-law decay, zero mass. The one-step ratio is 0.019 — thirty times stronger than the
+(`32³×128`; on `16³×64` the first three field-strength ratios are 0.1377, 0.1618, 0.2023.)
+`t⁴·β·C_F(t)` falls slowly from 0.106 to 0.098 over `t = 8..11` around the continuum value
+`1/π² = 0.1013` (no clean plateau; the drift is a finite-spatial-size effect): power-law decay,
+zero mass. The one-step ratio is 0.019 — thirty times stronger than the
 0.60 of #404 — in a theory with **no gap**. Compact U(1) in four dimensions is rigorously known to
-have a massless phase at weak coupling (Guth 1980; Fröhlich–Spencer 1982); the numbers here are the
-Gaussian-model values and are not claimed as theorems about the compact theory.
+have a massless phase at weak coupling in the Villain form (Guth 1980; Fröhlich–Spencer 1982) and
+is expected to for the Wilson form; the numbers here are the Gaussian-model values and are not
+claimed as theorems about the compact theory.
 
 ### 3c. Answer
 

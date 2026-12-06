@@ -5,9 +5,13 @@ the consolidated classification is in §4. Statuses follow the project vocabular
 (`QUALIFIED`, `EXERCISED`, `IMPLEMENTED`, `PROPOSED`, `FAIL`, `BLOCKED`, `NOT_RUN`).
 
 **Headline.** One of the five papers contains a genuine theorem about the lattice theory's
-transfer operator (#392). The other four do not support what their titles suggest:
-#404's β = 0.5 "contraction" is an abstract implication whose hypotheses are never instantiated;
-#414's renormalization-group operator is a hand-written affine map on abstract site activities with
+transfer operator (#392). The other four establish less than a reader looking for mass-gap
+progress might take from them. #404 is candid about its scope — its abstract says the β = 0.5
+contraction is single-plaquette-channel only and conditional on `FeasibleSysB` — and its
+unconditional box lower bounds stand; what the audit adds is that no `FeasibleSysB` term is ever
+constructed, that the theorem's hypotheses mix the free box and the torus, and that a one-step
+channel contraction constrains the gap from the wrong side (`COUNTEREXAMPLES.md`).
+#414's renormalization-group operator is a hand-written recursion on abstract site activities with
 no formal link to the blocked Wilson measure; #415 and #417 are numerics whose Lean files check
 arithmetic on recorded numbers. None of the five addresses the continuum limit, and each paper's
 own scope table says so.
@@ -18,7 +22,7 @@ own scope table says so.
 
 | Item | Value |
 |---|---|
-| Machine | cloud container, x86_64, 4 vCPU, 15 GiB RAM, **no GPU** (`nvidia-smi` absent) |
+| Machine | cloud container, x86_64, 4 vCPU, 16 GB (15.7 GiB) RAM, **no GPU** (`nvidia-smi` absent) |
 | `omega-principia` | commit `694c74b`, branch `claude/peaceful-planck-977oah` |
 | `drakestapleton/yang` | commit `d19d4b531839b3508be60c9948d1ecf3cc6c7ad5` (shallow clone, read-only) |
 | `yang-mills-group/openai-ym-20261028` | commit `3456e5e75cf8d4cd558955a5c7638fba2d68f464` (shallow clone, read-only) |
@@ -73,7 +77,7 @@ lines were emitted (modules replayed from cache are counted in both) and the onl
 (`su3_w1_tight_unconditional_spectral_mass_gap_at_0451`,
 `su3_beta05_effective_mass_contraction_real`). Receipt: `receipts/lean_headline_rebuild.txt`.
 
-Source-level hygiene, by reading and grep over all 98 `yang` proofs: no `axiom`, `sorry`,
+Source-level hygiene, by reading and grep over all 98 `yang` Lean files (96 in `proofs/`, 2 in `scripts/`): no `axiom`, `sorry`,
 `native_decide`, `opaque`, `unsafe` or `implemented_by` in code (only in prose/comments).
 `Challenge.lean` upstream contains a `sorry` but is not imported by this chain.
 
@@ -138,8 +142,10 @@ theorem su3_beta05_effective_mass_contraction_real
 * **No measure appears.** `C1` is an arbitrary real; `sA`, `sB` are abstract 64-slot vectors
   satisfying linear and quadratic constraints.
 * **Never instantiated.** The theorem's name occurs only at its definition and its `#print axioms`
-  line. No term of type `FeasibleSysB` is constructed anywhere (the only other occurrence is a
-  hypothesis at `SU3MakeenkoMigdalCerts.lean:1046`).
+  line. No term of type `FeasibleSysB` is constructed anywhere: its 20 occurrences are the
+  structure definition, hypotheses (`SU3MakeenkoMigdalCerts.lean:1046`, `1949–1977`;
+  `SU3MakeenkoMigdalMathlib.lean:6869–6876`, `6930`) and one ∀-statement (`:7146`). The paper's
+  abstract states this conditionality; the audit confirms it is not discharged.
 * **The pieces do not combine.** `FeasibleSysA` is proved for the free-boundary box
   (`wilsonBox_feasibleSysA`); the Schwinger–Dyson ratio `hSD` is proved for the periodic torus.
   On the torus, SysA still needs the unproved `hRext`.
@@ -185,7 +191,8 @@ def su3TwoLoopBalaban33Op : TwoComponentBalaban33Op where
 * **The "RG step" is defined, not derived.** The state is
   `ℝ × UniformPolymerActivity × UniformPolymerActivity`; in `blockConflict33Geometry` a "polymer" is
   a single site, so an activity is a bounded complex function on sites. `nextSF`/`nextLF` are
-  hand-written affine maps; their contraction is the triangle inequality plus `norm_num`.
+  hand-written maps (a factor `c₁ + c₂` with `c₂ ∝ ‖K‖`, so norm-dependent, not derived from any
+  integral); their contraction is the triangle inequality plus `norm_num`.
 * **The β-flow is postulated.** `nextBeta` inserts the textbook one- and two-loop coefficients by
   hand. "`R_Λ` preserved within `exp(±1/10000)`" is calculus on that real sequence, independent of
   any measure.

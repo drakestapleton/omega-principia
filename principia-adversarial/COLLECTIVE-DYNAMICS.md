@@ -40,7 +40,7 @@ coupling must prove both.
 | `Z_3` gauge theory, weak coupling (measured, finite volume) | no (perimeter law) | yes (discrete group, no massless mode) | **no** (`q → 1`) |
 | 4D compact U(1), weak coupling (literature: Guth; Fröhlich–Spencer) | no | **no** (photon) | no |
 | Pure gauge theory × decoupled massless scalar (trivial construction) | yes | **no** | no |
-| SU(3) Wilson, `β ≤ 0.451` (Lean-verified upstream) | yes | yes | yes |
+| SU(3) Wilson, `β ≤ 0.451` | yes (literature: Osterwalder–Seiler strong-coupling area law; not in the Lean suite) | yes | yes (the Lean-verified statement of #392) |
 
 The first row is a gap without confinement; the third is confinement (of the gauge factor) without
 a gap. Neither implication holds without using more of the structure. For pure SU(3) the two are
@@ -54,13 +54,14 @@ plaquettes) and `K` the product over links of convolution with the one-link heat
 * In the spin-network (character) basis `K` is **diagonal**: a network with representation `λ_ℓ` on
   link `ℓ` has eigenvalue `∏_ℓ u_{λ_ℓ}(β)`, where `u_λ` is the normalized character coefficient of
   `exp(β Re tr U / 3)`. (derived)
-* The largest non-trivial gauge-invariant eigenvalue of `K` is a single fundamental plaquette:
-  `u₃(β)⁴`. **Measured**: `u₃(6.0) = 0.4225`, so `u₃⁴ = 0.0319`; `u₃ ≥ u₈, u₆, u₁₀, u₁₅` on
+* The largest non-trivial gauge-invariant eigenvalue of `K` is `u₃(β)^min(4, L)`: a single
+  fundamental plaquette (`u₃⁴`) for `L ≥ 4`, a fundamental winding loop (`u₃^L`) on smaller tori —
+  assuming `u₃ = max_λ u_λ`, which was checked numerically against four other representations only. **Measured**: `u₃(6.0) = 0.4225`, so `u₃⁴ = 0.0319`; `u₃ ≥ u₈, u₆, u₁₀, u₁₅` on
   `0.05 ≤ β ≤ 30`.
 * `M` is a bounded multiplication operator. In the same basis it is a hopping operator: it adds or
   removes a fundamental loop around a plaquette (fusion rules).
 
-So `K` alone would give `‖QKQ‖ = 0.032` at β = 6, a mass of 3.4 in lattice units, while the actual
+So `K` alone would give `‖QKQ‖ = 0.032` at β = 6 (for `L ≥ 4`), a mass of 3.4 in lattice units, while the actual
 lattice glueball mass there is below 1 and decreases like `exp(−1.196 β)`. The closing of the gap
 toward the continuum is therefore **not** visible in either factor separately. It is a collective
 effect: the true vacuum is a coherent superposition of arbitrarily many loops, and the lowest
@@ -69,7 +70,7 @@ excitation is a long-wavelength modulation of that condensate.
 This explains the range of every "contraction of `K` beats growth of `M`" argument — Dobrushin,
 Wasserstein, cluster expansion, and the pair criterion of `OPERATOR-BRIDGE.md` alike. They treat
 `M` as a perturbation of a product state. They work while the vacuum is close to the product
-(strong-coupling) vacuum and must fail before the crossover. The repository's `β ≤ 0.451` is of this
+(strong-coupling) vacuum and are expected to fail before the crossover. The repository's `β ≤ 0.451` is of this
 type, and so is the pair criterion studied here, whose reach is at most `β ≈ 0.71`.
 
 ## 4. Makeenko–Migdal as a coupled hierarchy
@@ -86,8 +87,8 @@ Three structural facts:
 1. **It is an infinite linear system on multi-loop space, not on single loops.** At finite `N` the
    splitting terms are `⟨W(C₁)W(C₂)⟩`, not products of expectations; closing the system on single
    loops is the large-`N` factorization, unavailable at `N = 3`. Paper #404's finite systems
-   (`FeasibleSysA/B`) are a truncation of this hierarchy; no feasible point of the larger system is
-   constructed there (see `ADVERSARIAL-AUDIT.md`).
+   (`FeasibleSysA/B`) are a truncation of this hierarchy; a feasible point of SysA is constructed for
+   the free-boundary box, none for SysB (see `ADVERSARIAL-AUDIT.md`).
 2. **Diagonal and off-diagonal parts both scale with the loop length.** The Casimir term is
    `∝ |C|`; the deformation term is `∝ β·|C|·2(d−1)/2N`. The hierarchy is a contraction, and
    determines the expectations, only when `β` is small compared with the Casimir — the radius of
@@ -95,15 +96,18 @@ Three structural facts:
    solution by iteration; positivity constraints must be added (the loop-equation bootstrap in the
    literature does exactly this, and obtains bounds on loop expectations, not on spectral gaps).
 3. **Loop equations are stationarity conditions, and stationarity carries no rate.** They state
-   `⟨𝓛 F⟩ = 0` for the Langevin/heat-bath generator `𝓛` and all loop functionals `F`: the measure is
-   invariant. A mass gap is a statement about the *spectrum* of the dynamics on the complement of
-   the constants, not about its invariant state. Any number of exact one-time identities is
-   compatible with an arbitrarily slow mode (`lean/HiddenSlowMode.lean`).
+   `⟨𝓛 F⟩ = 0` for the Langevin generator `𝓛` and all loop functionals `F`: the measure is invariant.
+   A mass gap is a statement about the *spectrum* of a dynamics on the complement of the
+   constants, not about its invariant state. The `Z_3` and free-photon examples of
+   `COUNTEREXAMPLES.md` satisfy their own loop equations exactly and have `‖QTQ‖ → 1` or no gap.
 
-The natural strengthening is therefore to pass from "`μ` is annihilated by `𝓛*`" to "`𝓛` has a gap on
-`L²(μ)`" — a Poincaré inequality on loop space. That is the object bounded by the finite-size
-criteria of `OPERATOR-BRIDGE.md`; a gap of `𝓛` implies exponential clustering and hence a transfer
-gap in every sector, flux sectors included.
+The natural strengthening is therefore to pass from "`μ` is invariant" to "a local reversible
+dynamics with invariant measure `μ` has a gap on `L²(μ)`" — a Poincaré inequality. Two such dynamics
+should be kept apart: the Langevin diffusion (whose stationarity gives the loop equations; no
+strict finite propagation speed) and the single-link heat-bath dynamics (bounded jumps, finite
+propagation speed). The finite-size criteria of `OPERATOR-BRIDGE.md` bound the heat-bath generator;
+its gap implies exponential clustering and hence a transfer gap in every sector, flux sectors
+included. No statement about the Langevin gap is made here.
 
 ## 5. Variational bounds point the wrong way
 
@@ -131,7 +135,7 @@ produces a lower bound.
 |---|---|---|
 | Sector-resolved gap: prove `q_vac` and `q_e` separately | They have different physics (glueball vs string tension); `q_e` is accessible to centre-vortex / 't Hooft-loop duality arguments | PROPOSED |
 | Poincaré inequality on loop space (gap of `𝓛`) | Upgrades loop equations from stationarity to dynamics; has a finite-size criterion | abstract criterion PROVED; SU(3) hypothesis open beyond strong coupling |
-| Criteria restricted to typical rather than worst-case boundary conditions | Worst-case (frustrated) boundaries are what kills the block criterion (U(1) experiment) while being exponentially rare | PROPOSED; no formulation proved |
+| Criteria restricted to typical rather than worst-case boundary conditions | Worst-case (frustrated) boundaries are what kills the block criterion (U(1) experiment) while being atypical (their probability was not quantified) | PROPOSED; no formulation proved |
 | Cubic invariant of SU(3) (`3 ⊗ 3 ⊗ 3 ∋ 1`, `E[(Re tr U)³] = 1/4`) | A structure U(1) and SU(2) lack; it couples the centre-like part of a neighbourhood to link fluctuations at first order | **measured** (`EXPERIMENT-RESULTS.md` E9): it makes ordered and centre-valued neighbourhoods *more* correlated than disordered ones, so it works against local criteria rather than for them |
 | Using non-abelian structure explicitly | Every tool above also applies to U(1), where the conclusion is false at weak coupling; a successful argument must fail for U(1) | necessary condition; no such argument found here |
 

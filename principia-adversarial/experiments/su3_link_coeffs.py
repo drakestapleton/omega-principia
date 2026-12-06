@@ -7,9 +7,11 @@ spectrally accurate for these analytic integrands).
 
 u_lambda = <chi_lambda/d_lambda> under exp((beta/3) Re tr g) dg.  These are
   (i)  the eigenvalues of the normalized single-link kinetic operator K_hat on the lambda-isotypic
-       component: ||Q0 K_hat Q0|| on gauge-invariant states is max_lambda u_lambda^4 (a plaquette loop);
+       component: ||Q0 K_hat Q0|| on gauge-invariant states is max_lambda u_lambda^min(4,L)
+       (a plaquette loop for L >= 4; a winding loop on smaller tori);
   (ii) the ZERO-FIELD maximal correlation of two links sharing a plaquette (pair criterion):
-       c0(beta) = u_3(beta), so the zero-field L2-Dobrushin heuristic reads 18 u_3(beta) < 1.
+       c0(beta) = u_3(beta).  NOTE: zero field is NOT the worst case for SU(3)
+       (see su3_central_field.py), so 18 u_3(beta) < 1 is not a sufficient criterion.
 """
 import numpy as np
 n = 360

@@ -8,15 +8,19 @@ modified.
 * **Not established:** a continuum mass gap, or any SU(3) lattice gap beyond `β ≤ 0.451`.
 * **Confirmed:** Paper #392 is a genuine unconditional theorem (full gauge-invariant slice Hilbert
   space, uniform in volume, `β ≤ 0.451`).
-* **Refuted as an inference:** Paper #404's one-step single-plaquette contraction at `β = 0.5` does
-  not bound a mass gap from below. Proved in general (Lean), certified exactly (Omega), and
-  realized in gauge theories where the one-step ratio is tiny and the full-space contraction
-  constant is 0.999988, or the theory is massless.
-* **Found:** #404's headline theorem is a never-instantiated implication; #414's recursion is not
-  linked to the blocked Wilson measure; #415/#417 are low-statistics numerics with arithmetic-only
-  Lean content.
-* **New, proved (Lean):** dense all-time decay ⇒ `‖QTQ‖ ≤ q` with constants dropping out;
-  finite-size (pair and block) criteria for the gap of the heat-bath generator; negative controls.
+* **One-step contraction carries no gap information.** Paper #404 itself restricts its `β = 0.5`
+  contraction to the single-plaquette channel. This work shows how little that channel constrains:
+  a one-step ratio bounds the mass from *above* only. Lean proves the scalar spectral-data
+  statements (exact for one step; ε-close at all times), Omega certifies the 0.598 → 0.99 instance
+  in exact integers, and gauge-theory examples realize it: one-step ratio `10⁻⁴` with full-space
+  contraction constant 0.999988 (`Z_3`, deconfined side), or a massless theory (free photon).
+* **Found:** #404's contraction theorem is conditional on a `FeasibleSysB` that is never
+  constructed, and its hypotheses mix the free box and the torus; #414's recursion is not linked
+  to the blocked Wilson measure; #415/#417 are low-statistics numerics with arithmetic-only Lean
+  content.
+* **New, proved (Lean):** dense all-time decay ⇒ `‖T‖ ≤ q` with constants dropping out (operator
+  level); finite-size pair and block criteria for the gap of a sum of orthogonal projections
+  (abstract; their application to the heat-bath generator is argued in prose, not formalized).
 * **Own hypothesis, refuted:** the shortcut "zero boundary field is the worst case", which would
   have given the SU(3) criterion `18·u₃(β) < 1` (`β < 0.9289`), holds numerically for U(1) and
   SU(2) but **fails for SU(3)**: admissible central fields raise the pair correlation by up to
@@ -75,11 +79,29 @@ python3 su3_link_coeffs.py
 
 Full list and expected outputs: `EXPERIMENT-RESULTS.md`.
 
+## Status vocabulary
+
+PROPOSED: stated, not tested. IMPLEMENTED: written, not run. EXERCISED: run here, output recorded
+in a receipt. QUALIFIED: exercised, with negative controls and an axiom/hash audit, reproducible
+from the commands given. FAIL: tested and found false. NOT_RUN: not executed. Nothing here is
+MERGED or DEPLOYED, and nothing has been reproduced by a second party.
+
 ## Evidence tiers
 
 Lean = proof of the stated theorem in its stated model. Omega = exact integer certificate.
 Wolfram = independent recomputation. Python = exploratory, never verification. No GPU was
 available; no GPU result is reported.
+
+## Independent review
+
+After the first push, a separate reviewing agent (read-only, no access to the authoring context)
+checked every quoted number against the receipts, every named Lean theorem against its
+statement, the prose arguments, and three upstream theorems against their source. It reported 17
+findings. All were applied: among them the refutation of the zero-field hypothesis (found
+independently by the reviewer and by the author, with agreeing numbers: `18ρ = 0.985` at
+β = 0.70 and `1.012` at β = 0.72), a misstated block-criterion hypothesis, a vacuous negative
+control (replaced), several overclaims, and a too-harsh reading of Paper #404, which is candid
+about its own scope. This is an internal review by an agent, **not** a second-party reproduction.
 
 ## Limits
 

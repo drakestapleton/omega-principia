@@ -24,7 +24,8 @@ One-loop asymptotic freedom for SU(3), `β = 6/g²`, `b₀ = 11/(16π²)`:
 | Scaling region of the Wilson action (literature) | `β ≳ 5.7–6` |
 
 So the lattice gap that a continuum proof must control is of order `exp(−1.196·β)`: at β = 990 it is
-below `10⁻⁵⁰⁰` in lattice units. Any bound of the form "gap ≥ c > 0 uniformly in β" is false, and any
+below `10⁻⁵⁰⁰` in lattice units. Any bound of the form "gap ≥ c > 0 uniformly in β" is expected to be false (asymptotic scaling;
+not itself a theorem), and any
 method whose natural output is an order-one lattice gap can only apply after the lattice has been
 coarsened to the physical scale.
 
@@ -47,7 +48,7 @@ criterion of `OPERATOR-BRIDGE.md` is subject to the same limit (its reach is at 
 ## O2. The ultraviolet analysis is not attached to the Wilson measure (missing link; verified)
 
 Audit finding for Paper #414: the two-loop "Balaban" stability theorem is about a hand-written
-affine recursion on a few real parameters (`su3TwoLoopBalaban33Op`). The blocked Wilson measure
+recursion on a coupling and two site-activity norms (`su3TwoLoopBalaban33Op`). The blocked Wilson measure
 (`multiBlockedWilsonLaw`) is defined in the same development and is never related to that
 recursion; `wilsonLaw` appears in the stability module only in comments.
 
@@ -92,7 +93,7 @@ proof must supply one. This is the dominant obstruction.
 Finite-size criteria and Dobrushin-type conditions are uniform over **all** boundary
 configurations (complete-analyticity type hypotheses). This is stronger than a mass gap of the
 infinite-volume state. In the U(1) block experiment the infimum of the block gap is attained at
-frustrated boundary fields that are exponentially unlikely under the Gibbs measure
+frustrated boundary fields that are atypical under the Gibbs measure (probability not quantified)
 (β = 0.3: `γ = 0.968` at zero field, `0.859` at the worst field found).
 
 At weak coupling, worst-case boundaries are expected to defeat any such condition even if the
@@ -151,9 +152,10 @@ these.
 
 O4, with O2 as its technical face. Everything verified in the repository lives at one of the two
 ends (strong coupling: a genuine theorem; ultraviolet: a model of the expected recursion).
-Nothing rigorous spans the region in between, and the tools at the strong-coupling end are of a
-type that provably also applies to theories that are gapless at weak coupling (U(1)), so they
-cannot be the tools that span it.
+Nothing rigorous spans the region in between. The local criteria studied here do not span it
+either: their hypothesis is uniform over boundary conditions, it already fails for SU(3) near
+β ≈ 0.71 (pair form, central fields), and the same hypothesis fails for U(1) well before its
+massless phase — as it must, which is a consistency check on the criteria, not a route forward.
 
 ## What would count as real progress
 

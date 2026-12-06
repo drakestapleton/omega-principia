@@ -20,13 +20,20 @@ volume-uniform gap to a gap computation on ONE finite block:
                       and `Σ_j c_ij ≤ κ`, then `‖H x‖² ≥ (1 - κ) ⟪x, H x⟫`.
                       This is an `L²` Dobrushin condition; it allows infinite-range couplings.
 * `block_criterion` : if blocks `B_α` each have local gap `γ`, every index lies in exactly `m`
-                      blocks and every non-commuting pair in exactly `m₂` blocks, then
-                      `m₂ ‖H x‖² ≥ (m₂ - m + γ m) ⟪x, H x⟫`, i.e. gap `≥ 1 - (m/m₂)(1 - γ)`.
+                      blocks, and every pair `i ≠ j` satisfies
+                      `n_ij ⟪P_i x, P_j x⟫ ≤ m₂ ⟪P_i x, P_j x⟫` (`n_ij` = number of blocks
+                      containing both), then `m₂ ‖H x‖² ≥ (m₂ - m + γ m) ⟪x, H x⟫`, i.e. gap
+                      `≥ 1 - (m/m₂)(1 - γ)` (`gap_of_block_criterion`).  The pair hypothesis
+                      means: EXACTLY `m₂` blocks for pairs whose inner product can have either
+                      sign (non-commuting projections), AT MOST `m₂` for pairs whose inner
+                      product is nonnegative (commuting projections).  That commuting
+                      projections give a nonnegative inner product is not formalized here.
                       For a chain with blocks of `n` consecutive sites this is Knabe's threshold
                       `γ_n > 1/n`.
 * `gap_on_range`    : `‖H y‖² ≥ g ⟪y, H y⟫` for all `y` (with `H` symmetric, `H ≥ 0`) implies
                       `⟪x, H x⟫ ≥ g ‖x‖²` for every `x` in the range of `H`.
-* `neg_ctrl_*`      : the threshold `κ < 1` is sharp.
+* `neg_ctrl_kappa_one_no_gap`, `pair_bound_attained` : at `κ = 1` no positive gap follows, and
+                      the bound `1 - κ` is attained in the equality case.
 
 These are theorems about abstract families of vectors/operators in a real inner product space.
 Their application to the `SU(3)` Wilson measure requires verifying the local hypothesis
@@ -296,7 +303,48 @@ theorem gap_of_pair_criterion (P : ι → E →L[ℝ] E) (hP : ∀ i, IsProj (P 
     rw [happ]
     exact pair_criterion P hP c κ hsymm hdiag hrow hpair x
 
-/-! ## Negative controls: the threshold is sharp -/
+/-- **Block criterion, operator form.**  `m₂ ‖H x‖² ≥ (m₂ - m + γ m) ⟪x, H x⟫` for `H = Σ P_i`,
+given a local gap `γ` on every block, every index in exactly `m` blocks, and the pair-count
+hypothesis `n_ij ⟪P_i x, P_j x⟫ ≤ m₂ ⟪P_i x, P_j x⟫`. -/
+theorem block_criterion {α : Type*} [Fintype α] (P : ι → E →L[ℝ] E) (hP : ∀ i, IsProj (P i))
+    (B : α → Finset ι) (γ : ℝ) (m m₂ : ℕ)
+    (hlocal : ∀ x a, γ * ∑ i ∈ B a, ‖P i x‖ ^ 2 ≤ ‖∑ i ∈ B a, P i x‖ ^ 2)
+    (hm : ∀ i, (univ.filter (fun a => i ∈ B a)).card = m)
+    (hpairs : ∀ x i j, i ≠ j →
+      ((univ.filter (fun a => i ∈ B a ∧ j ∈ B a)).card : ℝ) * inner ℝ (P i x) (P j x)
+        ≤ (m₂ : ℝ) * inner ℝ (P i x) (P j x)) (x : E) :
+    ((m₂ : ℝ) - m + γ * m) * inner ℝ x (∑ i, P i x) ≤ (m₂ : ℝ) * ‖∑ i, P i x‖ ^ 2 := by
+  rw [inner_sum_proj P hP x]
+  exact block_criterion_vec (fun i => P i x) B γ m m₂ (hlocal x) hm (hpairs x)
+
+/-- **Spectral gap from the block criterion.**  With `m₂ > 0`, on the range of `H = Σ P_i`:
+`⟪H y, H (H y)⟫ ≥ ((m₂ - m + γ m)/m₂) ‖H y‖²`, i.e. gap `≥ 1 - (m/m₂)(1 - γ)`. -/
+theorem gap_of_block_criterion {α : Type*} [Fintype α] (P : ι → E →L[ℝ] E)
+    (hP : ∀ i, IsProj (P i)) (B : α → Finset ι) (γ : ℝ) (m m₂ : ℕ) (hm₂ : 0 < m₂)
+    (hlocal : ∀ x a, γ * ∑ i ∈ B a, ‖P i x‖ ^ 2 ≤ ‖∑ i ∈ B a, P i x‖ ^ 2)
+    (hm : ∀ i, (univ.filter (fun a => i ∈ B a)).card = m)
+    (hpairs : ∀ x i j, i ≠ j →
+      ((univ.filter (fun a => i ∈ B a ∧ j ∈ B a)).card : ℝ) * inner ℝ (P i x) (P j x)
+        ≤ (m₂ : ℝ) * inner ℝ (P i x) (P j x)) (y : E) :
+    (((m₂ : ℝ) - m + γ * m) / m₂) * ‖(∑ i, P i) y‖ ^ 2
+      ≤ inner ℝ ((∑ i, P i) y) ((∑ i, P i) ((∑ i, P i) y)) := by
+  have happ : ∀ x : E, (∑ i, P i) x = ∑ i, P i x := fun x => by
+    simp
+  have hm₂' : (0 : ℝ) < m₂ := by exact_mod_cast hm₂
+  refine gap_on_range (∑ i, P i) ?_ ?_ ?_ y
+  · intro x z
+    rw [happ, happ, sum_inner, inner_sum]
+    exact Finset.sum_congr rfl (fun i _ => (hP i).symm x z)
+  · intro x
+    rw [happ, inner_sum_proj P hP x]
+    exact Finset.sum_nonneg (fun i _ => sq_nonneg _)
+  · intro x
+    rw [happ]
+    have h := block_criterion P hP B γ m m₂ hlocal hm hpairs x
+    rw [div_mul_eq_mul_div, div_le_iff₀ hm₂']
+    linarith
+
+/-! ## Negative controls: sharpness -/
 
 /-- **Negative control (κ = 1 admits zero gap).**  In `ℝ`, `p₁ = 1`, `p₂ = -1` satisfy the pair
 hypothesis with `c₁₂ = 1` (row sum `κ = 1`), yet `‖p₁ + p₂‖² = 0 < Σ‖p_i‖² = 2`.  So no positive
@@ -311,13 +359,18 @@ theorem neg_ctrl_kappa_one_no_gap :
   · simp [p, Fin.sum_univ_two]
   · simp [p, Fin.sum_univ_two]; norm_num
 
-/-- **Negative control (the bound is attained).**  For scalars `p₁ = 1`, `p₂ = -c` with
-`0 ≤ c ≤ 1` the weighted pair inequality `2 p₁ p₂ ≥ -(2c/(1+c²)) (p₁² + p₂²)` holds with
-equality, so the constant in the pair hypothesis cannot be improved for this configuration. -/
-theorem neg_ctrl_pair_equality (c : ℝ) :
-    2 * ((1 : ℝ) * (-c)) = -(2 * c / (1 + c ^ 2)) * ((1 : ℝ) ^ 2 + (-c) ^ 2) := by
-  have h : (1 + c ^ 2) ≠ 0 := by positivity
-  field_simp
+/-- **Equality case of the pair bound.**  If two vectors of equal norm meet the pair hypothesis
+with equality at constant `c` (i.e. `⟪p, q⟫ = -c ‖p‖²`: they sit at angle `arccos(-c)`), then the
+conclusion of the pair criterion holds with EQUALITY at `κ = c`:
+`‖p + q‖² = (1 - c)(‖p‖² + ‖q‖²)`.  So for such a pair the gap bound `1 - κ` cannot be improved.
+(`c = 1` is the configuration of `neg_ctrl_kappa_one_no_gap`.) -/
+theorem pair_bound_attained (p q : E) (c : ℝ) (hn : ‖p‖ = ‖q‖)
+    (hpq : inner ℝ p q = -c * ‖p‖ ^ 2) :
+    (-c * (‖p‖ ^ 2 + ‖q‖ ^ 2) = 2 * inner ℝ p q) ∧
+      ‖p + q‖ ^ 2 = (1 - c) * (‖p‖ ^ 2 + ‖q‖ ^ 2) := by
+  constructor
+  · rw [hpq, ← hn]; ring
+  · rw [norm_add_sq_real, hpq, ← hn]; ring
 
 end Principia.KnabeGibbsBridge
 
@@ -328,4 +381,6 @@ end Principia.KnabeGibbsBridge
 #print axioms Principia.KnabeGibbsBridge.gap_on_range
 #print axioms Principia.KnabeGibbsBridge.gap_of_pair_criterion
 #print axioms Principia.KnabeGibbsBridge.neg_ctrl_kappa_one_no_gap
-#print axioms Principia.KnabeGibbsBridge.neg_ctrl_pair_equality
+#print axioms Principia.KnabeGibbsBridge.block_criterion
+#print axioms Principia.KnabeGibbsBridge.gap_of_block_criterion
+#print axioms Principia.KnabeGibbsBridge.pair_bound_attained

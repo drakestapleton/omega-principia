@@ -13,7 +13,7 @@ are standard mathematics not formalized here, and which are open.
 | Link | Statement | Status |
 |---|---|---|
 | A | all-time, uniform-rate decay on a dense family ⇒ operator-norm bound; constants drop out | **PROVED** (Lean, `DenseDecayBridge.lean`) |
-| B | finite local "angle" checks ⇒ gap of the heat-bath generator, in any volume | **PROVED** as abstract operator theorems (Lean, `KnabeGibbsBridge.lean`) |
+| B | finite local "angle" checks ⇒ gap of a sum of orthogonal projections, for any finite index set | **PROVED** abstractly (Lean, `KnabeGibbsBridge.lean`); the identification with the heat-bath generator and with maximal correlation is prose, not Lean |
 | B→A | heat-bath gap ⇒ exponential clustering ⇒ hypothesis of A for the transfer operator | standard (finite propagation speed); **NOT formalized here** |
 | C | verifying the local hypothesis of B for the SU(3) Wilson measure | rigorous only for β < 0.0742 here; the proposed zero-field shortcut was tested and **FAILED** |
 
@@ -66,17 +66,27 @@ projections (`lean/KnabeGibbsBridge.lean`):
 * **Pair form** (`pair_criterion`, `gap_of_pair_criterion`). If for all `i ≠ j`
   `2⟨P_i x, P_j x⟩ ≥ −c_ij (‖P_i x‖² + ‖P_j x‖²)` and `Σ_j c_ij ≤ κ`, then
   `‖H x‖² ≥ (1 − κ)⟨x, H x⟩`, and on the range of `H`: `⟨Hy, H·Hy⟩ ≥ (1 − κ)‖Hy‖²`.
-  So `spec(H) ⊂ {0} ∪ [1 − κ, ∞)`.
+  That form bound is what Lean proves; it is equivalent to `spec(H) ⊂ {0} ∪ [1 − κ, ∞)` by the
+  spectral theorem (not formalized).
   For conditional expectations, the best `c_ij` is the cosine of the Friedrichs angle between the
   two projections, i.e. the **maximal correlation** of the two links under their joint conditional
   law, worst case over the surrounding configuration; `c_ij = 0` when the links share no plaquette.
-* **Block form** (`block_criterion_vec`). Cover the lattice by translates of a finite block. If
-  every link lies in `m` blocks, every interacting pair lies in at most `m₂`, and each block's local
-  generator has gap `γ` (worst case over boundary conditions), then
-  `m₂·‖Σ p‖² ≥ (m₂ − m + γ m)·Σ‖p‖²`: the global gap is at least `1 − (m/m₂)(1 − γ)`.
-* **Negative controls** (`neg_ctrl_kappa_one_no_gap`, `neg_ctrl_pair_equality`): at `κ = 1` the
-  conclusion fails (`p = (1, −1)`), and the pair constant is attained, so neither can be improved
-  in general.
+  (Derivation, not in Lean: the pair inequality is `S² ≥ (1 − c)S` for `S = P_i + P_j`, whose
+  spectrum by the two-projection decomposition is `{0, 1, 2} ∪ {1 ± cos θ}`. Check: for Ising it
+  gives `ρ = tanh(2J)/2` and reproduces Glauber's exact one-dimensional gap `1 − tanh 2J`.)
+* **Block form** (`block_criterion_vec`, `block_criterion`, `gap_of_block_criterion`). Cover the
+  lattice by translates of a finite block. If every link lies in exactly `m` blocks, every
+  **interacting** pair lies in **exactly** `m₂` blocks and every other pair in at most `m₂`, and
+  each block's local generator has gap `γ` (worst case over boundary conditions), then
+  `m₂·‖H x‖² ≥ (m₂ − m + γ m)·⟨x, H x⟩`: the global gap is at least `1 − (m/m₂)(1 − γ)`.
+  The Lean hypothesis is `n_ij·⟨P_i x, P_j x⟩ ≤ m₂·⟨P_i x, P_j x⟩`; "at most" suffices only where
+  the inner product is nonnegative, which holds for commuting projections (that step is not
+  formalized). Getting this count wrong is exactly the mistake recorded in
+  `EXPERIMENT-RESULTS.md` E6.
+* **Sharpness** (`neg_ctrl_kappa_one_no_gap`, `pair_bound_attained`): at `κ = 1` no positive gap
+  follows (`p = (1, −1)` meets the hypothesis and has `‖Σp‖ = 0`); and for two vectors of equal norm
+  at angle `arccos(−c)` the conclusion holds with equality at `κ = c`, so the bound `1 − κ` cannot
+  be improved for a single pair.
 
 These are finite-size criteria in the sense of Knabe: a statement about **one block** — a compact
 integral over finitely many copies of SU(3) with arbitrary boundary links — implies a gap in every
@@ -93,17 +103,19 @@ Geometry for the 4D Wilson action (derived by counting):
 
 ## Link B → A — from the generator gap to `‖QTQ‖`
 
-Not formalized here; each step is standard.
+Not formalized here; each step is standard, with the assumptions listed.
 
-1. A gap `g` of `H`, uniform in volume, gives `‖e^{−tH}f − μ(f)‖₂ ≤ e^{−gt}‖f‖₂`.
+1. A gap `λ` of `H`, uniform in volume, gives `‖e^{−tH}f − μ(f)‖₂ ≤ e^{−λt}‖f‖₂`.
 2. The heat-bath dynamics has bounded range and bounded rates, hence finite propagation speed:
-   for observables supported at distance `d`, `e^{−tH}(fg)` and `e^{−tH}f · e^{−tH}g` differ by
-   `O(|supp|·e^{kt − d})`.
-3. Choosing `t ∝ d` gives `|Cov_μ(f, g)| ≤ C(f, g)·e^{−m·d}` with `m > 0` depending only on `g` and
+   for bounded observables `f`, `h` supported at distance `d`, `e^{−tH}(fh)` and
+   `e^{−tH}f · e^{−tH}h` differ in **sup norm** by `O(‖f‖_∞‖h‖_∞·|supp|·e^{kt − d})`.
+3. Choosing `t ∝ d` gives `|Cov_μ(f, h)| ≤ C(f, h)·e^{−m·d}` with `m > 0` depending only on `λ` and
    the range — not on the volume, and with all the support dependence in the prefactor.
-4. For a slice observable `f` and its time translate, `Cov_μ(f, τ_n f) = ⟨f, T^n f⟩` on the vacuum
-   complement. Local gauge-invariant slice functions are dense. Link A then gives
-   `‖QTQ‖ ≤ e^{−m}`, uniformly in the spatial volume.
+4. For a bounded gauge-invariant slice observable `f` and its time translate,
+   `Cov_μ(f, τ_n f) = ⟨ψ, T^n ψ⟩` with `ψ = (f − μf)·Ω`, `T` normalized and `Ω` the ground state.
+   This needs the limit of infinite temporal extent (so the clustering bound must be uniform in the
+   temporal size, which it is) and `Ω > 0` almost everywhere, so that the vectors `fΩ` are dense.
+   Link A then gives `‖QTQ‖ ≤ e^{−m}`, uniformly in the spatial volume.
 
 Because `H` acts on all of `L²(μ)`, every sector is covered, including the electric-flux sectors
 that contractible loops cannot see (`COUNTEREXAMPLES.md` §3a). Nothing is assumed about which
@@ -141,9 +153,10 @@ for a definite coupling window, not a route to criticality.
   always **zero boundary field**, where `ρ = I₁(β)/I₀(β)`.
 * Plaquette-block criterion (`γ > 5/6`): sampled worst case gives a threshold near `β ≈ 0.33`; the
   worst fields found are frustrated (strong fields on all four links with a phase `π` on one). This
-  is a sampled supremum, hence optimistic; with zero field only it would read `≈ 0.73`.
-* Both are below the deconfinement transition `β_c ≈ 1.01`, as they must be: U(1) has no gap beyond
-  it. The criterion passes the abelian sanity check — it never certifies a gap where none exists.
+  is a sampled supremum, hence optimistic; with zero field only it would read `≈ 0.74` (linear
+  interpolation of the zero-field column of the receipt).
+* Both are below the deconfinement transition (`β_c ≈ 1.01`, a numerical value), as they should be:
+  U(1) is expected to be massless beyond it (rigorous at sufficiently weak coupling, Villain form). The criterion passes the abelian sanity check — it never certifies a gap where none exists.
 
 ### C3. SU(3): the zero-field shortcut is false
 
@@ -227,8 +240,9 @@ See `CONTINUUM-OBSTRUCTIONS.md`.
 
 ## Summary of what Phase 4 established
 
-* PROVED (Lean): the logical bridge from dense all-time decay to `‖QTQ‖ ≤ q`, and the two
-  finite-size criteria for sums of projections, with negative controls.
+* PROVED (Lean): the operator-level bridge from dense all-time decay to a norm bound, and the two
+  finite-size criteria for sums of orthogonal projections (operator form), with sharpness lemmas.
+  Their application to the Wilson heat-bath generator is argued in prose.
 * EXERCISED (numerics): the criteria are valid and conservative on Ising; they correctly fail for
   weakly coupled U(1).
 * FAIL (own hypothesis, refuted): zero-field extremality does not hold for SU(3); the criterion

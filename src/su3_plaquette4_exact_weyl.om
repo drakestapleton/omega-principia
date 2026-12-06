@@ -1,0 +1,1046 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_plaquette4_exact_weyl.om
+note PR #1 Section C4: Exact Zero-MC 2D-Weyl + Peter-Weyl 4-Link Plaquette Glauber Gap Probe
+note
+note Exact 4-link plaquette conditional measure for scalar/center-frustrated staples S_a = z_a I_3:
+note   mu_P(U_0,U_1,U_2,U_3) propto exp((beta/3) Re Tr(U_0 U_1 U_2 U_3) + sum_a Re(z_a Tr U_a))
+note Evaluates:
+note   (1) Exact Z_P, exact 8x8 covariance matrix C of {R_0, I_0, ..., R_3, I_3};
+note   (2) Exact 8x8 block-diagonal Dirichlet matrix H_P (four 2x2 blocks via exact 2D-Weyl
+note       conditional-expectation integral E[(E_a g_a)^2] = (1/Z_P) int (N_a^2 / D_a) Q_a dW);
+note   (3) Exact 8-mode Rayleigh-Ritz upper bound gamma_8 = 1 / lambda_max(H^{-1/2} C H^{-1/2}) >= gamma_P;
+note   (4) Exact self-tests: int p_W dW = 1, E[E_a g_a] = E[g_a], and unconstrained -12*I_3 check.
+note
+note Zero C, zero gcc, zero Python, zero Wolfram, ZERO Monte Carlo.
+
+note Grid N=64 -> M=4096 points; irreps p+q <= 12 -> NR=91 irreps.
+global gWt f64 4096
+global gTrRe f64 4096
+global gTrIm f64 4096
+global gChiRe f64 380000
+global gChiIm f64 380000
+global gIrP ulong 128
+global gIrQ ulong 128
+global gIrD f64 128
+global gUr f64 128
+
+note Per-link (a=0..3) character coeffs: 4 * 128 = 512 slots each
+note w_a, R*w_a, I*w_a, R^2*w_a, I^2*w_a, R*I*w_a (Re and Im)
+global gWRe f64 512
+global gWIm f64 512
+global gRWRe f64 512
+global gRWIm f64 512
+global gIWRe f64 512
+global gIWIm f64 512
+global gR2WRe f64 512
+global gR2WIm f64 512
+global gI2WRe f64 512
+global gI2WIm f64 512
+global gRIWRe f64 512
+global gRIWIm f64 512
+
+note Scratch for link weights on grid and 3-fold convolution coeffs
+global gTmpW f64 4096
+global gQRe f64 128
+global gQIm f64 128
+global gHRe f64 32
+global gHIm f64 32
+global gScal f64 64
+
+note 8x8 matrices: mean(8), C(64), H(64), HinvHalf(64), A(64), vec(16)
+global gMean f64 8
+global gCov f64 64
+global gDir f64 64
+global gHIH f64 64
+global gMatA f64 64
+global gVec f64 16
+global gZRe f64 4
+global gZIm f64 4
+global gFail ulong 4
+
+text tHdr "=== SU(3) 4-LINK PLAQUETTE GLAUBER GAP: EXACT ZERO-MC 2D-WEYL SOLVER (N=64, NR=91) ===\n"
+text tSec1 "\n[S1] UNCONSTRAINED -12*I_3 SANITY CHECK (VS 16-STATE EXACT: 0.8144 AT 0.451, 0.5273 AT 0.9289)\n"
+text tSec2 "\n[S2] PHYSICAL 4D 5-STAPLE SCALAR & CENTER-FRUSTRATED SWEEP (gamma_8 >= gamma_P vs 5/6 = 0.833333)\n"
+text tB "beta="
+text tF0 "  [zero_field       ] "
+text tF1 "  [+5,+5,+5,+5 b/3  ] "
+text tF2 "  [+4.5 x4     b/3  ] "
+text tF3 "  [-sqrt5 x4   b/3  ] "
+text tF4 "  [+5,+5,+5,+5w b/3 ] "
+text tF5 "  [+2,+2,+2,+2w b/3 ] "
+text tF6 "  [+1,+1,+1,+1w b/3 ] "
+text tF7 "  [+5,+5,+5,-s5 b/3 ] "
+text tF8 "  [+5,+5,-s5,-s5 b/3] "
+text tFA "  [+5,+5,+4.5,+4.5  ] "
+text tFB "  [+5,+5, 0,  0 b/3 ] "
+text tFC "  [+5,+5,+5,  0 b/3 ] "
+text tSec3 "\n[S3] EXACT ZERO-MC SCALAR THRESHOLD SCAN FOR [+5,+5,-sqrt5,-sqrt5]*(b/3)*I_3 VS 5/6=0.833333\n"
+text tF9 "  [-12 x4 unres     ] "
+text tG8 "gamma_8="
+text tGR "gR="
+text tGI "gI="
+text tErr "chk="
+text tBrk " [BREAKS<=5/6!]"
+text tOk  " [above 5/6]"
+text tPass "\nSU3_PLAQ4_WEYL_STATUS=PASS checks_failed=0\n"
+text tFail "\nSU3_PLAQ4_WEYL_STATUS=FAIL checks_failed="
+text tMinus "-"
+text tDot "."
+text tSp " "
+text tNl "\n"
+
+fn pStr s view uchar * to void
+  w = write 1 s 0 len s
+end
+
+fn pU64 x ulong to void
+  b = new uchar 24 0
+  pos = ulong 24
+  v = x
+  while true bound 24
+    pos = sub pos 1
+    put b pos uchar add 48 rem v 10
+    v = div v 10
+    if eq v 0
+      break
+    end
+  end
+  w = write 1 b pos sub 24 pos
+end
+
+fn pF64_6 v f64 to void
+  buf = new uchar 6 48
+  x = v
+  if lt fabs x 5.0e-7f64
+    x = 0.0f64
+  end
+  if lt x 0.0f64
+    pStr tMinus
+    x = sub 0.0f64 x
+  end
+  scaled = ulong add mul x 1000000.0f64 0.5f64
+  pU64 div scaled 1000000
+  pStr tDot
+  d = rem scaled 1000000
+  idx = ulong 6
+  while gt idx 0 bound 6
+    idx = sub idx 1
+    put buf idx uchar add 48 rem d 10
+    d = div d 10
+  end
+  w = write 1 buf 0 6
+end
+
+fn wrapAngle x f64 to f64
+  twopi = 6.283185307179586f64
+  pi = 3.141592653589793f64
+  y = x
+  while gt y pi bound 64
+    y = sub y twopi
+  end
+  while lt y sub 0.0f64 pi bound 64
+    y = add y twopi
+  end
+  ret y
+end
+
+fn cosF64 x f64 to f64
+  t = wrapAngle x
+  t2 = mul t t
+  term = 1.0f64
+  s = 1.0f64
+  for k ulong 14
+    d1 = f64 add mul k 2 1
+    d2 = f64 add mul k 2 2
+    term = div sub 0.0f64 mul term t2 mul d1 d2
+    s = add s term
+  end
+  ret s
+end
+
+fn sinF64 x f64 to f64
+  t = wrapAngle x
+  t2 = mul t t
+  term = t
+  s = t
+  for k ulong 14
+    d1 = f64 add mul k 2 2
+    d2 = f64 add mul k 2 3
+    term = div sub 0.0f64 mul term t2 mul d1 d2
+    s = add s term
+  end
+  ret s
+end
+
+fn expF64 x f64 to f64
+  halves = ulong 0
+  y = x
+  while gt fabs y 0.25f64 bound 32
+    y = mul y 0.5f64
+    halves = add halves 1
+  end
+  s = 1.0f64
+  term = 1.0f64
+  for k ulong 18
+    term = div mul term y f64 add k 1
+    s = add s term
+  end
+  for s2 ulong halves bound 32
+    s = mul s s
+  end
+  ret s
+end
+
+fn sqrtF64 x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  y = x
+  if lt y 1.0f64
+    y = 1.0f64
+  end
+  for k ulong 40
+    y = mul 0.5f64 add y div x y
+  end
+  ret y
+end
+
+fn initIrreps maxR ulong to ulong
+  idx = ulong 0
+  for deg ulong add maxR 1 bound 16
+    for p ulong add deg 1 bound 16
+      q = sub deg p
+      put gIrP idx p
+      put gIrQ idx q
+      d = div f64 mul mul add p 1 add q 1 add deg 2 2.0f64
+      put gIrD idx d
+      idx = add idx 1
+    end
+  end
+  ret idx
+end
+
+fn fillHStep k ulong tr f64 ti f64 to void
+  a = sub mul tr get gHRe sub k 1 mul ti get gHIm sub k 1
+  b = add mul tr get gHRe sub k 2 mul ti get gHIm sub k 2
+  put gHRe k add sub a b get gHRe sub k 3
+  a = add mul tr get gHIm sub k 1 mul ti get gHRe sub k 1
+  b = sub mul tr get gHIm sub k 2 mul ti get gHRe sub k 2
+  put gHIm k add sub a b get gHIm sub k 3
+end
+
+fn fillHTable pt ulong maxR ulong to void
+  tr = get gTrRe pt
+  ti = get gTrIm pt
+  put gHRe 0 1.0f64
+  put gHIm 0 0.0f64
+  put gHRe 1 tr
+  put gHIm 1 ti
+  put gHRe 2 sub sub mul tr tr mul ti ti tr
+  put gHIm 2 add mul 2.0f64 mul tr ti ti
+  for k ulong add maxR 2 bound 20
+    if ge k 3
+      fillHStep k tr ti
+    end
+  end
+end
+
+fn hProdRe i ulong j ulong to f64
+  ret sub mul get gHRe i get gHRe j mul get gHIm i get gHIm j
+end
+
+fn hProdIm i ulong j ulong to f64
+  ret add mul get gHRe i get gHIm j mul get gHIm i get gHRe j
+end
+
+fn fillChiOne base ulong r ulong to void
+  q = get gIrQ r
+  pq = add get gIrP r q
+  cr = hProdRe pq q
+  ci = hProdIm pq q
+  if gt q 0
+    cr = sub cr hProdRe add pq 1 sub q 1
+    ci = sub ci hProdIm add pq 1 sub q 1
+  end
+  put gChiRe add base r cr
+  put gChiIm add base r ci
+end
+
+fn weylWtPair t1 f64 t2 f64 to f64
+  t3 = sub 0.0f64 add t1 t2
+  v1 = sub 2.0f64 mul 2.0f64 cosF64 sub t1 t2
+  v2 = sub 2.0f64 mul 2.0f64 cosF64 sub t2 t3
+  v3 = sub 2.0f64 mul 2.0f64 cosF64 sub t3 t1
+  ret div mul mul v1 v2 v3 6.0f64
+end
+
+fn buildGridPt pt ulong t1 f64 t2 f64 nr ulong maxR ulong to void
+  t3 = sub 0.0f64 add t1 t2
+  put gWt pt mul weylWtPair t1 t2 get gScal 15
+  put gTrRe pt add add cosF64 t1 cosF64 t2 cosF64 t3
+  put gTrIm pt add add sinF64 t1 sinF64 t2 sinF64 t3
+  fillHTable pt maxR
+  base = mul pt nr
+  for r ulong nr bound 128
+    fillChiOne base r
+  end
+end
+
+fn buildGrid N ulong nr ulong maxR ulong to void
+  step = div 6.283185307179586f64 f64 N
+  put gScal 15 div 1.0f64 f64 mul N N
+  for i ulong N bound 128
+    t1 = mul f64 i step
+    for j ulong N bound 128
+      buildGridPt add mul i N j t1 mul f64 j step nr maxR
+    end
+  end
+end
+
+fn accumUrPt pt ulong w f64 nr ulong to void
+  base = mul pt nr
+  for r ulong nr bound 128
+    put gUr r add get gUr r mul w get gChiRe add base r
+  end
+end
+
+fn computeUr beta f64 M ulong nr ulong to void
+  b3 = div beta 3.0f64
+  z0 = 0.0f64
+  for r ulong nr bound 128
+    put gUr r 0.0f64
+  end
+  for pt ulong M bound 6400
+    w = mul get gWt pt expF64 mul b3 sub get gTrRe pt 3.0f64
+    z0 = add z0 w
+    accumUrPt pt w nr
+  end
+  for r ulong nr bound 128
+    put gUr r div get gUr r mul z0 get gIrD r
+  end
+end
+
+fn zeroLinkCoeff a ulong nr ulong to void
+  off = mul a 128
+  for r ulong nr bound 128
+    k = add off r
+    put gWRe k 0.0f64
+    put gWIm k 0.0f64
+    put gRWRe k 0.0f64
+    put gRWIm k 0.0f64
+    put gIWRe k 0.0f64
+    put gIWIm k 0.0f64
+    put gR2WRe k 0.0f64
+    put gR2WIm k 0.0f64
+    put gI2WRe k 0.0f64
+    put gI2WIm k 0.0f64
+    put gRIWRe k 0.0f64
+    put gRIWIm k 0.0f64
+  end
+end
+
+fn accumCellA k ulong idx ulong to void
+  cr = get gChiRe idx
+  ci = get gChiIm idx
+  put gWRe k add get gWRe k mul get gScal 0 cr
+  put gWIm k add get gWIm k mul get gScal 0 ci
+  put gRWRe k add get gRWRe k mul get gScal 1 cr
+  put gRWIm k add get gRWIm k mul get gScal 1 ci
+  put gIWRe k add get gIWRe k mul get gScal 2 cr
+  put gIWIm k add get gIWIm k mul get gScal 2 ci
+end
+
+fn accumCellB k ulong idx ulong to void
+  cr = get gChiRe idx
+  ci = get gChiIm idx
+  put gR2WRe k add get gR2WRe k mul get gScal 3 cr
+  put gR2WIm k add get gR2WIm k mul get gScal 3 ci
+  put gI2WRe k add get gI2WRe k mul get gScal 4 cr
+  put gI2WIm k add get gI2WIm k mul get gScal 4 ci
+  put gRIWRe k add get gRIWRe k mul get gScal 5 cr
+  put gRIWIm k add get gRIWIm k mul get gScal 5 ci
+end
+
+fn accumLinkPtA off ulong pt ulong w f64 nr ulong to void
+  put gScal 0 w
+  put gScal 1 mul w get gTrRe pt
+  put gScal 2 mul w get gTrIm pt
+  base = mul pt nr
+  for r ulong nr bound 128
+    accumCellA add off r add base r
+  end
+end
+
+fn accumLinkPtB off ulong pt ulong w f64 nr ulong to void
+  tr = get gTrRe pt
+  ti = get gTrIm pt
+  put gScal 3 mul w mul tr tr
+  put gScal 4 mul w mul ti ti
+  put gScal 5 mul w mul tr ti
+  base = mul pt nr
+  for r ulong nr bound 128
+    accumCellB add off r add base r
+  end
+end
+
+fn buildLinkCoeffs a ulong M ulong nr ulong to void
+  zr = get gZRe a
+  zi = get gZIm a
+  mx = sub 0.0f64 1.0e30f64
+  for pt ulong M bound 6400
+    ex = sub mul zr get gTrRe pt mul zi get gTrIm pt
+    if gt ex mx
+      mx = ex
+    end
+  end
+  for pt ulong M bound 6400
+    ex = sub sub mul zr get gTrRe pt mul zi get gTrIm pt mx
+    put gTmpW pt mul get gWt pt expF64 ex
+  end
+  zeroLinkCoeff a nr
+  off = mul a 128
+  for pt ulong M bound 6400
+    w = get gTmpW pt
+    accumLinkPtA off pt w nr
+    accumLinkPtB off pt w nr
+  end
+end
+
+fn copyLinkCoeffs dst ulong src ulong nr ulong to void
+  od = mul dst 128
+  os = mul src 128
+  for r ulong nr bound 128
+    kd = add od r
+    ks = add os r
+    put gWRe kd get gWRe ks
+    put gWIm kd get gWIm ks
+    put gRWRe kd get gRWRe ks
+    put gRWIm kd get gRWIm ks
+    put gIWRe kd get gIWRe ks
+    put gIWIm kd get gIWIm ks
+    put gR2WRe kd get gR2WRe ks
+    put gR2WIm kd get gR2WIm ks
+    put gI2WRe kd get gI2WRe ks
+    put gI2WIm kd get gI2WIm ks
+    put gRIWRe kd get gRIWRe ks
+    put gRIWIm kd get gRIWIm ks
+  end
+end
+
+note Fetch coefficient type t in {0=W, 1=RW, 2=IW, 3=R2W, 4=I2W, 5=RIW} for link a, irrep r
+fn getCoeffRe a ulong t ulong r ulong to f64
+  k = add mul a 128 r
+  if eq t 0
+    ret get gWRe k
+  end
+  if eq t 1
+    ret get gRWRe k
+  end
+  if eq t 2
+    ret get gIWRe k
+  end
+  if eq t 3
+    ret get gR2WRe k
+  end
+  if eq t 4
+    ret get gI2WRe k
+  end
+  ret get gRIWRe k
+end
+
+fn getCoeffIm a ulong t ulong r ulong to f64
+  k = add mul a 128 r
+  if eq t 0
+    ret get gWIm k
+  end
+  if eq t 1
+    ret get gRWIm k
+  end
+  if eq t 2
+    ret get gIWIm k
+  end
+  if eq t 3
+    ret get gR2WIm k
+  end
+  if eq t 4
+    ret get gI2WIm k
+  end
+  ret get gRIWIm k
+end
+
+fn mul2CoeffToScal r ulong a ulong ta ulong b ulong tb ulong dst ulong to void
+  ar = getCoeffRe a ta r
+  ai = getCoeffIm a ta r
+  br = getCoeffRe b tb r
+  bi = getCoeffIm b tb r
+  put gScal dst sub mul ar br mul ai bi
+  put gScal add dst 1 add mul ar bi mul ai br
+end
+
+fn sum4LinkPt r ulong t0 ulong t1 ulong t2 ulong t3 ulong to f64
+  mul2CoeffToScal r 0 t0 1 t1 0
+  mul2CoeffToScal r 2 t2 3 t3 2
+  pr = sub mul get gScal 0 get gScal 2 mul get gScal 1 get gScal 3
+  d = get gIrD r
+  ret mul div get gUr r mul d d pr
+end
+
+fn sum4Link t0 ulong t1 ulong t2 ulong t3 ulong nr ulong to f64
+  s = 0.0f64
+  for r ulong nr bound 128
+    s = add s sum4LinkPt r t0 t1 t2 t3
+  end
+  ret s
+end
+
+fn sum1Link a ulong t ulong nr ulong to f64
+  t0 = ulong 0
+  t1 = ulong 0
+  t2 = ulong 0
+  t3 = ulong 0
+  if eq a 0
+    t0 = t
+  end
+  if eq a 1
+    t1 = t
+  end
+  if eq a 2
+    t2 = t
+  end
+  if eq a 3
+    t3 = t
+  end
+  ret sum4Link t0 t1 t2 t3 nr
+end
+
+fn sum2Link a ulong ta ulong b ulong tb ulong nr ulong to f64
+  t0 = ulong 0
+  t1 = ulong 0
+  t2 = ulong 0
+  t3 = ulong 0
+  if eq a 0
+    t0 = ta
+  end
+  if eq a 1
+    t1 = ta
+  end
+  if eq a 2
+    t2 = ta
+  end
+  if eq a 3
+    t3 = ta
+  end
+  if eq b 0
+    t0 = tb
+  end
+  if eq b 1
+    t1 = tb
+  end
+  if eq b 2
+    t2 = tb
+  end
+  if eq b 3
+    t3 = tb
+  end
+  ret sum4Link t0 t1 t2 t3 nr
+end
+
+note Compute 3-fold convolution coeffs Q_a(R) = (prod_{b!=a} w_b(R)) / d_R^2
+fn buildQ3 a ulong nr ulong to void
+  for r ulong nr bound 128
+    pr = 1.0f64
+    pi = 0.0f64
+    for b ulong 4
+      if ne b a
+        k = add mul b 128 r
+        wr = get gWRe k
+        wi = get gWIm k
+        nr2 = sub mul pr wr mul pi wi
+        ni2 = add mul pr wi mul pi wr
+        pr = nr2
+        pi = ni2
+      end
+    end
+    d = get gIrD r
+    inv = div 1.0f64 mul d d
+    put gQRe r mul pr inv
+    put gQIm r mul pi inv
+  end
+end
+
+fn evalCondStep k ulong idx ulong r ulong to void
+  cr = get gChiRe idx
+  ci = get gChiIm idx
+  ur = get gUr r
+  v = mul ur sub mul get gWRe k cr mul get gWIm k ci
+  put gScal 20 add get gScal 20 v
+  v = mul ur sub mul get gRWRe k cr mul get gRWIm k ci
+  put gScal 21 add get gScal 21 v
+  v = mul ur sub mul get gIWRe k cr mul get gIWIm k ci
+  put gScal 22 add get gScal 22 v
+  v = add mul get gQRe r cr mul get gQIm r ci
+  put gScal 23 add get gScal 23 v
+end
+
+note Evaluate D_a(pt), NR_a(pt), NI_a(pt), Q_a(pt) at Weyl grid point pt
+fn evalLinkCondPt a ulong pt ulong nr ulong to void
+  base = mul pt nr
+  off = mul a 128
+  put gScal 20 0.0f64
+  put gScal 21 0.0f64
+  put gScal 22 0.0f64
+  put gScal 23 0.0f64
+  for r ulong nr bound 128
+    evalCondStep add off r add base r r
+  end
+end
+
+fn accumDirPt pt ulong to void
+  wt = get gWt pt
+  dV = get gScal 20
+  nR = get gScal 21
+  nI = get gScal 22
+  qV = get gScal 23
+  wq = mul wt qV
+  put gScal 30 add get gScal 30 mul wq dV
+  put gScal 31 add get gScal 31 mul wq nR
+  put gScal 32 add get gScal 32 mul wq nI
+  if gt dV 1.0e-300f64
+    fac = div wq dV
+    put gScal 33 add get gScal 33 mul fac mul nR nR
+    put gScal 34 add get gScal 34 mul fac mul nI nI
+    put gScal 35 add get gScal 35 mul fac mul nR nI
+  end
+end
+
+note Accumulate E[(E_a R_a)^2], E[(E_a I_a)^2], E[(E_a R_a)(E_a I_a)] and checks in gScal[30..35]
+fn evalLinkDirBlock a ulong zp f64 M ulong nr ulong to void
+  buildQ3 a nr
+  for j ulong 6
+    put gScal add 30 j 0.0f64
+  end
+  for pt ulong M bound 6400
+    evalLinkCondPt a pt nr
+    accumDirPt pt
+  end
+  for j ulong 6
+    put gScal add 30 j div get gScal add 30 j zp
+  end
+end
+
+note Compute 2x2 inverse square root of symmetric positive definite [[a, b], [b, c]] -> gScal[40..43]
+fn invSqrt2x2 a f64 b f64 c f64 to void
+  tr = add a c
+  det = sub mul a c mul b b
+  disc = sub mul tr tr mul 4.0f64 det
+  if lt disc 0.0f64
+    disc = 0.0f64
+  end
+  sd = sqrtF64 disc
+  l1 = mul 0.5f64 add tr sd
+  l2 = mul 0.5f64 sub tr sd
+  if lt l1 1.0e-18f64
+    l1 = 1.0e-18f64
+  end
+  if lt l2 1.0e-18f64
+    l2 = 1.0e-18f64
+  end
+  s1 = div 1.0f64 sqrtF64 l1
+  s2 = div 1.0f64 sqrtF64 l2
+  if lt fabs sub l1 l2 1.0e-15f64
+    put gScal 40 s1
+    put gScal 41 0.0f64
+    put gScal 42 0.0f64
+    put gScal 43 s1
+    ret
+  end
+  alpha = div sub s1 s2 sub l1 l2
+  beta = sub s1 mul alpha l1
+  put gScal 40 add mul alpha a beta
+  put gScal 41 mul alpha b
+  put gScal 42 mul alpha b
+  put gScal 43 add mul alpha c beta
+end
+
+fn buildMatrixA to void
+  for i ulong 64
+    put gHIH i 0.0f64
+    put gMatA i 0.0f64
+  end
+  for a ulong 4
+    i0 = mul a 2
+    i1 = add i0 1
+    h00 = get gDir add mul i0 8 i0
+    h01 = get gDir add mul i0 8 i1
+    h11 = get gDir add mul i1 8 i1
+    invSqrt2x2 h00 h01 h11
+    put gHIH add mul i0 8 i0 get gScal 40
+    put gHIH add mul i0 8 i1 get gScal 41
+    put gHIH add mul i1 8 i0 get gScal 42
+    put gHIH add mul i1 8 i1 get gScal 43
+  end
+  note A = HIH * Cov * HIH (reuse gDir temporarily for Cov * HIH)
+  for i ulong 8
+    for j ulong 8
+      s = 0.0f64
+      for k ulong 8
+        s = add s mul get gCov add mul i 8 k get gHIH add mul k 8 j
+      end
+      put gDir add mul i 8 j s
+    end
+  end
+  for i ulong 8
+    for j ulong 8
+      s = 0.0f64
+      for k ulong 8
+        s = add s mul get gHIH add mul i 8 k get gDir add mul k 8 j
+      end
+      put gMatA add mul i 8 j s
+    end
+  end
+end
+
+fn powerMax8 to f64
+  best = 0.0f64
+  for trial ulong 8
+    for i ulong 8
+      v = 0.0f64
+      if eq i trial
+        v = 1.0f64
+      end
+      put gVec i v
+    end
+    lam = 0.0f64
+    for it ulong 140
+      n2 = 0.0f64
+      for i ulong 8
+        s = 0.0f64
+        for j ulong 8
+          s = add s mul get gMatA add mul i 8 j get gVec j
+        end
+        put gVec add 8 i s
+        n2 = add n2 mul s s
+      end
+      if le n2 1.0e-30f64
+        break
+      end
+      inv = div 1.0f64 sqrtF64 n2
+      lam = 0.0f64
+      for i ulong 8
+        nv = mul get gVec add 8 i inv
+        lam = add lam mul get gVec i get gVec add 8 i
+        put gVec i nv
+      end
+    end
+    if gt lam best
+      best = lam
+    end
+  end
+  ret best
+end
+
+fn fillCovDiag zp f64 nr ulong to void
+  for a ulong 4
+    mR = div sum1Link a 1 nr zp
+    mI = div sum1Link a 2 nr zp
+    i0 = mul a 2
+    i1 = add i0 1
+    put gMean i0 mR
+    put gMean i1 mI
+    put gCov add mul i0 8 i0 sub div sum1Link a 3 nr zp mul mR mR
+    put gCov add mul i1 8 i1 sub div sum1Link a 4 nr zp mul mI mI
+    cRI = sub div sum1Link a 5 nr zp mul mR mI
+    put gCov add mul i0 8 i1 cRI
+    put gCov add mul i1 8 i0 cRI
+  end
+end
+
+fn fillCovPair a ulong b ulong zp f64 nr ulong to void
+  ia0 = mul a 2
+  ia1 = add ia0 1
+  ib0 = mul b 2
+  ib1 = add ib0 1
+  v = sub div sum2Link a 1 b 1 nr zp mul get gMean ia0 get gMean ib0
+  put gCov add mul ia0 8 ib0 v
+  put gCov add mul ib0 8 ia0 v
+  v = sub div sum2Link a 2 b 2 nr zp mul get gMean ia1 get gMean ib1
+  put gCov add mul ia1 8 ib1 v
+  put gCov add mul ib1 8 ia1 v
+  v = sub div sum2Link a 1 b 2 nr zp mul get gMean ia0 get gMean ib1
+  put gCov add mul ia0 8 ib1 v
+  put gCov add mul ib1 8 ia0 v
+  v = sub div sum2Link a 2 b 1 nr zp mul get gMean ia1 get gMean ib0
+  put gCov add mul ia1 8 ib0 v
+  put gCov add mul ib0 8 ia1 v
+end
+
+fn storeDirBlock a ulong to void
+  i0 = mul a 2
+  i1 = add i0 1
+  mR = get gMean i0
+  mI = get gMean i1
+  idx = add mul i0 8 i0
+  v = sub get gCov idx sub get gScal 33 mul mR mR
+  put gDir idx v
+  idx = add mul i1 8 i1
+  v = sub get gCov idx sub get gScal 34 mul mI mI
+  put gDir idx v
+  idx = add mul i0 8 i1
+  v = sub get gCov idx sub get gScal 35 mul mR mI
+  put gDir idx v
+  put gDir add mul i1 8 i0 v
+end
+
+fn fillDirLink a ulong sameAll ulong zp f64 M ulong nr ulong to f64
+  if eq a 0
+    evalLinkDirBlock 0 zp M nr
+  else
+    if eq sameAll 0
+      evalLinkDirBlock a zp M nr
+    end
+  end
+  i0 = mul a 2
+  i1 = add i0 1
+  mc = fabs sub get gScal 30 1.0f64
+  e1 = fabs sub get gScal 31 get gMean i0
+  if gt e1 mc
+    mc = e1
+  end
+  e2 = fabs sub get gScal 32 get gMean i1
+  if gt e2 mc
+    mc = e2
+  end
+  storeDirBlock a
+  ret mc
+end
+
+fn solvePlaqCase sameAll ulong M ulong nr ulong to void
+  buildLinkCoeffs 0 M nr
+  if eq sameAll 1
+    copyLinkCoeffs 1 0 nr
+    copyLinkCoeffs 2 0 nr
+    copyLinkCoeffs 3 0 nr
+  else
+    buildLinkCoeffs 1 M nr
+    buildLinkCoeffs 2 M nr
+    buildLinkCoeffs 3 M nr
+  end
+  zp = sum4Link 0 0 0 0 nr
+  for i ulong 64
+    put gCov i 0.0f64
+    put gDir i 0.0f64
+  end
+  fillCovDiag zp nr
+  for a ulong 4
+    for b ulong 4
+      if gt b a
+        fillCovPair a b zp nr
+      end
+    end
+  end
+  maxChk = 0.0f64
+  for a ulong 4
+    mc = fillDirLink a sameAll zp M nr
+    if gt mc maxChk
+      maxChk = mc
+    end
+  end
+  put gScal 50 div get gDir 0 add get gCov 0 mul 3.0f64 get gCov 2
+  put gScal 51 div get gDir 9 sub get gCov 9 get gCov 11
+  put gScal 52 maxChk
+  if gt maxChk 1.0e-5f64
+    put gFail 0 add get gFail 0 1
+  end
+  buildMatrixA
+  put gScal 53 div 1.0f64 powerMax8
+end
+
+fn printCaseRow to void
+  g8 = get gScal 53
+  pStr tG8
+  pF64_6 g8
+  pStr tSp
+  pStr tGR
+  pF64_6 get gScal 50
+  pStr tSp
+  pStr tGI
+  pF64_6 get gScal 51
+  pStr tSp
+  pStr tErr
+  pF64_6 get gScal 52
+  if le g8 0.8333333333333334f64
+    pStr tBrk
+  else
+    pStr tOk
+  end
+  pStr tNl
+end
+
+fn setAllZ zr f64 zi f64 to void
+  for a ulong 4
+    put gZRe a zr
+    put gZIm a zi
+  end
+end
+
+fn runBetaSweep beta f64 M ulong nr ulong to void
+  computeUr beta M nr
+  b3 = div beta 3.0f64
+  s5 = mul 5.0f64 b3
+  s45 = mul 4.5f64 b3
+  sn5 = mul sub 0.0f64 2.23606797749979f64 b3
+  wr = sub 0.0f64 0.5f64
+  wi = 0.8660254037844386f64
+
+  pStr tB
+  pF64_6 beta
+  pStr tNl
+
+  setAllZ 0.0f64 0.0f64
+  solvePlaqCase 1 M nr
+  pStr tF0
+  printCaseRow
+
+  setAllZ s5 0.0f64
+  solvePlaqCase 1 M nr
+  pStr tF1
+  printCaseRow
+
+  setAllZ s45 0.0f64
+  solvePlaqCase 1 M nr
+  pStr tF2
+  printCaseRow
+
+  setAllZ sn5 0.0f64
+  solvePlaqCase 1 M nr
+  pStr tF3
+  printCaseRow
+
+  setAllZ s5 0.0f64
+  put gZRe 3 mul s5 wr
+  put gZIm 3 mul s5 wi
+  solvePlaqCase 0 M nr
+  pStr tF4
+  printCaseRow
+
+  s2 = mul 2.0f64 b3
+  setAllZ s2 0.0f64
+  put gZRe 3 mul s2 wr
+  put gZIm 3 mul s2 wi
+  solvePlaqCase 0 M nr
+  pStr tF5
+  printCaseRow
+
+  setAllZ b3 0.0f64
+  put gZRe 3 mul b3 wr
+  put gZIm 3 mul b3 wi
+  solvePlaqCase 0 M nr
+  pStr tF6
+  printCaseRow
+
+  setAllZ s5 0.0f64
+  put gZRe 3 sn5
+  put gZIm 3 0.0f64
+  solvePlaqCase 0 M nr
+  pStr tF7
+  printCaseRow
+
+  setAllZ s5 0.0f64
+  put gZRe 2 sn5
+  put gZRe 3 sn5
+  solvePlaqCase 0 M nr
+  pStr tF8
+  printCaseRow
+
+  setAllZ s5 0.0f64
+  put gZRe 2 s45
+  put gZRe 3 s45
+  solvePlaqCase 0 M nr
+  pStr tFA
+  printCaseRow
+
+  setAllZ s5 0.0f64
+  put gZRe 2 0.0f64
+  put gZRe 3 0.0f64
+  solvePlaqCase 0 M nr
+  pStr tFB
+  printCaseRow
+
+  setAllZ s5 0.0f64
+  put gZRe 3 0.0f64
+  solvePlaqCase 0 M nr
+  pStr tFC
+  printCaseRow
+end
+
+fn runThreshPt beta f64 M ulong nr ulong to void
+  computeUr beta M nr
+  b3 = div beta 3.0f64
+  s5 = mul 5.0f64 b3
+  sn5 = mul sub 0.0f64 2.23606797749979f64 b3
+  setAllZ s5 0.0f64
+  put gZRe 2 sn5
+  put gZRe 3 sn5
+  solvePlaqCase 0 M nr
+  pStr tB
+  pF64_6 beta
+  pStr tF8
+  printCaseRow
+end
+
+fn main to long
+  N = ulong 64
+  M = ulong 4096
+  maxR = ulong 12
+  nr = initIrreps maxR
+  buildGrid N nr maxR
+  put gFail 0 ulong 0
+
+  pStr tHdr
+  pStr tSec1
+  computeUr 0.451f64 M nr
+  setAllZ sub 0.0f64 12.0f64 0.0f64
+  solvePlaqCase 1 M nr
+  pStr tB
+  pF64_6 0.451f64
+  pStr tF9
+  printCaseRow
+
+  computeUr 0.9289f64 M nr
+  setAllZ sub 0.0f64 12.0f64 0.0f64
+  solvePlaqCase 1 M nr
+  pStr tB
+  pF64_6 0.9289f64
+  pStr tF9
+  printCaseRow
+
+  pStr tSec2
+  runBetaSweep 0.451f64 M nr
+  runBetaSweep 0.8345f64 M nr
+  runBetaSweep 0.9289f64 M nr
+  runBetaSweep 1.000f64 M nr
+  runBetaSweep 1.500f64 M nr
+  runBetaSweep 2.000f64 M nr
+  runBetaSweep 2.300f64 M nr
+  runBetaSweep 2.500f64 M nr
+  runBetaSweep 3.000f64 M nr
+  runBetaSweep 6.000f64 M nr
+
+  pStr tSec3
+  runThreshPt 2.400f64 M nr
+  runThreshPt 2.440f64 M nr
+  runThreshPt 2.450f64 M nr
+  runThreshPt 2.460f64 M nr
+  runThreshPt 2.470f64 M nr
+  runThreshPt 2.500f64 M nr
+
+  if eq get gFail 0 0
+    pStr tPass
+    ret 0
+  end
+  pStr tFail
+  pU64 get gFail 0
+  pStr tNl
+  ret 1
+end

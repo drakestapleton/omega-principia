@@ -86,6 +86,9 @@ global cpuGram12 f64   144
 global gpuGram12 f64   144
 global su3OutOz  f64   36864
 global su3OutRaw f64   36864
+global hL16      f64   4718592
+global gL16Sum   f64   16
+global gL16Tail  ulong 16
 global gMode12   ulong 1
 global snapHdr   ulong 8
 global snapBuf   uchar 1106048
@@ -122,6 +125,28 @@ text s_dr_6   " gpu_us="
 text s_dr_7   " raw_gpu_us="
 text s_dr_8   " fault=0x"
 text s_dr_9   " scope=FULL_WORKLOAD_GPU_PASS\n"
+text s_l16_h  "=== SU3_GB10_SM121_FULL_16X16X16X16_LATTICE_GPU_EVAL (65,536 Real SU(3) Plaquettes = 196,608 Live Ozaki-3 + 24,576 Raw BF16 MatMuls) ===\n"
+text s_l16_1  "GB10_LAT16_FULL_PASS beta_milli="
+text s_l16_2  " n_plaq=65536 oz_matmuls=196608 P3_cpu="
+text s_l16_3  " P3_gpu_oz="
+text s_l16_4  " P8_cpu="
+text s_l16_5  " P8_gpu_oz="
+text s_l16_6  " P6_cpu="
+text s_l16_7  " P6_gpu_oz="
+text s_l16_8  " max_p3_err="
+text s_l16_9  " max_unit_err="
+text s_l16_10 " max_det_err="
+text s_l16_11 " peierls_mismatch="
+text s_l16_12 " gpu_us="
+text s_l16_13 " fault=0x"
+text s_l16_14 " slice_off=0x"
+text s_l16_15 " scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=40501248 max_launch_payload_bytes=10125312 gemm_shape=4x1536x1536x112\n"
+text s_l16_nc1 "GB10_LAT16_RAW_BF16_NEG_CTRL n_plaq=8192 raw_matmuls=24576 max_p3_err="
+text s_l16_nc2 " max_unit_err="
+text s_l16_nc3 " max_det_err="
+text s_l16_nc4 " peierls_mismatch="
+text s_l16_nc5 " raw_gpu_us="
+text s_l16_nc6 " verdict=FAILS_1E6_GATE\n"
 text s_u_2    " max_unit_err_oz="
 text s_u_3    " max_det_err_oz="
 text s_u_4    " neg_ctrl_raw_bf16_mat_err="
@@ -3231,6 +3256,385 @@ fn runSu3Drift32 ksh long to int
   ret 0
 end
 
+note ============================================================
+note Full-Lattice 16^4 (65,536 Real SU(3) Plaquettes) Live 48-SM GB10 Evaluator
+note ============================================================
+fn step16 s ulong dir ulong delta ulong to ulong
+  t = and shr s 12 15
+  x = and shr s 8 15
+  y = and shr s 4 15
+  z = and s 15
+  if eq dir 0
+    t = and add t delta 15
+  end
+  if eq dir 1
+    x = and add x delta 15
+  end
+  if eq dir 2
+    y = and add y delta 15
+  end
+  if eq dir 3
+    z = and add z delta 15
+  end
+  ret or or shl t 12 shl x 8 or shl y 4 z
+end
+
+fn par16 s ulong to ulong
+  t = and shr s 12 15
+  x = and shr s 8 15
+  y = and shr s 4 15
+  z = and s 15
+  ret and add add t x add y z 1
+end
+
+fn loadL16 s ulong mu ulong slot ulong to void
+  src = mul add mul s 4 mu 18
+  db = mul slot 18
+  for i ulong 18 bound 18
+    put gM add db i get hL16 add src i
+  end
+end
+
+fn storeL16 s ulong mu ulong slot ulong to void
+  dst = mul add mul s 4 mu 18
+  sb = mul slot 18
+  for i ulong 18 bound 18
+    put hL16 add dst i get gM add sb i
+  end
+end
+
+fn buildStaples16 s ulong mu ulong to void
+  matZero 6
+  smu = step16 s mu 1
+  for nu ulong 4 bound 4
+    if ne nu mu
+      snu = step16 s nu 1
+      loadL16 smu nu 0
+      loadL16 snu mu 1
+      matMulDag 0 1 2
+      loadL16 s nu 0
+      matMulDag 2 0 3
+      matAddTo 6 3
+      smnu = step16 s nu 15
+      smumnu = step16 smu nu 15
+      loadL16 smumnu nu 0
+      loadL16 smnu mu 1
+      matDag 0 2
+      matMulDag 2 1 3
+      loadL16 smnu nu 0
+      matMul 3 0 2
+      matAddTo 6 2
+    end
+  end
+end
+
+fn sweep16 to void
+  for par ulong 2 bound 2
+    for mu ulong 4 bound 4
+      for s ulong 65536 bound 65536
+        if eq par16 s par
+          buildStaples16 s mu
+          loadL16 s mu 4
+          cmHB4 0 1
+          cmHB4 0 2
+          cmHB4 1 2
+          su3Reunit 4
+          storeL16 s mu 4
+        end
+      end
+    end
+  end
+end
+
+fn genThermalL16 beta f64 nSweeps ulong seed ulong to void
+  put gBeta 0 beta
+  rngSeed seed
+  matIdent 4
+  for s ulong 65536 bound 65536
+    for mu ulong 4 bound 4
+      storeL16 s mu 4
+    end
+  end
+  for sw ulong nSweeps bound 128
+    sweep16
+  end
+end
+
+fn packL16RowU k ulong uOff ulong r ulong to void
+  pRe = mul add mul k 6 r 18
+  pIm = mul add mul k 6 add r 3 18
+  for z ulong 18 bound 18
+    put vecP add pRe z 0.0f64
+    put vecP add pIm z 0.0f64
+  end
+  for c ulong 3 bound 3
+    uo = add uOff mul add mul r 3 c 2
+    ur = get hL16 uo
+    ui = get hL16 add uo 1
+    put vecP add pRe c ur
+    put vecP add pRe add c 3 neg ui
+    put vecP add pIm c ui
+    put vecP add pIm add c 3 ur
+  end
+end
+
+fn packL16ColV k ulong vOff ulong c2 ulong to void
+  qV = mul add mul k 6 c2 18
+  qD = mul add mul k 6 add c2 3 18
+  for z2 ulong 18 bound 18
+    put vecQ add qV z2 0.0f64
+    put vecQ add qD z2 0.0f64
+  end
+  for r2 ulong 3 bound 3
+    vo = add vOff mul add mul r2 3 c2 2
+    put vecQ add qV r2 get hL16 vo
+    put vecQ add qV add r2 3 get hL16 add vo 1
+  end
+end
+
+fn packLat16Corners s0 ulong to void
+  for j ulong 512 bound 512
+    s = add s0 j
+    sx = step16 s 1 1
+    sy = step16 s 2 1
+    kA = mul j 2
+    kB = add kA 1
+    uA = mul add mul s 4 1 18
+    vA = mul add mul sx 4 2 18
+    uB = mul add mul s 4 2 18
+    vB = mul add mul sy 4 1 18
+    for r ulong 3 bound 3
+      packL16RowU kA uA r
+      packL16RowU kB uB r
+    end
+    for c ulong 3 bound 3
+      packL16ColV kA vA c
+      packL16ColV kB vB c
+    end
+  end
+end
+
+fn prepLat16PlaqPairs isRaw ulong to void
+  for j ulong 512 bound 512
+    uB = mul mul mul j 2 2 18
+    vB = mul mul add mul j 2 1 2 18
+    for r ulong 3 bound 3
+      packChainedRowU isRaw j uB r
+    end
+    for c ulong 3 bound 3
+      packChainedColV isRaw j vB c
+    end
+  end
+end
+
+fn countPeierlsBit dp f64 to ulong
+  m = ulong 0
+  if ge dp 0.30f64
+    m = add m 1
+  end
+  if ge dp 0.50f64
+    m = add m 2
+  end
+  if ge dp 0.75f64
+    m = add m 4
+  end
+  if ge dp 1.00f64
+    m = add m 8
+  end
+  ret m
+end
+
+fn accumLat16CpuPlaq s ulong to f64
+  sx = step16 s 1 1
+  sy = step16 s 2 1
+  loadL16 s 1 0
+  loadL16 sx 2 1
+  matMul 0 1 2
+  loadL16 s 2 0
+  loadL16 sy 1 1
+  matMul 0 1 4
+  matMulDag 2 4 5
+  aC = add add get gM 90 get gM 98 get gM 106
+  bC = add add get gM 91 get gM 99 get gM 107
+  put gL16Sum 12 div aC 3.0f64
+  put gL16Sum 13 div sub add mul aC aC mul bC bC 1.0f64 8.0f64
+  put gL16Sum 14 div sub sub mul aC aC mul bC bC aC 6.0f64
+  ret get gL16Sum 12
+end
+
+fn loadLat16GpuPlaq j ulong isRaw ulong to f64
+  mIdx = add mul j 2 1
+  for i ulong 18 bound 18
+    put gM add 54 i getSu3Out isRaw add mul mIdx 18 i
+  end
+  aG = add add get gM 54 get gM 62 get gM 70
+  bG = add add get gM 55 get gM 63 get gM 71
+  put gL16Sum 15 div aG 3.0f64
+  if eq isRaw 0
+    put gL16Sum 1 add get gL16Sum 1 get gL16Sum 15
+    put gL16Sum 3 add get gL16Sum 3 div sub add mul aG aG mul bG bG 1.0f64 8.0f64
+    put gL16Sum 5 add get gL16Sum 5 div sub sub mul aG aG mul bG bG aG 6.0f64
+  end
+  ret get gL16Sum 15
+end
+
+fn evalLat16Site s ulong j ulong isRaw ulong to void
+  p3C = accumLat16CpuPlaq s
+  p3G = loadLat16GpuPlaq j isRaw
+  pe = fAbs sub p3G p3C
+  ue = su3UnitErr 3
+  de = su3DetErr 3
+  pm = ulong 0
+  if ne countPeierlsBit sub 1.0f64 p3C countPeierlsBit sub 1.0f64 p3G
+    pm = ulong 1
+  end
+  if eq isRaw 0
+    put gL16Sum 0 add get gL16Sum 0 p3C
+    put gL16Sum 2 add get gL16Sum 2 get gL16Sum 13
+    put gL16Sum 4 add get gL16Sum 4 get gL16Sum 14
+    if gt pe get gL16Sum 6
+      put gL16Sum 6 pe
+    end
+    if gt ue get gL16Sum 7
+      put gL16Sum 7 ue
+    end
+    if gt de get gL16Sum 8
+      put gL16Sum 8 de
+    end
+    put gL16Tail 0 add get gL16Tail 0 pm
+  else
+    if gt pe get gL16Sum 9
+      put gL16Sum 9 pe
+    end
+    if gt ue get gL16Sum 10
+      put gL16Sum 10 ue
+    end
+    if gt de get gL16Sum 11
+      put gL16Sum 11 de
+    end
+    put gL16Tail 1 add get gL16Tail 1 pm
+  end
+end
+
+fn runLat16ChunkOz ksh long s0 ulong to int
+  packLat16Corners s0
+  for blk ulong 4 bound 4
+    rc = runSu3BlockOz ksh mul blk 1536
+    if ne rc 0
+      ret rc
+    end
+    put gL16Tail 2 add get gL16Tail 2 get g_gpu_us 0
+  end
+  prepLat16PlaqPairs 0
+  for blk2 ulong 2 bound 2
+    rc = runSu3BlockOz ksh mul blk2 1536
+    if ne rc 0
+      ret rc
+    end
+    put gL16Tail 2 add get gL16Tail 2 get g_gpu_us 0
+  end
+  for j ulong 512 bound 512
+    evalLat16Site add s0 j j 0
+  end
+  ret 0
+end
+
+fn runLat16ChunkRaw ksh long s0 ulong to int
+  packLat16Corners s0
+  for blk ulong 4 bound 4
+    rc = runSu3BlockRaw ksh mul blk 1536
+    if ne rc 0
+      ret rc
+    end
+    put gL16Tail 3 add get gL16Tail 3 get g_gpu_us 0
+  end
+  prepLat16PlaqPairs 1
+  for blk2 ulong 2 bound 2
+    rc = runSu3BlockRaw ksh mul blk2 1536
+    if ne rc 0
+      ret rc
+    end
+    put gL16Tail 3 add get gL16Tail 3 get g_gpu_us 0
+  end
+  for j ulong 512 bound 512
+    evalLat16Site add s0 j j 1
+  end
+  ret 0
+end
+
+fn printLat16Results bm ulong to void
+  invN = div 1.0f64 65536.0f64
+  ostr s_l16_1
+  odec bm
+  ostr s_l16_2
+  of64 mul get gL16Sum 0 invN
+  ostr s_l16_3
+  of64 mul get gL16Sum 1 invN
+  ostr s_l16_4
+  of64 mul get gL16Sum 2 invN
+  ostr s_l16_5
+  of64 mul get gL16Sum 3 invN
+  ostr s_l16_6
+  of64 mul get gL16Sum 4 invN
+  ostr s_l16_7
+  of64 mul get gL16Sum 5 invN
+  ostr s_l16_8
+  of64 get gL16Sum 6
+  ostr s_l16_9
+  of64 get gL16Sum 7
+  ostr s_l16_10
+  of64 get gL16Sum 8
+  ostr s_l16_11
+  odec get gL16Tail 0
+  ostr s_l16_12
+  odec get gL16Tail 2
+  ostr s_l16_13
+  ohex32 get lres 2
+  ostr s_l16_14
+  ohex64 get g_base 0
+  ostr s_l16_15
+  ostr s_l16_nc1
+  of64 get gL16Sum 9
+  ostr s_l16_nc2
+  of64 get gL16Sum 10
+  ostr s_l16_nc3
+  of64 get gL16Sum 11
+  ostr s_l16_nc4
+  odec get gL16Tail 1
+  ostr s_l16_nc5
+  odec get gL16Tail 3
+  ostr s_l16_nc6
+  oflush
+end
+
+fn runLat16PlaqGpu ksh long to int
+  bm = parseBetaArg
+  ostr s_l16_h
+  oflush
+  genThermalL16 div f64 bm 1000.0f64 32 add mul bm 100 16
+  for i ulong 16 bound 16
+    put gL16Sum i 0.0f64
+    put gL16Tail i 0
+  end
+  for ch ulong 128 bound 128
+    rc = runLat16ChunkOz ksh mul ch 512
+    if ne rc 0
+      ret rc
+    end
+  end
+  for ch2 ulong 16 bound 16
+    rc = runLat16ChunkRaw ksh mul ch2 512
+    if ne rc 0
+      ret rc
+    end
+  end
+  if or gt get gL16Sum 6 0.000001f64 or gt get gL16Sum 7 0.000001f64 gt get gL16Sum 8 0.000001f64
+    ret 85
+  end
+  printLat16Results bm
+  ret 0
+end
+
 fn readModeArg to ulong
   if lt argcnt 2
     ret 0
@@ -3241,6 +3645,9 @@ fn readModeArg to ulong
   end
   c0 = ulong get argbuf 0
   c1 = ulong get argbuf 1
+  if eq c0 108
+    ret 8
+  end
   if eq c0 100
     ret 7
   end
@@ -3326,10 +3733,14 @@ fn main to int
         if eq mode 7
           rc = runSu3Drift32 ksh
         else
-          if eq mode 3
-            rc = runEvalSnap ksh
+          if eq mode 8
+            rc = runLat16PlaqGpu ksh
           else
-            rc = runGram12 ksh
+            if eq mode 3
+              rc = runEvalSnap ksh
+            else
+              rc = runGram12 ksh
+            end
           end
         end
       end

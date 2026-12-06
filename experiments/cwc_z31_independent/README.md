@@ -5,7 +5,7 @@ Independent binary constant-weight code experiment for $A(32, 12, 15)$ (length $
 ## Live Public Benchmark (Brouwer's Table)
 
 - Source: <https://aeb.win.tue.nl/codes/Andw.html>
-- Checked before run (`2026-12-06T15:46:23Z`, `Last-Modified: Sun, 06 Dec 2026 10:58:03 GMT`) and re-checked after run (`2026-12-06T18:57:05Z`, HTTP `200`, `Last-Modified: Sun, 06 Dec 2026 17:29:09 GMT`).
+- Checked before run (`2026-12-06T15:46:23Z`, `Last-Modified: Sun, 06 Dec 2026 10:58:03 GMT`) and re-checked after the GB10 GPU & balanced-structure phase (`2026-12-06T23:43:08Z`, HTTP `200`, `Last-Modified: Sun, 06 Dec 2026 17:29:09 GMT`).
 - Public lower bound: **`A(32, 12, 15) >= 646`** (`a32.12.15.646H`, credit `Doe`: Curtis Doering, email 2026-12-05; LP upper bound `2511^L`).
 - Experimental targets: `647+` (new public lower bound) and `651` ($21 \times 31$ full $Z_{31}$-orbit target).
 - **Honest status:** Best independently verified witness achieved is **`M = 643`** (3 codewords below the live `646` record). **No new public lower bound is claimed.**
@@ -26,7 +26,19 @@ Independent binary constant-weight code experiment for $A(32, 12, 15)$ (length $
 1. **$1,984\times$ Dual-Universe Reduction ($U_{528}$):** Every `[32, 11, 12]` AB code (`Gold_x3`, `Kasami_x7`, `Welch_x11`) is self-orthogonal ($C_{11} \subset C_{11}^\perp$) with 528 doubly-even `min_wt >= 8` cosets ($U_{528}$, `285,139` weight-15 words, `1.14 MB` L2-resident). All 496 singly-even cosets of $C_{11}^\perp$ have `min_wt = 6` and contributed `0` `tight <= 3` words around `M = 643`.
 2. **Exact Full-Hypercube Shell Closure ($U_{528} \cup P(W_{16})$):** Around `M = 643`, `563` words lie in `core572` (`bit 2 = 0`) and `80` external words lie on `bit 2 = 1`. Exhaustive scanning of all $\binom{32}{15} = 565,722,720$ weight-15 words found `1,452` `d <= 3` words: `1,234` in $U_{528}$ plus `218` out-of-$U_{528}$ words—100% (`218/218`) of which lie in the `17,732`-word 1-bit deletion set $P(W_{16})$ of the `1,144`-word weight-16 coset $W_{16}$.
 3. **Analytic Core Marginalization ($B$-Space):** For any mutually compatible `bit_fix = 1` subset $I_B$, $M(I_B) = 572 + |I_B| - |N_{\text{core}}(I_B)|$ eliminates the `core572` gravity well and compresses the search to `36,255` (`deg_core <= 2`) / `82,075` (`deg_core <= 3`) words (`cwc32_bspace_opt.om`, `cwc32_bspace_v2.om`).
-4. **Exhaustive Verification of Convergence at `M = 643`:** Converged at `M = 643` across `cwc32_dual528_d1.om` (`150k+` depth-8 DFS iters), `cwc32_dual528_titan.om` (`3,500+` giant `K=8..44` cavity melts), `cwc32_dual528_titan_p16.om` (`1,500+` melts over $U_{528} \cup P(W_{16})$), `cwc32_bspace_v2.om` (`6M+` iterations + exhaustive `224/224` Kasami/Welch orbit sweep + 4 non-$RM(1,5)$ `[32, 11, 12]` codes), and `cwc32_gls_tunnel.om` (`280M+` full-hypercube free-space dislocation steps reaching `min_E = 1` on `M = 644` across 4 workers without closing `E = 1 -> 0`).
+4. **Exhaustive Verification of Convergence at `M = 643`:** Converged at `M = 643` across `cwc32_dual528_d1.om` (`150k+` depth-8 DFS iters), `cwc32_dual528_titan.om` (`3,500+` giant `K=8..44` cavity melts), `cwc32_dual528_titan_p16.om` (`1,500+` melts over $U_{528} \cup P(W_{16})$), `cwc32_bspace_v2.om` (`6M+` iterations + high-drift `drift = 12, 18, 25` `max_dc = 3` sweeps across `NB = 82,075` finding distinct `563 + 80`, `559 + 84`, and `558 + 85` packings at `M = 643` + exhaustive `224/224` Kasami/Welch orbit sweep + 4 non-$RM(1,5)$ `[32, 11, 12]` codes), and `cwc32_gls_tunnel.om` (`280M+` full-hypercube free-space dislocation steps reaching `min_E = 1` on `M = 644` across 4 workers without closing `E = 1 -> 0`).
+
+## Phase 2: Live 48-SM Blackwell GB10 GPU (`HMMA.16816`) & Balanced Non-Coset Exploration
+
+To test whether escaping the lopsided `core572` (`563` on `bit 2 = 0`, `80` on `bit 2 = 1`) crystal could push past `643` into `647+`, we built and ran six additional 100% Pure Seeded `OM-2` solvers on DGX Spark (both 48-SM Blackwell GB10 silicon via `omega-vfio-compute-32g-v6` / `gb10-vfio-guard` and Grace ARM64):
+
+| Experiment / Pure-`OM-2` Solver | Hardware & Scope | Key Metric / Result | Diagnostic Finding |
+|---|---|---|---|
+| **Live 48-SM GB10 `HMMA.16816.F32.BF16` Free-Space Annealer** (`cwc32_gb10_hmma_anneal.om`, `2,944 B` SM121 SASS, `workload_kind=gemm`, `gemm_shape=2048x672x32`, `payload_bytes=5505024`, `1.376M` exact distances/launch, `~1.22–1.28 ms`/launch) | DGX Spark GB10 `FULL_WORKLOAD_GPU_PASS`, `GB10_LIVE_PARITY diffs=0`, `fault=0x00000000`, `NVIDIA_MODS=0`, `XID_DELTA=0` (`7,000` live launches = `9.63B` distances) | **2A (`M = 644` cage-slide + coupled `E = 1 -> 0`):** `min_E = 1` (`207,046` pairs, `b2_ones = 80..81`)<br>**2B (`BALANCED M = 647`):** `min_E = 4,073` (`b2_ones = 300`)<br>**2C (`Melt200 M = 643 -> 644`):** `min_E = 2,119` (`b2_ones = 288`) | Exact BF16 $\pm 1$ inner product matches CPU bit-for-bit (`0/256` diffs). Unguided free-space / heavy-melt 2-bit swaps freeze into an amorphous glass (`E ~ 2,119–4,073`), while `M = 644` sustains `min_E = 1` without cracking `E = 1 -> 0`. |
+| **Unanchored Multi-Bit Deletion $P(W_{16})$ MIS** (`cwc32_pw16_mis.om`, `1,144 × 16 = 18,304` words) | DGX Spark Grace | `M = 572` (`107 ms`) | Phase-transitions spontaneously from balanced `M ~ 200` onto a single deleted coordinate (`572`), confirming single-bit deletion as the global $P(W_{16})$ attractor. |
+| **100% Coordinate-Balanced `RM(2, 5) + v_5` Odd Cosets** (`cwc32_rm25_cosets.om`, `cwc32_rm25_deep.om`, `min_wt = 5`, `17,252` words, `bit_cnt in [8072, 8100]`, `avg_deg = 188`) | DGX Spark Grace | Unseeded `M = 540` (`1.66 s`); seeded balanced `Gold_x3` `M = 555` (`0.64 s`); `Z_{31}` cubic cosets `M = 372` (`e = 3, 5`) / `217` (`e = 11`) | Lower conflict degree (`188` vs `291` for `min_wt = 1`), but single-coset MIS remains bounded by its embedded balanced `~556`-word `C_{11}` subcode. |
+| **Balanced Mid-Size Orbit Groups** (`cwc32_balanced_orbits.om`: `Z_{16}`, `Z_{15}`, `Z_2^4`, `Z_8`, `Z_2^3`) | DGX Spark Grace | `Z_{16}`: `224` (`14×16`), `Z_{15}`: `210` (`14×15`), `Z_8`: `208` (`26×8`), `Z_2^3`: `200`, `Z_2^4`: `192` | Unstructured random orbits lack linear-code distance repulsion (`d = 2, 4, 6, 10` collisions). |
+| **Exact König Bipartite MIS `(0\|\|C_0) ∪ (1\|\|π(C_1))`** (`cwc32_konig_bipartite.om`, `|C_0| = 572`, `|C_1| = 510`, exact Kuhn augmenting paths + 31-bit permutation annealing) | DGX Spark Grace | `M = 573` (`572 + 1`, across all 6 `Gold`/`Kasami`/`Welch` pairs) | Unaligned single-coset `W_{14}` (`510` words) saturates the bipartite matching against `core572`. |
 
 ## Credits & Seed Generation
 
@@ -49,6 +61,19 @@ sha256sum witnesses/a32_12_15_full_orbit_558.txt witnesses/a32_12_15_welch_o056_
 ~/omega-mv/seed/out/omc < cwc32_dual528_aug.om > bin/cwc32_dual528_aug && chmod +x bin/cwc32_dual528_aug
 ~/omega-mv/seed/out/omc < cwc32_dual528_titan_p16.om > bin/cwc32_dual528_titan_p16 && chmod +x bin/cwc32_dual528_titan_p16
 ~/omega-mv/seed/out/omc < cwc32_bspace_v2.om > bin/cwc32_bspace_v2 && chmod +x bin/cwc32_bspace_v2
-./bin/cwc32_bspace_v2 11 witnesses/a32_12_15_welch_o056_643_best.txt 2 910101 50000 5 /tmp/replay_643.txt
+./bin/cwc32_bspace_v2 11 witnesses/a32_12_15_welch_o056_643_best.txt 3 930202 25000 18 /tmp/replay_643.txt
 ./bin/verify_witness_independent /tmp/replay_643.txt
+
+# 3. Compile & replay 48-SM Blackwell GB10 HMMA.16816 annealer (selftest + live guarded burst)
+~/omega-mv/seed/out/omc < cwc32_gb10_hmma_anneal.om > bin/cwc32_gb10_hmma_anneal && chmod +x bin/cwc32_gb10_hmma_anneal
+./bin/cwc32_gb10_hmma_anneal selftest
+# After checking ~/handoffs/BOARD.md and posting CLAIM:
+~/.local/bin/gb10-vfio-guard -- ./bin/cwc32_gb10_hmma_anneal gpu witnesses/a32_12_15_welch_o056_643_best.txt 644 2000 920101 3 /tmp/gb10_best.txt 0
+
+# 4. Compile & replay Phase 2 balanced-structure solvers
+~/omega-mv/seed/out/omc < cwc32_pw16_mis.om > bin/cwc32_pw16_mis && chmod +x bin/cwc32_pw16_mis
+~/omega-mv/seed/out/omc < cwc32_rm25_cosets.om > bin/cwc32_rm25_cosets && chmod +x bin/cwc32_rm25_cosets
+~/omega-mv/seed/out/omc < cwc32_rm25_deep.om > bin/cwc32_rm25_deep && chmod +x bin/cwc32_rm25_deep
+~/omega-mv/seed/out/omc < cwc32_balanced_orbits.om > bin/cwc32_balanced_orbits && chmod +x bin/cwc32_balanced_orbits
+~/omega-mv/seed/out/omc < cwc32_konig_bipartite.om > bin/cwc32_konig_bipartite && chmod +x bin/cwc32_konig_bipartite
 ```

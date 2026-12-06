@@ -1,0 +1,760 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_z31_independent/cwc32_rm25_deep.om
+note Pure Seeded OM-2 Deep Probe of Balanced min_wt=5 Cosets of RM(2,5):
+note   1) Z_31-invariant cubic cosets RM(2,5) + Tr(x^e) + e_0 (e in {3,5,7,11,15}):
+note      exact count of self-ok Z_31 orbits, pair density, and max orbit clique (target 21*31=651!).
+note   2) Seeded balanced 556-word Gold_x3 coset INSIDE RM(2,5) + v_5 (17,252 words, avg_deg=188)
+note      + frequency-weighted LNS + 1-for-2 + multi-coset RM(2,5) union!
+note Usage: cwc32_rm25_deep <mode: 0=z31_scan | 1=rm25_seeded556> <seed> <max_iters> <out_witness>
+
+const RM_N     ulong 65536
+const MAX_V    ulong 30000
+const MAX_ORB  ulong 600
+
+global g_mode    ulong 1
+global g_rng     ulong 1
+global g_miters  ulong 1
+global g_t0      long  1
+global g_nv      ulong 1
+global g_nw8     ulong 1
+global g_cur_m   ulong 1
+global g_best_m  ulong 1
+global g_norb    ulong 1
+global g_ok_n    ulong 1
+
+global pop16     uchar 65536
+global num_dig   ulong 32
+global argbuf    uchar 256
+global outpath   uchar 256
+global outplen   ulong 1
+global wbuf      uchar 131072
+global wpos      ulong 1
+global obuf      uchar 8192
+global opos      ulong 1
+
+global b16       uint  16
+global rm25      uint  65536
+global w8_idx    uint  620
+global rm_to_v   ushort 65536
+global v_to_rm   ushort 30000
+global vw        uint  30000
+global in_s      uchar 30000
+global blk       ushort 30000
+global blk_xor   uint  30000
+global vfreq     ushort 30000
+global s_lst     uint  1024
+global best_w    uint  1024
+global q0_lst    uint  30000
+global q1_lst    uint  30000
+global q1_cnt    ushort 30000
+global q1_first  uint  30000
+
+note Z_31 orbit tables (F_32 multiplicative generator = x -> gf_mul(x, 2))
+global gf_cyc    uchar 32
+global gf_pos    uchar 32
+global v_seen    uchar 30000
+global orb_rep   uint  600
+global orb_ok    uint  600
+global adj_o     uchar 360000
+global clq_s     ushort 128
+global clq_k     ulong 1
+global best_ck   ulong 1
+
+note Gold_x3 C11 inside RM(2,5)
+global g_b11     uint  16
+global g_c11     uint  2048
+
+text s_z31   "RM25_Z31 e="
+text s_mw    " min_wt="
+text s_n15   " n15="
+text s_no    " orbs="
+text s_ok    " self_ok="
+text s_den   " pair_pct="
+text s_bk    " max_K="
+text s_bm    " M="
+text s_init  "RM25_DEEP_INIT nv="
+text s_c556  " seed_M="
+text s_hit   "RM25_DEEP_HIT M="
+text s_it    " iter="
+text s_ms    " ms="
+text s_fin   "FINAL_RM25_DEEP best_M="
+text s_nl    "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn wput c uchar to void
+  p = get wpos 0
+  if lt p 131000
+    put wbuf p c
+    put wpos 0 add p 1
+  end
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn read_out_arg idx ulong to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  nr = argread idx argbuf 0 250
+  if le nr 0
+    ret 0
+  end
+  for i ulong ulong nr bound 256
+    put outpath i get argbuf i
+  end
+  ret ulong nr
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      put pop16 i uchar add ulong get pop16 shr i 1 and i 1
+    end
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  ret add ulong get pop16 and x 65535 ulong get pop16 and shr x 16 65535
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 ulong 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = s
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn gf_mul a ulong b ulong to ulong
+  r = ulong 0
+  x = a
+  y = b
+  for i ulong 5 bound 6
+    if ne and y 1 0
+      r = xor r x
+    end
+    x = shl x 1
+    if ne and x 32 0
+      x = xor x 37
+    end
+    y = shr y 1
+  end
+  ret and r 31
+end
+
+fn gf_pow a ulong e ulong to ulong
+  r = ulong 1
+  b = a
+  k = e
+  for i ulong 5 bound 6
+    if ne and k 1 0
+      r = gf_mul r b
+    end
+    b = gf_mul b b
+    k = shr k 1
+  end
+  ret r
+end
+
+fn gf_tr a ulong to ulong
+  t = a
+  x = a
+  for i ulong 4 bound 5
+    x = gf_mul x x
+    t = xor t x
+  end
+  ret and t 1
+end
+
+fn init_gf_cyc to void
+  x = ulong 1
+  for i ulong 31 bound 32
+    put gf_cyc i uchar x
+    put gf_pos x uchar i
+    x = gf_mul x 2
+  end
+end
+
+note Apply Z_31 Singer cycle (x -> 2*x in F_32, fixing x=0) to a 32-bit word
+fn z31_rot w ulong sh ulong to ulong
+  res = and w 1
+  for i ulong 31 bound 32
+    src = ulong get gf_cyc i
+    if ne and shr w src 1 0
+      dst = ulong get gf_cyc rem add i sh 31
+      res = or res shl ulong 1 dst
+    end
+  end
+  ret res
+end
+
+fn build_rm25 to void
+  put b16 0 uint 0xffffffff
+  for i ulong 5 bound 6
+    w = ulong 0
+    for x ulong 32 bound 33
+      if ne and shr x i 1 0
+        w = or w shl ulong 1 x
+      end
+    end
+    put b16 add 1 i uint w
+  end
+  k = ulong 6
+  for i ulong 5 bound 6
+    j = add i 1
+    while lt j 5 bound 6
+      w = ulong 0
+      for x ulong 32 bound 33
+        if ne and shr x i 1 0
+          if ne and shr x j 1 0
+            w = or w shl ulong 1 x
+          end
+        end
+      end
+      put b16 k uint w
+      k = add k 1
+      j = add j 1
+    end
+  end
+  put rm25 0 uint 0
+  sz = ulong 1
+  for i ulong 16 bound 17
+    bi = ulong get b16 i
+    for j ulong sz bound 65537
+      put rm25 add sz j uint xor ulong get rm25 j bi
+    end
+    sz = shl sz 1
+  end
+  nw8 = ulong 0
+  for i ulong RM_N bound 65537
+    if eq popcnt32 ulong get rm25 i 8
+      put w8_idx nw8 uint i
+      nw8 = add nw8 1
+    end
+  end
+  put g_nw8 0 nw8
+end
+
+fn build_gold_c11 to void
+  put g_b11 0 uint 0xffffffff
+  for i ulong 5 bound 6
+    a = shl ulong 1 i
+    w1 = ulong 0
+    w2 = ulong 0
+    for x ulong 32 bound 33
+      if ne gf_tr gf_mul a x 0
+        w1 = or w1 shl ulong 1 x
+      end
+      if ne gf_tr gf_mul a gf_pow x 3 0
+        w2 = or w2 shl ulong 1 x
+      end
+    end
+    put g_b11 add i 1 uint w1
+    put g_b11 add i 6 uint w2
+  end
+  put g_c11 0 uint 0
+  sz = ulong 1
+  for i ulong 11 bound 12
+    bi = ulong get g_b11 i
+    for j ulong sz bound 2049
+      put g_c11 add sz j uint xor ulong get g_c11 j bi
+    end
+    sz = shl sz 1
+  end
+end
+
+fn make_tr_shift e ulong flip0 ulong to ulong
+  w = ulong 0
+  for x ulong 32 bound 33
+    if ne gf_tr gf_pow x e 0
+      w = or w shl ulong 1 x
+    end
+  end
+  if eq flip0 1
+    w = xor w 1
+  end
+  ret w
+end
+
+fn z31_self_ok w ulong to ulong
+  for s ulong 30 bound 31
+    if lt popcnt32 xor w z31_rot w add s 1 12
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn z31_pair_ok w1 ulong w2 ulong to ulong
+  for s ulong 31 bound 32
+    if lt popcnt32 xor w1 z31_rot w2 s 12
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn find_v_by_word w ulong to ulong
+  nv = get g_nv 0
+  for v ulong nv bound 30001
+    if eq ulong get vw v w
+      ret v
+    end
+  end
+  ret 65535
+end
+
+fn clq_can_add u ulong k ulong to ulong
+  for j ulong k bound 129
+    v = ulong get clq_s j
+    if eq ulong get adj_o add mul u MAX_ORB v 0
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn solve_small_clique n ulong to ulong
+  if eq n 0
+    ret 0
+  end
+  best = ulong 0
+  for tr ulong 4000 bound 4001
+    k = ulong 0
+    st = rem rng_next n
+    for t ulong n bound 601
+      u = rem add st t n
+      if eq clq_can_add u k 1
+        put clq_s k ushort u
+        k = add k 1
+      end
+    end
+    if gt k best
+      best = k
+    end
+  end
+  ret best
+end
+
+fn is_z31_min w ulong to ulong
+  for s ulong 30 bound 31
+    if lt z31_rot w add s 1 w
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn build_orb_adj okn ulong to ulong
+  edges = ulong 0
+  for i ulong okn bound 601
+    wi = ulong get orb_ok i
+    put adj_o add mul i MAX_ORB i uchar 0
+    j = add i 1
+    while lt j okn bound 601
+      okp = z31_pair_ok wi ulong get orb_ok j
+      put adj_o add mul i MAX_ORB j uchar okp
+      put adj_o add mul j MAX_ORB i uchar okp
+      if eq okp 1
+        edges = add edges 1
+      end
+      j = add j 1
+    end
+  end
+  ret edges
+end
+
+fn scan_one_z31_coset e ulong to void
+  sh = make_tr_shift e 1
+  mw = ulong 32
+  nv = ulong 0
+  for i ulong RM_N bound 65537
+    w = xor ulong get rm25 i sh
+    wt = popcnt32 w
+    if lt wt mw
+      mw = wt
+    end
+    if eq wt 15
+      put vw nv uint w
+      nv = add nv 1
+    end
+  end
+  put g_nv 0 nv
+  norb = ulong 0
+  okn = ulong 0
+  for v ulong nv bound 30001
+    w = ulong get vw v
+    if eq is_z31_min w 1
+      if lt norb MAX_ORB
+        put orb_rep norb uint w
+        norb = add norb 1
+        if eq z31_self_ok w 1
+          put orb_ok okn uint w
+          okn = add okn 1
+        end
+      end
+    end
+  end
+  edges = build_orb_adj okn
+  totp = div mul okn sub okn 1 2
+  pct = ulong 0
+  if gt totp 0
+    pct = div mul edges 100 totp
+  end
+  bk = solve_small_clique okn
+  ostr s_z31
+  odec e
+  ostr s_mw
+  odec mw
+  ostr s_n15
+  odec nv
+  ostr s_no
+  odec norb
+  ostr s_ok
+  odec okn
+  ostr s_den
+  odec pct
+  ostr s_bk
+  odec bk
+  ostr s_bm
+  odec mul bk 31
+  ostr s_nl
+  oflush
+end
+
+fn update_neighbors_of v ulong delta long to void
+  ri = ulong get v_to_rm v
+  nw8 = get g_nw8 0
+  for k ulong nw8 bound 621
+    rj = xor ri ulong get w8_idx k
+    u = ulong get rm_to_v rj
+    if lt u 65535
+      if gt delta 0
+        put blk u ushort add ulong get blk u 1
+      else
+        put blk u ushort sub ulong get blk u 1
+      end
+      put blk_xor u uint xor ulong get blk_xor u v
+    end
+  end
+end
+
+fn add_v v ulong to void
+  put in_s v uchar 1
+  m = get g_cur_m 0
+  put s_lst m uint v
+  put g_cur_m 0 add m 1
+  update_neighbors_of v 1
+end
+
+fn remove_v_at pos ulong to void
+  m = sub get g_cur_m 0 1
+  v = ulong get s_lst pos
+  put s_lst pos get s_lst m
+  put g_cur_m 0 m
+  put in_s v uchar 0
+  update_neighbors_of v neg long 1
+end
+
+fn remove_v_by_id v ulong to void
+  m = get g_cur_m 0
+  for i ulong m bound 1025
+    if eq ulong get s_lst i v
+      remove_v_at i
+      ret
+    end
+  end
+end
+
+fn greedy_fill_q0 to void
+  nv = get g_nv 0
+  for pass ulong 1024 bound 1025
+    qn = ulong 0
+    for v ulong nv bound 30001
+      if eq ulong get in_s v 0
+        if eq ulong get blk v 0
+          put q0_lst qn uint v
+          qn = add qn 1
+        end
+      end
+    end
+    if eq qn 0
+      ret
+    end
+    pick = ulong get q0_lst rem rng_next qn
+    add_v pick
+  end
+end
+
+fn try_1for2_improve to ulong
+  nv = get g_nv 0
+  m = get g_cur_m 0
+  for i ulong m bound 1025
+    put q1_cnt ulong get s_lst i ushort 0
+  end
+  for v ulong nv bound 30001
+    if eq ulong get in_s v 0
+      if eq ulong get blk v 1
+        u = ulong get blk_xor v
+        c = ulong get q1_cnt u
+        if eq c 0
+          put q1_first u uint v
+          put q1_cnt u ushort 1
+        else
+          v1 = ulong get q1_first u
+          if ge popcnt32 xor ulong get vw v1 ulong get vw v 12
+            remove_v_by_id u
+            add_v v1
+            add_v v
+            greedy_fill_q0
+            ret 1
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn write_word_32 w ulong to void
+  for b ulong 32 bound 33
+    bit = and shr w sub 31 b 1
+    wput uchar add 48 bit
+  end
+  wput uchar 10
+end
+
+fn check_and_save it ulong to void
+  m = get g_cur_m 0
+  if le m get g_best_m 0
+    ret
+  end
+  for i ulong m bound 1025
+    wi = ulong get vw ulong get s_lst i
+    if ne popcnt32 wi 15
+      ret
+    end
+    j = add i 1
+    while lt j m bound 1025
+      if lt popcnt32 xor wi ulong get vw ulong get s_lst j 12
+        ret
+      end
+      j = add j 1
+    end
+  end
+  put g_best_m 0 m
+  for i ulong m bound 1025
+    put best_w i get vw ulong get s_lst i
+  end
+  pl = get outplen 0
+  if gt pl 0
+    put wpos 0 0
+    for i ulong m bound 1025
+      write_word_32 ulong get best_w i
+    end
+    fd = int fopen outpath 0 pl 577 420
+    if ge fd 0
+      nw = write fd wbuf 0 get wpos 0
+      sc = fclose fd
+    end
+  end
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_hit
+  odec m
+  ostr s_it
+  odec it
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+end
+
+fn do_1for1_plateau to void
+  nv = get g_nv 0
+  qn = ulong 0
+  for v ulong nv bound 30001
+    if eq ulong get in_s v 0
+      if eq ulong get blk v 1
+        put q1_lst qn uint v
+        qn = add qn 1
+      end
+    end
+  end
+  if eq qn 0
+    ret
+  end
+  v = ulong get q1_lst rem rng_next qn
+  u = ulong get blk_xor v
+  remove_v_by_id u
+  add_v v
+  greedy_fill_q0
+end
+
+fn do_lns_kick k ulong to void
+  for r ulong k bound 33
+    m = get g_cur_m 0
+    if eq m 0
+      ret
+    end
+    remove_v_at rem rng_next m
+  end
+  greedy_fill_q0
+end
+
+fn run_seeded_556 to void
+  build_gold_c11
+  sh = make_tr_shift 7 1
+  nv = ulong 0
+  for i ulong RM_N bound 65537
+    w = xor ulong get rm25 i sh
+    if eq popcnt32 w 15
+      put rm_to_v i ushort nv
+      put v_to_rm nv ushort i
+      put vw nv uint w
+      put in_s nv uchar 0
+      put blk nv ushort 0
+      put blk_xor nv uint 0
+      nv = add nv 1
+    else
+      put rm_to_v i ushort 65535
+    end
+  end
+  put g_nv 0 nv
+  put g_cur_m 0 0
+  note Seed with the Gold_x3 balanced coset (g_c11 + sh) which lives 100% inside RM(2,5) + sh!
+  for i ulong 2048 bound 2049
+    w = xor ulong get g_c11 i sh
+    if eq popcnt32 w 15
+      v = find_v_by_word w
+      if lt v 65535
+        if eq ulong get blk v 0
+          add_v v
+        end
+      end
+    end
+  end
+  ostr s_init
+  odec nv
+  ostr s_c556
+  odec get g_cur_m 0
+  ostr s_nl
+  oflush
+  greedy_fill_q0
+  check_and_save 0
+  mit = get g_miters 0
+  for it ulong mit bound 500001
+    imp = ulong 1
+    while eq imp 1 bound 128
+      imp = try_1for2_improve
+      if eq imp 1
+        check_and_save it
+      end
+    end
+    if eq rem it 10 0
+      k = add 3 rem rng_next 10
+      do_lns_kick k
+      check_and_save it
+    else
+      do_1for1_plateau
+      check_and_save it
+    end
+  end
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_fin
+  odec get g_best_m 0
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+end
+
+fn main to int
+  init_pop16
+  init_gf_cyc
+  build_rm25
+  put g_t0 0 monons
+  put g_mode 0 parse_u64_arg 1 0
+  put g_rng 0 parse_u64_arg 2 660101
+  put g_miters 0 parse_u64_arg 3 30000
+  put outplen 0 read_out_arg 4
+  put g_best_m 0 0
+
+  if eq get g_mode 0 0
+    scan_one_z31_coset 3
+    scan_one_z31_coset 5
+    scan_one_z31_coset 7
+    scan_one_z31_coset 11
+    scan_one_z31_coset 15
+    ret 0
+  end
+  run_seeded_556
+  ret 0
+end

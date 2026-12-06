@@ -443,6 +443,7 @@ $ROOT/paper/su3_balaban_hyp_q4_beta6.omp
 $ROOT/paper/goldbach_sm121_nvfp4.omp
 $ROOT/paper/yang_mills_su3_block_ds_true_joint_0467.omp
 $ROOT/paper/su3_true_joint_block_ds_0602.omp
+$ROOT/paper/su3_gb10_v6_ape_2step_bal8_rg16.omp
 "
 
 for c in $CAPSULES; do

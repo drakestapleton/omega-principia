@@ -447,6 +447,7 @@ $ROOT/paper/su3_gb10_v6_ape_2step_bal8_rg16.omp
 $ROOT/paper/su3_balaban_2step_hyp_rg16.omp
 $ROOT/paper/goldbach_barriers_1pflop.omp
 $ROOT/paper/su3_beta1_cluster_v2_08345.omp
+$ROOT/paper/su3_balaban_polymer_percolation.omp
 "
 
 for c in $CAPSULES; do

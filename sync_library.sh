@@ -456,6 +456,7 @@ $ROOT/paper/su3_balaban_3step_scalekb_rg16.omp
 $ROOT/paper/goldbach_r3_deep_1pflop.omp
 $ROOT/paper/su3_plaquette4_knabe_gap_c4.omp
 $ROOT/paper/yang_mills_su3_operator_gap_bridge_mathlib.omp
+$ROOT/paper/yang_mills_su3_balaban_blocked_measure_link.omp
 "
 
 for c in $CAPSULES; do

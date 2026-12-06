@@ -418,6 +418,7 @@ $ROOT/paper/su3_mcrg_step_scaling_flow.omp
 $ROOT/paper/su3_kstring_casimir_nality.omp
 $ROOT/paper/su3_gb10_v6_closure_crossover_ape.omp
 $ROOT/paper/su3_glueball_mass_canyon.omp
+$ROOT/paper/brouwer_cwc_d4_world_records.omp
 "
 
 for c in $CAPSULES; do

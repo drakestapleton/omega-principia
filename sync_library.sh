@@ -438,6 +438,7 @@ $ROOT/paper/yang_mills_su3_balaban_sub250_uv_collapse.omp
 $ROOT/paper/su3_balaban_fatlink_beta6.omp
 $ROOT/paper/su3_gb10_v6_full_lat16_million_matmul.omp
 $ROOT/paper/su3_balaban_2step_rg16.omp
+$ROOT/paper/su3_gb10_v6_balaban_8path_k1_16to8.omp
 "
 
 for c in $CAPSULES; do

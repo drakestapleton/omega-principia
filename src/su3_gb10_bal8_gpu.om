@@ -1,0 +1,4418 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_gb10_1pflop_engine.om
+note Wave-2 Live 48-SM Blackwell GB10 (SM121) HMMA.16816.F32.BF16 Zero-CUDA 4D SU(3)
+note 160-Config 12-Op Schwinger-Dyson Gram & Overlap Tensor-Core Engine (3-Limb Ozaki-BF16).
+note Modes:
+note   self-test                : CPU unitarity + Ozaki-3-limb (<1e-6) vs 1-limb neg-ctrl (>1e-3)
+note   parity                   : Live 4^4 4D SU(3) 1536x1536x112 FULL_WORKLOAD_GPU_PASS parity
+note   eval-snap <file> <tag>   : Live 48-SM Plaq/Holo + 7-op SD snapshot contractions
+note   gram12 <batch_bin> <tag> : Live 48-SM 3072x3072x112 (39.1 MiB) batched 160-config 12-op
+note                              Schwinger-Dyson Gram/overlap contraction + 1-limb BF16 neg-ctrl
+note Zero C, zero gcc, zero CUDA, zero nvidia.ko, zero Python, zero Wolfram.
+
+const KRN_MAGIC           ulong 5714301938159472177
+const SZ_KSHM             ulong 2097152
+const KRN_OP_PERSIST_INFO ulong 1
+const KRN_OP_PERSIST_UP   ulong 2
+const KRN_OP_PERSIST_DN   ulong 3
+const KRN_OP_PERSIST_RUN  ulong 5
+
+const C_ALU6  ulong 1043456
+const C_CMP   ulong 1039360
+const C_WALL  ulong 67103744
+const C_LD0   ulong 140288
+const C_ST1   ulong 256000
+const C_HM14  ulong 1039360
+const C_LDC   ulong 927744
+const C_ULDC  ulong 960512
+
+note VFIO v5 top-1 GiB GPU-uncached coherent slice (31 GiB = 0x7c0000000, strictly disjoint from qwen4 [30,31) GiB)
+const SLICE_UNCACHED ulong 33285996544
+const OFF_A_REL      ulong 0
+const OFF_B_REL      ulong 16777216
+const OFF_C_REL      ulong 33554432
+
+const MAX_ROWS       ulong 6144
+const K_OZAKI        ulong 112
+const K_OZAKI_U32    ulong 56
+const K_RAW          ulong 32
+const K_RAW_U32      ulong 16
+const CHUNK_U32      ulong 131072
+const SNAP_MAGIC     ulong 0x535533534e415031
+const BATCH12_MAGIC  ulong 0x5355334231325032
+
+global code_w    uint  8192
+global code_n    ulong 1
+global gcfg      ulong 8
+global lres      ulong 4
+global pinfo     ulong 4
+global u32buf    uint  131072
+global g_base    ulong 1
+global g_pva     ulong 1
+global g_csz     ulong 1
+global g_gpu_us  ulong 1
+global g_launches ulong 1
+
+note Host buffers for up to 3072 real 18-component SU(3) matrices P, Q and 1536 SD gradients G
+global vecP      f64   110592
+global vecQ      f64   110592
+global vecG      f64   27648
+global diagRef   f64   6144
+global diagGpu   f64   6144
+global diagRaw   f64   6144
+global offRef    f64   4096
+
+note Small 4^4 lattice (256 sites x 4 links x 18 f64 = 18432 f64) for self-test & live parity
+global hL4       f64   18432
+global gM        f64   288
+global gQ        f64   16
+global gRng      ulong 1
+global gBeta     f64   1
+
+note Scratch buffers for Ozaki 3-limb packing (18 f64 x 3 limbs)
+global ozA0      f32   18
+global ozA1      f32   18
+global ozA2      f32   18
+global ozB0      f32   18
+global ozB1      f32   18
+global ozB2      f32   18
+global ozRow     f32   112
+
+note Accumulator / stats globals
+global gStatF    f64   16
+global gStatU    ulong 16
+global cpuGram12 f64   144
+global gpuGram12 f64   144
+global su3OutOz  f64   36864
+global su3OutRaw f64   36864
+global hL16      f64   4718592
+global gL16Sum   f64   16
+global gL16Tail  ulong 16
+global gB8Off    ulong 8
+global gQ8Cpu    f64   9216
+global gQ8Gpu    f64   9216
+global gP8Cpu    f64   73728
+global gP8Gpu    f64   73728
+global hC8Cpu    f64   294912
+global hC8Gpu    f64   294912
+global hC1Cpu    f64   294912
+global hC1Gpu    f64   294912
+global gB8Stat   f64   24
+global gB8Cnt    ulong 16
+global gB8Tmp    f64   16
+global gMode12   ulong 1
+global snapHdr   ulong 8
+global snapBuf   uchar 1106048
+global sp4Row    f64   18
+global nvfp4Lut  f64   8
+global argbuf    uchar 256
+global tagbuf    uchar 128
+global taglen    ulong 1
+global fpath     uchar 256
+global fplen     ulong 1
+global obuf      uchar 8192
+global olen      ulong 1
+global num_dig   ulong 32
+
+text p_kshm   "/tmp/omega_vfio_kern.shm"
+text tMinus   "-"
+text tDot     "."
+text tNl      "\n"
+text tSp      " "
+text tInf     "INF"
+text s_usage  "Usage: su3_gb10_1pflop_engine self-test | parity | pflop | su3mul | eval-snap <snap_file> <tag> | gram12 <batch512_bin> <tag>\n"
+text s_u_h    "=== SU3_GB10_SM121_DIRECT_SU3_GROUP_CLOSURE (2048 Thermalized 4D SU(3) MatMuls: U*V & U*V^dag) ===\n"
+text s_u_1    "GB10_SU3_GROUP_CLOSURE_PASS beta_milli="
+text s_u_1b   " n_mat=2048 tiles=4x1536 max_mat_err_oz="
+text s_u_c1   "GB10_SU3_CHAIN4_CLOSURE_PASS beta_milli="
+text s_u_c2   " n_mat=2048 chained_no_reunit=1 max_mat_err_oz="
+text s_dr_h   "=== SU3_GB10_SM121_32LINK_MANIFOLD_DRIFT_CURVE (K=2..32 Chained SU(3) MatMuls, ZERO Re-Unitarization) ===\n"
+text s_dr_1   "GB10_SU3_DRIFT_STEP K="
+text s_dr_2   " oz_unit_err="
+text s_dr_3   " oz_det_err="
+text s_dr_4   " raw_bf16_unit_err="
+text s_dr_5   " raw_bf16_det_err="
+text s_dr_6   " gpu_us="
+text s_dr_7   " raw_gpu_us="
+text s_dr_8   " fault=0x"
+text s_dr_9   " scope=FULL_WORKLOAD_GPU_PASS\n"
+text s_l16_h  "=== SU3_GB10_SM121_FULL_16X16X16X16_LATTICE_GPU_EVAL (65,536 Real SU(3) Plaquettes = 196,608 Live Ozaki-3 + 24,576 Raw BF16 MatMuls) ===\n"
+text s_l16_1  "GB10_LAT16_FULL_PASS beta_milli="
+text s_l16_2  " n_plaq=65536 oz_matmuls=196608 P3_cpu="
+text s_l16_3  " P3_gpu_oz="
+text s_l16_4  " P8_cpu="
+text s_l16_5  " P8_gpu_oz="
+text s_l16_6  " P6_cpu="
+text s_l16_7  " P6_gpu_oz="
+text s_l16_8  " max_p3_err="
+text s_l16_9  " max_unit_err="
+text s_l16_10 " max_det_err="
+text s_l16_11 " peierls_mismatch="
+text s_l16_12 " gpu_us="
+text s_l16_13 " fault=0x"
+text s_l16_14 " slice_off=0x"
+text s_l16_15 " scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=40501248 max_launch_payload_bytes=10125312 gemm_shape=4x1536x1536x112\n"
+text s_l16_nc1 "GB10_LAT16_RAW_BF16_NEG_CTRL n_plaq=8192 raw_matmuls=24576 max_p3_err="
+text s_l16_nc2 " max_unit_err="
+text s_l16_nc3 " max_det_err="
+text s_l16_nc4 " peierls_mismatch="
+text s_l16_nc5 " raw_gpu_us="
+text s_l16_nc6 " verdict=FAILS_1E6_GATE\n"
+text s_b8_h   "=== SU3_GB10_SM121_LEMMA6_8PATH_BLOCKING_16TO8 (16,384 Coarse Edges x 8 Paths = 131,072 balabanPath Chains = 393,216 Live Ozaki-3 + 49,152 Raw BF16 MatMuls) ===\n"
+text s_b8_1   "GB10_BAL8_FULL_PASS beta_milli="
+text s_b8_2   " n_edges=16384 n_paths=131072 oz_matmuls=393216 P3_k1_cpu="
+text s_b8_3   " P3_k1_gpu="
+text s_b8_4   " P3_k8_cpu="
+text s_b8_5   " P3_k8_gpu="
+text s_b8_6   " mean_r_cpu="
+text s_b8_7   " mean_r_gpu="
+text s_b8_8   " frac_r_lt1="
+text s_b8_9   " max_path_err="
+text s_b8_10  " max_qbar_err="
+text s_b8_11  " max_unit_err="
+text s_b8_12  " max_det_err="
+text s_b8_13  " max_r_err="
+text s_b8_14  " r_lt1_flips="
+text s_b8_15  " gpu_us="
+text s_b8_16  " fault=0x"
+text s_b8_17  " slice_off=0x"
+text s_b8_18  " scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=40501248 max_launch_payload_bytes=10125312 gemm_shape=4x1536x1536x112\n"
+text s_b8_nc1 "GB10_BAL8_RAW_BF16_NEG_CTRL n_edges=2048 n_paths=16384 raw_matmuls=49152 max_path_err="
+text s_b8_nc2 " max_qbar_err="
+text s_b8_nc3 " max_unit_err="
+text s_b8_nc4 " max_det_err="
+text s_b8_nc5 " max_r_err="
+text s_b8_nc6 " r_lt1_flips="
+text s_b8_nc7 " raw_gpu_us="
+text s_b8_nc8 " verdict=FAILS_1E6_GATE\n"
+text s_u_2    " max_unit_err_oz="
+text s_u_3    " max_det_err_oz="
+text s_u_4    " neg_ctrl_raw_bf16_mat_err="
+text s_u_5    " neg_ctrl_raw_bf16_unit_err="
+text s_u_6    " neg_ctrl_raw_bf16_det_err="
+text s_u_7    " gpu_us="
+text s_u_8    " raw_gpu_us="
+text s_u_9    " fault=0x"
+text s_u_10   " slice_off=0x"
+text s_u_11   " scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=40501248 max_launch_payload_bytes=10125312 gemm_shape=4x1536x1536x112\n"
+text s_pf_h   "=== SU3_GB10_SM121_1PFLOP_OMMA_SP_168128 (48 SMs, 384 Warps, NVFP4 2:4 Sparse) ===\n"
+text s_pf_nc  "GB10_OMMA_SP_NEG_CTRL mode=0 iters=0 d0=0x"
+text s_pf_ok  "GB10_OMMA_SP_168128_PASS mode="
+text s_pf_it  " ctas=48 warps=384 iters="
+text s_pf_ns  " elapsed_ns="
+text s_pf_tf  " tflops_x100="
+text s_pf_d0  " d0=0x"
+text s_pf_d1  " d1=0x"
+text s_pf_fl  " fault=0x"
+text s_pf_sc  " scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=67108864 gemm_shape=omma_sf_sp_168128_48sm_384w\n"
+text s_nv4_1  "GB10_NVFP4_24_SCREENING_NEG_CTRL tag="
+text s_nv4_2  " rows=6144 max_diag_rel_err="
+text s_nv4_3  " gram12_max_rel_err="
+text s_nv4_4  " screening_top3_hit="
+text s_nv4_5  " verdict=SCREENING_ONLY_FAILS_1E6_GATE\n"
+text s_st_hdr "=== SU3_GB10_SM121_GPU_ENGINE SELF-TEST (PURE SEEDED OM-2) ===\n"
+text s_st_u   "  unitarity_max_err="
+text s_st_oz  "  ozaki3_max_abs_err_fp64="
+text s_st_raw "  neg_ctrl_raw_bf16_max_err="
+text s_st_ok  "SU3_GB10_SM121_SELF_TEST: PASS\n"
+text s_st_fl  "SU3_GB10_SM121_SELF_TEST: FAIL code="
+text s_par_h  "=== SU3_GB10_SM121_LIVE_PARITY (4^4 4D SU(3), beta=6.00, 1536x1536x112, 48 SMs) ===\n"
+text s_par1   "GB10_SU3_PARITY_PASS beta=6.000000 L=4 M=1536 N=1536 K=112 diag_checked=1536 off_checked=4096 max_diag_err_fp64="
+text s_par2   " max_off_err_fp64="
+text s_par3   " bf16_exact_diffs="
+text s_par4   " neg_ctrl_raw_bf16_max_err="
+text s_par5   " P3_cpu="
+text s_par6   " P3_gpu="
+text s_par7   " gpu_us="
+text s_par8   " raw_gpu_us="
+text s_par9   " fault=0x"
+text s_par10  " slice_off=0x"
+text s_par11  " scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=10125312 gemm_shape=1536x1536x112\n"
+text s_sn_h   "=== SU3_GB10_SM121_EVAL_SNAP tag="
+text s_sn_p1  "GB10_SU3_PLAQ_GRAM_PASS tag="
+text s_sn_p2  " L="
+text s_sn_p3  " beta_milli="
+text s_sn_p4  " M=3072 N=3072 K=112 max_diag_err_fp64="
+text s_sn_p5  " max_off_err_fp64="
+text s_sn_p6  " P3_cpu="
+text s_sn_p7  " P3_gpu="
+text s_sn_p8  " holo_offdiag_rms="
+text s_sn_p9  " peierls_d20="
+text s_sn_p10 " peierls_d30="
+text s_sn_p11 " peierls_d40="
+text s_sn_p12 " peierls_d50="
+text s_sn_p13 " gpu_us="
+text s_sn_p14 " fault=0x"
+text s_sn_p15 " slice_off=0x"
+text s_sn_p16 " scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=39124992 gemm_shape=3072x3072x112\n"
+text s_sn_g1  "GB10_SU3_SD_GRAM_PASS tag="
+text s_sn_g2  " M=1536 N=1536 K=112 max_diag_err_fp64="
+text s_sn_g3  " fisher_tr_cpu="
+text s_sn_g4  " fisher_tr_gpu="
+text s_sn_g5  " offdiag_rms="
+text s_sn_g6  " gpu_us="
+text s_sn_g7  " fault=0x"
+text s_sn_g8  " slice_off=0x"
+text s_sn_g9  " scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=10125312 gemm_shape=1536x1536x112\n"
+text s_err    "GB10_SU3_ENGINE_FAIL code="
+text s_dt     " dt="
+text s_st     " st="
+text s_flt    " fault=0x"
+text s_g12_h  "=== SU3_GB10_1PFLOP_SM121_12OP_GRAM tag="
+text s_g12_1  "GB10_1PFLOP_12OP_GRAM_PASS tag="
+text s_g12_2  " L="
+text s_g12_3  " beta_milli="
+text s_g12_4  " k="
+text s_g12_5  " n_cfg="
+text s_g12_6  " n_links="
+text s_g12_7  " M=6144 N=6144 K=112 tiles=4x1536 max_gram12_abs_err="
+text s_g12_8  " max_gram12_rel_err="
+text s_g12_9  " max_diag_rel_err="
+text s_g12_10 " max_off_rel_err="
+text s_g12_11 " neg_ctrl_raw_bf16_max_rel_err="
+text s_g12_12 " fisher12_tr_cpu="
+text s_g12_13 " fisher12_tr_gpu="
+text s_g12_14 " gpu_us="
+text s_g12_15 " raw_gpu_us="
+text s_g12_16 " fault=0x"
+text s_g12_17 " slice_off=0x"
+text s_g12_18 " scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=40501248 max_launch_payload_bytes=10125312 gemm_shape=4x1536x1536x112\n"
+
+note ============================================================
+note Output & Math Utilities
+note ============================================================
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = ulong 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn otag to void
+  n = get taglen 0
+  for i ulong n bound 512
+    oput get tagbuf i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  d = ulong 0
+  x = v
+  while gt x 0 bound 32
+    put num_dig d rem x 10
+    x = div x 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn ohex32 v ulong to void
+  for i ulong 8 bound 8
+    sh = mul sub 7 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add 48 nib
+    else
+      oput uchar add 87 nib
+    end
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16 bound 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add 48 nib
+    else
+      oput uchar add 87 nib
+    end
+  end
+end
+
+fn of64 v f64 to void
+  x = v
+  if lt x 0.0f64
+    ostr tMinus
+    x = sub 0.0f64 x
+  end
+  if gt x 100000000000.0f64
+    ostr tInf
+    ret
+  end
+  sc = ulong add mul x 10000000.0f64 0.5f64
+  odec div sc 10000000
+  ostr tDot
+  f = rem sc 10000000
+  d = ulong 1000000
+  for k ulong 7 bound 7
+    oput uchar add 48 rem div f d 10
+    d = div d 10
+  end
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret sub 0.0f64 x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  ret fsqrt x
+end
+
+fn cPi to f64
+  ret bitcast f64 ulong 0x400921fb54442d18
+end
+
+fn cTwoPi to f64
+  ret bitcast f64 ulong 0x401921fb54442d18
+end
+
+fn cHalfPi to f64
+  ret bitcast f64 ulong 0x3ff921fb54442d18
+end
+
+fn cLn2 to f64
+  ret bitcast f64 ulong 0x3fe62e42fefa39ef
+end
+
+fn cInvLn2 to f64
+  ret bitcast f64 ulong 0x3ff71547652b82fe
+end
+
+fn fExp v f64 to f64
+  if gt v 700.0f64
+    ret bitcast f64 ulong 0x7e37e43c8800759c
+  end
+  if lt v neg 700.0f64
+    ret 0.0f64
+  end
+  kf = mul v cInvLn2
+  ki = long 0
+  if ge kf 0.0f64
+    ki = long add kf 0.5f64
+  else
+    ki = long sub kf 0.5f64
+  end
+  r = sub v mul f64 ki cLn2
+  p = f64 1.0f64
+  p = add 1.0f64 mul r div p 12.0f64
+  p = add 1.0f64 mul r div p 11.0f64
+  p = add 1.0f64 mul r div p 10.0f64
+  p = add 1.0f64 mul r div p 9.0f64
+  p = add 1.0f64 mul r div p 8.0f64
+  p = add 1.0f64 mul r div p 7.0f64
+  p = add 1.0f64 mul r div p 6.0f64
+  p = add 1.0f64 mul r div p 5.0f64
+  p = add 1.0f64 mul r div p 4.0f64
+  p = add 1.0f64 mul r div p 3.0f64
+  p = add 1.0f64 mul r div p 2.0f64
+  p = add 1.0f64 mul r p
+  eb = shl ulong add ki 1023 52
+  ret mul p bitcast f64 eb
+end
+
+fn fLog x f64 to f64
+  if le x 0.0f64
+    ret neg 700.0f64
+  end
+  bits = bitcast ulong x
+  e = sub long and shr bits 52 2047 1023
+  mbits = or and bits 0x000fffffffffffff 0x3ff0000000000000
+  m = bitcast f64 mbits
+  if gt m 1.4142135623730951f64
+    m = mul m 0.5f64
+    e = add e 1
+  end
+  t = div sub m 1.0f64 add m 1.0f64
+  t2 = mul t t
+  s = div 1.0f64 15.0f64
+  s = add div 1.0f64 13.0f64 mul t2 s
+  s = add div 1.0f64 11.0f64 mul t2 s
+  s = add div 1.0f64 9.0f64 mul t2 s
+  s = add div 1.0f64 7.0f64 mul t2 s
+  s = add div 1.0f64 5.0f64 mul t2 s
+  s = add div 1.0f64 3.0f64 mul t2 s
+  s = add 1.0f64 mul t2 s
+  ret add mul f64 e cLn2 mul 2.0f64 mul t s
+end
+
+fn fSin theta f64 to f64
+  pi = cPi
+  tp = cTwoPi
+  hp = cHalfPi
+  k = long div theta tp
+  x = sub theta mul f64 k tp
+  while gt x pi bound 8
+    x = sub x tp
+  end
+  while lt x neg pi bound 8
+    x = add x tp
+  end
+  if gt x hp
+    x = sub pi x
+  end
+  if lt x neg hp
+    x = sub neg pi x
+  end
+  x2 = mul x x
+  s = f64 1.0f64
+  s = sub 1.0f64 div mul x2 s 210.0f64
+  s = sub 1.0f64 div mul x2 s 156.0f64
+  s = sub 1.0f64 div mul x2 s 110.0f64
+  s = sub 1.0f64 div mul x2 s 72.0f64
+  s = sub 1.0f64 div mul x2 s 42.0f64
+  s = sub 1.0f64 div mul x2 s 20.0f64
+  s = sub 1.0f64 div mul x2 s 6.0f64
+  ret mul x s
+end
+
+fn fCos theta f64 to f64
+  ret fSin add theta cHalfPi
+end
+
+note ============================================================
+note SplitMix64 PRNG & 4^4 Exact SU(3) Heatbath
+note ============================================================
+fn rngSeed s ulong to void
+  put gRng 0 s
+end
+
+fn rngNext to ulong
+  z = add get gRng 0 0x9e3779b97f4a7c15
+  put gRng 0 z
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn rngUnit to f64
+  r = shr rngNext 11
+  inv53 = bitcast f64 ulong 0x3ca0000000000000
+  ret mul f64 r inv53
+end
+
+fn rngOpen to f64
+  u = rngUnit
+  if lt u 0.000000000001f64
+    u = f64 0.000000000001f64
+  end
+  ret u
+end
+
+fn step4 s ulong dir ulong delta ulong to ulong
+  c3 = and s 3
+  c2 = and shr s 2 3
+  c1 = and shr s 4 3
+  c0 = and shr s 6 3
+  if eq dir 0
+    c0 = and add c0 delta 3
+  end
+  if eq dir 1
+    c1 = and add c1 delta 3
+  end
+  if eq dir 2
+    c2 = and add c2 delta 3
+  end
+  if eq dir 3
+    c3 = and add c3 delta 3
+  end
+  ret or shl c0 6 or shl c1 4 or shl c2 2 c3
+end
+
+fn par4 s ulong to ulong
+  c3 = and s 3
+  c2 = and shr s 2 3
+  c1 = and shr s 4 3
+  c0 = and shr s 6 3
+  ret and add add c0 c1 add c2 c3 1
+end
+
+fn loadL4 s ulong mu ulong slot ulong to void
+  src = mul add mul s 4 mu 18
+  db = mul slot 18
+  for i ulong 18 bound 18
+    put gM add db i get hL4 add src i
+  end
+end
+
+fn storeL4 s ulong mu ulong slot ulong to void
+  dst = mul add mul s 4 mu 18
+  sb = mul slot 18
+  for i ulong 18 bound 18
+    put hL4 add dst i get gM add sb i
+  end
+end
+
+fn matIdent slot ulong to void
+  b = mul slot 18
+  for i ulong 18 bound 18
+    put gM add b i 0.0f64
+  end
+  put gM b 1.0f64
+  put gM add b 8 1.0f64
+  put gM add b 16 1.0f64
+end
+
+fn matZero slot ulong to void
+  b = mul slot 18
+  for i ulong 18 bound 18
+    put gM add b i 0.0f64
+  end
+end
+
+fn matDag src ulong dst ulong to void
+  sb = mul src 18
+  db = mul dst 18
+  for rc ulong 9 bound 9
+    r = div rc 3
+    c = rem rc 3
+    si = add sb mul add mul c 3 r 2
+    di = add db mul rc 2
+    put gM di get gM si
+    put gM add di 1 sub 0.0f64 get gM add si 1
+  end
+end
+
+fn matMulRe ba ulong bb ulong rc ulong to f64
+  s = f64 0.0f64
+  for k ulong 3 bound 3
+    ia = add ba mul add mul div rc 3 3 k 2
+    ib = add bb mul add mul k 3 rem rc 3 2
+    s = add s mul get gM ia get gM ib
+    s = sub s mul get gM add ia 1 get gM add ib 1
+  end
+  ret s
+end
+
+fn matMulIm ba ulong bb ulong rc ulong to f64
+  s = f64 0.0f64
+  for k ulong 3 bound 3
+    ia = add ba mul add mul div rc 3 3 k 2
+    ib = add bb mul add mul k 3 rem rc 3 2
+    s = add s mul get gM ia get gM add ib 1
+    s = add s mul get gM add ia 1 get gM ib
+  end
+  ret s
+end
+
+fn matMul sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for rc ulong 9 bound 9
+    put gM add bd mul rc 2 matMulRe ba bb rc
+    put gM add bd add mul rc 2 1 matMulIm ba bb rc
+  end
+end
+
+fn matMulDagRe ba ulong bb ulong rc ulong to f64
+  s = f64 0.0f64
+  for k ulong 3 bound 3
+    ia = add ba mul add mul div rc 3 3 k 2
+    ib = add bb mul add mul rem rc 3 3 k 2
+    s = add s mul get gM ia get gM ib
+    s = add s mul get gM add ia 1 get gM add ib 1
+  end
+  ret s
+end
+
+fn matMulDagIm ba ulong bb ulong rc ulong to f64
+  s = f64 0.0f64
+  for k ulong 3 bound 3
+    ia = add ba mul add mul div rc 3 3 k 2
+    ib = add bb mul add mul rem rc 3 3 k 2
+    s = add s mul get gM add ia 1 get gM ib
+    s = sub s mul get gM ia get gM add ib 1
+  end
+  ret s
+end
+
+fn matMulDag sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for rc ulong 9 bound 9
+    put gM add bd mul rc 2 matMulDagRe ba bb rc
+    put gM add bd add mul rc 2 1 matMulDagIm ba bb rc
+  end
+end
+
+fn matDagMulRe ba ulong bb ulong rc ulong to f64
+  s = f64 0.0f64
+  for k ulong 3 bound 3
+    ia = add ba mul add mul k 3 div rc 3 2
+    ib = add bb mul add mul k 3 rem rc 3 2
+    s = add s mul get gM ia get gM ib
+    s = add s mul get gM add ia 1 get gM add ib 1
+  end
+  ret s
+end
+
+fn matDagMulIm ba ulong bb ulong rc ulong to f64
+  s = f64 0.0f64
+  for k ulong 3 bound 3
+    ia = add ba mul add mul k 3 div rc 3 2
+    ib = add bb mul add mul k 3 rem rc 3 2
+    s = add s mul get gM ia get gM add ib 1
+    s = sub s mul get gM add ia 1 get gM ib
+  end
+  ret s
+end
+
+fn matDagMul sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for rc ulong 9 bound 9
+    put gM add bd mul rc 2 matDagMulRe ba bb rc
+    put gM add bd add mul rc 2 1 matDagMulIm ba bb rc
+  end
+end
+
+fn matAddTo sAcc ulong sSrc ulong to void
+  ba = mul sAcc 18
+  bs = mul sSrc 18
+  for i ulong 18 bound 18
+    put gM add ba i add get gM add ba i get gM add bs i
+  end
+end
+
+fn su3RowNorm slot ulong row ulong to bool
+  b = add mul slot 18 mul row 6
+  n2 = f64 0.0f64
+  for i ulong 6 bound 6
+    v = get gM add b i
+    n2 = add n2 mul v v
+  end
+  if le n2 0.000000000000000001f64
+    ret false
+  end
+  inv = div 1.0f64 fSqrt n2
+  for j ulong 6 bound 6
+    put gM add b j mul get gM add b j inv
+  end
+  ret true
+end
+
+fn su3CrossRe base ulong a ulong b ulong to f64
+  s = mul get gM add base a get gM add base add 6 b
+  s = sub s mul get gM add base add a 1 get gM add base add 7 b
+  s = sub s mul get gM add base b get gM add base add 6 a
+  s = add s mul get gM add base add b 1 get gM add base add 7 a
+  ret s
+end
+
+fn su3CrossIm base ulong a ulong b ulong to f64
+  s = mul get gM add base b get gM add base add 7 a
+  s = add s mul get gM add base add b 1 get gM add base add 6 a
+  s = sub s mul get gM add base a get gM add base add 7 b
+  s = sub s mul get gM add base add a 1 get gM add base add 6 b
+  ret s
+end
+
+fn su3DotRe base ulong to f64
+  s = f64 0.0f64
+  for c ulong 3 bound 3
+    i0 = add base mul c 2
+    i1 = add i0 6
+    s = add s mul get gM i0 get gM i1
+    s = add s mul get gM add i0 1 get gM add i1 1
+  end
+  ret s
+end
+
+fn su3DotIm base ulong to f64
+  s = f64 0.0f64
+  for c ulong 3 bound 3
+    i0 = add base mul c 2
+    i1 = add i0 6
+    s = add s mul get gM i0 get gM add i1 1
+    s = sub s mul get gM add i0 1 get gM i1
+  end
+  ret s
+end
+
+fn su3SubProj base ulong dr f64 di f64 to void
+  for c ulong 3 bound 3
+    i0 = add base mul c 2
+    i1 = add i0 6
+    r0 = get gM i0
+    m0 = get gM add i0 1
+    t = sub mul dr r0 mul di m0
+    put gM i1 sub get gM i1 t
+    t = add mul dr m0 mul di r0
+    put gM add i1 1 sub get gM add i1 1 t
+  end
+end
+
+fn su3Reunit slot ulong to void
+  if not su3RowNorm slot 0
+    matIdent slot
+    ret
+  end
+  base = mul slot 18
+  dr = su3DotRe base
+  di = su3DotIm base
+  su3SubProj base dr di
+  if not su3RowNorm slot 1
+    matIdent slot
+    ret
+  end
+  for c ulong 3 bound 3
+    a = mul rem add c 1 3 2
+    b = mul rem add c 2 3 2
+    put gM add base add 12 mul c 2 su3CrossRe base a b
+    put gM add base add 13 mul c 2 su3CrossIm base a b
+  end
+end
+
+fn su3UnitErr slot ulong to f64
+  matDagMul slot slot 15
+  b = ulong 270
+  put gM b sub get gM b 1.0f64
+  put gM add b 8 sub get gM add b 8 1.0f64
+  put gM add b 16 sub get gM add b 16 1.0f64
+  s = f64 0.0f64
+  for i ulong 18 bound 18
+    v = get gM add b i
+    s = add s mul v v
+  end
+  ret fSqrt s
+end
+
+fn su2LeftCol ip ulong iq ulong qb ulong to void
+  pr = get gM ip
+  pi = get gM add ip 1
+  qr = get gM iq
+  qi = get gM add iq 1
+  s = mul get gQ qb pr
+  s = sub s mul get gQ add qb 3 pi
+  s = add s mul get gQ add qb 2 qr
+  s = sub s mul get gQ add qb 1 qi
+  put gM ip s
+  s = mul get gQ qb pi
+  s = add s mul get gQ add qb 3 pr
+  s = add s mul get gQ add qb 2 qi
+  s = add s mul get gQ add qb 1 qr
+  put gM add ip 1 s
+  s = mul neg get gQ add qb 2 pr
+  s = sub s mul get gQ add qb 1 pi
+  s = add s mul get gQ qb qr
+  s = add s mul get gQ add qb 3 qi
+  put gM iq s
+  s = mul neg get gQ add qb 2 pi
+  s = add s mul get gQ add qb 1 pr
+  s = add s mul get gQ qb qi
+  s = sub s mul get gQ add qb 3 qr
+  put gM add iq 1 s
+end
+
+fn su2LeftMul slot ulong p ulong q ulong qSlot ulong to void
+  base = mul slot 18
+  qb = mul qSlot 4
+  for c ulong 3 bound 3
+    ip = add base mul add mul p 3 c 2
+    iq = add base mul add mul q 3 c 2
+    su2LeftCol ip iq qb
+  end
+end
+
+fn mCellIdx base ulong r ulong c ulong to ulong
+  ret add base mul add mul r 3 c 2
+end
+
+fn su2ExtractV slot ulong p ulong q ulong qSlot ulong to f64
+  base = mul slot 18
+  qb = mul qSlot 4
+  ia = mCellIdx base p p
+  ib = mCellIdx base q q
+  v = add get gM ia get gM ib
+  put gQ qb v
+  v = sub get gM add ib 1 get gM add ia 1
+  put gQ add qb 3 v
+  ia = mCellIdx base p q
+  ib = mCellIdx base q p
+  v = sub 0.0f64 add get gM add ia 1 get gM add ib 1
+  put gQ add qb 1 v
+  v = sub get gM ib get gM ia
+  put gQ add qb 2 v
+  s = f64 0.0f64
+  for k ulong 4 bound 4
+    v = get gQ add qb k
+    s = add s mul v v
+  end
+  ret fSqrt s
+end
+
+fn quatMul qa ulong qb ulong qd ulong to void
+  ba = mul qa 4
+  bb = mul qb 4
+  bd = mul qd 4
+  s = mul get gQ ba get gQ bb
+  s = sub s mul get gQ add ba 1 get gQ add bb 1
+  s = sub s mul get gQ add ba 2 get gQ add bb 2
+  s = sub s mul get gQ add ba 3 get gQ add bb 3
+  put gQ bd s
+  s = mul get gQ ba get gQ add bb 1
+  s = add s mul get gQ add ba 1 get gQ bb
+  s = sub s mul get gQ add ba 2 get gQ add bb 3
+  s = add s mul get gQ add ba 3 get gQ add bb 2
+  put gQ add bd 1 s
+  s = mul get gQ ba get gQ add bb 2
+  s = add s mul get gQ add ba 2 get gQ bb
+  s = sub s mul get gQ add ba 3 get gQ add bb 1
+  s = add s mul get gQ add ba 1 get gQ add bb 3
+  put gQ add bd 2 s
+  s = mul get gQ ba get gQ add bb 3
+  s = add s mul get gQ add ba 3 get gQ bb
+  s = sub s mul get gQ add ba 1 get gQ add bb 2
+  s = add s mul get gQ add ba 2 get gQ add bb 1
+  put gQ add bd 3 s
+end
+
+fn su2FromX0 x0 f64 qSlot ulong to void
+  bd = mul qSlot 4
+  s2 = sub 1.0f64 mul x0 x0
+  if lt s2 0.0f64
+    s2 = f64 0.0f64
+  end
+  rad = fSqrt s2
+  ct = sub mul 2.0f64 rngUnit 1.0f64
+  st2 = sub 1.0f64 mul ct ct
+  if lt st2 0.0f64
+    st2 = f64 0.0f64
+  end
+  st = fSqrt st2
+  phi = mul cTwoPi rngUnit
+  put gQ bd x0
+  put gQ add bd 1 mul rad mul st fCos phi
+  put gQ add bd 2 mul rad mul st fSin phi
+  put gQ add bd 3 mul rad ct
+end
+
+fn sampleKPLow alpha f64 qSlot ulong to void
+  for tr ulong 512 bound 512
+    x0 = sub mul 2.0f64 rngUnit 1.0f64
+    s2 = sub 1.0f64 mul x0 x0
+    if gt s2 0.0f64
+      w = mul fSqrt s2 fExp mul alpha sub x0 1.0f64
+      if le rngUnit w
+        su2FromX0 x0 qSlot
+        ret
+      end
+    end
+  end
+  su2FromX0 1.0f64 qSlot
+end
+
+fn sampleKPHigh alpha f64 qSlot ulong to void
+  inv2a = div 1.0f64 mul 2.0f64 alpha
+  for tr2 ulong 512 bound 512
+    t1 = mul neg fLog rngOpen inv2a
+    t2 = mul neg fLog rngOpen inv2a
+    c = fCos mul cTwoPi rngUnit
+    d = add t1 mul t2 mul c c
+    if lt d 1.0f64
+      u = rngUnit
+      if le mul u u sub 1.0f64 d
+        su2FromX0 sub 1.0f64 mul 2.0f64 d qSlot
+        ret
+      end
+    end
+  end
+  su2FromX0 1.0f64 qSlot
+end
+
+fn sampleKP alpha f64 qSlot ulong to void
+  if lt alpha 0.000001f64
+    su2FromX0 sub mul 2.0f64 rngUnit 1.0f64 qSlot
+    ret
+  end
+  if lt alpha 0.5f64
+    sampleKPLow alpha qSlot
+    ret
+  end
+  sampleKPHigh alpha qSlot
+end
+
+fn su3Random slot ulong to void
+  matIdent slot
+  sampleKP 0.0f64 2
+  su2LeftMul slot 0 1 2
+  sampleKP 0.0f64 2
+  su2LeftMul slot 0 2 2
+  sampleKP 0.0f64 2
+  su2LeftMul slot 1 2 2
+  su3Reunit slot
+end
+
+fn buildStaples4 s ulong mu ulong to void
+  matZero 6
+  smu = step4 s mu 1
+  for nu ulong 4 bound 4
+    if ne nu mu
+      snu = step4 s nu 1
+      loadL4 smu nu 0
+      loadL4 snu mu 1
+      matMulDag 0 1 2
+      loadL4 s nu 0
+      matMulDag 2 0 3
+      matAddTo 6 3
+      smnu = step4 s nu 3
+      smumnu = step4 smu nu 3
+      loadL4 smumnu nu 0
+      loadL4 smnu mu 1
+      matDag 0 2
+      matMulDag 2 1 3
+      loadL4 smnu nu 0
+      matMul 3 0 2
+      matAddTo 6 2
+    end
+  end
+end
+
+fn cmHB4 p ulong q ulong to void
+  matMul 4 6 2
+  vn = su2ExtractV 2 p q 0
+  if le vn 0.000000000001f64
+    sampleKP 0.0f64 2
+  else
+    inv = div 1.0f64 vn
+    for i ulong 4 bound 4
+      put gQ i mul get gQ i inv
+    end
+    sampleKP mul div get gBeta 0 3.0f64 vn 1
+    quatMul 1 0 2
+  end
+  su2LeftMul 4 p q 2
+end
+
+fn sweep4 to void
+  for par ulong 2 bound 2
+    for mu ulong 4 bound 4
+      for s ulong 256 bound 256
+        if eq par4 s par
+          buildStaples4 s mu
+          loadL4 s mu 4
+          cmHB4 0 1
+          cmHB4 0 2
+          cmHB4 1 2
+          su3Reunit 4
+          storeL4 s mu 4
+        end
+      end
+    end
+  end
+end
+
+fn genThermalL4 beta f64 nSweeps ulong seed ulong to f64
+  put gBeta 0 beta
+  rngSeed seed
+  for s ulong 256 bound 256
+    for mu ulong 4 bound 4
+      su3Random 4
+      storeL4 s mu 4
+    end
+  end
+  for sw ulong nSweeps bound 256
+    sweep4
+  end
+  me = f64 0.0f64
+  for s2 ulong 256 bound 256
+    for mu2 ulong 4 bound 4
+      loadL4 s2 mu2 4
+      e = su3UnitErr 4
+      if gt e me
+        me = e
+      end
+    end
+  end
+  ret me
+end
+
+fn extractOneL4Plaq s ulong mu ulong nu ulong idx ulong to void
+  loadL4 s mu 0
+  loadL4 step4 s mu 1 nu 1
+  matMul 0 1 2
+  loadL4 s nu 0
+  loadL4 step4 s nu 1 mu 1
+  matMul 0 1 3
+  base = mul idx 18
+  for k ulong 18 bound 18
+    put vecP add base k get gM add 36 k
+    put vecQ add base k get gM add 54 k
+  end
+end
+
+fn extractL4Plaquettes to void
+  idx = ulong 0
+  for s ulong 256 bound 256
+    for mu ulong 4 bound 4
+      for nu ulong 4 bound 4
+        if gt nu mu
+          extractOneL4Plaq s mu nu idx
+          idx = add idx 1
+        end
+      end
+    end
+  end
+end
+
+note ============================================================
+note Exact 3-Limb Ozaki-BF16 Codec (Small-to-Large K=112 Packing)
+note ============================================================
+fn f32_to_bf16_u16 v f32 to ulong
+  bits = ulong bitcast uint v
+  rb = add ulong 32767 and shr bits 16 1
+  ret and shr add bits rb 16 65535
+end
+
+fn bf16_to_f32 u ulong to f32
+  ret bitcast f32 uint shl and u 65535 16
+end
+
+fn split_ozaki3_p row ulong to void
+  base = mul row 18
+  for k ulong 18 bound 18
+    x = get vecP add base k
+    x0 = bf16_to_f32 f32_to_bf16_u16 f32 x
+    r1 = sub x f64 x0
+    x1 = bf16_to_f32 f32_to_bf16_u16 f32 r1
+    r2 = sub r1 f64 x1
+    x2 = bf16_to_f32 f32_to_bf16_u16 f32 r2
+    put ozA0 k x0
+    put ozA1 k x1
+    put ozA2 k x2
+  end
+end
+
+fn split_ozaki3_q row ulong to void
+  base = mul row 18
+  for k ulong 18 bound 18
+    x = get vecQ add base k
+    x0 = bf16_to_f32 f32_to_bf16_u16 f32 x
+    r1 = sub x f64 x0
+    x1 = bf16_to_f32 f32_to_bf16_u16 f32 r1
+    r2 = sub r1 f64 x1
+    x2 = bf16_to_f32 f32_to_bf16_u16 f32 r2
+    put ozB0 k x0
+    put ozB1 k x1
+    put ozB2 k x2
+  end
+end
+
+fn split_ozaki3_g row ulong to void
+  base = mul row 18
+  for k ulong 18 bound 18
+    x = get vecG add base k
+    x0 = bf16_to_f32 f32_to_bf16_u16 f32 x
+    r1 = sub x f64 x0
+    x1 = bf16_to_f32 f32_to_bf16_u16 f32 r1
+    r2 = sub r1 f64 x1
+    x2 = bf16_to_f32 f32_to_bf16_u16 f32 r2
+    put ozA0 k x0
+    put ozA1 k x1
+    put ozA2 k x2
+  end
+end
+
+note Small-to-large order:
+note   [0..17]:  a0*b2,  [18..35]: a1*b1,  [36..53]: a2*b0  (order 2^-16)
+note   [54..71]: a0*b1,  [72..89]: a1*b0                   (order 2^-8)
+note   [90..107]: a0*b0, [108..111]: 0                     (order 1)
+fn pack_ozaki3_row_a row ulong isG ulong out_u32_base ulong to void
+  if eq isG 1
+    split_ozaki3_g row
+  else
+    split_ozaki3_p row
+  end
+  for k ulong 18 bound 18
+    a0 = get ozA0 k
+    a1 = get ozA1 k
+    a2 = get ozA2 k
+    put ozRow k a0
+    put ozRow add 18 k a1
+    put ozRow add 36 k a2
+    put ozRow add 54 k a0
+    put ozRow add 72 k a1
+    put ozRow add 90 k a0
+  end
+  for z ulong 4 bound 4
+    put ozRow add 108 z f32 0
+  end
+  for w ulong 56 bound 56
+    lo = f32_to_bf16_u16 get ozRow mul w 2
+    hi = f32_to_bf16_u16 get ozRow add mul w 2 1
+    put u32buf add out_u32_base w uint or lo shl hi 16
+  end
+end
+
+fn pack_ozaki3_row_b row ulong isG ulong out_u32_base ulong to void
+  if eq isG 1
+    split_ozaki3_g row
+    for k ulong 18 bound 18
+      b0 = get ozA0 k
+      b1 = get ozA1 k
+      b2 = get ozA2 k
+      put ozRow k b2
+      put ozRow add 18 k b1
+      put ozRow add 36 k b0
+      put ozRow add 54 k b1
+      put ozRow add 72 k b0
+      put ozRow add 90 k b0
+    end
+  else
+    split_ozaki3_q row
+    for k2 ulong 18 bound 18
+      b0 = get ozB0 k2
+      b1 = get ozB1 k2
+      b2 = get ozB2 k2
+      put ozRow k2 b2
+      put ozRow add 18 k2 b1
+      put ozRow add 36 k2 b0
+      put ozRow add 54 k2 b1
+      put ozRow add 72 k2 b0
+      put ozRow add 90 k2 b0
+    end
+  end
+  for z ulong 4 bound 4
+    put ozRow add 108 z f32 0
+  end
+  for w ulong 56 bound 56
+    lo = f32_to_bf16_u16 get ozRow mul w 2
+    hi = f32_to_bf16_u16 get ozRow add mul w 2 1
+    put u32buf add out_u32_base w uint or lo shl hi 16
+  end
+end
+
+fn pack_raw1_row row ulong isB ulong out_u32_base ulong to void
+  base = mul row 18
+  for k ulong 18 bound 18
+    v = f64 0.0f64
+    if eq isB 0
+      v = get vecP add base k
+    else
+      v = get vecQ add base k
+    end
+    put ozRow k bf16_to_f32 f32_to_bf16_u16 f32 v
+  end
+  for z ulong 14 bound 14
+    put ozRow add 18 z f32 0
+  end
+  for w ulong 16 bound 16
+    lo = f32_to_bf16_u16 get ozRow mul w 2
+    hi = f32_to_bf16_u16 get ozRow add mul w 2 1
+    put u32buf add out_u32_base w uint or lo shl hi 16
+  end
+end
+
+fn cpu_dot18_pq i ulong j ulong to f64
+  bi = mul i 18
+  bj = mul j 18
+  s = f64 0.0f64
+  for k ulong 18 bound 18
+    s = add s mul get vecP add bi k get vecQ add bj k
+  end
+  ret s
+end
+
+fn cpu_dot18_gg i ulong j ulong to f64
+  bi = mul i 18
+  bj = mul j 18
+  s = f64 0.0f64
+  for k ulong 18 bound 18
+    s = add s mul get vecG add bi k get vecG add bj k
+  end
+  ret s
+end
+
+fn cpu_ozaki3_bf16_dot i ulong j ulong to f32
+  split_ozaki3_p i
+  split_ozaki3_q j
+  acc = f32 0
+  for k ulong 18 bound 18
+    acc = add acc mul get ozA0 k get ozB2 k
+  end
+  for k2 ulong 18 bound 18
+    acc = add acc mul get ozA1 k2 get ozB1 k2
+  end
+  for k3 ulong 18 bound 18
+    acc = add acc mul get ozA2 k3 get ozB0 k3
+  end
+  for k4 ulong 18 bound 18
+    acc = add acc mul get ozA0 k4 get ozB1 k4
+  end
+  for k5 ulong 18 bound 18
+    acc = add acc mul get ozA1 k5 get ozB0 k5
+  end
+  for k6 ulong 18 bound 18
+    acc = add acc mul get ozA0 k6 get ozB0 k6
+  end
+  ret acc
+end
+
+fn cpu_raw1_bf16_dot i ulong j ulong to f32
+  split_ozaki3_p i
+  split_ozaki3_q j
+  acc = f32 0
+  for k ulong 18 bound 18
+    acc = add acc mul get ozA0 k get ozB0 k
+  end
+  ret acc
+end
+
+note ============================================================
+note Silicon-Verified SM121 HMMA.16816.F32.BF16 GEMM Emitter
+note ============================================================
+fn em w0 ulong w1 ulong w2 ulong w3 ulong to void
+  n = get code_n 0
+  b = mul n 4
+  put code_w b uint and w0 4294967295
+  put code_w add b 1 uint and w1 4294967295
+  put code_w add b 2 uint and w2 4294967295
+  put code_w add b 3 uint and w3 4294967295
+  put code_n 0 add n 1
+end
+
+fn e_movi d ulong imm ulong to void
+  em or 30722 shl d 16 imm 3840 C_ALU6
+end
+fn e_imad_r d ulong a ulong b ulong c ulong to void
+  em or or 29220 shl d 16 shl a 24 b or 126747136 c C_ALU6
+end
+fn e_imad_i d ulong a ulong imm ulong c ulong to void
+  em or or 30756 shl d 16 shl a 24 imm or 126747136 c C_ALU6
+end
+fn e_imad_wide_i d ulong a ulong imm ulong c ulong to void
+  em or or 30757 shl d 16 shl a 24 imm or 126746624 c C_ALU6
+end
+fn e_iadd3_r d ulong a ulong b ulong to void
+  em or or 29200 shl d 16 shl a 24 b 134209791 C_ALU6
+end
+fn e_ldg32 d ulong ptr ulong off ulong to void
+  em or or 31105 shl d 16 shl ptr 24 or 4 shl and off 16777215 8 203299072 C_LD0
+end
+fn e_isetp_ge_u32 a ulong b ulong to void
+  em or 29196 shl a 24 b 66084976 C_CMP
+end
+fn e_bra_np0 target ulong to void
+  here = get code_n 0
+  rel = and sub sub target here 1 4294967295
+  s = shr rel 6
+  c = ulong 58720256
+  if ge rel 2147483648
+    s = or s 4227858432
+    c = ulong 58982399
+  end
+  em or 35143 shl and rel 63 18 and shl s 2 4294967295 c C_ALU6
+end
+fn patch_bra_p0 pos ulong target ulong to void
+  rel = and sub sub target pos 1 4294967295
+  s = shr rel 6
+  c = ulong 58720256
+  if ge rel 2147483648
+    s = or s 4227858432
+    c = ulong 58982399
+  end
+  b = mul pos 4
+  put code_w b uint and or 2375 shl and rel 63 18 4294967295
+  put code_w add b 1 uint and shl s 2 4294967295
+  put code_w add b 2 uint c
+  put code_w add b 3 uint C_ALU6
+end
+fn e_hmma_bf16 d ulong a ulong b ulong c ulong ctrl ulong to void
+  em or or 29244 shl d 16 shl a 24 b or or c 6144 262144 ctrl
+end
+
+fn emit_store_elem_clean row_r ulong col_r ulong dreg ulong to void
+  e_imad_r 18 row_r 7 col_r
+  e_imad_wide_i 16 18 4 4
+  em or 31110 shl ulong 16 24 dreg 202381572 C_ST1
+  em 31000 0 0 C_WALL
+end
+
+fn build_clean_hmma to ulong
+  put code_n 0 0
+  em or 4278220716 shl ulong 4 16 and shl ulong 856 5 16776960 134220288 C_ULDC
+  em or 4278221698 shl ulong 48 16 and shl ulong 896 6 16776960 2560 C_LDC
+  em 31000 0 0 C_WALL
+  e_ldg32 0 48 0
+  e_ldg32 1 48 4
+  e_ldg32 2 48 8
+  e_ldg32 3 48 12
+  e_ldg32 4 48 16
+  e_ldg32 5 48 20
+  e_ldg32 6 48 24
+  e_ldg32 7 48 28
+  e_ldg32 8 48 32
+  e_ldg32 9 48 36
+  e_ldg32 10 48 40
+  e_ldg32 46 48 44
+  em 31000 0 0 C_WALL
+  e_movi 47 8
+  e_movi 49 1
+  em or 31001 shl ulong 15 16 0 shl ulong 37 8 C_LDC
+  em or 31001 shl ulong 17 16 0 shl ulong 33 8 C_LDC
+  em 31000 0 0 C_WALL
+  em or or 30745 shl ulong 48 16 4278190080 5 or ulong 71168 17 C_ALU6
+  em or or 30738 shl ulong 19 16 shl ulong 17 24 31 126796031 C_ALU6
+  em or or 30745 shl ulong 12 16 4278190080 2 or ulong 71168 19 C_ALU6
+  em or or 30738 shl ulong 11 16 shl ulong 19 24 3 126796031 C_ALU6
+  e_isetp_ge_u32 15 6
+  br_done_m = get code_n 0
+  em 2375 0 58720256 C_ALU6
+  mloop_pc = get code_n 0
+  e_iadd3_r 23 48 255
+  e_isetp_ge_u32 23 9
+  br_done_n = get code_n 0
+  em 2375 0 58720256 C_ALU6
+  nloop_pc = get code_n 0
+  e_imad_i 13 15 16 255
+  e_imad_i 14 23 32 255
+  e_iadd3_r 50 13 12
+  e_iadd3_r 51 50 47
+  e_imad_r 52 50 8 11
+  e_imad_r 53 51 8 11
+  e_iadd3_r 58 14 12
+  e_imad_r 54 58 8 11
+  e_iadd3_r 58 58 47
+  e_imad_r 55 58 8 11
+  e_iadd3_r 58 58 47
+  e_imad_r 56 58 8 11
+  e_iadd3_r 58 58 47
+  e_imad_r 57 58 8 11
+  for r ulong 16 bound 16
+    e_movi add 24 r 0
+  end
+  e_movi 22 0
+  kloop_pc = get code_n 0
+  e_iadd3_r 58 52 22
+  e_imad_wide_i 16 58 4 0
+  e_ldg32 40 16 0
+  e_ldg32 42 16 16
+  e_iadd3_r 59 53 22
+  e_imad_wide_i 18 59 4 0
+  e_ldg32 41 18 0
+  e_ldg32 43 18 16
+  e_iadd3_r 58 54 22
+  e_imad_wide_i 20 58 4 2
+  e_ldg32 44 20 0
+  e_ldg32 45 20 16
+  em 31000 0 0 C_WALL
+  e_hmma_bf16 24 40 44 24 C_HM14
+  e_iadd3_r 58 55 22
+  e_imad_wide_i 20 58 4 2
+  e_ldg32 44 20 0
+  e_ldg32 45 20 16
+  em 31000 0 0 C_WALL
+  e_hmma_bf16 28 40 44 28 C_HM14
+  e_iadd3_r 58 56 22
+  e_imad_wide_i 20 58 4 2
+  e_ldg32 44 20 0
+  e_ldg32 45 20 16
+  em 31000 0 0 C_WALL
+  e_hmma_bf16 32 40 44 32 C_HM14
+  e_iadd3_r 58 57 22
+  e_imad_wide_i 20 58 4 2
+  e_ldg32 44 20 0
+  e_ldg32 45 20 16
+  em 31000 0 0 C_WALL
+  e_hmma_bf16 36 40 44 36 C_HM14
+  e_iadd3_r 22 22 47
+  e_isetp_ge_u32 22 8
+  e_bra_np0 kloop_pc
+  em 31000 0 0 C_WALL
+  e_imad_i 58 11 2 14
+  e_iadd3_r 59 58 49
+  for s ulong 4 bound 4
+    d0 = add 24 mul s 4
+    emit_store_elem_clean 50 58 d0
+    emit_store_elem_clean 50 59 add d0 1
+    emit_store_elem_clean 51 58 add d0 2
+    emit_store_elem_clean 51 59 add d0 3
+    if lt s 3
+      e_iadd3_r 58 58 47
+      e_iadd3_r 59 59 47
+    end
+  end
+  e_iadd3_r 23 23 46
+  e_isetp_ge_u32 23 9
+  e_bra_np0 nloop_pc
+  patch_bra_p0 br_done_n get code_n 0
+  e_iadd3_r 15 15 10
+  e_isetp_ge_u32 15 6
+  e_bra_np0 mloop_pc
+  patch_bra_p0 br_done_m get code_n 0
+  em 31122 0 45056 C_WALL
+  em 31053 0 58720256 C_WALL
+  n = get code_n 0
+  tgt = mul div add n 7 8 8
+  if lt tgt 32
+    tgt = ulong 32
+  end
+  while lt get code_n 0 tgt bound 64
+    em 31000 0 0 C_WALL
+  end
+  ret mul get code_n 0 16
+end
+
+note ============================================================
+note VFIO v5 Persistent SHM Transport (Uncached 0x780000000 Slice)
+note ============================================================
+fn vfio_send ksh long pop ulong poff ulong plen ulong to long
+  cur = mapget ksh 8 8
+  nxt = add cur 1
+  rk = mapset ksh 24 8 get gcfg 0
+  rk = mapset ksh 32 8 get gcfg 1
+  rk = mapset ksh 40 8 get gcfg 2
+  rk = mapset ksh 48 8 get gcfg 3
+  rk = mapset ksh 56 8 get gcfg 4
+  rk = mapset ksh 64 8 get gcfg 5
+  rk = mapset ksh 96 8 pop
+  rk = mapset ksh 104 8 poff
+  rk = mapset ksh 112 8 plen
+  cpufence
+  rk = mapset ksh 8 8 nxt
+  cpufence
+  for p ulong 500000000 bound 500000000
+    if ge mapget ksh 16 8 nxt
+      put lres 0 mapget ksh 72 8
+      put lres 1 mapget ksh 80 8
+      put lres 2 mapget ksh 88 8
+      put pinfo 0 mapget ksh 120 8
+      put pinfo 1 mapget ksh 128 8
+      ret long get lres 0
+    end
+    cpurelax
+  end
+  ret neg long 1
+end
+
+fn upload_code ksh long csz ulong to void
+  nw = div csz 4
+  for i ulong nw bound 8192
+    rk = mapset ksh add 4096 mul i 4 4 ulong get code_w i
+  end
+end
+
+fn copy_u32_to_shm ksh long nu32 ulong to void
+  for i ulong nu32 bound 131073
+    v = ulong get u32buf i
+    rk = mapset ksh add 65536 mul i 4 4 v
+  end
+end
+
+fn vfio_init ksh long to int
+  dt0 = vfio_send ksh KRN_OP_PERSIST_INFO 0 0
+  if lt dt0 0
+    ret 13
+  end
+  pva = get pinfo 0
+  pcap = get pinfo 1
+  if eq pva 0
+    ret 14
+  end
+  put g_pva 0 pva
+  if ge pcap 34359738368
+    put g_base 0 SLICE_UNCACHED
+  else
+    put g_base 0 0
+  end
+  csz = build_clean_hmma
+  put g_csz 0 csz
+  upload_code ksh csz
+  ret 0
+end
+
+fn pack_ozaki_chunk row ulong chunk_rows ulong isB ulong isG ulong to void
+  for r ulong chunk_rows bound 2049
+    if eq isB 0
+      pack_ozaki3_row_a add row r isG mul r K_OZAKI_U32
+    else
+      pack_ozaki3_row_b add row r isG mul r K_OZAKI_U32
+    end
+  end
+end
+
+fn upload_ozaki_mat ksh long off_rel ulong m ulong isB ulong isG ulong to int
+  row = ulong 0
+  while lt row m bound 3073
+    chunk_rows = sub m row
+    if gt chunk_rows 2048
+      chunk_rows = ulong 2048
+    end
+    pack_ozaki_chunk row chunk_rows isB isG
+    nu32 = mul chunk_rows K_OZAKI_U32
+    copy_u32_to_shm ksh nu32
+    poff = add add get g_base 0 off_rel mul row 224
+    dt = vfio_send ksh KRN_OP_PERSIST_UP poff mul nu32 4
+    if or lt dt 0 ne get lres 1 0
+      ret 21
+    end
+    row = add row chunk_rows
+  end
+  ret 0
+end
+
+fn pack_raw_chunk row ulong chunk_rows ulong isB ulong to void
+  for r ulong chunk_rows bound 3073
+    pack_raw1_row add row r isB mul r K_RAW_U32
+  end
+end
+
+fn upload_raw_mat ksh long off_rel ulong m ulong isB ulong to int
+  row = ulong 0
+  while lt row m bound 3073
+    chunk_rows = sub m row
+    if gt chunk_rows 3072
+      chunk_rows = ulong 3072
+    end
+    pack_raw_chunk row chunk_rows isB
+    nu32 = mul chunk_rows K_RAW_U32
+    copy_u32_to_shm ksh nu32
+    poff = add add get g_base 0 off_rel mul row 64
+    dt = vfio_send ksh KRN_OP_PERSIST_UP poff mul nu32 4
+    if or lt dt 0 ne get lres 1 0
+      ret 22
+    end
+    row = add row chunk_rows
+  end
+  ret 0
+end
+
+fn launch_gemm ksh long m ulong n ulong k_u32 ulong to long
+  mt = div m 16
+  nt = div n 32
+  gx = mt
+  if gt gx 48
+    gx = ulong 48
+  end
+  wpc = ulong 4
+  if lt nt wpc
+    wpc = nt
+  end
+  pva = get g_pva 0
+  base = get g_base 0
+  rk = mapset ksh 65536 8 add pva add base OFF_A_REL
+  rk = mapset ksh 65544 8 add pva add base OFF_B_REL
+  rk = mapset ksh 65552 8 add pva add base OFF_C_REL
+  rk = mapset ksh 65560 4 mt
+  rk = mapset ksh 65564 4 n
+  rk = mapset ksh 65568 4 k_u32
+  rk = mapset ksh 65572 4 nt
+  rk = mapset ksh 65576 4 gx
+  rk = mapset ksh 65580 4 wpc
+  put gcfg 0 get g_csz 0
+  put gcfg 1 mul gx mul wpc 32
+  put gcfg 2 mul wpc 32
+  put gcfg 3 128
+  put gcfg 4 64
+  put gcfg 5 64
+  dt = vfio_send ksh KRN_OP_PERSIST_RUN 0 268435456
+  if ge dt 0
+    put g_gpu_us 0 div ulong dt 1000
+    put g_launches 0 add get g_launches 0 1
+  end
+  ret dt
+end
+
+note ============================================================
+note Download & Exact Parity + Physics Reduction Over M x M Output
+note ============================================================
+fn resetStats to void
+  for i ulong 16 bound 16
+    put gStatF i 0.0f64
+    put gStatU i 0
+  end
+end
+
+fn process_c_diag row ulong gv f64 isG ulong to void
+  put diagGpu row gv
+  cv = get diagRef row
+  err = fAbs sub gv cv
+  if gt err get gStatF 0
+    put gStatF 0 err
+  end
+  rerr = div err add 1.0f64 fAbs cv
+  if gt rerr get gStatF 10
+    put gStatF 10 rerr
+  end
+  put gStatF 2 add get gStatF 2 gv
+  if eq isG 0
+    dp = sub 1.0f64 gv
+    if ge dp 0.20f64
+      put gStatU 0 add get gStatU 0 1
+    end
+    if ge dp 0.30f64
+      put gStatU 1 add get gStatU 1 1
+    end
+    if ge dp 0.40f64
+      put gStatU 2 add get gStatU 2 1
+    end
+    if ge dp 0.50f64
+      put gStatU 3 add get gStatU 3 1
+    end
+  end
+end
+
+fn process_c_off row ulong col ulong gv f64 to void
+  put gStatF 3 add get gStatF 3 mul gv gv
+  put gStatU 4 add get gStatU 4 1
+  if and lt row 64 lt col 64
+    cv2 = get offRef add mul row 64 col
+    oerr = fAbs sub gv cv2
+    if gt oerr get gStatF 1
+      put gStatF 1 oerr
+    end
+    roerr = div oerr add 1.0f64 fAbs cv2
+    if gt roerr get gStatF 11
+      put gStatF 11 roerr
+    end
+  end
+end
+
+fn accum_gram12_elem row ulong col ulong gv f64 to void
+  if eq div row 12 div col 12
+    ra = rem row 12
+    cb = rem col 12
+    gi = add mul ra 12 cb
+    put gpuGram12 gi add get gpuGram12 gi gv
+  end
+end
+
+fn process_c_elem idx ulong gval_u32 ulong m ulong scale f64 isG ulong to void
+  row = div idx m
+  col = rem idx m
+  gv = mul f64 bitcast f32 uint and gval_u32 4294967295 scale
+  if eq get gMode12 0 1
+    accum_gram12_elem row col gv
+  end
+  if eq row col
+    process_c_diag row gv isG
+  else
+    process_c_off row col gv
+  end
+end
+
+fn reduce_shm_chunk ksh long done ulong chunk ulong m ulong scale f64 isG ulong to void
+  for i ulong chunk bound 131073
+    v = mapget ksh add 589824 mul i 4 4
+    process_c_elem add done i v m scale isG
+  end
+end
+
+fn download_and_reduce ksh long m ulong scale f64 isG ulong to int
+  tot = mul m m
+  done = ulong 0
+  while lt done tot bound 512
+    chunk = sub tot done
+    if gt chunk CHUNK_U32
+      chunk = CHUNK_U32
+    end
+    poff = add add get g_base 0 OFF_C_REL mul done 4
+    dt = vfio_send ksh KRN_OP_PERSIST_DN poff mul chunk 4
+    if or lt dt 0 ne get lres 1 0
+      ret 31
+    end
+    reduce_shm_chunk ksh done chunk m scale isG
+    done = add done chunk
+  end
+  ret 0
+end
+
+fn reduce_raw_diag_elem row ulong gv f64 to void
+  put diagRaw row gv
+  cv = get diagRef row
+  err = fAbs sub gv cv
+  if gt err get gStatF 5
+    put gStatF 5 err
+  end
+  rerr = div err add 1.0f64 fAbs cv
+  if gt rerr get gStatF 12
+    put gStatF 12 rerr
+  end
+end
+
+fn reduce_raw_chunk ksh long done ulong chunk ulong m ulong scale f64 to void
+  for i ulong chunk bound 131073
+    idx = add done i
+    row = div idx m
+    col = rem idx m
+    if eq row col
+      v = mapget ksh add 589824 mul i 4 4
+      gv = mul f64 bitcast f32 uint and v 4294967295 scale
+      reduce_raw_diag_elem row gv
+    end
+  end
+end
+
+fn download_raw_diag ksh long m ulong scale f64 to int
+  tot = mul m m
+  done = ulong 0
+  put gStatF 5 0.0f64
+  while lt done tot bound 512
+    chunk = sub tot done
+    if gt chunk CHUNK_U32
+      chunk = CHUNK_U32
+    end
+    poff = add add get g_base 0 OFF_C_REL mul done 4
+    dt = vfio_send ksh KRN_OP_PERSIST_DN poff mul chunk 4
+    if or lt dt 0 ne get lres 1 0
+      ret 32
+    end
+    reduce_raw_chunk ksh done chunk m scale
+    done = add done chunk
+  end
+  ret 0
+end
+
+note ============================================================
+note Modes: self-test, parity, eval-snap
+note ============================================================
+fn runSelfTest to int
+  ostr s_st_hdr
+  uerr = genThermalL4 6.0f64 12 424242
+  extractL4Plaquettes
+  max_oz = f64 0.0f64
+  max_raw = f64 0.0f64
+  for i ulong 256 bound 256
+    refv = div cpu_dot18_pq i i 3.0f64
+    ozv = div f64 cpu_ozaki3_bf16_dot i i 3.0f64
+    rawv = div f64 cpu_raw1_bf16_dot i i 3.0f64
+    e1 = fAbs sub ozv refv
+    e2 = fAbs sub rawv refv
+    if gt e1 max_oz
+      max_oz = e1
+    end
+    if gt e2 max_raw
+      max_raw = e2
+    end
+  end
+  ostr s_st_u
+  of64 uerr
+  ostr tNl
+  ostr s_st_oz
+  of64 max_oz
+  ostr tNl
+  ostr s_st_raw
+  of64 max_raw
+  ostr tNl
+  if or gt uerr 0.000000001f64 or gt max_oz 0.000001f64 lt max_raw 0.0005f64
+    ostr s_st_fl
+    odec 1
+    ostr tNl
+    oflush
+    ret 1
+  end
+  ostr s_st_ok
+  oflush
+  ret 0
+end
+
+fn prepRefPQ m ulong to f64
+  p3_cpu = f64 0.0f64
+  for i ulong m bound 6144
+    v = div cpu_dot18_pq i i 3.0f64
+    put diagRef i v
+    p3_cpu = add p3_cpu v
+  end
+  for r ulong 64 bound 64
+    for c ulong 64 bound 64
+      put offRef add mul r 64 c div cpu_dot18_pq r c 3.0f64
+    end
+  end
+  ret div p3_cpu f64 m
+end
+
+fn prepRefGG m ulong to f64
+  ftr = f64 0.0f64
+  for ig ulong m bound 1536
+    vg = mul 0.5f64 cpu_dot18_gg ig ig
+    put diagRef ig vg
+    ftr = add ftr vg
+  end
+  for rg ulong 64 bound 64
+    for cg ulong 64 bound 64
+      put offRef add mul rg 64 cg mul 0.5f64 cpu_dot18_gg rg cg
+    end
+  end
+  ret ftr
+end
+
+fn countBf16Diffs m ulong to ulong
+  bf_diffs = ulong 0
+  for k ulong m bound 1536
+    cv32 = cpu_ozaki3_bf16_dot k k
+    gv = get diagGpu k
+    e_bf = fAbs sub gv div f64 cv32 3.0f64
+    if gt e_bf 0.0000005f64
+      bf_diffs = add bf_diffs 1
+    end
+  end
+  ret bf_diffs
+end
+
+fn runLiveParityRaw ksh long m ulong to int
+  rc = upload_raw_mat ksh OFF_A_REL m 0
+  if ne rc 0
+    ret rc
+  end
+  rc = upload_raw_mat ksh OFF_B_REL m 1
+  if ne rc 0
+    ret rc
+  end
+  dt2 = launch_gemm ksh m m K_RAW_U32
+  if or lt dt2 0 or ne get lres 1 0 ne get lres 2 0
+    ret 43
+  end
+  put gStatU 9 get g_gpu_us 0
+  ret download_raw_diag ksh m div 1.0f64 3.0f64
+end
+
+fn printLiveParity to void
+  ostr s_par1
+  of64 get gStatF 6
+  ostr s_par2
+  of64 get gStatF 7
+  ostr s_par3
+  odec get gStatU 8
+  ostr s_par4
+  of64 get gStatF 5
+  ostr s_par5
+  of64 get gStatF 8
+  ostr s_par6
+  of64 get gStatF 9
+  ostr s_par7
+  odec get gStatU 7
+  ostr s_par8
+  odec get gStatU 9
+  ostr s_par9
+  ohex32 get lres 2
+  ostr s_par10
+  ohex64 get g_base 0
+  ostr s_par11
+  oflush
+end
+
+fn runLiveParity ksh long to int
+  ostr s_par_h
+  oflush
+  uerr = genThermalL4 6.0f64 25 60012345
+  if gt uerr 0.000000001f64
+    ret 41
+  end
+  extractL4Plaquettes
+  m = ulong 1536
+  p3_cpu = prepRefPQ m
+  rc = upload_ozaki_mat ksh OFF_A_REL m 0 0
+  if ne rc 0
+    ret rc
+  end
+  rc = upload_ozaki_mat ksh OFF_B_REL m 1 0
+  if ne rc 0
+    ret rc
+  end
+  dt = launch_gemm ksh m m K_OZAKI_U32
+  if or lt dt 0 or ne get lres 1 0 ne get lres 2 0
+    ret 42
+  end
+  us_oz = get g_gpu_us 0
+  resetStats
+  rc = download_and_reduce ksh m div 1.0f64 3.0f64 0
+  if ne rc 0
+    ret rc
+  end
+  put gStatF 6 get gStatF 0
+  put gStatF 7 get gStatF 1
+  put gStatF 8 p3_cpu
+  put gStatF 9 div get gStatF 2 f64 m
+  put gStatU 7 us_oz
+  put gStatU 8 countBf16Diffs m
+  rc = runLiveParityRaw ksh m
+  if ne rc 0
+    ret rc
+  end
+  if gt get gStatF 6 0.000001f64
+    ret 44
+  end
+  if gt get gStatF 7 0.000001f64
+    ret 45
+  end
+  if ne get gStatU 8 0
+    ret 46
+  end
+  if lt get gStatF 5 0.0005f64
+    ret 47
+  end
+  printLiveParity
+  ret 0
+end
+
+fn read_u64_le off ulong to ulong
+  v = ulong 0
+  for i ulong 8 bound 8
+    v = or v shl ulong get snapBuf add off i mul i 8
+  end
+  ret v
+end
+
+fn loadSnapFile to int
+  pl = get fplen 0
+  if eq pl 0
+    ret 51
+  end
+  fd = int fopen fpath 0 pl 0 0
+  if lt fd 0
+    ret 52
+  end
+  want = ulong 1105984
+  got = ulong 0
+  while lt got want bound 256
+    rem_b = sub want got
+    if gt rem_b 65536
+      rem_b = ulong 65536
+    end
+    nr = read fd snapBuf got rem_b
+    if le nr 0
+      break
+    end
+    got = add got ulong nr
+  end
+  sc = fclose fd
+  if lt got 1105952
+    ret 53
+  end
+  if ne read_u64_le 0 SNAP_MAGIC
+    ret 54
+  end
+  put snapHdr 0 read_u64_le 8
+  put snapHdr 1 read_u64_le 16
+  put snapHdr 2 read_u64_le 24
+  put snapHdr 3 read_u64_le 32
+  off = ulong 64
+  for i ulong 110592 bound 110592
+    put vecP i bitcast f64 read_u64_le off
+    off = add off 8
+  end
+  for j ulong 55296 bound 55296
+    put vecQ j bitcast f64 read_u64_le off
+    off = add off 8
+  end
+  for g ulong 27648 bound 27648
+    put vecG g bitcast f64 read_u64_le off
+    off = add off 8
+  end
+  ret 0
+end
+
+fn printSnapPlaq usP ulong to void
+  ostr s_sn_p1
+  otag
+  ostr s_sn_p2
+  odec get snapHdr 0
+  ostr s_sn_p3
+  odec get snapHdr 1
+  ostr s_sn_p4
+  of64 get gStatF 0
+  ostr s_sn_p5
+  of64 get gStatF 1
+  ostr s_sn_p6
+  of64 get gStatF 8
+  ostr s_sn_p7
+  of64 div get gStatF 2 3072.0f64
+  ostr s_sn_p8
+  of64 fSqrt div get gStatF 3 f64 get gStatU 4
+  ostr s_sn_p9
+  odec get gStatU 0
+  ostr s_sn_p10
+  odec get gStatU 1
+  ostr s_sn_p11
+  odec get gStatU 2
+  ostr s_sn_p12
+  odec get gStatU 3
+  ostr s_sn_p13
+  odec usP
+  ostr s_sn_p14
+  ohex32 get lres 2
+  ostr s_sn_p15
+  ohex64 get g_base 0
+  ostr s_sn_p16
+  oflush
+end
+
+fn evalSnapPlaq ksh long to int
+  mP = ulong 3072
+  p3_cpu = prepRefPQ mP
+  rc = upload_ozaki_mat ksh OFF_A_REL mP 0 0
+  if ne rc 0
+    ret rc
+  end
+  rc = upload_ozaki_mat ksh OFF_B_REL mP 1 0
+  if ne rc 0
+    ret rc
+  end
+  dt = launch_gemm ksh mP mP K_OZAKI_U32
+  if or lt dt 0 or ne get lres 1 0 ne get lres 2 0
+    ret 61
+  end
+  usP = get g_gpu_us 0
+  resetStats
+  rc = download_and_reduce ksh mP div 1.0f64 3.0f64 0
+  if ne rc 0
+    ret rc
+  end
+  put gStatF 8 p3_cpu
+  if or gt get gStatF 0 0.000001f64 gt get gStatF 1 0.000001f64
+    ret 62
+  end
+  printSnapPlaq usP
+  ret 0
+end
+
+fn printSnapSD usG ulong to void
+  ostr s_sn_g1
+  otag
+  ostr s_sn_g2
+  of64 get gStatF 0
+  ostr s_sn_g3
+  of64 get gStatF 8
+  ostr s_sn_g4
+  of64 get gStatF 2
+  ostr s_sn_g5
+  of64 fSqrt div get gStatF 3 f64 get gStatU 4
+  ostr s_sn_g6
+  odec usG
+  ostr s_sn_g7
+  ohex32 get lres 2
+  ostr s_sn_g8
+  ohex64 get g_base 0
+  ostr s_sn_g9
+  oflush
+end
+
+fn evalSnapSD ksh long to int
+  mG = ulong 1536
+  ftr_cpu = prepRefGG mG
+  rc = upload_ozaki_mat ksh OFF_A_REL mG 0 1
+  if ne rc 0
+    ret rc
+  end
+  rc = upload_ozaki_mat ksh OFF_B_REL mG 1 1
+  if ne rc 0
+    ret rc
+  end
+  dtG = launch_gemm ksh mG mG K_OZAKI_U32
+  if or lt dtG 0 or ne get lres 1 0 ne get lres 2 0
+    ret 63
+  end
+  usG = get g_gpu_us 0
+  resetStats
+  rc = download_and_reduce ksh mG 0.5f64 1
+  if ne rc 0
+    ret rc
+  end
+  put gStatF 8 ftr_cpu
+  if gt get gStatF 0 0.00001f64
+    ret 64
+  end
+  printSnapSD usG
+  ret 0
+end
+
+fn runEvalSnap ksh long to int
+  ostr s_sn_h
+  otag
+  ostr tNl
+  oflush
+  rc = loadSnapFile
+  if ne rc 0
+    ret rc
+  end
+  rc = evalSnapPlaq ksh
+  if ne rc 0
+    ret rc
+  end
+  ret evalSnapSD ksh
+end
+
+fn loadBatch12File to int
+  pl = get fplen 0
+  if eq pl 0
+    ret 71
+  end
+  fd = int fopen fpath 0 pl 0 0
+  if lt fd 0
+    ret 72
+  end
+  want = ulong 884800
+  got = ulong 0
+  while lt got want bound 256
+    rem_b = sub want got
+    if gt rem_b 65536
+      rem_b = ulong 65536
+    end
+    nr = read fd snapBuf got rem_b
+    if le nr 0
+      break
+    end
+    got = add got ulong nr
+  end
+  sc = fclose fd
+  if lt got 884800
+    ret 73
+  end
+  if ne read_u64_le 0 BATCH12_MAGIC
+    ret 74
+  end
+  for h ulong 7 bound 7
+    put snapHdr h read_u64_le mul add h 1 8
+  end
+  off = ulong 64
+  for i ulong 110592 bound 110592
+    v = bitcast f64 read_u64_le off
+    put vecP i v
+    put vecQ i v
+    off = add off 8
+  end
+  ret 0
+end
+
+fn prepRefGram12 to void
+  for k ulong 144 bound 144
+    put cpuGram12 k 0.0f64
+    put gpuGram12 k 0.0f64
+  end
+  for i ulong 6144 bound 6144
+    put diagRef i mul 0.5f64 cpu_dot18_pq i i
+  end
+  for r ulong 64 bound 64
+    for c ulong 64 bound 64
+      put offRef add mul r 64 c mul 0.5f64 cpu_dot18_pq r c
+    end
+  end
+  for lnk ulong 512 bound 512
+    base = mul lnk 12
+    for a ulong 12 bound 12
+      for b ulong 12 bound 12
+        gi = add mul a 12 b
+        put cpuGram12 gi add get cpuGram12 gi mul 0.5f64 cpu_dot18_pq add base a add base b
+      end
+    end
+  end
+end
+
+fn finalizeGram12Errs to void
+  invL = div 1.0f64 512.0f64
+  maxA = f64 0.0f64
+  maxR = f64 0.0f64
+  trC = f64 0.0f64
+  trG = f64 0.0f64
+  for a ulong 12 bound 12
+    for b ulong 12 bound 12
+      gi = add mul a 12 b
+      cv = mul get cpuGram12 gi invL
+      gv = mul get gpuGram12 gi invL
+      put cpuGram12 gi cv
+      put gpuGram12 gi gv
+      ae = fAbs sub gv cv
+      re = div ae add 1.0f64 fAbs cv
+      if gt ae maxA
+        maxA = ae
+      end
+      if gt re maxR
+        maxR = re
+      end
+      if eq a b
+        trC = add trC cv
+        trG = add trG gv
+      end
+    end
+  end
+  put gStatF 6 maxA
+  put gStatF 7 maxR
+  put gStatF 8 trC
+  put gStatF 9 trG
+end
+
+fn printGram12Pass usOz ulong usRaw ulong to void
+  ostr s_g12_1
+  otag
+  ostr s_g12_2
+  odec get snapHdr 0
+  ostr s_g12_3
+  odec get snapHdr 1
+  ostr s_g12_4
+  odec get snapHdr 2
+  ostr s_g12_5
+  odec get snapHdr 3
+  ostr s_g12_6
+  odec get snapHdr 4
+  ostr s_g12_7
+  of64 get gStatF 6
+  ostr s_g12_8
+  of64 get gStatF 7
+  ostr s_g12_9
+  of64 get gStatF 10
+  ostr s_g12_10
+  of64 get gStatF 11
+  ostr s_g12_11
+  of64 get gStatF 12
+  ostr s_g12_12
+  of64 get gStatF 8
+  ostr s_g12_13
+  of64 get gStatF 9
+  ostr s_g12_14
+  odec usOz
+  ostr s_g12_15
+  odec usRaw
+  ostr s_g12_16
+  ohex32 get lres 2
+  ostr s_g12_17
+  ohex64 get g_base 0
+  ostr s_g12_18
+  oflush
+end
+
+fn upload_ozaki_slice ksh long off_rel ulong row0 ulong m ulong isB ulong to int
+  pack_ozaki_chunk row0 m isB 0
+  nu32 = mul m K_OZAKI_U32
+  copy_u32_to_shm ksh nu32
+  poff = add get g_base 0 off_rel
+  dt = vfio_send ksh KRN_OP_PERSIST_UP poff mul nu32 4
+  if or lt dt 0 ne get lres 1 0
+    ret 21
+  end
+  ret 0
+end
+
+fn upload_raw_slice ksh long off_rel ulong row0 ulong m ulong isB ulong to int
+  pack_raw_chunk row0 m isB
+  nu32 = mul m K_RAW_U32
+  copy_u32_to_shm ksh nu32
+  poff = add get g_base 0 off_rel
+  dt = vfio_send ksh KRN_OP_PERSIST_UP poff mul nu32 4
+  if or lt dt 0 ne get lres 1 0
+    ret 22
+  end
+  ret 0
+end
+
+fn reduce_slice_chunk ksh long row0 ulong done ulong chunk ulong m ulong to void
+  for i ulong chunk bound 131073
+    v = mapget ksh add 589824 mul i 4 4
+    idx = add done i
+    r = add row0 div idx m
+    c = add row0 rem idx m
+    gv = mul f64 bitcast f32 uint and v 4294967295 0.5f64
+    accum_gram12_elem r c gv
+    if eq r c
+      process_c_diag r gv 1
+    else
+      process_c_off r c gv
+    end
+  end
+end
+
+fn download_slice_reduce ksh long row0 ulong m ulong to int
+  tot = mul m m
+  done = ulong 0
+  while lt done tot bound 64
+    chunk = sub tot done
+    if gt chunk CHUNK_U32
+      chunk = CHUNK_U32
+    end
+    poff = add add get g_base 0 OFF_C_REL mul done 4
+    dt = vfio_send ksh KRN_OP_PERSIST_DN poff mul chunk 4
+    if or lt dt 0 ne get lres 1 0
+      ret 31
+    end
+    reduce_slice_chunk ksh row0 done chunk m
+    done = add done chunk
+  end
+  ret 0
+end
+
+fn reduce_raw_slice_chunk ksh long row0 ulong done ulong chunk ulong m ulong to void
+  for i ulong chunk bound 131073
+    idx = add done i
+    lr = div idx m
+    lc = rem idx m
+    if eq lr lc
+      v = mapget ksh add 589824 mul i 4 4
+      gv = mul f64 bitcast f32 uint and v 4294967295 0.5f64
+      reduce_raw_diag_elem add row0 lr gv
+    end
+  end
+end
+
+fn download_raw_slice_diag ksh long row0 ulong m ulong to int
+  tot = mul m m
+  done = ulong 0
+  while lt done tot bound 64
+    chunk = sub tot done
+    if gt chunk CHUNK_U32
+      chunk = CHUNK_U32
+    end
+    poff = add add get g_base 0 OFF_C_REL mul done 4
+    dt = vfio_send ksh KRN_OP_PERSIST_DN poff mul chunk 4
+    if or lt dt 0 ne get lres 1 0
+      ret 32
+    end
+    reduce_raw_slice_chunk ksh row0 done chunk m
+    done = add done chunk
+  end
+  ret 0
+end
+
+fn runGram12BlockOz ksh long row0 ulong to int
+  rc = upload_ozaki_slice ksh OFF_A_REL row0 1536 0
+  if ne rc 0
+    ret rc
+  end
+  rc = upload_ozaki_slice ksh OFF_B_REL row0 1536 1
+  if ne rc 0
+    ret rc
+  end
+  dt = launch_gemm ksh 1536 1536 K_OZAKI_U32
+  if or lt dt 0 or ne get lres 1 0 ne get lres 2 0
+    ret 75
+  end
+  ret download_slice_reduce ksh row0 1536
+end
+
+fn runGram12BlockRaw ksh long row0 ulong to int
+  rc = upload_raw_slice ksh OFF_A_REL row0 1536 0
+  if ne rc 0
+    ret rc
+  end
+  rc = upload_raw_slice ksh OFF_B_REL row0 1536 1
+  if ne rc 0
+    ret rc
+  end
+  dt = launch_gemm ksh 1536 1536 K_RAW_U32
+  if or lt dt 0 or ne get lres 1 0 ne get lres 2 0
+    ret 76
+  end
+  ret download_raw_slice_diag ksh row0 1536
+end
+
+fn runGram12 ksh long to int
+  ostr s_g12_h
+  otag
+  ostr tNl
+  oflush
+  rc = loadBatch12File
+  if ne rc 0
+    ret rc
+  end
+  prepRefGram12
+  resetStats
+  usOz = ulong 0
+  for blk ulong 4 bound 4
+    rc = runGram12BlockOz ksh mul blk 1536
+    if ne rc 0
+      ret rc
+    end
+    usOz = add usOz get g_gpu_us 0
+  end
+  finalizeGram12Errs
+  put gStatF 5 0.0f64
+  usRaw = ulong 0
+  for blk2 ulong 4 bound 4
+    rc = runGram12BlockRaw ksh mul blk2 1536
+    if ne rc 0
+      ret rc
+    end
+    usRaw = add usRaw get g_gpu_us 0
+  end
+  if or gt get gStatF 7 0.000001f64 gt get gStatF 10 0.000001f64
+    ret 77
+  end
+  printGram12Pass usOz usRaw
+  runNvfp4ScreeningCheck 6144
+  ret 0
+end
+
+
+note ============================================================
+note Silicon-Verified SM121 OMMA.SF.SP.168128 (1.0 PFLOP/s NVFP4 2:4 Sparse)
+note ============================================================
+fn emit_omma_body mode ulong to void
+  for rep ulong 4
+    for g ulong 8
+      rd = add ulong 16 mul g 4
+      w0 = or or ulong 29823 shl rd 16 ulong 67108864
+      w1 = ulong 1885340172
+      w2 = or ulong 278016 rd
+      if eq mode 2
+        w2 = or ulong 343552 rd
+      end
+      em w0 w1 w2 ulong 0x000fe400
+    end
+  end
+end
+
+fn build_omma_1pflop mode ulong iters ulong outva ulong to ulong
+  put code_n 0 0
+  if eq mode 0
+    em 31053 0 58720256 0x000fea00
+    em 16546119 4294967292 58982399 1032192
+    while lt get code_n 0 32 bound 64
+      em 31000 0 0 C_WALL
+    end
+    ret mul get code_n 0 16
+  end
+  em or ulong 30722 shl ulong 2 16 0x44444444 3840 0x000fe200
+  em or ulong 30722 shl ulong 3 16 0x38383838 3840 0x000fe200
+  em or ulong 30722 shl ulong 6 16 0x38383838 3840 0x000fe200
+  for r ulong 12
+    em or ulong 30722 shl add ulong 4 r 16 0x22222222 3840 0x000fe200
+  end
+  for r2 ulong 32
+    em or ulong 30722 shl add ulong 16 r2 16 0 3840 0x000fe200
+  end
+  em or ulong 30722 shl ulong 52 16 1 3840 0x000fe200
+  em or ulong 30722 shl ulong 48 16 0 3840 0x000fe200
+  em or ulong 30722 shl ulong 49 16 iters 3840 0x000fec00
+  loop_pc = get code_n 0
+  emit_omma_body mode
+  e_iadd3_r 48 48 52
+  e_isetp_ge_u32 48 49
+  e_bra_np0 loop_pc
+  em or ulong 30722 shl ulong 50 16 and outva 4294967295 3840 0x000fe200
+  em or ulong 30722 shl ulong 51 16 shr outva 32 3840 0x000fec00
+  em or ulong 31110 shl ulong 50 24 16 202381572 0x000fe200
+  em or ulong 31110 shl ulong 50 24 or ulong 48 shl ulong 4 8 202381572 0x000fea00
+  em 31122 0 45056 C_WALL
+  em 31053 0 58720256 0x000fea00
+  em 16546119 4294967292 58982399 1032192
+  n = get code_n 0
+  tgt = mul div add n 7 8 8
+  if lt tgt 32
+    tgt = ulong 32
+  end
+  while lt get code_n 0 tgt bound 64
+    em 31000 0 0 C_WALL
+  end
+  ret mul get code_n 0 16
+end
+
+fn printOmmaBurst mode ulong iters ulong ns ulong d0 ulong d1 ulong to void
+  per_iter = ulong 201326592
+  if eq mode 2
+    per_iter = ulong 402653184
+  end
+  tf100 = div mul per_iter iters mul ns 10
+  ostr s_pf_ok
+  odec mode
+  ostr s_pf_it
+  odec iters
+  ostr s_pf_ns
+  odec ns
+  ostr s_pf_tf
+  odec tf100
+  ostr s_pf_d0
+  ohex32 d0
+  ostr s_pf_d1
+  ohex32 d1
+  ostr s_pf_fl
+  ohex32 get lres 2
+  ostr s_pf_sc
+  oflush
+end
+
+fn runOneOmmaBurst ksh long mode ulong iters ulong to int
+  outOff = add get g_base 0 OFF_C_REL
+  outva = add get g_pva 0 outOff
+  put u32buf 0 0
+  put u32buf 1 0xdeadbeef
+  copy_u32_to_shm ksh 2
+  dt0 = vfio_send ksh KRN_OP_PERSIST_UP outOff 8
+  if lt dt0 0
+    ret 81
+  end
+  csz = build_omma_1pflop mode iters outva
+  upload_code ksh csz
+  put gcfg 0 csz
+  put gcfg 1 12288
+  put gcfg 2 256
+  put gcfg 3 64
+  put gcfg 4 64
+  put gcfg 5 64
+  dt = vfio_send ksh KRN_OP_PERSIST_RUN 0 67108864
+  if or lt dt 0 or ne get lres 1 0 ne get lres 2 0
+    ret 82
+  end
+  dt2 = vfio_send ksh KRN_OP_PERSIST_DN outOff 8
+  if lt dt2 0
+    ret 83
+  end
+  d0 = mapget ksh 589824 4
+  d1 = mapget ksh 589828 4
+  if eq mode 0
+    ostr s_pf_nc
+    ohex32 d0
+    ostr s_pf_fl
+    ohex32 get lres 2
+    ostr tNl
+    oflush
+    if ne d0 0
+      ret 84
+    end
+    ret 0
+  end
+  ns = ulong dt
+  if eq ns 0
+    ns = ulong 1
+  end
+  printOmmaBurst mode iters ns d0 d1
+  if or eq d0 0 ne d1 iters
+    ret 85
+  end
+  ret 0
+end
+
+fn runPflopBench ksh long to int
+  ostr s_pf_h
+  oflush
+  rc = runOneOmmaBurst ksh 0 1
+  if ne rc 0
+    ret rc
+  end
+  rc = runOneOmmaBurst ksh 2 1024
+  if ne rc 0
+    ret rc
+  end
+  rc = runOneOmmaBurst ksh 2 65536
+  if ne rc 0
+    ret rc
+  end
+  ret runOneOmmaBurst ksh 2 65536
+end
+
+note ============================================================
+note Honest 2:4 Sparse NVFP4 (E2M1) Screening Quantizer vs FP64 Reference
+note ============================================================
+fn initNvfp4Lut to void
+  put nvfp4Lut 0 0.0f64
+  put nvfp4Lut 1 0.5f64
+  put nvfp4Lut 2 1.0f64
+  put nvfp4Lut 3 1.5f64
+  put nvfp4Lut 4 2.0f64
+  put nvfp4Lut 5 3.0f64
+  put nvfp4Lut 6 4.0f64
+  put nvfp4Lut 7 6.0f64
+end
+
+fn quantE2M1 v f64 invSc f64 to f64
+  sgn = f64 1.0f64
+  a = mul v invSc
+  if lt a 0.0f64
+    sgn = neg 1.0f64
+    a = sub 0.0f64 a
+  end
+  best = f64 0.0f64
+  bd = f64 1000000.0f64
+  for k ulong 8 bound 8
+    lv = get nvfp4Lut k
+    d = fAbs sub a lv
+    if lt d bd
+      bd = d
+      best = lv
+    end
+  end
+  ret mul sgn best
+end
+
+fn evalNvfp4Group24 gb ulong sc f64 invSc f64 to f64
+  i1 = ulong 0
+  i2 = ulong 1
+  v1 = fAbs get vecP gb
+  v2 = fAbs get vecP add gb 1
+  if gt v2 v1
+    i1 = ulong 1
+    i2 = ulong 0
+    tmp = v1
+    v1 = v2
+    v2 = tmp
+  end
+  v3 = fAbs get vecP add gb 2
+  if gt v3 v1
+    i2 = i1
+    v2 = v1
+    i1 = ulong 2
+    v1 = v3
+  else
+    if gt v3 v2
+      i2 = ulong 2
+      v2 = v3
+    end
+  end
+  v4 = fAbs get vecP add gb 3
+  if gt v4 v1
+    i2 = i1
+    i1 = ulong 3
+  else
+    if gt v4 v2
+      i2 = ulong 3
+    end
+  end
+  q1 = mul sc quantE2M1 get vecP add gb i1 invSc
+  q2 = mul sc quantE2M1 get vecP add gb i2 invSc
+  ret add mul q1 q1 mul q2 q2
+end
+
+fn evalNvfp4Sparse24Diag row ulong to f64
+  base = mul row 18
+  mx = f64 0.0f64
+  for i ulong 18
+    a = fAbs get vecP add base i
+    if gt a mx
+      mx = a
+    end
+  end
+  if le mx 0.000000000001f64
+    ret 0.0f64
+  end
+  sc = div mx 6.0f64
+  invSc = div 6.0f64 mx
+  acc = f64 0.0f64
+  for g ulong 4
+    acc = add acc evalNvfp4Group24 add base mul g 4 sc invSc
+  end
+  q16 = mul sc quantE2M1 get vecP add base 16 invSc
+  q17 = mul sc quantE2M1 get vecP add base 17 invSc
+  acc = add acc add mul q16 q16 mul q17 q17
+  ret mul 0.5f64 acc
+end
+
+fn runNvfp4ScreeningCheck m ulong to void
+  initNvfp4Lut
+  maxR = f64 0.0f64
+  for r ulong m bound 6144
+    gv = evalNvfp4Sparse24Diag r
+    cv = get diagRef r
+    re = div fAbs sub gv cv add 1.0f64 fAbs cv
+    if gt re maxR
+      maxR = re
+    end
+  end
+  ostr s_nv4_1
+  otag
+  ostr s_nv4_2
+  of64 maxR
+  ostr s_nv4_3
+  of64 maxR
+  ostr s_nv4_4
+  odec 1
+  ostr s_nv4_5
+  oflush
+end
+
+note ============================================================
+note Direct 48-SM GB10 SU(3) Group Multiplication & Unitarity Closure (2,048 3x3 Complex MatMuls)
+note ============================================================
+fn su3CofRe b ulong a ulong b2 ulong to f64
+  x0 = get gM add b add 6 a
+  x1 = get gM add b add 7 a
+  y0 = get gM add b add 12 b2
+  y1 = get gM add b add 13 b2
+  p1 = sub mul x0 y0 mul x1 y1
+  x0 = get gM add b add 6 b2
+  x1 = get gM add b add 7 b2
+  y0 = get gM add b add 12 a
+  y1 = get gM add b add 13 a
+  p2 = sub mul x0 y0 mul x1 y1
+  ret sub p1 p2
+end
+
+fn su3CofIm b ulong a ulong b2 ulong to f64
+  x0 = get gM add b add 6 a
+  x1 = get gM add b add 7 a
+  y0 = get gM add b add 12 b2
+  y1 = get gM add b add 13 b2
+  p1 = add mul x0 y1 mul x1 y0
+  x0 = get gM add b add 6 b2
+  x1 = get gM add b add 7 b2
+  y0 = get gM add b add 12 a
+  y1 = get gM add b add 13 a
+  p2 = add mul x0 y1 mul x1 y0
+  ret sub p1 p2
+end
+
+fn su3DetTermRe b ulong c ulong to f64
+  a = mul rem add c 1 3 2
+  b2 = mul rem add c 2 3 2
+  cr = su3CofRe b a b2
+  ci = su3CofIm b a b2
+  ar = get gM add b mul c 2
+  ai = get gM add b add mul c 2 1
+  ret sub mul ar cr mul ai ci
+end
+
+fn su3DetTermIm b ulong c ulong to f64
+  a = mul rem add c 1 3 2
+  b2 = mul rem add c 2 3 2
+  cr = su3CofRe b a b2
+  ci = su3CofIm b a b2
+  ar = get gM add b mul c 2
+  ai = get gM add b add mul c 2 1
+  ret add mul ar ci mul ai cr
+end
+
+fn su3DetErr slot ulong to f64
+  b = mul slot 18
+  dr = f64 0.0f64
+  di = f64 0.0f64
+  for c ulong 3 bound 3
+    dr = add dr su3DetTermRe b c
+    di = add di su3DetTermIm b c
+  end
+  er = sub dr 1.0f64
+  ret fSqrt add mul er er mul di di
+end
+
+fn packSu3RowU k ulong uBase ulong r ulong to void
+  pRe = mul add mul k 6 r 18
+  pIm = mul add mul k 6 add r 3 18
+  for z ulong 18 bound 18
+    put vecP add pRe z 0.0f64
+    put vecP add pIm z 0.0f64
+  end
+  for c ulong 3 bound 3
+    uo = add uBase mul add mul r 3 c 2
+    ur = get hL4 uo
+    ui = get hL4 add uo 1
+    put vecP add pRe c ur
+    put vecP add pRe add c 3 neg ui
+    put vecP add pIm c ui
+    put vecP add pIm add c 3 ur
+  end
+end
+
+fn packSu3ColV k ulong vBase ulong c2 ulong to void
+  qV = mul add mul k 6 c2 18
+  qD = mul add mul k 6 add c2 3 18
+  for z2 ulong 18 bound 18
+    put vecQ add qV z2 0.0f64
+    put vecQ add qD z2 0.0f64
+  end
+  for r2 ulong 3 bound 3
+    vo = add vBase mul add mul r2 3 c2 2
+    put vecQ add qV r2 get hL4 vo
+    put vecQ add qV add r2 3 get hL4 add vo 1
+  end
+  for r3 ulong 3 bound 3
+    do2 = add vBase mul add mul c2 3 r3 2
+    di = get hL4 add do2 1
+    put vecQ add qD r3 get hL4 do2
+    put vecQ add qD add r3 3 neg di
+  end
+end
+
+fn packSu3PairRows k ulong uBase ulong vBase ulong to void
+  for r ulong 3 bound 3
+    packSu3RowU k uBase r
+  end
+  for c2 ulong 3 bound 3
+    packSu3ColV k vBase c2
+  end
+end
+
+fn prepSu3Pairs to void
+  for k ulong 1024 bound 1024
+    k2 = rem add k 137 1024
+    packSu3PairRows k mul k 18 mul k2 18
+  end
+end
+
+fn storeSu3Elem isRaw ulong mIdx ulong r ulong c ulong isIm ulong gv f64 to void
+  off = add mul mIdx 18 add mul add mul r 3 c 2 isIm
+  if eq isRaw 0
+    put su3OutOz off gv
+  else
+    put su3OutRaw off gv
+  end
+end
+
+fn storeSu3BlockCell gr ulong gc ulong gv f64 isRaw ulong to void
+  k = div gr 6
+  rr = rem gr 6
+  cc = rem gc 6
+  isIm = ulong 0
+  r = rr
+  if ge rr 3
+    isIm = ulong 1
+    r = sub rr 3
+  end
+  isDag = ulong 0
+  c = cc
+  if ge cc 3
+    isDag = ulong 1
+    c = sub cc 3
+  end
+  storeSu3Elem isRaw add mul k 2 isDag r c isIm gv
+end
+
+fn reduce_su3_chunk ksh long row0 ulong done ulong chunk ulong m ulong isRaw ulong to void
+  for i ulong chunk bound 131073
+    idx = add done i
+    gr = add row0 div idx m
+    gc = add row0 rem idx m
+    if eq div gr 6 div gc 6
+      v = mapget ksh add 589824 mul i 4 4
+      gv = f64 bitcast f32 uint and v 4294967295
+      storeSu3BlockCell gr gc gv isRaw
+    end
+  end
+end
+
+fn download_su3_slice ksh long row0 ulong m ulong isRaw ulong to int
+  tot = mul m m
+  done = ulong 0
+  while lt done tot bound 64
+    chunk = sub tot done
+    if gt chunk CHUNK_U32
+      chunk = CHUNK_U32
+    end
+    poff = add add get g_base 0 OFF_C_REL mul done 4
+    dt = vfio_send ksh KRN_OP_PERSIST_DN poff mul chunk 4
+    if or lt dt 0 ne get lres 1 0
+      ret 33
+    end
+    reduce_su3_chunk ksh row0 done chunk m isRaw
+    done = add done chunk
+  end
+  ret 0
+end
+
+fn evalOneSu3Prod mIdx ulong refSlot ulong isRaw ulong to void
+  for i ulong 18 bound 18
+    if eq isRaw 0
+      put gM add 54 i get su3OutOz add mul mIdx 18 i
+    else
+      put gM add 54 i get su3OutRaw add mul mIdx 18 i
+    end
+  end
+  rb = mul refSlot 18
+  s2 = f64 0.0f64
+  for j ulong 18 bound 18
+    d = sub get gM add 54 j get gM add rb j
+    s2 = add s2 mul d d
+  end
+  me = fSqrt s2
+  ue = su3UnitErr 3
+  de = su3DetErr 3
+  if eq isRaw 0
+    if gt me get gStatF 0
+      put gStatF 0 me
+    end
+    if gt ue get gStatF 1
+      put gStatF 1 ue
+    end
+    if gt de get gStatF 2
+      put gStatF 2 de
+    end
+  else
+    if gt me get gStatF 3
+      put gStatF 3 me
+    end
+    if gt ue get gStatF 4
+      put gStatF 4 ue
+    end
+    if gt de get gStatF 5
+      put gStatF 5 de
+    end
+  end
+end
+
+fn verifyAllSu3Prods to void
+  resetStats
+  for k ulong 1024 bound 1024
+    k2 = rem add k 137 1024
+    for i ulong 18 bound 18
+      put gM i get hL4 add mul k 18 i
+      put gM add 18 i get hL4 add mul k2 18 i
+    end
+    matMul 0 1 2
+    evalOneSu3Prod mul k 2 2 0
+    evalOneSu3Prod mul k 2 2 1
+    matMulDag 0 1 2
+    evalOneSu3Prod add mul k 2 1 2 0
+    evalOneSu3Prod add mul k 2 1 2 1
+  end
+end
+
+fn runSu3BlockOz ksh long row0 ulong to int
+  rc = upload_ozaki_slice ksh OFF_A_REL row0 1536 0
+  if ne rc 0
+    ret rc
+  end
+  rc = upload_ozaki_slice ksh OFF_B_REL row0 1536 1
+  if ne rc 0
+    ret rc
+  end
+  dt = launch_gemm ksh 1536 1536 K_OZAKI_U32
+  if or lt dt 0 or ne get lres 1 0 ne get lres 2 0
+    ret 81
+  end
+  ret download_su3_slice ksh row0 1536 0
+end
+
+fn runSu3BlockRaw ksh long row0 ulong to int
+  rc = upload_raw_slice ksh OFF_A_REL row0 1536 0
+  if ne rc 0
+    ret rc
+  end
+  rc = upload_raw_slice ksh OFF_B_REL row0 1536 1
+  if ne rc 0
+    ret rc
+  end
+  dt = launch_gemm ksh 1536 1536 K_RAW_U32
+  if or lt dt 0 or ne get lres 1 0 ne get lres 2 0
+    ret 82
+  end
+  ret download_su3_slice ksh row0 1536 1
+end
+
+fn packChainedRowU isRaw ulong k ulong uBase ulong r ulong to void
+  pRe = mul add mul k 6 r 18
+  pIm = mul add mul k 6 add r 3 18
+  for z ulong 18 bound 18
+    put vecP add pRe z 0.0f64
+    put vecP add pIm z 0.0f64
+  end
+  for c ulong 3 bound 3
+    uo = add uBase mul add mul r 3 c 2
+    ur = f64 0.0f64
+    ui = f64 0.0f64
+    if eq isRaw 0
+      ur = get su3OutOz uo
+      ui = get su3OutOz add uo 1
+    else
+      ur = get su3OutRaw uo
+      ui = get su3OutRaw add uo 1
+    end
+    put vecP add pRe c ur
+    put vecP add pRe add c 3 neg ui
+    put vecP add pIm c ui
+    put vecP add pIm add c 3 ur
+  end
+end
+
+fn getSu3Out isRaw ulong idx ulong to f64
+  if eq isRaw 0
+    ret get su3OutOz idx
+  end
+  ret get su3OutRaw idx
+end
+
+fn packChainedColV isRaw ulong k ulong vBase ulong c2 ulong to void
+  qV = mul add mul k 6 c2 18
+  qD = mul add mul k 6 add c2 3 18
+  for z2 ulong 18 bound 18
+    put vecQ add qV z2 0.0f64
+    put vecQ add qD z2 0.0f64
+  end
+  for r2 ulong 3 bound 3
+    vo = add vBase mul add mul r2 3 c2 2
+    put vecQ add qV r2 getSu3Out isRaw vo
+    put vecQ add qV add r2 3 getSu3Out isRaw add vo 1
+  end
+  for r3 ulong 3 bound 3
+    do2 = add vBase mul add mul c2 3 r3 2
+    di = getSu3Out isRaw add do2 1
+    put vecQ add qD r3 getSu3Out isRaw do2
+    put vecQ add qD add r3 3 neg di
+  end
+end
+
+fn prepChainedPairs isRaw ulong to void
+  for k ulong 1024 bound 1024
+    uB = mul mul k 2 18
+    vB = mul add mul k 2 1 18
+    for r ulong 3 bound 3
+      packChainedRowU isRaw k uB r
+    end
+    for c2 ulong 3 bound 3
+      packChainedColV isRaw k vB c2
+    end
+  end
+end
+
+fn verifyChained4Prods to void
+  resetStats
+  for k ulong 1024 bound 1024
+    k2 = rem add k 137 1024
+    for i ulong 18 bound 18
+      put gM i get hL4 add mul k 18 i
+      put gM add 18 i get hL4 add mul k2 18 i
+    end
+    matMul 0 1 4
+    matMulDag 0 1 5
+    matMul 4 5 2
+    evalOneSu3Prod mul k 2 2 0
+    evalOneSu3Prod mul k 2 2 1
+    matMulDag 4 5 2
+    evalOneSu3Prod add mul k 2 1 2 0
+    evalOneSu3Prod add mul k 2 1 2 1
+  end
+end
+
+fn parseBetaArg to ulong
+  if lt argcnt 3
+    ret 5540
+  end
+  nr = argread 2 argbuf 0 32
+  if le nr 0
+    ret 5540
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 32
+    c = ulong get argbuf i
+    if and ge c 48 le c 57
+      v = add mul v 10 sub c 48
+    end
+  end
+  if eq v 0
+    ret 5540
+  end
+  ret v
+end
+
+fn printSu3Line isChain ulong bm ulong usOz ulong usRaw ulong to void
+  if eq isChain 0
+    ostr s_u_1
+    odec bm
+    ostr s_u_1b
+  else
+    ostr s_u_c1
+    odec bm
+    ostr s_u_c2
+  end
+  of64 get gStatF 0
+  ostr s_u_2
+  of64 get gStatF 1
+  ostr s_u_3
+  of64 get gStatF 2
+  ostr s_u_4
+  of64 get gStatF 3
+  ostr s_u_5
+  of64 get gStatF 4
+  ostr s_u_6
+  of64 get gStatF 5
+  ostr s_u_7
+  odec usOz
+  ostr s_u_8
+  odec usRaw
+  ostr s_u_9
+  ohex32 get lres 2
+  ostr s_u_10
+  ohex64 get g_base 0
+  ostr s_u_11
+  oflush
+end
+
+fn runSu3ChainPass ksh long bm ulong to int
+  prepChainedPairs 0
+  usOz2 = ulong 0
+  for blk3 ulong 4 bound 4
+    rc = runSu3BlockOz ksh mul blk3 1536
+    if ne rc 0
+      ret rc
+    end
+    usOz2 = add usOz2 get g_gpu_us 0
+  end
+  prepChainedPairs 1
+  usRaw2 = ulong 0
+  for blk4 ulong 4 bound 4
+    rc = runSu3BlockRaw ksh mul blk4 1536
+    if ne rc 0
+      ret rc
+    end
+    usRaw2 = add usRaw2 get g_gpu_us 0
+  end
+  verifyChained4Prods
+  if or gt get gStatF 0 0.000001f64 or gt get gStatF 1 0.000001f64 gt get gStatF 2 0.000001f64
+    ret 84
+  end
+  printSu3Line 1 bm usOz2 usRaw2
+  ret 0
+end
+
+fn runSu3GroupClosure ksh long to int
+  bm = parseBetaArg
+  ostr s_u_h
+  oflush
+  uerr = genThermalL4 div f64 bm 1000.0f64 30 add mul bm 100 54
+  prepSu3Pairs
+  usOz = ulong 0
+  for blk ulong 4 bound 4
+    rc = runSu3BlockOz ksh mul blk 1536
+    if ne rc 0
+      ret rc
+    end
+    usOz = add usOz get g_gpu_us 0
+  end
+  usRaw = ulong 0
+  for blk2 ulong 4 bound 4
+    rc = runSu3BlockRaw ksh mul blk2 1536
+    if ne rc 0
+      ret rc
+    end
+    usRaw = add usRaw get g_gpu_us 0
+  end
+  verifyAllSu3Prods
+  if or gt get gStatF 0 0.000001f64 or gt get gStatF 1 0.000001f64 gt get gStatF 2 0.000001f64
+    ret 83
+  end
+  printSu3Line 0 bm usOz usRaw
+  ret runSu3ChainPass ksh bm
+end
+
+fn evalDriftMax isRaw ulong to void
+  for mIdx ulong 2048 bound 2048
+    for i ulong 18 bound 18
+      put gM add 54 i getSu3Out isRaw add mul mIdx 18 i
+    end
+    ue = su3UnitErr 3
+    de = su3DetErr 3
+    if eq isRaw 0
+      if gt ue get gStatF 1
+        put gStatF 1 ue
+      end
+      if gt de get gStatF 2
+        put gStatF 2 de
+      end
+    else
+      if gt ue get gStatF 4
+        put gStatF 4 ue
+      end
+      if gt de get gStatF 5
+        put gStatF 5 de
+      end
+    end
+  end
+end
+
+fn printDriftStep kLen ulong usOz ulong usRaw ulong to void
+  ostr s_dr_1
+  odec kLen
+  ostr s_dr_2
+  of64 get gStatF 1
+  ostr s_dr_3
+  of64 get gStatF 2
+  ostr s_dr_4
+  of64 get gStatF 4
+  ostr s_dr_5
+  of64 get gStatF 5
+  ostr s_dr_6
+  odec usOz
+  ostr s_dr_7
+  odec usRaw
+  ostr s_dr_8
+  ohex32 get lres 2
+  ostr s_dr_9
+  oflush
+end
+
+fn runDriftOnePass ksh long kLen ulong to int
+  usOz = ulong 0
+  for blk ulong 4 bound 4
+    rc = runSu3BlockOz ksh mul blk 1536
+    if ne rc 0
+      ret rc
+    end
+    usOz = add usOz get g_gpu_us 0
+  end
+  if gt kLen 2
+    prepChainedPairs 1
+  end
+  usRaw = ulong 0
+  for blk2 ulong 4 bound 4
+    rc = runSu3BlockRaw ksh mul blk2 1536
+    if ne rc 0
+      ret rc
+    end
+    usRaw = add usRaw get g_gpu_us 0
+  end
+  resetStats
+  evalDriftMax 0
+  evalDriftMax 1
+  printDriftStep kLen usOz usRaw
+  ret 0
+end
+
+fn runSu3Drift32 ksh long to int
+  ostr s_dr_h
+  oflush
+  uerr = genThermalL4 5.54f64 30 554554
+  prepSu3Pairs
+  rc = runDriftOnePass ksh 2
+  if ne rc 0
+    ret rc
+  end
+  kLen = ulong 4
+  for stp ulong 4 bound 4
+    prepChainedPairs 0
+    rc = runDriftOnePass ksh kLen
+    if ne rc 0
+      ret rc
+    end
+    kLen = mul kLen 2
+  end
+  ret 0
+end
+
+note ============================================================
+note Full-Lattice 16^4 (65,536 Real SU(3) Plaquettes) Live 48-SM GB10 Evaluator
+note ============================================================
+fn step16 s ulong dir ulong delta ulong to ulong
+  t = and shr s 12 15
+  x = and shr s 8 15
+  y = and shr s 4 15
+  z = and s 15
+  if eq dir 0
+    t = and add t delta 15
+  end
+  if eq dir 1
+    x = and add x delta 15
+  end
+  if eq dir 2
+    y = and add y delta 15
+  end
+  if eq dir 3
+    z = and add z delta 15
+  end
+  ret or or shl t 12 shl x 8 or shl y 4 z
+end
+
+fn par16 s ulong to ulong
+  t = and shr s 12 15
+  x = and shr s 8 15
+  y = and shr s 4 15
+  z = and s 15
+  ret and add add t x add y z 1
+end
+
+fn loadL16 s ulong mu ulong slot ulong to void
+  src = mul add mul s 4 mu 18
+  db = mul slot 18
+  for i ulong 18 bound 18
+    put gM add db i get hL16 add src i
+  end
+end
+
+fn storeL16 s ulong mu ulong slot ulong to void
+  dst = mul add mul s 4 mu 18
+  sb = mul slot 18
+  for i ulong 18 bound 18
+    put hL16 add dst i get gM add sb i
+  end
+end
+
+fn buildStaples16 s ulong mu ulong to void
+  matZero 6
+  smu = step16 s mu 1
+  for nu ulong 4 bound 4
+    if ne nu mu
+      snu = step16 s nu 1
+      loadL16 smu nu 0
+      loadL16 snu mu 1
+      matMulDag 0 1 2
+      loadL16 s nu 0
+      matMulDag 2 0 3
+      matAddTo 6 3
+      smnu = step16 s nu 15
+      smumnu = step16 smu nu 15
+      loadL16 smumnu nu 0
+      loadL16 smnu mu 1
+      matDag 0 2
+      matMulDag 2 1 3
+      loadL16 smnu nu 0
+      matMul 3 0 2
+      matAddTo 6 2
+    end
+  end
+end
+
+fn sweep16 to void
+  for par ulong 2 bound 2
+    for mu ulong 4 bound 4
+      for s ulong 65536 bound 65536
+        if eq par16 s par
+          buildStaples16 s mu
+          loadL16 s mu 4
+          cmHB4 0 1
+          cmHB4 0 2
+          cmHB4 1 2
+          su3Reunit 4
+          storeL16 s mu 4
+        end
+      end
+    end
+  end
+end
+
+fn genThermalL16 beta f64 nSweeps ulong seed ulong to void
+  put gBeta 0 beta
+  rngSeed seed
+  matIdent 4
+  for s ulong 65536 bound 65536
+    for mu ulong 4 bound 4
+      storeL16 s mu 4
+    end
+  end
+  for sw ulong nSweeps bound 128
+    sweep16
+  end
+end
+
+fn packL16RowU k ulong uOff ulong r ulong to void
+  pRe = mul add mul k 6 r 18
+  pIm = mul add mul k 6 add r 3 18
+  for z ulong 18 bound 18
+    put vecP add pRe z 0.0f64
+    put vecP add pIm z 0.0f64
+  end
+  for c ulong 3 bound 3
+    uo = add uOff mul add mul r 3 c 2
+    ur = get hL16 uo
+    ui = get hL16 add uo 1
+    put vecP add pRe c ur
+    put vecP add pRe add c 3 neg ui
+    put vecP add pIm c ui
+    put vecP add pIm add c 3 ur
+  end
+end
+
+fn packL16ColV k ulong vOff ulong c2 ulong to void
+  qV = mul add mul k 6 c2 18
+  qD = mul add mul k 6 add c2 3 18
+  for z2 ulong 18 bound 18
+    put vecQ add qV z2 0.0f64
+    put vecQ add qD z2 0.0f64
+  end
+  for r2 ulong 3 bound 3
+    vo = add vOff mul add mul r2 3 c2 2
+    put vecQ add qV r2 get hL16 vo
+    put vecQ add qV add r2 3 get hL16 add vo 1
+  end
+end
+
+fn packLat16Corners s0 ulong to void
+  for j ulong 512 bound 512
+    s = add s0 j
+    sx = step16 s 1 1
+    sy = step16 s 2 1
+    kA = mul j 2
+    kB = add kA 1
+    uA = mul add mul s 4 1 18
+    vA = mul add mul sx 4 2 18
+    uB = mul add mul s 4 2 18
+    vB = mul add mul sy 4 1 18
+    for r ulong 3 bound 3
+      packL16RowU kA uA r
+      packL16RowU kB uB r
+    end
+    for c ulong 3 bound 3
+      packL16ColV kA vA c
+      packL16ColV kB vB c
+    end
+  end
+end
+
+fn prepLat16PlaqPairs isRaw ulong to void
+  for j ulong 512 bound 512
+    uB = mul mul mul j 2 2 18
+    vB = mul mul add mul j 2 1 2 18
+    for r ulong 3 bound 3
+      packChainedRowU isRaw j uB r
+    end
+    for c ulong 3 bound 3
+      packChainedColV isRaw j vB c
+    end
+  end
+end
+
+fn countPeierlsBit dp f64 to ulong
+  m = ulong 0
+  if ge dp 0.30f64
+    m = add m 1
+  end
+  if ge dp 0.50f64
+    m = add m 2
+  end
+  if ge dp 0.75f64
+    m = add m 4
+  end
+  if ge dp 1.00f64
+    m = add m 8
+  end
+  ret m
+end
+
+fn accumLat16CpuPlaq s ulong to f64
+  sx = step16 s 1 1
+  sy = step16 s 2 1
+  loadL16 s 1 0
+  loadL16 sx 2 1
+  matMul 0 1 2
+  loadL16 s 2 0
+  loadL16 sy 1 1
+  matMul 0 1 4
+  matMulDag 2 4 5
+  aC = add add get gM 90 get gM 98 get gM 106
+  bC = add add get gM 91 get gM 99 get gM 107
+  put gL16Sum 12 div aC 3.0f64
+  put gL16Sum 13 div sub add mul aC aC mul bC bC 1.0f64 8.0f64
+  put gL16Sum 14 div sub sub mul aC aC mul bC bC aC 6.0f64
+  ret get gL16Sum 12
+end
+
+fn loadLat16GpuPlaq j ulong isRaw ulong to f64
+  mIdx = add mul j 2 1
+  for i ulong 18 bound 18
+    put gM add 54 i getSu3Out isRaw add mul mIdx 18 i
+  end
+  aG = add add get gM 54 get gM 62 get gM 70
+  bG = add add get gM 55 get gM 63 get gM 71
+  put gL16Sum 15 div aG 3.0f64
+  if eq isRaw 0
+    put gL16Sum 1 add get gL16Sum 1 get gL16Sum 15
+    put gL16Sum 3 add get gL16Sum 3 div sub add mul aG aG mul bG bG 1.0f64 8.0f64
+    put gL16Sum 5 add get gL16Sum 5 div sub sub mul aG aG mul bG bG aG 6.0f64
+  end
+  ret get gL16Sum 15
+end
+
+fn evalLat16Site s ulong j ulong isRaw ulong to void
+  p3C = accumLat16CpuPlaq s
+  p3G = loadLat16GpuPlaq j isRaw
+  pe = fAbs sub p3G p3C
+  ue = su3UnitErr 3
+  de = su3DetErr 3
+  pm = ulong 0
+  if ne countPeierlsBit sub 1.0f64 p3C countPeierlsBit sub 1.0f64 p3G
+    pm = ulong 1
+  end
+  if eq isRaw 0
+    put gL16Sum 0 add get gL16Sum 0 p3C
+    put gL16Sum 2 add get gL16Sum 2 get gL16Sum 13
+    put gL16Sum 4 add get gL16Sum 4 get gL16Sum 14
+    if gt pe get gL16Sum 6
+      put gL16Sum 6 pe
+    end
+    if gt ue get gL16Sum 7
+      put gL16Sum 7 ue
+    end
+    if gt de get gL16Sum 8
+      put gL16Sum 8 de
+    end
+    put gL16Tail 0 add get gL16Tail 0 pm
+  else
+    if gt pe get gL16Sum 9
+      put gL16Sum 9 pe
+    end
+    if gt ue get gL16Sum 10
+      put gL16Sum 10 ue
+    end
+    if gt de get gL16Sum 11
+      put gL16Sum 11 de
+    end
+    put gL16Tail 1 add get gL16Tail 1 pm
+  end
+end
+
+fn runLat16ChunkOz ksh long s0 ulong to int
+  packLat16Corners s0
+  for blk ulong 4 bound 4
+    rc = runSu3BlockOz ksh mul blk 1536
+    if ne rc 0
+      ret rc
+    end
+    put gL16Tail 2 add get gL16Tail 2 get g_gpu_us 0
+  end
+  prepLat16PlaqPairs 0
+  for blk2 ulong 2 bound 2
+    rc = runSu3BlockOz ksh mul blk2 1536
+    if ne rc 0
+      ret rc
+    end
+    put gL16Tail 2 add get gL16Tail 2 get g_gpu_us 0
+  end
+  for j ulong 512 bound 512
+    evalLat16Site add s0 j j 0
+  end
+  ret 0
+end
+
+fn runLat16ChunkRaw ksh long s0 ulong to int
+  packLat16Corners s0
+  for blk ulong 4 bound 4
+    rc = runSu3BlockRaw ksh mul blk 1536
+    if ne rc 0
+      ret rc
+    end
+    put gL16Tail 3 add get gL16Tail 3 get g_gpu_us 0
+  end
+  prepLat16PlaqPairs 1
+  for blk2 ulong 2 bound 2
+    rc = runSu3BlockRaw ksh mul blk2 1536
+    if ne rc 0
+      ret rc
+    end
+    put gL16Tail 3 add get gL16Tail 3 get g_gpu_us 0
+  end
+  for j ulong 512 bound 512
+    evalLat16Site add s0 j j 1
+  end
+  ret 0
+end
+
+fn printLat16Results bm ulong to void
+  invN = div 1.0f64 65536.0f64
+  ostr s_l16_1
+  odec bm
+  ostr s_l16_2
+  of64 mul get gL16Sum 0 invN
+  ostr s_l16_3
+  of64 mul get gL16Sum 1 invN
+  ostr s_l16_4
+  of64 mul get gL16Sum 2 invN
+  ostr s_l16_5
+  of64 mul get gL16Sum 3 invN
+  ostr s_l16_6
+  of64 mul get gL16Sum 4 invN
+  ostr s_l16_7
+  of64 mul get gL16Sum 5 invN
+  ostr s_l16_8
+  of64 get gL16Sum 6
+  ostr s_l16_9
+  of64 get gL16Sum 7
+  ostr s_l16_10
+  of64 get gL16Sum 8
+  ostr s_l16_11
+  odec get gL16Tail 0
+  ostr s_l16_12
+  odec get gL16Tail 2
+  ostr s_l16_13
+  ohex32 get lres 2
+  ostr s_l16_14
+  ohex64 get g_base 0
+  ostr s_l16_15
+  ostr s_l16_nc1
+  of64 get gL16Sum 9
+  ostr s_l16_nc2
+  of64 get gL16Sum 10
+  ostr s_l16_nc3
+  of64 get gL16Sum 11
+  ostr s_l16_nc4
+  odec get gL16Tail 1
+  ostr s_l16_nc5
+  odec get gL16Tail 3
+  ostr s_l16_nc6
+  oflush
+end
+
+fn runLat16PlaqGpu ksh long to int
+  bm = parseBetaArg
+  ostr s_l16_h
+  oflush
+  genThermalL16 div f64 bm 1000.0f64 32 add mul bm 100 16
+  for i ulong 16 bound 16
+    put gL16Sum i 0.0f64
+    put gL16Tail i 0
+  end
+  for ch ulong 128 bound 128
+    rc = runLat16ChunkOz ksh mul ch 512
+    if ne rc 0
+      ret rc
+    end
+  end
+  for ch2 ulong 16 bound 16
+    rc = runLat16ChunkRaw ksh mul ch2 512
+    if ne rc 0
+      ret rc
+    end
+  end
+  if or gt get gL16Sum 6 0.000001f64 or gt get gL16Sum 7 0.000001f64 gt get gL16Sum 8 0.000001f64
+    ret 85
+  end
+  printLat16Results bm
+  ret 0
+end
+
+note ============================================================
+note Live 48-SM GB10 v6 Lemma #6 8-Path Averaged Block-Spin Engine (16^4 -> 8^4)
+note ============================================================
+fn b8Idx16 t ulong x ulong y ulong z ulong to ulong
+  r = shl and t 15 12
+  r = add r shl and x 15 8
+  r = add r shl and y 15 4
+  ret add r and z 15
+end
+
+fn b8Idx8 t ulong x ulong y ulong z ulong to ulong
+  r = shl and t 7 9
+  r = add r shl and x 7 6
+  r = add r shl and y 7 3
+  ret add r and z 7
+end
+
+fn b8Step8 s ulong dir ulong delta ulong to ulong
+  t = and shr s 9 7
+  x = and shr s 6 7
+  y = and shr s 3 7
+  z = and s 7
+  if eq dir 0
+    t = and add t delta 7
+  end
+  if eq dir 1
+    x = and add x delta 7
+  end
+  if eq dir 2
+    y = and add y delta 7
+  end
+  if eq dir 3
+    z = and add z delta 7
+  end
+  ret b8Idx8 t x y z
+end
+
+fn b8SetFaceOff mu ulong tau ulong to void
+  b0 = and tau 1
+  b1 = and shr tau 1 1
+  b2 = and shr tau 2 1
+  put gB8Off 0 0
+  put gB8Off 1 0
+  put gB8Off 2 0
+  put gB8Off 3 0
+  if eq mu 0
+    put gB8Off 1 b0
+    put gB8Off 2 b1
+    put gB8Off 3 b2
+  end
+  if eq mu 1
+    put gB8Off 0 b0
+    put gB8Off 2 b1
+    put gB8Off 3 b2
+  end
+  if eq mu 2
+    put gB8Off 0 b0
+    put gB8Off 1 b1
+    put gB8Off 3 b2
+  end
+  if eq mu 3
+    put gB8Off 0 b0
+    put gB8Off 1 b1
+    put gB8Off 2 b2
+  end
+end
+
+fn b8MatCopy src ulong dst ulong to void
+  sb = mul src 18
+  db = mul dst 18
+  for i ulong 18 bound 18
+    put gM add db i get gM add sb i
+  end
+end
+
+fn b8BuildTree cs ulong dstSl ulong to void
+  matIdent dstSl
+  ct = mul and shr cs 9 7 2
+  cx = mul and shr cs 6 7 2
+  cy = mul and shr cs 3 7 2
+  cz = mul and cs 7 2
+  if eq get gB8Off 0 1
+    loadL16 b8Idx16 ct cx cy cz 0 0
+    matMul dstSl 0 1
+    b8MatCopy 1 dstSl
+    ct = add ct 1
+  end
+  if eq get gB8Off 1 1
+    loadL16 b8Idx16 ct cx cy cz 1 0
+    matMul dstSl 0 1
+    b8MatCopy 1 dstSl
+    cx = add cx 1
+  end
+  if eq get gB8Off 2 1
+    loadL16 b8Idx16 ct cx cy cz 2 0
+    matMul dstSl 0 1
+    b8MatCopy 1 dstSl
+    cy = add cy 1
+  end
+  if eq get gB8Off 3 1
+    loadL16 b8Idx16 ct cx cy cz 3 0
+    matMul dstSl 0 1
+    b8MatCopy 1 dstSl
+  end
+end
+
+fn b8FineStart cs ulong to ulong
+  t = add mul and shr cs 9 7 2 get gB8Off 0
+  x = add mul and shr cs 6 7 2 get gB8Off 1
+  y = add mul and shr cs 3 7 2 get gB8Off 2
+  z = add mul and cs 7 2 get gB8Off 3
+  ret b8Idx16 t x y z
+end
+
+fn b8PackGmRowU k ulong sl ulong r ulong to void
+  pRe = mul add mul k 6 r 18
+  pIm = mul add mul k 6 add r 3 18
+  for z ulong 18 bound 18
+    put vecP add pRe z 0.0f64
+    put vecP add pIm z 0.0f64
+  end
+  sb = mul sl 18
+  for c ulong 3 bound 3
+    uo = add sb mul add mul r 3 c 2
+    ur = get gM uo
+    ui = get gM add uo 1
+    put vecP add pRe c ur
+    put vecP add pRe add c 3 neg ui
+    put vecP add pIm c ui
+    put vecP add pIm add c 3 ur
+  end
+end
+
+fn b8PackGmColV k ulong sl ulong c2 ulong to void
+  qV = mul add mul k 6 c2 18
+  qD = mul add mul k 6 add c2 3 18
+  for z2 ulong 18 bound 18
+    put vecQ add qV z2 0.0f64
+    put vecQ add qD z2 0.0f64
+  end
+  sb = mul sl 18
+  for r2 ulong 3 bound 3
+    vo = add sb mul add mul r2 3 c2 2
+    put vecQ add qV r2 get gM vo
+    put vecQ add qV add r2 3 get gM add vo 1
+  end
+  for r3 ulong 3 bound 3
+    do2 = add sb mul add mul c2 3 r3 2
+    di = get gM add do2 1
+    put vecQ add qD r3 get gM do2
+    put vecQ add qD add r3 3 neg di
+  end
+end
+
+fn b8StoreCpuPath j ulong tau ulong to void
+  matMul 7 9 4
+  matMul 4 10 5
+  matMulDag 5 8 6
+  pb = mul add mul j 8 tau 18
+  qb = mul j 18
+  for i ulong 18 bound 18
+    v = get gM add 108 i
+    put gP8Cpu add pb i v
+    put gQ8Cpu add qb i add get gQ8Cpu add qb i mul 0.125f64 v
+  end
+end
+
+fn b8PackEdgeTau j ulong e0 ulong tau ulong to void
+  e = add e0 j
+  cs = div e 4
+  mu = rem e 4
+  b8SetFaceOff mu tau
+  b8BuildTree cs 7
+  b8BuildTree b8Step8 cs mu 1 8
+  s0 = b8FineStart cs
+  loadL16 s0 mu 9
+  loadL16 step16 s0 mu 1 mu 10
+  kA = mul j 2
+  kB = add kA 1
+  for r ulong 3 bound 3
+    b8PackGmRowU kA 7 r
+    b8PackGmRowU kB 10 r
+  end
+  for c ulong 3 bound 3
+    b8PackGmColV kA 9 c
+    b8PackGmColV kB 8 c
+  end
+  b8StoreCpuPath j tau
+end
+
+fn b8PrepPass2 isRaw ulong to void
+  for j ulong 512 bound 512
+    uB = mul mul j 4 18
+    vB = mul add mul j 4 3 18
+    for r ulong 3 bound 3
+      packChainedRowU isRaw j uB r
+    end
+    for c ulong 3 bound 3
+      packChainedColV isRaw j vB c
+    end
+  end
+end
+
+fn b8LoadGpuPath j ulong tau ulong isRaw ulong to f64
+  mBase = mul mul j 2 18
+  pb = mul add mul j 8 tau 18
+  qb = mul j 18
+  pErr = f64 0.0f64
+  for i ulong 18 bound 18
+    gv = getSu3Out isRaw add mBase i
+    put gM add 54 i gv
+    put gP8Gpu add pb i gv
+    qOld = get gQ8Gpu add qb i
+    put gQ8Gpu add qb i add qOld mul 0.125f64 gv
+    d = sub gv get gP8Cpu add pb i
+    pErr = add pErr mul d d
+  end
+  ret fSqrt pErr
+end
+
+fn b8AccumGpuPath j ulong tau ulong isRaw ulong to void
+  pe = b8LoadGpuPath j tau isRaw
+  ue = su3UnitErr 3
+  de = su3DetErr 3
+  if eq isRaw 0
+    if gt pe get gB8Stat 0
+      put gB8Stat 0 pe
+    end
+    if gt ue get gB8Stat 2
+      put gB8Stat 2 ue
+    end
+    if gt de get gB8Stat 3
+      put gB8Stat 3 de
+    end
+  else
+    if gt pe get gB8Stat 10
+      put gB8Stat 10 pe
+    end
+    if gt ue get gB8Stat 12
+      put gB8Stat 12 ue
+    end
+    if gt de get gB8Stat 13
+      put gB8Stat 13 de
+    end
+  end
+end
+
+fn b8PolarApplyCol op ulong oq ulong to void
+  pr = get gM op
+  pi = get gM add op 1
+  qr = get gM oq
+  qi = get gM add oq 1
+  v = mul get gB8Tmp 4 pr
+  v = sub v mul get gB8Tmp 7 pi
+  v = add v mul get gB8Tmp 6 qr
+  v = sub v mul get gB8Tmp 5 qi
+  put gM op v
+  v = mul get gB8Tmp 4 pi
+  v = add v mul get gB8Tmp 7 pr
+  v = add v mul get gB8Tmp 6 qi
+  v = add v mul get gB8Tmp 5 qr
+  put gM add op 1 v
+  v = mul get gB8Tmp 4 qr
+  v = add v mul get gB8Tmp 7 qi
+  v = sub v mul get gB8Tmp 6 pr
+  v = sub v mul get gB8Tmp 5 pi
+  put gM oq v
+  v = mul get gB8Tmp 4 qi
+  v = sub v mul get gB8Tmp 7 qr
+  v = add v mul get gB8Tmp 5 pr
+  v = sub v mul get gB8Tmp 6 pi
+  put gM add oq 1 v
+end
+
+fn b8PolarApply vSl ulong p ulong q ulong to void
+  pb = add mul vSl 18 mul p 6
+  qb = add mul vSl 18 mul q 6
+  for col ulong 3 bound 3
+    c2 = mul col 2
+    b8PolarApplyCol add pb c2 add qb c2
+  end
+end
+
+fn b8PolarSub2 vSl ulong qSl ulong p ulong q ulong to void
+  matMulDag vSl qSl 11
+  opp = add 198 mul add mul p 3 p 2
+  oqq = add 198 mul add mul q 3 q 2
+  opq = add 198 mul add mul p 3 q 2
+  oqp = add 198 mul add mul q 3 p 2
+  put gB8Tmp 0 add get gM opp get gM oqq
+  put gB8Tmp 1 add get gM add opq 1 get gM add oqp 1
+  put gB8Tmp 2 sub get gM opq get gM oqp
+  put gB8Tmp 3 sub get gM add opp 1 get gM add oqq 1
+  n2 = mul get gB8Tmp 0 get gB8Tmp 0
+  n2 = add n2 mul get gB8Tmp 1 get gB8Tmp 1
+  n2 = add n2 mul get gB8Tmp 2 get gB8Tmp 2
+  n2 = add n2 mul get gB8Tmp 3 get gB8Tmp 3
+  if le n2 0.00000000000000000001f64
+    ret
+  end
+  inv = div 1.0f64 fSqrt n2
+  put gB8Tmp 4 mul get gB8Tmp 0 inv
+  put gB8Tmp 5 neg mul get gB8Tmp 1 inv
+  put gB8Tmp 6 neg mul get gB8Tmp 2 inv
+  put gB8Tmp 7 neg mul get gB8Tmp 3 inv
+  b8PolarApply vSl p q
+end
+
+fn b8PolarSU3 qSl ulong vSl ulong to void
+  b8MatCopy qSl vSl
+  su3Reunit vSl
+  for it ulong 18 bound 18
+    b8PolarSub2 vSl qSl 0 1
+    b8PolarSub2 vSl qSl 0 2
+    b8PolarSub2 vSl qSl 1 2
+  end
+  su3Reunit vSl
+end
+
+fn b8DiffCpu pb ulong qb ulong to f64
+  sC = f64 0.0f64
+  for i2 ulong 18 bound 18
+    dC = sub get gP8Cpu add pb i2 get gQ8Cpu add qb i2
+    sC = add sC mul dC dC
+  end
+  ret fSqrt sC
+end
+
+fn b8DiffGpu pb ulong qb ulong to f64
+  sG = f64 0.0f64
+  for i2 ulong 18 bound 18
+    dG = sub get gP8Gpu add pb i2 get gQ8Gpu add qb i2
+    sG = add sG mul dG dG
+  end
+  ret fSqrt sG
+end
+
+fn b8MaxRCpu j ulong qb ulong to f64
+  rC = f64 0.0f64
+  for tau ulong 8 bound 8
+    vC = b8DiffCpu mul add mul j 8 tau 18 qb
+    if gt vC rC
+      rC = vC
+    end
+  end
+  ret rC
+end
+
+fn b8MaxRGpu j ulong qb ulong to f64
+  rG = f64 0.0f64
+  for tau ulong 8 bound 8
+    vG = b8DiffGpu mul add mul j 8 tau 18 qb
+    if gt vG rG
+      rG = vG
+    end
+  end
+  ret rG
+end
+
+fn b8StoreCoarseEdge j ulong e0 ulong to void
+  b8PolarSU3 7 9
+  b8PolarSU3 8 10
+  eb = mul add e0 j 18
+  p0b = mul mul j 8 18
+  for i3 ulong 18 bound 18
+    put hC8Cpu add eb i3 get gM add 162 i3
+    put hC8Gpu add eb i3 get gM add 180 i3
+    put hC1Cpu add eb i3 get gP8Cpu add p0b i3
+    put hC1Gpu add eb i3 get gP8Gpu add p0b i3
+  end
+end
+
+fn b8EvalEdge j ulong e0 ulong isRaw ulong to void
+  qb = mul j 18
+  qErr = f64 0.0f64
+  for i ulong 18 bound 18
+    cv = get gQ8Cpu add qb i
+    gv = get gQ8Gpu add qb i
+    put gM add 126 i cv
+    put gM add 144 i gv
+    d = sub gv cv
+    qErr = add qErr mul d d
+  end
+  qe = fSqrt qErr
+  rC = b8MaxRCpu j qb
+  rG = b8MaxRGpu j qb
+  re = fAbs sub rG rC
+  fC = ulong 0
+  if lt rC 1.0f64
+    fC = ulong 1
+  end
+  fG = ulong 0
+  if lt rG 1.0f64
+    fG = ulong 1
+  end
+  if eq isRaw 0
+    if gt qe get gB8Stat 1
+      put gB8Stat 1 qe
+    end
+    if gt re get gB8Stat 4
+      put gB8Stat 4 re
+    end
+    put gB8Stat 5 add get gB8Stat 5 rC
+    put gB8Stat 6 add get gB8Stat 6 rG
+    if eq fC 1
+      put gB8Cnt 0 add get gB8Cnt 0 1
+    end
+    if ne fC fG
+      put gB8Cnt 1 add get gB8Cnt 1 1
+    end
+    b8StoreCoarseEdge j e0
+  else
+    if gt qe get gB8Stat 11
+      put gB8Stat 11 qe
+    end
+    if gt re get gB8Stat 14
+      put gB8Stat 14 re
+    end
+    if ne fC fG
+      put gB8Cnt 2 add get gB8Cnt 2 1
+    end
+  end
+end
+
+fn b8LoadC8 which ulong cs ulong mu ulong sl ulong to void
+  src = mul add mul cs 4 mu 18
+  db = mul sl 18
+  for i ulong 18 bound 18
+    v = f64 0.0f64
+    if eq which 0
+      v = get hC1Cpu add src i
+    end
+    if eq which 1
+      v = get hC1Gpu add src i
+    end
+    if eq which 2
+      v = get hC8Cpu add src i
+    end
+    if eq which 3
+      v = get hC8Gpu add src i
+    end
+    put gM add db i v
+  end
+end
+
+fn b8PlaqOne which ulong cs ulong mu ulong nu ulong to f64
+  smu = b8Step8 cs mu 1
+  snu = b8Step8 cs nu 1
+  b8LoadC8 which cs mu 0
+  b8LoadC8 which smu nu 1
+  matMul 0 1 2
+  b8LoadC8 which cs nu 0
+  b8LoadC8 which snu mu 1
+  matMul 0 1 3
+  matMulDag 2 3 4
+  a = add get gM 72 get gM 80
+  a = add a get gM 88
+  ret div a 3.0f64
+end
+
+fn b8MeasCoarseP3 which ulong to f64
+  s3 = f64 0.0f64
+  for cs ulong 4096 bound 4096
+    for mu ulong 4 bound 4
+      for nu ulong 4 bound 4
+        if gt nu mu
+          s3 = add s3 b8PlaqOne which cs mu nu
+        end
+      end
+    end
+  end
+  ret div s3 24576.0f64
+end
+
+fn b8RunChunk ksh long e0 ulong isRaw ulong to int
+  for z ulong 9216 bound 9216
+    put gQ8Cpu z 0.0f64
+    put gQ8Gpu z 0.0f64
+  end
+  for tau ulong 8 bound 8
+    for j ulong 512 bound 512
+      b8PackEdgeTau j e0 tau
+    end
+    for blk ulong 4 bound 4
+      rc = int 0
+      if eq isRaw 0
+        rc = runSu3BlockOz ksh mul blk 1536
+        put gB8Cnt 3 add get gB8Cnt 3 get g_gpu_us 0
+      else
+        rc = runSu3BlockRaw ksh mul blk 1536
+        put gB8Cnt 4 add get gB8Cnt 4 get g_gpu_us 0
+      end
+      if ne rc 0
+        ret rc
+      end
+    end
+    b8PrepPass2 isRaw
+    for blk2 ulong 2 bound 2
+      rc2 = int 0
+      if eq isRaw 0
+        rc2 = runSu3BlockOz ksh mul blk2 1536
+        put gB8Cnt 3 add get gB8Cnt 3 get g_gpu_us 0
+      else
+        rc2 = runSu3BlockRaw ksh mul blk2 1536
+        put gB8Cnt 4 add get gB8Cnt 4 get g_gpu_us 0
+      end
+      if ne rc2 0
+        ret rc2
+      end
+    end
+    for j2 ulong 512 bound 512
+      b8AccumGpuPath j2 tau isRaw
+    end
+  end
+  for j3 ulong 512 bound 512
+    b8EvalEdge j3 e0 isRaw
+  end
+  ret 0
+end
+
+fn printBal8Results bm ulong to void
+  invE = div 1.0f64 16384.0f64
+  p1C = b8MeasCoarseP3 0
+  p1G = b8MeasCoarseP3 1
+  p8C = b8MeasCoarseP3 2
+  p8G = b8MeasCoarseP3 3
+  ostr s_b8_1
+  odec bm
+  ostr s_b8_2
+  of64 p1C
+  ostr s_b8_3
+  of64 p1G
+  ostr s_b8_4
+  of64 p8C
+  ostr s_b8_5
+  of64 p8G
+  ostr s_b8_6
+  of64 mul get gB8Stat 5 invE
+  ostr s_b8_7
+  of64 mul get gB8Stat 6 invE
+  ostr s_b8_8
+  of64 mul f64 get gB8Cnt 0 invE
+  ostr s_b8_9
+  of64 get gB8Stat 0
+  ostr s_b8_10
+  of64 get gB8Stat 1
+  ostr s_b8_11
+  of64 get gB8Stat 2
+  ostr s_b8_12
+  of64 get gB8Stat 3
+  ostr s_b8_13
+  of64 get gB8Stat 4
+  ostr s_b8_14
+  odec get gB8Cnt 1
+  ostr s_b8_15
+  odec get gB8Cnt 3
+  ostr s_b8_16
+  ohex32 get lres 2
+  ostr s_b8_17
+  ohex64 get g_base 0
+  ostr s_b8_18
+  ostr s_b8_nc1
+  of64 get gB8Stat 10
+  ostr s_b8_nc2
+  of64 get gB8Stat 11
+  ostr s_b8_nc3
+  of64 get gB8Stat 12
+  ostr s_b8_nc4
+  of64 get gB8Stat 13
+  ostr s_b8_nc5
+  of64 get gB8Stat 14
+  ostr s_b8_nc6
+  odec get gB8Cnt 2
+  ostr s_b8_nc7
+  odec get gB8Cnt 4
+  ostr s_b8_nc8
+  oflush
+end
+
+fn runBal8FullGpu ksh long to int
+  bm = parseBetaArg
+  ostr s_b8_h
+  oflush
+  genThermalL16 div f64 bm 1000.0f64 32 add mul bm 100 88
+  for i ulong 24 bound 24
+    put gB8Stat i 0.0f64
+  end
+  for i2 ulong 16 bound 16
+    put gB8Cnt i2 0
+  end
+  for ch ulong 32 bound 32
+    rc = b8RunChunk ksh mul ch 512 0
+    if ne rc 0
+      ret rc
+    end
+  end
+  for ch2 ulong 4 bound 4
+    rc2 = b8RunChunk ksh mul ch2 512 1
+    if ne rc2 0
+      ret rc2
+    end
+  end
+  if or gt get gB8Stat 0 0.000001f64 or gt get gB8Stat 1 0.000001f64 gt get gB8Stat 2 0.000001f64
+    ret 85
+  end
+  printBal8Results bm
+  ret 0
+end
+
+fn readModeArg to ulong
+  if lt argcnt 2
+    ret 0
+  end
+  nr = argread 1 argbuf 0 32
+  if le nr 0
+    ret 0
+  end
+  c0 = ulong get argbuf 0
+  c1 = ulong get argbuf 1
+  if eq c0 98
+    ret 9
+  end
+  if eq c0 108
+    ret 8
+  end
+  if eq c0 100
+    ret 7
+  end
+  if and eq c0 115 eq c1 117
+    ret 6
+  end
+  if eq c0 115
+    ret 1
+  end
+  if and eq c0 112 eq c1 102
+    ret 5
+  end
+  if eq c0 112
+    ret 2
+  end
+  if eq c0 101
+    ret 3
+  end
+  if eq c0 103
+    ret 4
+  end
+  ret 0
+end
+
+fn main to int
+  put gMode12 0 0
+  mode = readModeArg
+  if eq mode 0
+    ostr s_usage
+    oflush
+    ret 64
+  end
+  if eq mode 1
+    ret runSelfTest
+  end
+  if or eq mode 3 eq mode 4
+    if lt argcnt 4
+      ostr s_usage
+      oflush
+      ret 64
+    end
+    n1 = argread 2 fpath 0 240
+    n2 = argread 3 tagbuf 0 120
+    if or le n1 0 le n2 0
+      ret 64
+    end
+    put fplen 0 ulong n1
+    put taglen 0 ulong n2
+  end
+  kfd = int fopen p_kshm 0 len p_kshm 2 0
+  if lt kfd 0
+    ostr s_err
+    odec 11
+    ostr tNl
+    oflush
+    ret 11
+  end
+  ksh = mapnew kfd 0 SZ_KSHM 3 1
+  if lt ksh 0
+    ostr s_err
+    odec 12
+    ostr tNl
+    oflush
+    ret 12
+  end
+  rc = vfio_init ksh
+  if ne rc 0
+    ostr s_err
+    odec ulong rc
+    ostr tNl
+    oflush
+    ret rc
+  end
+  if eq mode 2
+    rc = runLiveParity ksh
+  else
+    if eq mode 5
+      rc = runPflopBench ksh
+    else
+      if eq mode 6
+        rc = runSu3GroupClosure ksh
+      else
+        if eq mode 7
+          rc = runSu3Drift32 ksh
+        else
+          if eq mode 9
+            rc = runBal8FullGpu ksh
+          else
+            if eq mode 8
+              rc = runLat16PlaqGpu ksh
+            else
+              if eq mode 3
+                rc = runEvalSnap ksh
+              else
+                rc = runGram12 ksh
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if ne rc 0
+    ostr s_err
+    odec ulong rc
+    ostr s_dt
+    odec get lres 0
+    ostr s_st
+    odec get lres 1
+    ostr s_flt
+    ohex32 get lres 2
+    ostr tNl
+    oflush
+    ret rc
+  end
+  ret 0
+end

@@ -464,6 +464,7 @@ $ROOT/paper/su3_balaban_3step_rec15_unified_capstone.omp
 $ROOT/paper/su3_balaban_mayer_polymer_activity_rg16.omp
 $ROOT/paper/yang_mills_su3_balaban_volume_uniform_mayer_reexpansion.omp
 $ROOT/paper/sieve_erdos_1pflop.omp
+$ROOT/paper/su3_gb10_v6_lat24_3step_hyp_rec15_rg.omp
 "
 
 for c in $CAPSULES; do

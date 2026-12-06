@@ -429,6 +429,7 @@ $ROOT/paper/su3_instanton_bps_flow.omp
 $ROOT/paper/yang_mills_su3_balaban_sub1k_uv_collapse.omp
 $ROOT/paper/yang_mills_su3_mm_osrp_m3_mathlib.omp
 $ROOT/paper/su3_eos_trace_anomaly.omp
+$ROOT/paper/su3_polyakov_debye_free_energy.omp
 "
 
 for c in $CAPSULES; do

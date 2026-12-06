@@ -461,6 +461,7 @@ $ROOT/paper/su3_balaban_2step_percolation_rec_kb.omp
 $ROOT/paper/su3_gb10_v6_3step_hyp_rg16_and_b222_ds.omp
 $ROOT/paper/yang_mills_su3_balaban_small_field_bridge_discharge.omp
 $ROOT/paper/su3_balaban_3step_rec15_unified_capstone.omp
+$ROOT/paper/su3_balaban_mayer_polymer_activity_rg16.omp
 "
 
 for c in $CAPSULES; do

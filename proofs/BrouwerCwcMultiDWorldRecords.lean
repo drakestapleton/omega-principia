@@ -6,7 +6,7 @@ Zero-Mathlib, 100% kernel-reduced Lean 4.36.0 formal proof certifying four live
 December 2026 multi-distance Brouwer constant-weight code world records
 (total 13,095 codewords, 28,965,852 pairwise Hamming distances; +75 codewords):
   1. A(28, 8, 14)  >= 6398 (+6  vs Brouwer 6392^Cha, ub = 22710^S)
-  2. A(27, 8, 12)  >= 3395 (+2  vs Brouwer 3393^Mea, ub = 10460^KT)
+  2. A(27, 8, 12)  >= 3396 (+3  vs Brouwer 3393^Mea, ub = 10460^KT)
   3. A(30, 10, 15) >= 1523 (+65 vs Brouwer 1458,     ub = 8948^Po)
   4. A(31, 10, 14) >= 1781 (+4  vs Brouwer 1777^Mea, ub = 13519^Po)
 
@@ -37,7 +37,7 @@ theorem world_record_A_28_8_14 :
     · exact cross28_B_R x hB y hy
 
 theorem world_record_A_27_8_12 :
-    code_A_27_8_12.length = 3395 ∧ IsConstantWeightCode 27 8 12 code_A_27_8_12 :=
+    code_A_27_8_12.length = 3396 ∧ IsConstantWeightCode 27 8 12 code_A_27_8_12 :=
   ⟨rfl, cwc_append words27G_cwc BrouwerCwcMultiD_R27_cwc cross27_G_R⟩
 
 theorem world_record_A_30_10_15 :

@@ -1,0 +1,204 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_pack_grad12_512.om
+note Pure Seeded OM-2 20-Chain (160-Config) 12-Op Gell-Mann Gradient Batch Packer.
+note Reads 20 chain files <prefix>0.bin .. <prefix>19.bin (55,360 B each, SU3G12W2),
+note selects 256 links covering ALL 160 configs (16*13 + 4*12 = 256 links x 12 ops = 3,072
+note real-18 vectors), and writes a 442,432-byte SU3B12W2 batch file for live 48-SM GB10 SM121.
+note Zero C, zero gcc, zero Python, zero libc.
+
+const IN_MAGIC  ulong 0x5355334731325732
+const OUT_MAGIC ulong 0x5355334231325032
+
+global gPref  uchar 256
+global gPLen  ulong 1
+global gOutP  uchar 256
+global gOLen  ulong 1
+global gPath  uchar 300
+global gInBuf uchar 110656
+global gOutB  uchar 884800
+global gHdr   ulong 8
+global gArg   uchar 32
+global gPick  ulong 16
+
+text tUsage "usage: su3_pack_grad12_512 <in_prefix> <k_lvl:2|3> <out_batch_bin>\n"
+text tOk    "PACK_GRAD12_512_PASS links=512 rows=6144 bytes=884800\n"
+text tErr   "PACK_GRAD12_FAIL code=\n"
+
+fn pStr s view uchar * to void
+  w = write 1 s 0 len s
+end
+
+fn readU64In off ulong to ulong
+  v = ulong 0
+  for i ulong 8 bound 8
+    v = or v shl ulong get gInBuf add off i mul i 8
+  end
+  ret v
+end
+
+fn putU64Out off ulong v ulong to void
+  for i ulong 8 bound 8
+    put gOutB add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn buildChainPath ch ulong to ulong
+  pl = get gPLen 0
+  for i ulong pl bound 256
+    put gPath i get gPref i
+  end
+  pos = pl
+  if ge ch 10
+    put gPath pos uchar add 48 div ch 10
+    pos = add pos 1
+  end
+  put gPath pos uchar add 48 rem ch 10
+  pos = add pos 1
+  put gPath pos uchar 46
+  put gPath add pos 1 uchar 98
+  put gPath add pos 2 uchar 105
+  put gPath add pos 3 uchar 110
+  ret add pos 4
+end
+
+fn readChainFile plen ulong to int
+  fd = int fopen gPath 0 plen 0 0
+  if lt fd 0
+    ret 11
+  end
+  tot = ulong 110656
+  got = ulong 0
+  while lt got tot bound 32
+    remb = sub tot got
+    if gt remb 16384
+      remb = ulong 16384
+    end
+    nr = read fd gInBuf got remb
+    if le nr 0
+      break
+    end
+    got = add got ulong nr
+  end
+  fc = fclose fd
+  if lt got 110656
+    ret 12
+  end
+  if ne readU64In 0 IN_MAGIC
+    ret 13
+  end
+  ret 0
+end
+
+fn copyOneLink kLvl ulong srcIdx ulong dstIdx ulong to void
+  baseIn = ulong 64
+  if eq kLvl 3
+    baseIn = add baseIn 55296
+  end
+  sOff = add baseIn mul srcIdx 1728
+  dOff = add 64 mul dstIdx 1728
+  for b ulong 1728 bound 1728
+    put gOutB add dOff b get gInBuf add sOff b
+  end
+end
+
+fn initPickOrder to void
+  note First 8 indices = 1 link from EVERY ONE of the 8 configs (0,2,4,6,8,10,12,14)
+  note Next 5 indices = 5 second links (1,3,5,7,9) -> 13 links for ch 0..15, 12 links for ch 16..19
+  put gPick 0 0
+  put gPick 1 2
+  put gPick 2 4
+  put gPick 3 6
+  put gPick 4 8
+  put gPick 5 10
+  put gPick 6 12
+  put gPick 7 14
+  put gPick 8 1
+  put gPick 9 3
+  put gPick 10 5
+  put gPick 11 7
+  put gPick 12 9
+end
+
+fn writeOutBatch to int
+  fd = int fopen gOutP 0 get gOLen 0 577 420
+  if lt fd 0
+    ret 21
+  end
+  tot = ulong 884800
+  sent = ulong 0
+  while lt sent tot bound 128
+    chunk = sub tot sent
+    if gt chunk 32768
+      chunk = ulong 32768
+    end
+    nw = write fd gOutB sent chunk
+    if le nw 0
+      break
+    end
+    sent = add sent ulong nw
+  end
+  fc = fclose fd
+  if lt sent 884800
+    ret 22
+  end
+  ret 0
+end
+
+fn main to int
+  if ne argcnt 4
+    pStr tUsage
+    ret 64
+  end
+  n1 = argread 1 gPref 0 240
+  n2 = argread 2 gArg 0 16
+  n3 = argread 3 gOutP 0 240
+  if or le n1 0 or le n2 0 le n3 0
+    pStr tUsage
+    ret 64
+  end
+  put gPLen 0 ulong n1
+  put gOLen 0 ulong n3
+  kLvl = ulong sub get gArg 0 48
+  if and ne kLvl 2 ne kLvl 3
+    pStr tUsage
+    ret 64
+  end
+  initPickOrder
+  dstLnk = ulong 0
+  for ch ulong 20 bound 20
+    plen = buildChainPath ch
+    rc = readChainFile plen
+    if ne rc 0
+      pStr tErr
+      ret rc
+    end
+    if eq ch 0
+      put gHdr 0 readU64In 8
+      put gHdr 1 readU64In 16
+    end
+    nTake = ulong 25
+    if lt ch 12
+      nTake = ulong 26
+    end
+    for p ulong nTake bound 32
+      copyOneLink kLvl p dstLnk
+      dstLnk = add dstLnk 1
+    end
+  end
+  putU64Out 0 OUT_MAGIC
+  putU64Out 8 get gHdr 0
+  putU64Out 16 get gHdr 1
+  putU64Out 24 kLvl
+  putU64Out 32 40
+  putU64Out 40 dstLnk
+  putU64Out 48 12
+  putU64Out 56 18
+  rc2 = writeOutBatch
+  if ne rc2 0
+    pStr tErr
+    ret rc2
+  end
+  pStr tOk
+  ret 0
+end

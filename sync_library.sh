@@ -392,6 +392,7 @@ $ROOT/paper/su3_thooft_z3_vortex_canyon.omp
 $ROOT/paper/su3_mm_osrp_gap_m2.omp
 $ROOT/paper/su3_fisher_zeros_analyticity_canyon.omp
 $ROOT/paper/yang_mills_su3_casimir_w1_gap_0451.omp
+$ROOT/paper/yang_mills_su3_balaban_multistep_induct.omp
 "
 
 for c in $CAPSULES; do

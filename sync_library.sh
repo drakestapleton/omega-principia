@@ -434,6 +434,7 @@ $ROOT/paper/su3_balaban_8path_k1_beta6.omp
 $ROOT/paper/su3_mm_osrp_gap_m5.omp
 $ROOT/paper/su3_landau_ghost_taylor_coupling.omp
 $ROOT/paper/su3_middle_canyon_unified_synthesis.omp
+$ROOT/paper/yang_mills_su3_balaban_sub250_uv_collapse.omp
 "
 
 for c in $CAPSULES; do

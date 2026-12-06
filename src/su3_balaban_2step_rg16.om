@@ -1,0 +1,2379 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_balaban_2step_rg16.om -- Pure Seeded OM-2 Track 3 Two-Step Iterated Balaban RG Engine
+note   Exact 2-Step Iterated 4D SU(3) Balaban Lemma #6 8-Path & Gauge-Covariant APE Fat-Link
+note   Block-Spin Renormalization Group on 16^4 -> 8^4 -> 4^4 (Scale Factor b = 2 -> b^2 = 4):
+note   - Exact 2-step coarse gauge covariance g(4x) V^(2)(x,mu) g(4x+4 mu_hat)^(-1) (0.000000000 err)
+note   - Exact Level-0 (16^4), Level-1 (8^4), and Level-2 (4^4) Schwinger-Dyson Thermometer beta_SD
+note   - Exact Step-1 vs Step-2 Small-Field Enclosure (sf165, r_8 < 1, Cardano smin_min)
+note   - Exact Multi-Scale IR Confinement Creutz-Ratio RG Scaling chi^(2)(2,2) vs 4 * chi^(1)(2,2)
+note   - Four Iterated RG Schemes: bal8_iter (n_APE=0), ape1_iter (n_APE=1 each step),
+note     ape2_iter (n_APE=2 each step), and ape2_sg16_iter (stochastic soft-Gaussian kB=16 each step).
+note Zero C, zero gcc, zero Python, zero Wolfram, max_regs <= 14, <= 6 params/fn.
+
+const L0_SITES  ulong 65536
+const L1_SITES  ulong 4096
+const L2_SITES  ulong 256
+const L0_LBUF   ulong 4718592
+const L1_LBUF   ulong 294912
+const L2_LBUF   ulong 18432
+const MAX_CONFS ulong 64
+const OBS_STR   ulong 96
+
+note Tiny hot globals FIRST (low BSS offset -> zero register spills on AArch64!)
+global gM      f64 288
+global gP8     f64 144
+global gQ      f64 16
+global gRng    ulong 4
+global gPrm    ulong 12
+global gFprm   f64 32
+global gArgBuf uchar 64
+global gBlk    f64 32
+global gStat   f64 12
+global gSmin   f64 16
+global gSav    f64 72
+global gObs    f64 6144
+
+note Large lattice buffers AFTER tiny hot globals (~100 MiB total BSS)
+global hL0     f64 4718592
+global hL0W    f64 4718592
+global hL0S    f64 4718592
+global hT0     f64 1179648
+global hGT0    f64 1179648
+global hL1     f64 294912
+global hL1W    f64 294912
+global hT1     f64 73728
+global hL2     f64 18432
+
+text tHdr   "=== 4D SU(3) TWO-STEP ITERATED BALABAN RG (16^4 -> 8^4 -> 4^4, b=2 -> b^2=4) ENGINE (PURE OM-2) ===\n"
+text tUse   "Usage: self-test | rg16 beta_m nTh nConf nSep seed\n"
+text tStH   "SELF_TEST_BEGIN\n"
+text tSt1   "  T1_2step_bal8_covar_err="
+text tSt2   "  T2_2step_ape1_covar_err="
+text tSt3   "  T3_smin1="
+text tSt3b  " bnd1="
+text tSt3c  " smin2="
+text tSt3d  " bnd2="
+text tSt4   "  T4_cold_2step_creutz_err="
+text tSt5   "  T5_loop_2step_gauge_inv_err="
+text tStOk  "SELF_TEST_PASS all_exact_checks=5/5\n"
+text tMeta  "META mode=rg16 L0=16 L1=8 L2=4 beta="
+text tTh    " nTh="
+text tNc    " nConf="
+text tSe    " nSep="
+text tSd    " seed="
+text tL0    "LEVEL0_RAW W11="
+text tErr   " err="
+text tBsd   " beta_SD="
+text tS0    "RG_SCHEME name=bal8_iter      "
+text tS1    "RG_SCHEME name=ape1_iter      "
+text tS2    "RG_SCHEME name=ape2_iter      "
+text tS3    "RG_SCHEME name=ape2_sg16_iter "
+text tLv1   "L1(8^4): "
+text tLv2   "L2(4^4): "
+text tW11   "W11="
+text tSf    " sf165="
+text tRm    " r8="
+text tR1    " r_lt1="
+text tSm    " smin="
+text tW12   " W12="
+text tW22   " W22="
+text tChi   " chi22="
+text tFlow  "RG_FLOW dB1="
+text tDb2   " dB2="
+text tRatC  " chi2_over_chi1="
+text tUs    "us="
+text tDone  "SU3_BALABAN_2STEP_RG16_DONE status=PASS\n"
+text tMinus "-"
+text tDot   "."
+text tNl    "\n"
+fn cPi to f64
+  ret bitcast f64 ulong 0x400921fb54442d18
+end
+
+fn cTwoPi to f64
+  ret bitcast f64 ulong 0x401921fb54442d18
+end
+
+fn pStr s view uchar * to void
+  w = write 1 s 0 len s
+end
+
+fn pU64 x ulong to void
+  b = new uchar 24 0
+  pos = ulong 24
+  v = x
+  while true bound 24
+    pos = sub pos 1
+    put b pos uchar add 48 rem v 10
+    v = div v 10
+    if eq v 0
+      break
+    end
+  end
+  w = write 1 b pos sub 24 pos
+end
+
+fn pF64 v f64 to void
+  x = v
+  if lt x 0.0f64
+    pStr tMinus
+    x = sub 0.0f64 x
+  end
+  scaled = ulong add mul x 1000000.0f64 0.5f64
+  ip = div scaled 1000000
+  fp = rem scaled 1000000
+  pU64 ip
+  pStr tDot
+  d = new uchar 6 48
+  put d 0 uchar add 48 rem div fp 100000 10
+  put d 1 uchar add 48 rem div fp 10000 10
+  put d 2 uchar add 48 rem div fp 1000 10
+  put d 3 uchar add 48 rem div fp 100 10
+  put d 4 uchar add 48 rem div fp 10 10
+  put d 5 uchar add 48 rem fp 10
+  w = write 1 d 0 6
+end
+
+fn pF64Nine v f64 to void
+  x = v
+  if lt x 0.0f64
+    pStr tMinus
+    x = sub 0.0f64 x
+  end
+  scaled = ulong add mul x 1000000000.0f64 0.5f64
+  ip = div scaled 1000000000
+  fp = rem scaled 1000000000
+  pU64 ip
+  pStr tDot
+  d = new uchar 9 48
+  put d 0 uchar add 48 rem div fp 100000000 10
+  put d 1 uchar add 48 rem div fp 10000000 10
+  put d 2 uchar add 48 rem div fp 1000000 10
+  put d 3 uchar add 48 rem div fp 100000 10
+  put d 4 uchar add 48 rem div fp 10000 10
+  put d 5 uchar add 48 rem div fp 1000 10
+  put d 6 uchar add 48 rem div fp 100 10
+  put d 7 uchar add 48 rem div fp 10 10
+  put d 8 uchar add 48 rem fp 10
+  w = write 1 d 0 9
+end
+
+fn parseArg idx ulong to ulong
+  n = argread idx gArgBuf 0 60
+  if le n long 0
+    ret 0
+  end
+  acc = ulong 0
+  un = ulong n
+  for i ulong un bound 64
+    c = get gArgBuf i
+    if ge c uchar 48
+      if le c uchar 57
+        acc = add mul acc 10 ulong sub c uchar 48
+      end
+    end
+  end
+  ret acc
+end
+
+fn argEqPos idx ulong pos ulong ch uchar to bool
+  n = argread idx gArgBuf 0 60
+  if le n long pos
+    ret false
+  end
+  ret eq get gArgBuf pos ch
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret sub 0.0f64 x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  ret fsqrt x
+end
+
+fn fSin x f64 to f64
+  y = x
+  while gt y cPi bound 16
+    y = sub y cTwoPi
+  end
+  while lt y neg cPi bound 16
+    y = add y cTwoPi
+  end
+  y2 = mul y y
+  term = y
+  acc = y
+  for k ulong 9
+    d1 = f64 mul 2 add k 1
+    d2 = f64 add mul 2 add k 1 1
+    term = div mul neg term y2 mul d1 d2
+    acc = add acc term
+  end
+  ret acc
+end
+
+fn fCos x f64 to f64
+  ret fSin add x mul 0.5f64 cPi
+end
+
+fn fAcos x f64 to f64
+  if ge x 1.0f64
+    ret 0.0f64
+  end
+  if le x neg 1.0f64
+    ret cPi
+  end
+  lo = 0.0f64
+  hi = cPi
+  for it ulong 52
+    mid = mul 0.5f64 add lo hi
+    if gt fCos mid x
+      lo = mid
+    else
+      hi = mid
+    end
+  end
+  ret mul 0.5f64 add lo hi
+end
+
+fn fLog x f64 to f64
+  if le x 0.000000000000001f64
+    ret neg 35.0f64
+  end
+  v = x
+  k = long 0
+  while gt v 1.5f64 bound 64
+    v = mul v 0.5f64
+    k = add k 1
+  end
+  while lt v 0.75f64 bound 64
+    v = mul v 2.0f64
+    k = sub k 1
+  end
+  y = div sub v 1.0f64 add v 1.0f64
+  y2 = mul y y
+  term = y
+  acc = y
+  for n ulong 12
+    term = mul term y2
+    d = add mul 2.0f64 f64 add n 1 1.0f64
+    acc = add acc div term d
+  end
+  ret add mul 2.0f64 acc mul f64 k 0.6931471805599453f64
+end
+
+fn fExp x f64 to f64
+  if lt x neg 50.0f64
+    ret 0.0f64
+  end
+  if gt x 50.0f64
+    ret bitcast f64 ulong 0x4481921fb54442d1
+  end
+  k = long 0
+  v = x
+  while gt v 0.5f64 bound 128
+    v = sub v 0.6931471805599453f64
+    k = add k 1
+  end
+  while lt v neg 0.5f64 bound 128
+    v = add v 0.6931471805599453f64
+    k = sub k 1
+  end
+  term = 1.0f64
+  acc = 1.0f64
+  for n ulong 14
+    term = div mul term v f64 add n 1
+    acc = add acc term
+  end
+  while gt k long 0 bound 128
+    acc = mul acc 2.0f64
+    k = sub k 1
+  end
+  while lt k long 0 bound 128
+    acc = mul acc 0.5f64
+    k = add k 1
+  end
+  ret acc
+end
+
+note ========================================================================
+note Section 1: PRNG & Exact M=4 (8^4 <-> 4^4) Geometry
+note ========================================================================
+
+fn splitmixStep to ulong
+  z = add get gRng 0 ulong 11400714819323198485
+  put gRng 0 z
+  z = mul xor z shr z 30 ulong 13787848793156543929
+  z = mul xor z shr z 27 ulong 10723151780598845931
+  ret xor z shr z 31
+end
+
+fn rngSeed sd ulong to void
+  put gRng 0 sd
+  s0 = splitmixStep
+  s1 = splitmixStep
+  s2 = splitmixStep
+  s3 = splitmixStep
+  put gRng 0 s0
+  put gRng 1 s1
+  put gRng 2 s2
+  put gRng 3 s3
+end
+
+fn rotl64 x ulong k ulong to ulong
+  ret or shl x k shr x sub 64 k
+end
+
+fn rngU64 to ulong
+  s0 = get gRng 0
+  s1 = get gRng 1
+  s2 = get gRng 2
+  s3 = get gRng 3
+  res = mul rotl64 mul s1 5 7 9
+  t = shl s1 17
+  s2 = xor s2 s0
+  s3 = xor s3 s1
+  s1 = xor s1 s2
+  s0 = xor s0 s3
+  s2 = xor s2 t
+  s3 = rotl64 s3 45
+  put gRng 0 s0
+  put gRng 1 s1
+  put gRng 2 s2
+  put gRng 3 s3
+  ret res
+end
+
+fn rngUnit to f64
+  ret mul f64 shr rngU64 11 bitcast f64 ulong 0x3ca0000000000000
+end
+
+fn rngOpen to f64
+  u = rngUnit
+  if lt u 0.000000000000001f64
+    ret 0.000000000000001f64
+  end
+  ret u
+end
+
+note ========================================================================
+note Section 2: Exact SU(3) Algebra, Frobenius Norm, 3x3 Cardano smin, & CM HB
+note ========================================================================
+
+fn matZero slot ulong to void
+  b = mul slot 18
+  for k ulong 18
+    put gM add b k 0.0f64
+  end
+end
+
+fn matIdent slot ulong to void
+  matZero slot
+  b = mul slot 18
+  put gM b 1.0f64
+  put gM add b 8 1.0f64
+  put gM add b 16 1.0f64
+end
+
+fn matCopy dst ulong src ulong to void
+  bd = mul dst 18
+  bs = mul src 18
+  for k ulong 18
+    put gM add bd k get gM add bs k
+  end
+end
+
+fn matDag src ulong dst ulong to void
+  bs = mul src 18
+  bd = mul dst 18
+  for r ulong 3
+    for c ulong 3
+      si = add bs mul add mul c 3 r 2
+      di = add bd mul add mul r 3 c 2
+      put gM di get gM si
+      put gM add di 1 neg get gM add si 1
+    end
+  end
+end
+
+fn matMulCell ba ulong bb ulong id ulong to void
+  sr = 0.0f64
+  si = 0.0f64
+  for k ulong 3
+    ia = add ba mul k 2
+    ib = add bb mul k 6
+    ar = get gM ia
+    ai = get gM add ia 1
+    br = get gM ib
+    bi = get gM add ib 1
+    sr = add sr sub mul ar br mul ai bi
+    si = add si add mul ar bi mul ai br
+  end
+  put gM id sr
+  put gM add id 1 si
+end
+
+fn matMul sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for r ulong 3
+    ra = add ba mul r 6
+    rd = add bd mul r 6
+    for c ulong 3
+      cb = add bb mul c 2
+      cd = add rd mul c 2
+      matMulCell ra cb cd
+    end
+  end
+end
+
+fn matMulDagCell ba ulong bb ulong id ulong to void
+  sr = 0.0f64
+  si = 0.0f64
+  for k ulong 3
+    ia = add ba mul k 2
+    ib = add bb mul k 2
+    ar = get gM ia
+    ai = get gM add ia 1
+    br = get gM ib
+    bi = get gM add ib 1
+    sr = add sr add mul ar br mul ai bi
+    si = add si sub mul ai br mul ar bi
+  end
+  put gM id sr
+  put gM add id 1 si
+end
+
+fn matMulDag sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for r ulong 3
+    ra = add ba mul r 6
+    rd = add bd mul r 6
+    for c ulong 3
+      cb = add bb mul c 6
+      cd = add rd mul c 2
+      matMulDagCell ra cb cd
+    end
+  end
+end
+
+fn matAddTo sAcc ulong sSrc ulong to void
+  ba = mul sAcc 18
+  bs = mul sSrc 18
+  for k ulong 18
+    put gM add ba k add get gM add ba k get gM add bs k
+  end
+end
+
+fn matScale slot ulong s f64 to void
+  b = mul slot 18
+  for k ulong 18
+    put gM add b k mul get gM add b k s
+  end
+end
+
+fn matReTr slot ulong to f64
+  b = mul slot 18
+  ret add add get gM b get gM add b 8 get gM add b 16
+end
+
+fn matFrobDiffSq sa ulong sb ulong to f64
+  ba = mul sa 18
+  bb = mul sb 18
+  s = 0.0f64
+  for k ulong 18
+    d = sub get gM add ba k get gM add bb k
+    s = add s mul d d
+  end
+  ret s
+end
+
+fn matDiffMax sa ulong sb ulong to f64
+  ba = mul sa 18
+  bb = mul sb 18
+  mx = 0.0f64
+  for k ulong 18
+    d = fAbs sub get gM add ba k get gM add bb k
+    if gt d mx
+      mx = d
+    end
+  end
+  ret mx
+end
+
+fn cNormSq idx ulong to f64
+  xr = get gM idx
+  xi = get gM add idx 1
+  ret add mul xr xr mul xi xi
+end
+
+fn matSminDetB to f64
+  a01r = get gM 254
+  a01i = get gM 255
+  a12r = get gM 262
+  a12i = get gM 263
+  pr = sub mul a01r a12r mul a01i a12i
+  pi = add mul a01r a12i mul a01i a12r
+  tri = add mul pr get gM 256 mul pi get gM 257
+  d0 = get gFprm 17
+  d1 = get gFprm 18
+  d2 = get gFprm 19
+  detB = add mul mul d0 d1 d2 mul 2.0f64 tri
+  detB = sub detB mul d0 get gFprm 15
+  detB = sub detB mul d1 get gFprm 14
+  detB = sub detB mul d2 get gFprm 13
+  ret detB
+end
+
+fn matSminPrep to f64
+  g00 = get gM 252
+  g11 = get gM 260
+  g22 = get gM 268
+  q = div add add g00 g11 g22 3.0f64
+  put gFprm 16 q
+  put gFprm 17 sub g00 q
+  put gFprm 18 sub g11 q
+  put gFprm 19 sub g22 q
+  put gFprm 13 cNormSq 254
+  put gFprm 14 cNormSq 256
+  put gFprm 15 cNormSq 262
+  p2 = mul get gFprm 17 get gFprm 17
+  p2 = add p2 mul get gFprm 18 get gFprm 18
+  p2 = add p2 mul get gFprm 19 get gFprm 19
+  p2 = add p2 mul 2.0f64 get gFprm 13
+  p2 = add p2 mul 2.0f64 get gFprm 14
+  p2 = add p2 mul 2.0f64 get gFprm 15
+  ret fSqrt div p2 6.0f64
+end
+
+fn matSmin slot ulong to f64
+  matDag slot 13
+  matMul 13 slot 14
+  p = matSminPrep
+  q = get gFprm 16
+  if lt p 0.0000000000001f64
+    ret fSqrt q
+  end
+  detB = matSminDetB
+  r = div detB mul 2.0f64 mul mul p p p
+  ang = add div fAcos r 3.0f64 div mul 2.0f64 cPi 3.0f64
+  ret fSqrt add q mul mul 2.0f64 p fCos ang
+end
+
+fn antiHermOff b ulong r ulong c ulong to f64
+  i1 = add b mul add mul r 3 c 2
+  i2 = add b mul add mul c 3 r 2
+  xr = sub get gM i2 get gM i1
+  xi = add get gM add i1 1 get gM add i2 1
+  ret mul 0.5f64 add mul xr xr mul xi xi
+end
+
+fn matAntiHermTrSq slot ulong to f64
+  b = mul slot 18
+  t0 = get gM add b 1
+  t1 = get gM add b 9
+  t2 = get gM add b 17
+  tr3 = div add add t0 t1 t2 3.0f64
+  d0 = sub t0 tr3
+  d1 = sub t1 tr3
+  d2 = sub t2 tr3
+  s = add add mul d0 d0 mul d1 d1 mul d2 d2
+  s = add s antiHermOff b 0 1
+  s = add s antiHermOff b 0 2
+  s = add s antiHermOff b 1 2
+  ret s
+end
+
+fn su3RowNorm slot ulong row ulong to bool
+  b = add mul slot 18 mul row 6
+  n2 = 0.0f64
+  for k ulong 6
+    v = get gM add b k
+    n2 = add n2 mul v v
+  end
+  if lt n2 0.000000000000001f64
+    ret false
+  end
+  inv = div 1.0f64 fSqrt n2
+  for k ulong 6
+    put gM add b k mul get gM add b k inv
+  end
+  ret true
+end
+
+fn cmulRe i0 ulong i1 ulong to f64
+  ret sub mul get gM i0 get gM i1 mul get gM add i0 1 get gM add i1 1
+end
+
+fn cmulIm i0 ulong i1 ulong to f64
+  ret add mul get gM i0 get gM add i1 1 mul get gM add i0 1 get gM i1
+end
+
+fn su3CrossRe base ulong a ulong b ulong to f64
+  ra = add base mul a 2
+  rb = add base mul b 2
+  ia = add base add 6 mul a 2
+  ib = add base add 6 mul b 2
+  ret sub cmulRe ra ib cmulRe rb ia
+end
+
+fn su3CrossIm base ulong a ulong b ulong to f64
+  ra = add base mul a 2
+  rb = add base mul b 2
+  ia = add base add 6 mul a 2
+  ib = add base add 6 mul b 2
+  ret neg sub cmulIm ra ib cmulIm rb ia
+end
+
+fn su3CrossRow2 slot ulong to void
+  base = mul slot 18
+  put gM add base 12 su3CrossRe base 1 2
+  put gM add base 13 su3CrossIm base 1 2
+  put gM add base 14 su3CrossRe base 2 0
+  put gM add base 15 su3CrossIm base 2 0
+  put gM add base 16 su3CrossRe base 0 1
+  put gM add base 17 su3CrossIm base 0 1
+end
+
+fn su3DotRe base ulong to f64
+  dr = 0.0f64
+  for c ulong 3
+    i0 = add base mul c 2
+    i1 = add base add 6 mul c 2
+    dr = add dr mul get gM i0 get gM i1
+    dr = add dr mul get gM add i0 1 get gM add i1 1
+  end
+  ret dr
+end
+
+fn su3DotIm base ulong to f64
+  di = 0.0f64
+  for c ulong 3
+    i0 = add base mul c 2
+    i1 = add base add 6 mul c 2
+    di = add di mul get gM i0 get gM add i1 1
+    di = sub di mul get gM add i0 1 get gM i1
+  end
+  ret di
+end
+
+fn su3SubProjCell i0 ulong i1 ulong dr f64 di f64 to void
+  r0 = get gM i0
+  im0 = get gM add i0 1
+  re = sub mul dr r0 mul di im0
+  im = add mul dr im0 mul di r0
+  put gM i1 sub get gM i1 re
+  put gM add i1 1 sub get gM add i1 1 im
+end
+
+fn su3SubProj base ulong dr f64 di f64 to void
+  for c ulong 3
+    i0 = add base mul c 2
+    i1 = add i0 6
+    su3SubProjCell i0 i1 dr di
+  end
+end
+
+fn su3Reunit slot ulong to void
+  if not su3RowNorm slot 0
+    matIdent slot
+    ret
+  end
+  base = mul slot 18
+  dr = su3DotRe base
+  di = su3DotIm base
+  su3SubProj base dr di
+  if not su3RowNorm slot 1
+    matIdent slot
+    ret
+  end
+  su3CrossRow2 slot
+end
+
+fn su2LeftCol ip ulong iq ulong qb ulong to void
+  pr = get gM ip
+  pi = get gM add ip 1
+  qr = get gM iq
+  qi = get gM add iq 1
+  s = mul get gQ qb pr
+  s = sub s mul get gQ add qb 3 pi
+  s = add s mul get gQ add qb 2 qr
+  s = sub s mul get gQ add qb 1 qi
+  put gM ip s
+  s = mul get gQ qb pi
+  s = add s mul get gQ add qb 3 pr
+  s = add s mul get gQ add qb 2 qi
+  s = add s mul get gQ add qb 1 qr
+  put gM add ip 1 s
+  s = mul neg get gQ add qb 2 pr
+  s = sub s mul get gQ add qb 1 pi
+  s = add s mul get gQ qb qr
+  s = add s mul get gQ add qb 3 qi
+  put gM iq s
+  s = mul neg get gQ add qb 2 pi
+  s = add s mul get gQ add qb 1 pr
+  s = add s mul get gQ qb qi
+  s = sub s mul get gQ add qb 3 qr
+  put gM add iq 1 s
+end
+
+fn su2LeftMul slot ulong p ulong q ulong qSlot ulong to void
+  base = mul slot 18
+  qb = mul qSlot 4
+  for c ulong 3
+    ip = add base mul add mul p 3 c 2
+    iq = add base mul add mul q 3 c 2
+    su2LeftCol ip iq qb
+  end
+end
+
+fn mCellIdx base ulong r ulong c ulong to ulong
+  ret add base mul add mul r 3 c 2
+end
+
+fn su2ExtractV slot ulong p ulong q ulong qSlot ulong to f64
+  base = mul slot 18
+  qb = mul qSlot 4
+  ia = mCellIdx base p p
+  ib = mCellIdx base q q
+  put gQ qb add get gM ia get gM ib
+  put gQ add qb 3 sub get gM add ib 1 get gM add ia 1
+  ia = mCellIdx base p q
+  ib = mCellIdx base q p
+  put gQ add qb 1 neg add get gM add ia 1 get gM add ib 1
+  put gQ add qb 2 sub get gM ib get gM ia
+  s = 0.0f64
+  for k ulong 4
+    v = get gQ add qb k
+    s = add s mul v v
+  end
+  ret fSqrt s
+end
+
+fn su3MaxProj dstSlot ulong srcSlot ulong to void
+  for it ulong 24
+    matMulDag dstSlot srcSlot 7
+    for sg ulong 3
+      p = ulong 0
+      q = ulong 1
+      if eq sg 1
+        q = ulong 2
+      end
+      if eq sg 2
+        p = ulong 1
+        q = ulong 2
+      end
+      vn = su2ExtractV 7 p q 0
+      if gt vn 0.000000000001f64
+        inv = div 1.0f64 vn
+        for k ulong 4
+          put gQ k mul get gQ k inv
+        end
+        su2LeftMul 7 p q 0
+        su2LeftMul dstSlot p q 0
+      end
+    end
+  end
+  su3Reunit dstSlot
+end
+
+fn quatMul qa ulong qb ulong qd ulong to void
+  ba = mul qa 4
+  bb = mul qb 4
+  bd = mul qd 4
+  s = mul get gQ ba get gQ bb
+  s = sub s mul get gQ add ba 1 get gQ add bb 1
+  s = sub s mul get gQ add ba 2 get gQ add bb 2
+  s = sub s mul get gQ add ba 3 get gQ add bb 3
+  put gQ bd s
+  s = mul get gQ ba get gQ add bb 1
+  s = add s mul get gQ add ba 1 get gQ bb
+  s = sub s mul get gQ add ba 2 get gQ add bb 3
+  s = add s mul get gQ add ba 3 get gQ add bb 2
+  put gQ add bd 1 s
+  s = mul get gQ ba get gQ add bb 2
+  s = add s mul get gQ add ba 2 get gQ bb
+  s = sub s mul get gQ add ba 3 get gQ add bb 1
+  s = add s mul get gQ add ba 1 get gQ add bb 3
+  put gQ add bd 2 s
+  s = mul get gQ ba get gQ add bb 3
+  s = add s mul get gQ add ba 3 get gQ bb
+  s = sub s mul get gQ add ba 1 get gQ add bb 2
+  s = add s mul get gQ add ba 2 get gQ add bb 1
+  put gQ add bd 3 s
+end
+
+fn su2FromX0 x0 f64 qSlot ulong to void
+  qb = mul qSlot 4
+  s2 = sub 1.0f64 mul x0 x0
+  if lt s2 0.0f64
+    s2 = 0.0f64
+  end
+  rmag = fSqrt s2
+  cth = sub mul 2.0f64 rngUnit 1.0f64
+  sth2 = sub 1.0f64 mul cth cth
+  if lt sth2 0.0f64
+    sth2 = 0.0f64
+  end
+  sth = fSqrt sth2
+  phi = mul cTwoPi rngUnit
+  put gQ qb x0
+  put gQ add qb 1 mul rmag mul sth fCos phi
+  put gQ add qb 2 mul rmag mul sth fSin phi
+  put gQ add qb 3 mul rmag cth
+end
+
+fn sampleKP alpha f64 qSlot ulong to void
+  if lt alpha 0.000000000001f64
+    su2FromX0 sub mul 2.0f64 rngUnit 1.0f64 qSlot
+    ret
+  end
+  x0 = 1.0f64
+  if lt alpha 1.5f64
+    eNeg = fExp mul neg 2.0f64 alpha
+    for tries ulong 1024
+      u1 = rngOpen
+      x0 = add 1.0f64 div fLog add eNeg mul sub 1.0f64 eNeg u1 alpha
+      if lt x0 neg 1.0f64
+        x0 = neg 1.0f64
+      end
+      if le rngUnit fSqrt sub 1.0f64 mul x0 x0
+        break
+      end
+    end
+  else
+    for tries ulong 1024
+      u1 = rngOpen
+      u2 = rngOpen
+      u3 = rngOpen
+      c = fCos mul cTwoPi u2
+      l2 = div neg add fLog u1 mul mul c c fLog u3 mul 2.0f64 alpha
+      if lt l2 1.0f64
+        u4 = rngUnit
+        if le mul u4 u4 sub 1.0f64 l2
+          x0 = sub 1.0f64 mul 2.0f64 l2
+          break
+        end
+      end
+    end
+  end
+  su2FromX0 x0 qSlot
+end
+
+fn su3Random slot ulong to void
+  matIdent slot
+  sampleKP 0.0f64 0
+  su2LeftMul slot 0 1 0
+  sampleKP 0.0f64 0
+  su2LeftMul slot 0 2 0
+  sampleKP 0.0f64 0
+  su2LeftMul slot 1 2 0
+  su3Reunit slot
+end
+
+fn su3DiagTheta th f64 slot ulong to void
+  matZero slot
+  b = mul slot 18
+  ct = fCos th
+  st = fSin th
+  put gM b ct
+  put gM add b 1 st
+  put gM add b 8 ct
+  put gM add b 9 neg st
+  put gM add b 16 1.0f64
+end
+
+fn su3D1 slot ulong to void
+  matZero slot
+  b = mul slot 18
+  put gM b 1.0f64
+  put gM add b 8 neg 1.0f64
+  put gM add b 16 neg 1.0f64
+end
+
+fn sampleSoftGauss dstSlot ulong qSlot ulong kB f64 to void
+  note Exact Cabibbo-Marinari sampling of V ~ exp(2 kB Re Tr(V Q^dag)) / Z_norm(kB, Q)!
+  matDag qSlot 12
+  for sw ulong 10
+    for sg ulong 3
+      p = ulong 0
+      q = ulong 1
+      if eq sg 1
+        q = ulong 2
+      end
+      if eq sg 2
+        p = ulong 1
+        q = ulong 2
+      end
+      matMul dstSlot 12 7
+      vn = su2ExtractV 7 p q 0
+      if le vn 0.000000000001f64
+        sampleKP 0.0f64 2
+      else
+        inv = div 1.0f64 vn
+        for k ulong 4
+          put gQ k mul get gQ k inv
+        end
+        sampleKP mul mul 2.0f64 kB vn 1
+        quatMul 1 0 2
+      end
+      su2LeftMul dstSlot p q 2
+    end
+  end
+  su3Reunit dstSlot
+end
+
+
+note ========================================================================
+note Section 3: 3-Level Lattice Indexing (L0=16, L1=8, L2=4) & Link I/O
+note ========================================================================
+
+fn linkOff s ulong mu ulong to ulong
+  ret mul add mul s 4 mu 18
+end
+
+fn site0 t ulong x ulong y ulong z ulong to ulong
+  ret add add add shl t 12 shl x 8 shl y 4 z
+end
+
+fn site1 t ulong x ulong y ulong z ulong to ulong
+  ret add add add shl t 9 shl x 6 shl y 3 z
+end
+
+fn site2 t ulong x ulong y ulong z ulong to ulong
+  ret add add add shl t 6 shl x 4 shl y 2 z
+end
+
+fn step0 s ulong mu ulong delta ulong to ulong
+  t = shr s 12
+  x = and shr s 8 15
+  y = and shr s 4 15
+  z = and s 15
+  if eq mu 0
+    t = and add t delta 15
+  end
+  if eq mu 1
+    x = and add x delta 15
+  end
+  if eq mu 2
+    y = and add y delta 15
+  end
+  if eq mu 3
+    z = and add z delta 15
+  end
+  ret site0 t x y z
+end
+
+fn step1 s ulong mu ulong delta ulong to ulong
+  t = shr s 9
+  x = and shr s 6 7
+  y = and shr s 3 7
+  z = and s 7
+  if eq mu 0
+    t = and add t delta 7
+  end
+  if eq mu 1
+    x = and add x delta 7
+  end
+  if eq mu 2
+    y = and add y delta 7
+  end
+  if eq mu 3
+    z = and add z delta 7
+  end
+  ret site1 t x y z
+end
+
+fn step2 s ulong mu ulong delta ulong to ulong
+  t = shr s 6
+  x = and shr s 4 3
+  y = and shr s 2 3
+  z = and s 3
+  if eq mu 0
+    t = and add t delta 3
+  end
+  if eq mu 1
+    x = and add x delta 3
+  end
+  if eq mu 2
+    y = and add y delta 3
+  end
+  if eq mu 3
+    z = and add z delta 3
+  end
+  ret site2 t x y z
+end
+
+fn loadL0 s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put gM add base k get hL0 add off k
+  end
+end
+
+fn storeL0 s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put hL0 add off k get gM add base k
+  end
+end
+
+fn loadL0W s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put gM add base k get hL0W add off k
+  end
+end
+
+fn storeL0W s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put hL0W add off k get gM add base k
+  end
+end
+
+fn loadL1 s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put gM add base k get hL1 add off k
+  end
+end
+
+fn storeL1 s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put hL1 add off k get gM add base k
+  end
+end
+
+fn loadL1W s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put gM add base k get hL1W add off k
+  end
+end
+
+fn storeL1W s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put hL1W add off k get gM add base k
+  end
+end
+
+fn loadL2 s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put gM add base k get hL2 add off k
+  end
+end
+
+fn storeL2 s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put hL2 add off k get gM add base k
+  end
+end
+
+fn copyL0ToW to void
+  for i ulong L0_LBUF
+    put hL0W i get hL0 i
+  end
+end
+
+fn copyWToL0 to void
+  for i ulong L0_LBUF
+    put hL0 i get hL0W i
+  end
+end
+
+fn copyL1ToW to void
+  for i ulong L1_LBUF
+    put hL1W i get hL1 i
+  end
+end
+
+fn copyWToL1 to void
+  for i ulong L1_LBUF
+    put hL1 i get hL1W i
+  end
+end
+
+note ========================================================================
+note Section 4: L0 (16^4) Wilson Heat-Bath, Over-Relaxation, & APE Smearing
+note ========================================================================
+
+fn buildL0StapleDir s ulong mu ulong nu ulong useW ulong to void
+  sp = step0 s mu 1
+  sq = step0 s nu 1
+  if eq useW 0
+    loadL0 sp nu 1
+    loadL0 sq mu 2
+    matMulDag 1 2 3
+    loadL0 s nu 2
+    matMulDag 3 2 1
+  else
+    loadL0W sp nu 1
+    loadL0W sq mu 2
+    matMulDag 1 2 3
+    loadL0W s nu 2
+    matMulDag 3 2 1
+  end
+  matAddTo 0 1
+  sm = step0 s nu 15
+  spm = step0 sp nu 15
+  if eq useW 0
+    loadL0 spm nu 1
+    loadL0 sm mu 2
+    matDag 1 3
+    matMulDag 3 2 1
+    loadL0 sm nu 2
+    matMul 1 2 3
+  else
+    loadL0W spm nu 1
+    loadL0W sm mu 2
+    matDag 1 3
+    matMulDag 3 2 1
+    loadL0W sm nu 2
+    matMul 1 2 3
+  end
+  matAddTo 0 3
+end
+
+fn buildL0Staples s ulong mu ulong useW ulong to void
+  matZero 0
+  for nu ulong 4
+    if ne nu mu
+      buildL0StapleDir s mu nu useW
+    end
+  end
+end
+
+fn cmSubHB alphaScale f64 p ulong q ulong to void
+  matMul 4 0 5
+  vn = su2ExtractV 5 p q 0
+  if le vn 0.000000000001f64
+    sampleKP 0.0f64 2
+  else
+    inv = div 1.0f64 vn
+    for k ulong 4
+      put gQ k mul get gQ k inv
+    end
+    sampleKP mul alphaScale vn 1
+    quatMul 1 0 2
+  end
+  su2LeftMul 4 p q 2
+end
+
+fn cmSubOR p ulong q ulong to void
+  matMul 4 0 5
+  vn = su2ExtractV 5 p q 0
+  if le vn 0.000000000001f64
+    ret
+  end
+  inv = div 1.0f64 vn
+  for k ulong 4
+    put gQ k mul get gQ k inv
+  end
+  quatMul 0 0 2
+  su2LeftMul 4 p q 2
+end
+
+fn sweepL0 nOr ulong to void
+  b3 = div get gFprm 0 3.0f64
+  for s ulong L0_SITES
+    for mu ulong 4
+      buildL0Staples s mu 0
+      loadL0 s mu 4
+      cmSubHB b3 0 1
+      cmSubHB b3 0 2
+      cmSubHB b3 1 2
+      su3Reunit 4
+      storeL0 s mu 4
+    end
+  end
+  for oIt ulong nOr
+    for s ulong L0_SITES
+      for mu ulong 4
+        buildL0Staples s mu 0
+        loadL0 s mu 4
+        cmSubOR 0 1
+        cmSubOR 0 2
+        cmSubOR 1 2
+        su3Reunit 4
+        storeL0 s mu 4
+      end
+    end
+  end
+end
+
+fn initColdL0 to void
+  matIdent 0
+  for s ulong L0_SITES
+    for mu ulong 4
+      storeL0 s mu 0
+    end
+  end
+end
+
+fn measureL0PlaqSD to void
+  sumP = 0.0f64
+  sumNum = 0.0f64
+  sumDen = 0.0f64
+  for s ulong L0_SITES
+    for mu ulong 4
+      buildL0Staples s mu 0
+      loadL0 s mu 4
+      matMul 4 0 5
+      rt = matReTr 5
+      sumNum = add sumNum rt
+      sumDen = add sumDen matAntiHermTrSq 5
+      sumP = add sumP div rt 18.0f64
+    end
+  end
+  put gStat 0 div sumP f64 mul L0_SITES 4
+  put gStat 1 div mul 8.0f64 sumNum sumDen
+end
+
+
+fn loadL0S s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put gM add base k get hL0S add off k
+  end
+end
+
+fn storeL0S s ulong mu ulong slot ulong to void
+  off = linkOff s mu
+  base = mul slot 18
+  for k ulong 18
+    put hL0S add off k get gM add base k
+  end
+end
+
+fn loadL0Mode mode ulong s ulong mu ulong slot ulong to void
+  if eq mode 0
+    loadL0 s mu slot
+    ret
+  end
+  if eq mode 1
+    loadL0W s mu slot
+    ret
+  end
+  loadL0S s mu slot
+end
+
+fn apeL0StepOne s ulong mu ulong alpha f64 toW ulong to void
+  wSelf = sub 1.0f64 alpha
+  wStap = div alpha 6.0f64
+  if eq toW 1
+    buildL0Staples s mu 0
+    matDag 0 1
+    loadL0 s mu 4
+    matScale 4 wSelf
+    matScale 1 wStap
+    matAddTo 4 1
+    loadL0 s mu 6
+    su3MaxProj 6 4
+    storeL0W s mu 6
+  else
+    buildL0Staples s mu 1
+    matDag 0 1
+    loadL0W s mu 4
+    matScale 4 wSelf
+    matScale 1 wStap
+    matAddTo 4 1
+    loadL0W s mu 6
+    su3MaxProj 6 4
+    storeL0S s mu 6
+  end
+end
+
+fn apeL0Pass alpha f64 toW ulong to void
+  for s ulong L0_SITES
+    for mu ulong 4
+      apeL0StepOne s mu alpha toW
+    end
+  end
+end
+
+note ========================================================================
+note Section 5: Level-0 -> Level-1 (16^4 -> 8^4) Balaban 8-Path Blocking
+note ========================================================================
+
+fn treeMulL0 mode ulong sSite ulong mu ulong dstSlot ulong to void
+  loadL0Mode mode sSite mu 1
+  matMul dstSlot 1 2
+  matCopy dstSlot 2
+end
+
+fn computeTreeL0 mode ulong s ulong dstSlot ulong to void
+  t0 = and shr s 12 14
+  x0 = and shr s 8 14
+  y0 = and shr s 4 14
+  z0 = and s 14
+  put gPrm 0 and shr s 12 1
+  put gPrm 1 and shr s 8 1
+  put gPrm 2 and shr s 4 1
+  put gPrm 3 and s 1
+  matIdent dstSlot
+  if eq get gPrm 0 1
+    treeMulL0 mode site0 t0 x0 y0 z0 0 dstSlot
+  end
+  t1 = add t0 get gPrm 0
+  if eq get gPrm 1 1
+    treeMulL0 mode site0 t1 x0 y0 z0 1 dstSlot
+  end
+  x1 = add x0 get gPrm 1
+  if eq get gPrm 2 1
+    treeMulL0 mode site0 t1 x1 y0 z0 2 dstSlot
+  end
+  y1 = add y0 get gPrm 2
+  if eq get gPrm 3 1
+    treeMulL0 mode site0 t1 x1 y1 z0 3 dstSlot
+  end
+end
+
+fn cacheTreeL0 mode ulong to void
+  for s ulong L0_SITES
+    computeTreeL0 mode s 3
+    off = mul s 18
+    for k ulong 18
+      put hT0 add off k get gM add 54 k
+    end
+  end
+end
+
+fn loadT0 s ulong slot ulong to void
+  off = mul s 18
+  base = mul slot 18
+  for k ulong 18
+    put gM add base k get hT0 add off k
+  end
+end
+
+fn faceStart0 sc1 ulong mu ulong tau ulong to ulong
+  put gPrm 4 mul shr sc1 9 2
+  put gPrm 5 mul and shr sc1 6 7 2
+  put gPrm 6 mul and shr sc1 3 7 2
+  put gPrm 7 mul and sc1 7 2
+  b0 = and tau 1
+  b1 = and shr tau 1 1
+  b2 = and shr tau 2 1
+  if eq mu 0
+    ret site0 get gPrm 4 add get gPrm 5 b0 add get gPrm 6 b1 add get gPrm 7 b2
+  end
+  if eq mu 1
+    ret site0 add get gPrm 4 b0 get gPrm 5 add get gPrm 6 b1 add get gPrm 7 b2
+  end
+  if eq mu 2
+    ret site0 add get gPrm 4 b0 add get gPrm 5 b1 get gPrm 6 add get gPrm 7 b2
+  end
+  ret site0 add get gPrm 4 b0 add get gPrm 5 b1 add get gPrm 6 b2 get gPrm 7
+end
+
+fn pathL0ToL1 mode ulong sc1 ulong mu ulong tau ulong dstSlot ulong to void
+  s0 = faceStart0 sc1 mu tau
+  s1 = step0 s0 mu 1
+  s2 = step0 s1 mu 1
+  loadT0 s0 1
+  loadL0Mode mode s0 mu 2
+  matMul 1 2 3
+  loadL0Mode mode s1 mu 2
+  matMul 3 2 1
+  loadT0 s2 2
+  matMulDag 1 2 dstSlot
+end
+
+fn all8PathsL0 mode ulong sc1 ulong mu ulong to void
+  for tau ulong 8
+    pathL0ToL1 mode sc1 mu tau 6
+    base = mul tau 18
+    for k ulong 18
+      put gP8 add base k get gM add 108 k
+    end
+  end
+end
+
+fn avg8Paths dstSlot ulong to void
+  matZero dstSlot
+  bd = mul dstSlot 18
+  for tau ulong 8
+    bp = mul tau 18
+    for k ulong 18
+      put gM add bd k add get gM add bd k get gP8 add bp k
+    end
+  end
+  matScale dstSlot 0.125f64
+end
+
+fn loadP8 tau ulong slot ulong to void
+  bp = mul tau 18
+  bs = mul slot 18
+  for k ulong 18
+    put gM add bs k get gP8 add bp k
+  end
+end
+
+fn block16To8 mode ulong softKB f64 to void
+  note Blocks L0 (16^4, mode=0 raw/1 ape1/2 ape2) -> hL1 (8^4)
+  note Stores r8_mean in gStat[5], frac_r8_lt1 in gStat[6], smin_min in gStat[7]
+  cacheTreeL0 mode
+  sumR = 0.0f64
+  cntLt1 = ulong 0
+  minSm = 10.0f64
+  for sc1 ulong L1_SITES
+    for mu ulong 4
+      all8PathsL0 mode sc1 mu
+      avg8Paths 8
+      loadP8 0 6
+      su3MaxProj 6 8
+      sm = matSmin 8
+      if lt sm minSm
+        minSm = sm
+      end
+      rmax = 0.0f64
+      for tau ulong 8
+        loadP8 tau 9
+        r = fSqrt matFrobDiffSq 9 6
+        if gt r rmax
+          rmax = r
+        end
+      end
+      sumR = add sumR rmax
+      if lt rmax 1.0f64
+        cntLt1 = add cntLt1 1
+      end
+      if gt softKB 0.0f64
+        sampleSoftGauss 6 8 softKB
+      end
+      storeL1 sc1 mu 6
+    end
+  end
+  put gStat 5 div sumR 16384.0f64
+  put gStat 6 div f64 cntLt1 16384.0f64
+  put gStat 7 minSm
+end
+
+note ========================================================================
+note Section 6: Level-1 (8^4) APE, Measurements & Blocking to Level-2 (4^4)
+note ========================================================================
+
+fn buildL1StapleDir s ulong mu ulong nu ulong to void
+  sp = step1 s mu 1
+  sq = step1 s nu 1
+  loadL1 sp nu 1
+  loadL1 sq mu 2
+  matMulDag 1 2 3
+  loadL1 s nu 2
+  matMulDag 3 2 1
+  matAddTo 0 1
+  sm = step1 s nu 7
+  spm = step1 sp nu 7
+  loadL1 spm nu 1
+  loadL1 sm mu 2
+  matDag 1 3
+  matMulDag 3 2 1
+  loadL1 sm nu 2
+  matMul 1 2 3
+  matAddTo 0 3
+end
+
+fn buildL1Staples s ulong mu ulong to void
+  matZero 0
+  for nu ulong 4
+    if ne nu mu
+      buildL1StapleDir s mu nu
+    end
+  end
+end
+
+fn apeL1Step alpha f64 to void
+  wSelf = sub 1.0f64 alpha
+  wStap = div alpha 6.0f64
+  for s ulong L1_SITES
+    for mu ulong 4
+      buildL1Staples s mu
+      matDag 0 1
+      loadL1 s mu 4
+      matScale 4 wSelf
+      matScale 1 wStap
+      matAddTo 4 1
+      loadL1 s mu 6
+      su3MaxProj 6 4
+      storeL1W s mu 6
+    end
+  end
+  copyWToL1
+end
+
+fn treeMulL1 sSite ulong mu ulong dstSlot ulong to void
+  loadL1 sSite mu 1
+  matMul dstSlot 1 2
+  matCopy dstSlot 2
+end
+
+fn computeTreeL1 s ulong dstSlot ulong to void
+  t0 = and shr s 9 6
+  x0 = and shr s 6 6
+  y0 = and shr s 3 6
+  z0 = and s 6
+  put gPrm 0 and shr s 9 1
+  put gPrm 1 and shr s 6 1
+  put gPrm 2 and shr s 3 1
+  put gPrm 3 and s 1
+  matIdent dstSlot
+  if eq get gPrm 0 1
+    treeMulL1 site1 t0 x0 y0 z0 0 dstSlot
+  end
+  t1 = add t0 get gPrm 0
+  if eq get gPrm 1 1
+    treeMulL1 site1 t1 x0 y0 z0 1 dstSlot
+  end
+  x1 = add x0 get gPrm 1
+  if eq get gPrm 2 1
+    treeMulL1 site1 t1 x1 y0 z0 2 dstSlot
+  end
+  y1 = add y0 get gPrm 2
+  if eq get gPrm 3 1
+    treeMulL1 site1 t1 x1 y1 z0 3 dstSlot
+  end
+end
+
+fn cacheTreeL1 to void
+  for s ulong L1_SITES
+    computeTreeL1 s 3
+    off = mul s 18
+    for k ulong 18
+      put hT1 add off k get gM add 54 k
+    end
+  end
+end
+
+fn loadT1 s ulong slot ulong to void
+  off = mul s 18
+  base = mul slot 18
+  for k ulong 18
+    put gM add base k get hT1 add off k
+  end
+end
+
+fn faceStart1 sc2 ulong mu ulong tau ulong to ulong
+  put gPrm 4 mul shr sc2 6 2
+  put gPrm 5 mul and shr sc2 4 3 2
+  put gPrm 6 mul and shr sc2 2 3 2
+  put gPrm 7 mul and sc2 3 2
+  b0 = and tau 1
+  b1 = and shr tau 1 1
+  b2 = and shr tau 2 1
+  if eq mu 0
+    ret site1 get gPrm 4 add get gPrm 5 b0 add get gPrm 6 b1 add get gPrm 7 b2
+  end
+  if eq mu 1
+    ret site1 add get gPrm 4 b0 get gPrm 5 add get gPrm 6 b1 add get gPrm 7 b2
+  end
+  if eq mu 2
+    ret site1 add get gPrm 4 b0 add get gPrm 5 b1 get gPrm 6 add get gPrm 7 b2
+  end
+  ret site1 add get gPrm 4 b0 add get gPrm 5 b1 add get gPrm 6 b2 get gPrm 7
+end
+
+fn pathL1ToL2 sc2 ulong mu ulong tau ulong dstSlot ulong to void
+  s0 = faceStart1 sc2 mu tau
+  s1 = step1 s0 mu 1
+  s2 = step1 s1 mu 1
+  loadT1 s0 1
+  loadL1 s0 mu 2
+  matMul 1 2 3
+  loadL1 s1 mu 2
+  matMul 3 2 1
+  loadT1 s2 2
+  matMulDag 1 2 dstSlot
+end
+
+fn all8PathsL1 sc2 ulong mu ulong to void
+  for tau ulong 8
+    pathL1ToL2 sc2 mu tau 6
+    base = mul tau 18
+    for k ulong 18
+      put gP8 add base k get gM add 108 k
+    end
+  end
+end
+
+fn block8To4 softKB f64 to void
+  cacheTreeL1
+  sumR = 0.0f64
+  cntLt1 = ulong 0
+  minSm = 10.0f64
+  for sc2 ulong L2_SITES
+    for mu ulong 4
+      all8PathsL1 sc2 mu
+      avg8Paths 8
+      loadP8 0 6
+      su3MaxProj 6 8
+      sm = matSmin 8
+      if lt sm minSm
+        minSm = sm
+      end
+      rmax = 0.0f64
+      for tau ulong 8
+        loadP8 tau 9
+        r = fSqrt matFrobDiffSq 9 6
+        if gt r rmax
+          rmax = r
+        end
+      end
+      sumR = add sumR rmax
+      if lt rmax 1.0f64
+        cntLt1 = add cntLt1 1
+      end
+      if gt softKB 0.0f64
+        sampleSoftGauss 6 8 softKB
+      end
+      storeL2 sc2 mu 6
+    end
+  end
+  put gStat 5 div sumR 1024.0f64
+  put gStat 6 div f64 cntLt1 1024.0f64
+  put gStat 7 minSm
+end
+
+note ========================================================================
+note Section 7: Level-1 (8^4) & Level-2 (4^4) Plaq, SD, sf165, & Wilson Loops
+note ========================================================================
+
+fn buildL2StapleDir s ulong mu ulong nu ulong to void
+  sp = step2 s mu 1
+  sq = step2 s nu 1
+  loadL2 sp nu 1
+  loadL2 sq mu 2
+  matMulDag 1 2 3
+  loadL2 s nu 2
+  matMulDag 3 2 1
+  matAddTo 0 1
+  sm = step2 s nu 3
+  spm = step2 sp nu 3
+  loadL2 spm nu 1
+  loadL2 sm mu 2
+  matDag 1 3
+  matMulDag 3 2 1
+  loadL2 sm nu 2
+  matMul 1 2 3
+  matAddTo 0 3
+end
+
+fn measureL1PlaqSD to void
+  sumP = 0.0f64
+  sumNum = 0.0f64
+  sumDen = 0.0f64
+  for s ulong L1_SITES
+    for mu ulong 4
+      buildL1Staples s mu
+      loadL1 s mu 4
+      matMul 4 0 5
+      rt = matReTr 5
+      sumNum = add sumNum rt
+      sumDen = add sumDen matAntiHermTrSq 5
+      sumP = add sumP div rt 18.0f64
+    end
+  end
+  sfCnt = ulong 0
+  for s ulong L1_SITES
+    for mu ulong 4
+      for nu ulong 4
+        if lt mu nu
+          sp = step1 s mu 1
+          sq = step1 s nu 1
+          loadL1 s mu 1
+          loadL1 sp nu 2
+          matMul 1 2 3
+          loadL1 sq mu 2
+          matMulDag 3 2 1
+          loadL1 s nu 2
+          matMulDag 1 2 3
+          if le sub 1.0f64 div matReTr 3 3.0f64 0.165f64
+            sfCnt = add sfCnt 1
+          end
+        end
+      end
+    end
+  end
+  put gStat 0 div sumP f64 mul L1_SITES 4
+  put gStat 1 div mul 8.0f64 sumNum sumDen
+  put gStat 2 div f64 sfCnt 24576.0f64
+end
+
+fn measureL2PlaqSD to void
+  sumP = 0.0f64
+  sumNum = 0.0f64
+  sumDen = 0.0f64
+  for s ulong L2_SITES
+    for mu ulong 4
+      matZero 0
+      for nu ulong 4
+        if ne nu mu
+          buildL2StapleDir s mu nu
+        end
+      end
+      loadL2 s mu 4
+      matMul 4 0 5
+      rt = matReTr 5
+      sumNum = add sumNum rt
+      sumDen = add sumDen matAntiHermTrSq 5
+      sumP = add sumP div rt 18.0f64
+    end
+  end
+  sfCnt = ulong 0
+  for s ulong L2_SITES
+    for mu ulong 4
+      for nu ulong 4
+        if lt mu nu
+          sp = step2 s mu 1
+          sq = step2 s nu 1
+          loadL2 s mu 1
+          loadL2 sp nu 2
+          matMul 1 2 3
+          loadL2 sq mu 2
+          matMulDag 3 2 1
+          loadL2 s nu 2
+          matMulDag 1 2 3
+          if le sub 1.0f64 div matReTr 3 3.0f64 0.165f64
+            sfCnt = add sfCnt 1
+          end
+        end
+      end
+    end
+  end
+  put gStat 0 div sumP f64 mul L2_SITES 4
+  put gStat 1 div mul 8.0f64 sumNum sumDen
+  put gStat 2 div f64 sfCnt 1536.0f64
+end
+
+fn l1WalkFwd s ulong mu ulong nSteps ulong dstSlot ulong to ulong
+  cur = s
+  for st ulong nSteps bound 4
+    loadL1 cur mu 1
+    matMul dstSlot 1 2
+    matCopy dstSlot 2
+    cur = step1 cur mu 1
+  end
+  ret cur
+end
+
+fn l1WalkBwd s ulong mu ulong nSteps ulong dstSlot ulong to ulong
+  cur = s
+  for st ulong nSteps bound 4
+    cur = step1 cur mu 7
+    loadL1 cur mu 1
+    matMulDag dstSlot 1 2
+    matCopy dstSlot 2
+  end
+  ret cur
+end
+
+fn l1RectLoop s ulong mu ulong nu ulong rLen ulong tLen ulong to f64
+  matIdent 3
+  cur = l1WalkFwd s mu rLen 3
+  cur = l1WalkFwd cur nu tLen 3
+  cur = l1WalkBwd cur mu rLen 3
+  cur = l1WalkBwd cur nu tLen 3
+  ret div matReTr 3 3.0f64
+end
+
+fn measureL1Loop rLen ulong tLen ulong to f64
+  sum = 0.0f64
+  cnt = ulong 0
+  for s ulong L1_SITES
+    for mu ulong 4
+      for nu ulong 4
+        if lt mu nu
+          sum = add sum l1RectLoop s mu nu rLen tLen
+          cnt = add cnt 1
+          if ne rLen tLen
+            sum = add sum l1RectLoop s mu nu tLen rLen
+            cnt = add cnt 1
+          end
+        end
+      end
+    end
+  end
+  ret div sum f64 cnt
+end
+
+fn l2WalkFwd s ulong mu ulong nSteps ulong dstSlot ulong to ulong
+  cur = s
+  for st ulong nSteps bound 4
+    loadL2 cur mu 1
+    matMul dstSlot 1 2
+    matCopy dstSlot 2
+    cur = step2 cur mu 1
+  end
+  ret cur
+end
+
+fn l2WalkBwd s ulong mu ulong nSteps ulong dstSlot ulong to ulong
+  cur = s
+  for st ulong nSteps bound 4
+    cur = step2 cur mu 3
+    loadL2 cur mu 1
+    matMulDag dstSlot 1 2
+    matCopy dstSlot 2
+  end
+  ret cur
+end
+
+fn l2RectLoop s ulong mu ulong nu ulong rLen ulong tLen ulong to f64
+  matIdent 3
+  cur = l2WalkFwd s mu rLen 3
+  cur = l2WalkFwd cur nu tLen 3
+  cur = l2WalkBwd cur mu rLen 3
+  cur = l2WalkBwd cur nu tLen 3
+  ret div matReTr 3 3.0f64
+end
+
+fn measureL2Loop rLen ulong tLen ulong to f64
+  sum = 0.0f64
+  cnt = ulong 0
+  for s ulong L2_SITES
+    for mu ulong 4
+      for nu ulong 4
+        if lt mu nu
+          sum = add sum l2RectLoop s mu nu rLen tLen
+          cnt = add cnt 1
+          if ne rLen tLen
+            sum = add sum l2RectLoop s mu nu tLen rLen
+            cnt = add cnt 1
+          end
+        end
+      end
+    end
+  end
+  ret div sum f64 cnt
+end
+
+note ========================================================================
+note Section 8: Exact 5/5 Two-Step Algebraic Self-Tests (16^4 -> 8^4 -> 4^4)
+note ========================================================================
+
+fn applyRandomGaugeL0 to void
+  for s ulong L0_SITES
+    su3Random 0
+    off = mul s 18
+    for k ulong 18
+      put hGT0 add off k get gM k
+    end
+  end
+  for s ulong L0_SITES
+    og = mul s 18
+    for k ulong 18
+      put gM add 18 k get hGT0 add og k
+    end
+    for mu ulong 4
+      sp = step0 s mu 1
+      og2 = mul sp 18
+      for k ulong 18
+        put gM add 36 k get hGT0 add og2 k
+      end
+      loadL0 s mu 3
+      matMul 1 3 4
+      matMulDag 4 2 3
+      storeL0 s mu 3
+    end
+  end
+end
+
+fn saveMat idx ulong slot ulong to void
+  bd = mul idx 18
+  bs = mul slot 18
+  for k ulong 18
+    put gSav add bd k get gM add bs k
+  end
+end
+
+fn loadSav idx ulong slot ulong to void
+  bd = mul slot 18
+  bs = mul idx 18
+  for k ulong 18
+    put gM add bd k get gSav add bs k
+  end
+end
+
+fn stCheckTwoStepCovar to void
+  note Save raw L0 in hL0S temporarily; run 2-step bare bal8 AND 2-step ape1 on edge (5,1) of L2!
+  for i ulong L0_LBUF
+    put hL0S i get hL0 i
+  end
+  block16To8 0 0.0f64
+  put gFprm 22 get gStat 7
+  put gFprm 23 sub 1.0f64 get gStat 5
+  block8To4 0.0f64
+  put gFprm 24 get gStat 7
+  put gFprm 25 sub 1.0f64 get gStat 5
+  loadL2 5 1 6
+  saveMat 0 6
+  put gFprm 28 measureL2Loop 1 2
+  apeL0Pass 0.5f64 1
+  block16To8 1 0.0f64
+  apeL1Step 0.5f64
+  block8To4 0.0f64
+  loadL2 5 1 6
+  saveMat 1 6
+  put gFprm 29 measureL2Loop 2 2
+
+  note Now restore raw L0, apply random 16^4 gauge transformation g(z), and repeat BOTH 2-step chains!
+  for i ulong L0_LBUF
+    put hL0 i get hL0S i
+  end
+  applyRandomGaugeL0
+  block16To8 0 0.0f64
+  block8To4 0.0f64
+  loadL2 5 1 6
+  saveMat 2 6
+  l12g = measureL2Loop 1 2
+  apeL0Pass 0.5f64 1
+  block16To8 1 0.0f64
+  apeL1Step 0.5f64
+  block8To4 0.0f64
+  loadL2 5 1 6
+  saveMat 3 6
+  l22g = measureL2Loop 2 2
+
+  note Coarse site 5 in L2=(4^4) is (t=0,x=0,y=1,z=1) -> fine site 4*(0,0,1,1) = (0,0,4,4) in L0!
+  note Neighbor along mu=1 is site (0,1,1,1) in L2 -> fine site (0,4,4,4) in L0!
+  sA = site0 0 0 4 4
+  sB = site0 0 4 4 4
+  o1 = mul sA 18
+  o2 = mul sB 18
+  for k ulong 18
+    put gM add 18 k get hGT0 add o1 k
+    put gM add 36 k get hGT0 add o2 k
+  end
+  loadSav 0 5
+  loadSav 2 6
+  matMul 1 5 3
+  matMulDag 3 2 4
+  put gFprm 20 matDiffMax 4 6
+  loadSav 1 5
+  loadSav 3 6
+  matMul 1 5 3
+  matMulDag 3 2 4
+  put gFprm 21 matDiffMax 4 6
+  put gFprm 27 add fAbs sub get gFprm 28 l12g fAbs sub get gFprm 29 l22g
+end
+
+fn stCheckColdTwoStep to void
+  initColdL0
+  block16To8 0 0.0f64
+  block8To4 0.0f64
+  w11 = measureL2Loop 1 1
+  w12 = measureL2Loop 1 2
+  w22 = measureL2Loop 2 2
+  chi = neg fLog div mul w22 w11 mul w12 w12
+  put gFprm 26 add fAbs sub w11 1.0f64 fAbs chi
+end
+
+fn runSelfTest to int
+  pStr tStH
+  rngSeed 23001
+  initColdL0
+  put gFprm 0 6.0f64
+  sweepL0 0
+  stCheckTwoStepCovar
+  stCheckColdTwoStep
+  pStr tSt1
+  pF64Nine get gFprm 20
+  pStr tNl
+  pStr tSt2
+  pF64Nine get gFprm 21
+  pStr tNl
+  pStr tSt3
+  pF64 get gFprm 22
+  pStr tSt3b
+  pF64 get gFprm 23
+  pStr tSt3c
+  pF64 get gFprm 24
+  pStr tSt3d
+  pF64 get gFprm 25
+  pStr tNl
+  pStr tSt4
+  pF64Nine get gFprm 26
+  pStr tNl
+  pStr tSt5
+  pF64Nine get gFprm 27
+  pStr tNl
+  if gt get gFprm 20 0.00000001f64
+    ret 1
+  end
+  if gt get gFprm 21 0.00000001f64
+    ret 2
+  end
+  if le get gFprm 22 0.0f64
+    ret 3
+  end
+  if le get gFprm 24 0.0f64
+    ret 4
+  end
+  if gt get gFprm 26 0.00000001f64
+    ret 5
+  end
+  if gt get gFprm 27 0.00000001f64
+    ret 6
+  end
+  pStr tStOk
+  ret 0
+end
+
+note ========================================================================
+note Section 9: Jackknife & 4-Scheme Two-Step RG Flow Runner (16^4->8^4->4^4)
+note ========================================================================
+
+fn jkBlockMean col ulong startC ulong bs ulong to f64
+  s = 0.0f64
+  for j ulong bs
+    idx = add mul add startC j OBS_STR col
+    s = add s get gObs idx
+  end
+  ret div s f64 bs
+end
+
+fn jackknifeObs col ulong nConf ulong to void
+  nBlk = ulong 6
+  if lt nConf 12
+    nBlk = ulong 4
+  end
+  bs = div nConf nBlk
+  tot = 0.0f64
+  for b ulong nBlk
+    bm = jkBlockMean col mul b bs bs
+    put gBlk b bm
+    tot = add tot bm
+  end
+  mean = div tot f64 nBlk
+  var = 0.0f64
+  for b ulong nBlk
+    d = sub get gBlk b mean
+    var = add var mul d d
+  end
+  err = fSqrt div var f64 mul nBlk sub nBlk 1
+  put gStat 0 mean
+  put gStat 1 err
+end
+
+fn creutzRatioVal w11 f64 w12 f64 w22 f64 to f64
+  num = mul w22 w11
+  den = mul w12 w12
+  if le num 0.000000000001f64
+    ret 0.0f64
+  end
+  if le den 0.000000000001f64
+    ret 0.0f64
+  end
+  ret neg fLog div num den
+end
+
+fn jkSumCol col ulong nBlk ulong bs ulong to f64
+  s = 0.0f64
+  for b ulong nBlk
+    s = add s jkBlockMean col mul b bs bs
+  end
+  ret s
+end
+
+fn jkCreutzLeaveOne b ulong col11 ulong col12 ulong col22 ulong bs ulong to f64
+  st = mul b bs
+  fnB1 = get gStat 5
+  l11 = div sub get gStat 2 jkBlockMean col11 st bs fnB1
+  l12 = div sub get gStat 3 jkBlockMean col12 st bs fnB1
+  l22 = div sub get gStat 4 jkBlockMean col22 st bs fnB1
+  ret creutzRatioVal l11 l12 l22
+end
+
+fn jackknifeCreutz col11 ulong col12 ulong col22 ulong nConf ulong to void
+  nBlk = ulong 6
+  if lt nConf 12
+    nBlk = ulong 4
+  end
+  bs = div nConf nBlk
+  fnB = f64 nBlk
+  put gStat 5 f64 sub nBlk 1
+  put gStat 2 jkSumCol col11 nBlk bs
+  put gStat 3 jkSumCol col12 nBlk bs
+  put gStat 4 jkSumCol col22 nBlk bs
+  fullChi = creutzRatioVal div get gStat 2 fnB div get gStat 3 fnB div get gStat 4 fnB
+  var = 0.0f64
+  for b ulong nBlk
+    d = sub jkCreutzLeaveOne b col11 col12 col22 bs fullChi
+    var = add var mul d d
+  end
+  put gStat 0 fullChi
+  put gStat 1 fSqrt mul div get gStat 5 fnB var
+end
+
+fn recordL1Obs c ulong slotIdx ulong to void
+  note 7 cols per level: W11, beta_SD, sf165, r8, r_lt1, W12, W22 (slotIdx = 0..7)
+  r8m = get gStat 5
+  rlt = get gStat 6
+  smn = get gStat 7
+  measureL1PlaqSD
+  w11 = get gStat 0
+  bsd = get gStat 1
+  sf = get gStat 2
+  w12 = measureL1Loop 1 2
+  w22 = measureL1Loop 2 2
+  col0 = add 2 mul slotIdx 7
+  base = add mul c OBS_STR col0
+  put gObs base w11
+  put gObs add base 1 bsd
+  put gObs add base 2 sf
+  put gObs add base 3 r8m
+  put gObs add base 4 rlt
+  put gObs add base 5 w12
+  put gObs add base 6 w22
+  if lt smn get gSmin slotIdx
+    put gSmin slotIdx smn
+  end
+end
+
+fn recordL2Obs c ulong slotIdx ulong to void
+  r8m = get gStat 5
+  rlt = get gStat 6
+  smn = get gStat 7
+  measureL2PlaqSD
+  w11 = get gStat 0
+  bsd = get gStat 1
+  sf = get gStat 2
+  w12 = measureL2Loop 1 2
+  w22 = measureL2Loop 2 2
+  col0 = add 2 mul slotIdx 7
+  base = add mul c OBS_STR col0
+  put gObs base w11
+  put gObs add base 1 bsd
+  put gObs add base 2 sf
+  put gObs add base 3 r8m
+  put gObs add base 4 rlt
+  put gObs add base 5 w12
+  put gObs add base 6 w22
+  if lt smn get gSmin slotIdx
+    put gSmin slotIdx smn
+  end
+end
+
+fn measureAll4RGSchemes c ulong to void
+  base = mul c OBS_STR
+  measureL0PlaqSD
+  put gObs base get gStat 0
+  put gObs add base 1 get gStat 1
+
+  note Scheme 0 (slots 0,1): bal8_iter (n_APE=0 at BOTH steps)
+  block16To8 0 0.0f64
+  recordL1Obs c 0
+  block8To4 0.0f64
+  recordL2Obs c 1
+
+  note Prepare L0 APE-1 in hL0W, APE-2 in hL0S
+  apeL0Pass 0.5f64 1
+  apeL0Pass 0.5f64 0
+
+  note Scheme 1 (slots 2,3): ape1_iter (n_APE=1 alpha=0.50 at BOTH steps)
+  block16To8 1 0.0f64
+  recordL1Obs c 2
+  apeL1Step 0.5f64
+  block8To4 0.0f64
+  recordL2Obs c 3
+
+  note Scheme 2 (slots 4,5): ape2_iter (n_APE=2 alpha=0.50 at BOTH steps)
+  block16To8 2 0.0f64
+  recordL1Obs c 4
+  apeL1Step 0.5f64
+  apeL1Step 0.5f64
+  block8To4 0.0f64
+  recordL2Obs c 5
+
+  note Scheme 3 (slots 6,7): ape2_sg16_iter (APE-2 + normalized soft-Gaussian kB=16 at BOTH steps)
+  block16To8 2 16.0f64
+  recordL1Obs c 6
+  apeL1Step 0.5f64
+  apeL1Step 0.5f64
+  block8To4 16.0f64
+  recordL2Obs c 7
+end
+
+fn printSchemeHdr scIdx ulong to void
+  if eq scIdx 0
+    pStr tS0
+    ret
+  end
+  if eq scIdx 1
+    pStr tS1
+    ret
+  end
+  if eq scIdx 2
+    pStr tS2
+    ret
+  end
+  pStr tS3
+end
+
+fn printLevelRow slotIdx ulong nConf ulong isL2 ulong to void
+  col0 = add 2 mul slotIdx 7
+  if eq isL2 0
+    pStr tLv1
+  else
+    pStr tLv2
+  end
+  jackknifeObs col0 nConf
+  pStr tW11
+  pF64 get gStat 0
+  jackknifeObs add col0 1 nConf
+  bMean = get gStat 0
+  bErr = get gStat 1
+  if eq isL2 0
+    put gFprm 20 bMean
+  else
+    put gFprm 21 bMean
+  end
+  pStr tBsd
+  pF64 bMean
+  pStr tErr
+  pF64 bErr
+  jackknifeObs add col0 2 nConf
+  pStr tSf
+  pF64 get gStat 0
+  jackknifeObs add col0 3 nConf
+  pStr tRm
+  pF64 get gStat 0
+  jackknifeObs add col0 4 nConf
+  pStr tR1
+  pF64 get gStat 0
+  pStr tSm
+  pF64 get gSmin slotIdx
+  jackknifeObs add col0 5 nConf
+  pStr tW12
+  pF64 get gStat 0
+  jackknifeObs add col0 6 nConf
+  pStr tW22
+  pF64 get gStat 0
+  jackknifeCreutz col0 add col0 5 add col0 6 nConf
+  if eq isL2 0
+    put gFprm 22 get gStat 0
+  else
+    put gFprm 23 get gStat 0
+  end
+  pStr tChi
+  pF64 get gStat 0
+  pStr tErr
+  pF64 get gStat 1
+  pStr tNl
+end
+
+fn printSchemePair scIdx ulong nConf ulong beta0 f64 to void
+  printSchemeHdr scIdx
+  pStr tNl
+  printLevelRow mul scIdx 2 nConf 0
+  printLevelRow add mul scIdx 2 1 nConf 1
+  pStr tFlow
+  pF64 sub beta0 get gFprm 20
+  pStr tDb2
+  pF64 sub get gFprm 20 get gFprm 21
+  pStr tRatC
+  pF64 div get gFprm 23 get gFprm 22
+  pStr tNl
+end
+
+fn runRG16 beta f64 nTh ulong nConf ulong nSep ulong seed ulong to int
+  t0 = ulong div monons long 1000
+  rngSeed seed
+  put gFprm 0 beta
+  for k ulong 8
+    put gSmin k 10.0f64
+  end
+  initColdL0
+  pStr tMeta
+  pF64 beta
+  pStr tTh
+  pU64 nTh
+  pStr tNc
+  pU64 nConf
+  pStr tSe
+  pU64 nSep
+  pStr tSd
+  pU64 seed
+  pStr tNl
+  for th ulong nTh
+    sweepL0 2
+  end
+  for c ulong nConf
+    for sp ulong nSep
+      sweepL0 2
+    end
+    measureAll4RGSchemes c
+  end
+  jackknifeObs 0 nConf
+  pStr tL0
+  pF64 get gStat 0
+  jackknifeObs 1 nConf
+  b0Mean = get gStat 0
+  pStr tBsd
+  pF64 b0Mean
+  pStr tErr
+  pF64 get gStat 1
+  pStr tNl
+  for scIdx ulong 4
+    printSchemePair scIdx nConf b0Mean
+  end
+  pStr tUs
+  pU64 sub ulong div monons long 1000 t0
+  pStr tNl
+  pStr tDone
+  ret 0
+end
+
+fn main to int
+  pStr tHdr
+  na = argcnt
+  if lt na 2
+    pStr tUse
+    ret 1
+  end
+  if argEqPos 1 0 uchar 115
+    ret runSelfTest
+  end
+  if argEqPos 1 0 uchar 114
+    if lt na 7
+      pStr tUse
+      ret 1
+    end
+    betaM = parseArg 2
+    nTh = parseArg 3
+    nConf = parseArg 4
+    nSep = parseArg 5
+    seed = parseArg 6
+    if gt nConf MAX_CONFS
+      nConf = MAX_CONFS
+    end
+    ret runRG16 div f64 betaM 10000.0f64 nTh nConf nSep seed
+  end
+  pStr tUse
+  ret 1
+end

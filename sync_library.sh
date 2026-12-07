@@ -526,7 +526,8 @@ $ROOT/paper/yang_mills_su3_balaban_saddle_det_boundary_mayer.omp
 $ROOT/paper/yang_mills_su3_balaban_non_gaussian_quartic_bridge.omp
 $ROOT/paper/su3_balaban_bipartite_kp_haar_uv_collapse.omp
 $ROOT/paper/su3_gb10_sustained_1pflop_canyon_w1.omp
-$ROOT/paper/su3_balaban_zother_peierls_coupled_4ch_uv.omp"
+$ROOT/paper/su3_balaban_zother_peierls_coupled_4ch_uv.omp
+$ROOT/paper/su3_gb10_wave2_509pflops_fft_atlas.omp"
 
 ensure_library_gen
 

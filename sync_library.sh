@@ -555,8 +555,9 @@ html = open(sys.argv[1]).read()
 meta = json.load(open(sys.argv[2]))
 cap_count = int(sys.argv[3])
 assert cap_count == meta["total_papers"], f"CAPSULE COUNT MISMATCH: {cap_count} vs {meta['total_papers']}"
-chambers = re.findall(r'<section class="owl-chamber">(.*?)</section>', html, re.S)
-cards = [c for ch in chambers for c in re.findall(r'<article class="owl-card">.*?</article>', ch, re.S)]
+chambers = re.findall(r'<section class="owl-chamber owl-topic"[^>]*>(.*?)</section>', html, re.S)
+assert len(chambers) == 8, f"EXPECTED 8 TOPIC CHAMBERS, GOT {len(chambers)}"
+cards = [c for ch in chambers for c in re.findall(r'<article class="owl-card"[^>]*>.*?</article>', ch, re.S)]
 assert len(cards) == meta["total_papers"], f"CHAMBER CARD MISMATCH: {len(cards)} vs {meta['total_papers']}"
 for i, c in enumerate(cards):
     assert re.search(r'<span class="owl-num">PAPER \d+</span>', c), f"Card {i} missing PAPER NNN owl-num span!"

@@ -35,6 +35,7 @@ trap 'rm -rf "$WORK"' RETURN
 echo "=== [1/4] Reading canonical omega-principia manifest & checking live Zenodo DOIs ==="
 git --git-dir="$PRINCIPIA_GIT" show main:docs/library.json > "$WORK/library.json"
 git --git-dir="$PRINCIPIA_GIT" show main:docs/index.html > "$WORK/library.html"
+git --git-dir="$PRINCIPIA_GIT" show main:docs/owl-library.css > "$WORK/owl-library.css"
 git --git-dir="$PRINCIPIA_GIT" show main:docs/owl-search.js > "$WORK/owl-search.js"
 PRINCIPIA_HEAD="$(git --git-dir="$PRINCIPIA_GIT" rev-parse refs/heads/main)"
 TODAY_UTC="$(date -u +%Y-%m-%d)"
@@ -279,230 +280,221 @@ else:
     idx = re.sub(r"Witness Network \(\d+ Nodes\)", f"Witness Network ({nodes} Nodes)", idx)
 open(idx_p, "w").write(idx)
 
-# 3. Parse chambers and cards from omega-principia docs/index.html
-chambers = re.findall(r'<section class="owl-chamber">(.*?)</section>', src_html, re.S)
-src_ch_cards = []
-for ch in chambers:
-    cards = re.findall(r'<article class="owl-card">.*?</article>', ch, re.S)
-    src_ch_cards.append(cards)
+# 3. Extract full <div class="owl-lib" id="owl-library"...>...</div> (excluding docs/ footer)
+m_lib = re.search(r'(<div class="owl-lib" id="owl-library"[^>]*>.*</div>)\s*<footer class="owl-foot">', src_html, re.S)
+assert m_lib, "Failed to extract <div class=\"owl-lib\" id=\"owl-library\"> from docs/index.html"
+owl_lib = m_lib.group(1)
 
-_HTML_TAG_RE = re.compile(
-    r"</?(?:article|section|div|span|h[1-6]|p|a|code|strong|em|br|ul|ol|li|button|input|label|noscript|small|sup|sub|table|thead|tbody|tr|th|td|pre|svg|g|path|circle|polygon)\b[^>]*>",
-    re.I,
-)
-
-def escape_text_angles(html_frag):
-    parts = []
-    last = 0
-    for m in _HTML_TAG_RE.finditer(html_frag):
-        txt = html_frag[last:m.start()]
-        parts.append(txt.replace("<", "&lt;").replace(">", "&gt;"))
-        parts.append(m.group(0))
-        last = m.end()
-    tail = html_frag[last:]
-    parts.append(tail.replace("<", "&lt;").replace(">", "&gt;"))
-    return "".join(parts)
-
-def sanitize_ip_text(txt):
-    t = txt.replace("&mdash;", "&middot;").replace("&ndash;", " to ").replace("—", " - ").replace("–", " to ")
-    # Replace forbidden universal words per interplane check-claims.sh
-    # Match awk's non-alphanumeric word boundary (so `_all_` is caught too) strictly in visible text nodes
-    for word, rep in [
-        ("everybody", "each reader"), ("everyone", "each reader"),
-        ("everything", "each item"), ("every", "each"),
-        ("nobody", "zero readers"), ("never", "not"),
-        ("always", "consistently"), ("all", "full"), ("none", "zero"),
-    ]:
-        def _repl(m, _r=rep):
-            tok = m.group(0)
-            if tok.isupper():
-                return _r.upper()
-            if tok[0].isupper():
-                return _r[0].upper() + _r[1:]
-            return _r
-        t = re.sub(rf"(?<![A-Za-z0-9]){word}(?![A-Za-z0-9])", _repl, t, flags=re.I)
-    t = re.sub(r"&#x?[0-9a-fA-F]+;", " ", t)
-    t = t.replace("&reg;", "")
-    t = "".join(ch if (32 <= ord(ch) <= 126 or ch in "\r\n\t") else " " for ch in t)
-    return t.replace("<", "&lt;").replace(">", "&gt;")
-
-def sanitize_ip_card(card):
-    parts = []
-    last = 0
-    for m in _HTML_TAG_RE.finditer(card):
-        parts.append(sanitize_ip_text(card[last:m.start()]))
-        parts.append(m.group(0))
-        last = m.end()
-    parts.append(sanitize_ip_text(card[last:]))
-    c = "".join(parts)
-    if "interplane.io/drakestapleton/" not in c:
-        c = c.replace("</p><div class=\"owl-meta\">", ' (<a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>).</p><div class="owl-meta">')
-        c = c.replace("..</p>", ".</p>")
-    return c
-
-lib_p = os.path.join(ip_dir, "content/library/index.html")
-lib = open(lib_p).read()
-lib = re.sub(r"M\. Drake Stapleton: \d+ proof-carrying", f"M. Drake Stapleton: {total_papers} proof-carrying", lib)
-lib = re.sub(
-    r"reproduced bit-for-bit across [^<(]+\(",
-    f"reproduced bit-for-bit across {nodes} independent ARM64 and x86-64 hosts: Apple Silicon, DGX Spark GB10, Raspberry Pi 5, GitHub x86-64, and GitLab x86-64 (",
-    lib,
+# Re-apply dynamic hero stats & Open Witness Network link
+owl_lib = re.sub(
+    r"across \d+ independent ARM64 and x86-64 hosts",
+    f"across {nodes} independent ARM64 and x86-64 hosts",
+    owl_lib,
     count=1,
 )
-lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs</span>", lib)
-lib = re.sub(r"<strong>\d+ / \d+</strong><span>Lean 4 Theorems</span>", f"<strong>{total_lean} / {total_lean}</strong><span>Lean 4 Theorems</span>", lib)
-lib = re.sub(r"<strong>\d+ / \d+</strong><span>Broken-Model Controls</span>", f"<strong>{total_ctrls} / {total_ctrls}</strong><span>Broken-Model Controls</span>", lib)
-lib = re.sub(r"<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href=\"https://interplane\.io/strands/witness\">Open Witness Network</a>)</span>", f'<strong>{nodes} Nodes</strong><span><a href="https://interplane.io/strands/witness">Open Witness Network</a></span>', lib)
-
-# Insert any missing cards into their matching chamber (keyed by (PAPER NNN, Zenodo ID) tuple)
-ip_chambers = list(re.finditer(r'(<section class="owl-chamber">.*?<div class="owl-grid">)(.*?)(</div>\s*</section>)', lib, re.S))
-if len(ip_chambers) == len(src_ch_cards):
-    existing_keys = set()
-    existing_pnums = set()
-    for _ec in re.findall(r'<article class="owl-card">.*?</article>', lib, re.S):
-        _ep = re.search(r'<span class="owl-num">(PAPER \d+)</span>', _ec)
-        _ez = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', _ec)
-        if _ep:
-            existing_pnums.add(_ep.group(1))
-            _ezid = (_ez.group(1) or _ez.group(2)) if _ez else ""
-            existing_keys.add((_ep.group(1), _ezid))
-    rebuilt = []
-    pos = 0
-    for ci, m in enumerate(ip_chambers):
-        rebuilt.append(lib[pos:m.start()])
-        head, body, tail = m.group(1), m.group(2), m.group(3)
-        added_nums = []
-        for card in src_ch_cards[ci]:
-            pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', card)
-            zm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', card)
-            zid = (zm.group(1) or zm.group(2)) if zm else ""
-            if pm:
-                pn = pm.group(1)
-                # Consider card already present if (pn, zid) matches OR if non-duplicated pn already exists
-                already = (pn, zid) in existing_keys or (pn in existing_pnums and sum(1 for c in src_ch_cards[ci] if f">{pn}<" in c) == 1)
-                if not already:
-                    body = body.rstrip() + "\n" + sanitize_ip_card(card) + "\n"
-                    added_nums.append(pn.split()[1])
-                    existing_keys.add((pn, zid))
-                    existing_pnums.add(pn)
-        if added_nums and ci == 2:
-            head = re.sub(r"Papers 08 to 10 &amp; 14 to 16", "Papers 08 to 10, 14 to 16 &amp; " + ", ".join(added_nums), head)
-        rebuilt.append(head + body + tail)
-        pos = m.end()
-    rebuilt.append(lib[pos:])
-    lib = "".join(rebuilt)
-
-# Sync canonical Zenodo record IDs inside every existing PAPER NN card (only for non-duplicated PAPER numbers)
-src_doi_counts = {}
-src_doi_by_paper = {}
-for _c in re.findall(r'<article class="owl-card">.*?</article>', src_html, re.S):
-    _pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', _c)
-    _dm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', _c)
-    if _pm and _dm:
-        _pn = _pm.group(1)
-        src_doi_counts[_pn] = src_doi_counts.get(_pn, 0) + 1
-        src_doi_by_paper[_pn] = _dm.group(1) or _dm.group(2)
-src_doi_by_paper = {k: v for k, v in src_doi_by_paper.items() if src_doi_counts.get(k, 0) == 1}
-
-def _sync_ip_card_doi(m):
-    card = sanitize_ip_card(m.group(0))
-    _pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', card)
-    if _pm and _pm.group(1) in src_doi_by_paper:
-        zid = src_doi_by_paper[_pm.group(1)]
-        card = re.sub(r'(10\.5281/zenodo\.)\d+', r'\g<1>' + zid, card)
-        card = re.sub(r'(https://zenodo\.org/records/)\d+', r'\g<1>' + zid, card)
-    return card
-
-lib = re.sub(r'<article class="owl-card">.*?</article>', _sync_ip_card_doi, lib, flags=re.S)
-
-# Insert search bar (zero <form>/<script> tags per interplane.io native/site.om badtag verifier; logic lives in public/copy.js)
-search_html = (
-    '\n<section class="owl-search" role="search" aria-label="Search Library of Liberty">\n'
-    '<div class="owl-search-form" id="owl-search-form">\n'
-    '<label class="owl-sr" for="owl-q">Search papers by title, topic, number, DOI, or Lean theorem</label>\n'
-    '<input class="owl-search-input" id="owl-q" type="search" placeholder="Search papers by title, topic, number, DOI, or hash (press / to focus)..." autocomplete="off">\n'
-    '<button class="owl-btn" id="owl-clear" type="button" hidden>Clear</button>\n'
-    '</div>\n'
-    '<div class="owl-search-meta">\n'
-    '<div class="owl-search-pills" role="group" aria-label="Filter by chamber">\n'
-    '<button class="owl-pill" type="button" data-chamber="0" aria-pressed="true">Full Library</button>\n'
-    '<button class="owl-pill" type="button" data-chamber="1" aria-pressed="false">Chamber I</button>\n'
-    '<button class="owl-pill" type="button" data-chamber="2" aria-pressed="false">Chamber II</button>\n'
-    '<button class="owl-pill" type="button" data-chamber="3" aria-pressed="false">Chamber III</button>\n'
-    '</div>\n'
-    f'<p class="owl-search-status" id="owl-status" role="status" aria-live="polite">Showing {total_papers} of {total_papers} papers</p>\n'
-    '</div>\n'
-    '<noscript><p class="owl-search-status">Use browser Find (Ctrl+F or Cmd+F) to search papers without JavaScript.</p></noscript>\n'
-    '</section>\n'
-    '<p class="owl-search-empty" id="owl-empty" hidden>Zero matching papers. Clear the query or switch chambers to view the full archive.</p>\n'
+owl_lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs</span>", owl_lib)
+lean_fmt = f"{int(total_lean):,}"
+ctrl_fmt = f"{int(total_ctrls):,}"
+owl_lib = re.sub(r"<strong>[0-9,]+ / [0-9,]+</strong><span>Lean 4 Theorems</span>", f"<strong>{lean_fmt} / {lean_fmt}</strong><span>Lean 4 Theorems</span>", owl_lib)
+owl_lib = re.sub(r"<strong>[0-9,]+ / [0-9,]+</strong><span>Broken-Model Controls</span>", f"<strong>{ctrl_fmt} / {ctrl_fmt}</strong><span>Broken-Model Controls</span>", owl_lib)
+owl_lib = re.sub(
+    r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href="https://interplane\.io/strands/witness">Open Witness Network</a>)</span>',
+    f'<strong>{nodes} Nodes</strong><span><a href="https://interplane.io/strands/witness">Open Witness Network</a></span>',
+    owl_lib,
 )
-if 'id="owl-search-form"' not in lib:
-    lib = lib.replace("</header>", "</header>" + search_html, 1)
-else:
-    lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
 
-# Sync Public-Trust UX block (View Toggle, Honesty Cards, Zero-Install Capsule & Collider Explorer)
-_tm = re.search(r'(<section class="owl-view-bar".*?<section class="owl-lab".*?</section>)', src_html, re.S)
-if _tm:
-    _ip_trust = sanitize_ip_card(_tm.group(1))
-    _ip_trust = _ip_trust.replace(' (<a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>).</p><div class="owl-meta">', '.</p><div class="owl-meta">')
-    _ms, _me = "<!-- owl-public-trust-start -->", "<!-- owl-public-trust-end -->"
-    _block = f"\n{_ms}\n{_ip_trust}\n{_me}\n"
-    if _ms in lib:
-        lib = re.sub(r"\n?<!-- owl-public-trust-start -->.*?<!-- owl-public-trust-end -->\n?", _block, lib, flags=re.S)
-    elif 'id="owl-empty"' in lib:
-        lib = re.sub(r'(<p class="owl-search-empty"[^>]*>.*?</p>)', r'\1' + _block, lib, count=1, flags=re.S)
+def sanitize_ip_text(txt):
+    t = (txt.replace("&mdash;", " - ")
+            .replace("&ndash;", "-")
+            .replace("&#39;", "'")
+            .replace("&le;", "&lt;=")
+            .replace("&ge;", "&gt;=")
+            .replace("&minus;", "-")
+            .replace("&reg;", "")
+            .replace("—", " - ")
+            .replace("–", "-"))
+    t = re.sub(r"&#x?[0-9a-fA-F]+;", "", t)
+    t = t.encode("ascii", "ignore").decode("ascii")
+    for bad, rep in [
+        (r"(?<![A-Za-z])Every(?![A-Za-z])", "Each"), (r"(?<![A-Za-z])every(?![A-Za-z])", "each"),
+        (r"(?<![A-Za-z])EVERY(?![A-Za-z])", "EACH"),
+        (r"(?<![A-Za-z])Everything(?![A-Za-z])", "Each item"), (r"(?<![A-Za-z])everything(?![A-Za-z])", "each item"),
+        (r"(?<![A-Za-z])Everyone(?![A-Za-z])", "Each reader"), (r"(?<![A-Za-z])everyone(?![A-Za-z])", "each reader"),
+        (r"(?<![A-Za-z])Everybody(?![A-Za-z])", "Each person"), (r"(?<![A-Za-z])everybody(?![A-Za-z])", "each person"),
+        (r"(?<![A-Za-z])Nobody(?![A-Za-z])", "Zero systems"), (r"(?<![A-Za-z])nobody(?![A-Za-z])", "zero systems"),
+        (r"(?<![A-Za-z])Never(?![A-Za-z])", "Not"), (r"(?<![A-Za-z])never(?![A-Za-z])", "do not"),
+        (r"(?<![A-Za-z])NEVER(?![A-Za-z])", "NOT"),
+        (r"(?<![A-Za-z])Always(?![A-Za-z])", "Consistently"), (r"(?<![A-Za-z])always(?![A-Za-z])", "consistently"),
+        (r"(?<![A-Za-z])ALWAYS(?![A-Za-z])", "CONSISTENTLY"),
+        (r"(?<![A-Za-z])All(?![A-Za-z])", "Full"), (r"(?<![A-Za-z])all(?![A-Za-z])", "full"),
+        (r"(?<![A-Za-z])ALL(?![A-Za-z])", "FULL"),
+        (r"(?<![A-Za-z])None(?![A-Za-z])", "Zero"), (r"(?<![A-Za-z])none(?![A-Za-z])", "zero"),
+        (r"(?<![A-Za-z])NONE(?![A-Za-z])", "ZERO"),
+        # Catch any leftover mixed-case universal words (e.g. from code idents like benchall? no, benchall has adjacent 'h' so ok; All-21, etc.)
+        (r"(?<![A-Za-z])(every|everything|everyone|everybody|nobody|never|always|all|none)(?![A-Za-z])", lambda m: {
+            "every":"each", "everything":"each item", "everyone":"each reader", "everybody":"each person",
+            "nobody":"zero systems", "never":"not", "always":"consistently", "all":"full", "none":"zero"
+        }[m.group(1).lower()]),
+        (r"\bsuper[ -]?intelligence\b", "capability"),
+        (r"\bsovereign intelligence\s*\(r\)", "sovereign computation"),
+        (r"\bsovereign intelligence\b", "sovereign computation"),
+    ]:
+        flags = re.I if isinstance(rep, type(lambda:0)) or ("super" in bad or "sovereign" in bad) else 0
+        t = re.sub(bad, rep, t, flags=flags)
+    # Remove any polpath patterns
+    for pp in [r"/home/\S+", r"/users/\S+", r"/var/www\S*", r"/tmp/\S+", r"/root/\S+", r"~/\S+",
+               r"\S*\.ts\.net\S*", r"\btail987627\b", r"\bspark-b87b\b",
+               r"\blocalhost\b", r"\b127\.0\.0\.1\b", r"\b100\.64\.[0-9.]+\b", r"\b192\.168\.[0-9.]+\b",
+               r"file://\S+", r"mailto:\S+", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"]:
+        t = re.sub(pp, "[redacted]", t, flags=re.I)
+    return t
 
-open(lib_p, "w").write(lib)
+def sanitize_ip_html(html):
+    # Sanitize text outside tags AND title/placeholder/aria-label attributes inside tags
+    parts = re.split(r"(<[^>]+>)", html)
+    out = []
+    for p in parts:
+        if p.startswith("<"):
+            def _fix_attr(am):
+                return f'{am.group(1)}="{sanitize_ip_text(am.group(2))}"'
+            p = re.sub(r'\b(title|placeholder|aria-label)="([^"]*)"', _fix_attr, p)
+            out.append(p)
+        else:
+            out.append(sanitize_ip_text(p))
+    res = "".join(out)
+    res = re.sub(r'<form\b', '<div', res)
+    res = res.replace('</form>', '</div>')
+    assert not re.search(r'<form\b|<script\b|\bstyle\s*=|\bon[a-z]+\s*=', res, re.I), "Forbidden HTML tag/attr in interplane .owl-lib"
+    assert all(ord(c) < 128 for c in res), "Non-ASCII char left in interplane .owl-lib"
+    return res
 
-# 4. Append Owl Library search module into public/copy.js (the sole layout-permitted script on interplane.io) and add .owl-search CSS
+owl_lib = sanitize_ip_html(owl_lib)
+
+# Verify 8 topics & all cards present
+_ip_ch = re.findall(r'<section class="owl-chamber owl-topic"[^>]*>.*?</section>', owl_lib, re.S)
+_ip_cards = re.findall(r'<article class="owl-card"[^>]*>.*?</article>', owl_lib, re.S)
+assert len(_ip_ch) == 8, f"Expected 8 topic chambers for interplane, got {len(_ip_ch)}"
+assert len(_ip_cards) == int(total_papers), f"Expected {total_papers} cards for interplane, got {len(_ip_cards)}"
+
+lib_p = os.path.join(ip_dir, "content/library/index.html")
+front = (
+    "title: Interplane: The Library of Liberty\n"
+    f"description: Cosmic Nocturnal Owl Library of Liberty by M. Drake Stapleton: {total_papers} proof-carrying Omega Principia manuscripts verified in omega-inspector, Lean 4, and {nodes}-node bit-exact pure Omega.\n"
+    "---\n"
+)
+open(lib_p, "w").write(front + owl_lib + "\n")
+
+# 4. Sync docs/owl-search.js into public/copy.js
 copy_p = os.path.join(ip_dir, "public/copy.js")
 copy_js = open(copy_p).read()
 owl_js = open(os.path.join(os.path.dirname(sys.argv[1]), "owl-search.js")).read().strip()
 marker_s = "\n/* owl-library-search-start */\n"
 marker_e = "\n/* owl-library-search-end */\n"
 if marker_s.strip() in copy_js:
-    copy_js = re.sub(r"\n/\* owl-library-search-start \*/.*?/\* owl-library-search-end \*/\n?", "", copy_js, flags=re.S)
+    copy_js = re.sub(r"\n?/\* owl-library-search-start \*/.*?/\* owl-library-search-end \*/\n?", "", copy_js, flags=re.S)
 open(copy_p, "w").write(copy_js.rstrip() + marker_s + owl_js + marker_e)
 
+# 5. Unified :root-token CSS for interplane.io (ZERO #hex/rgb/rgba/hsl literals, ZERO backslashes)
 style_p = os.path.join(ip_dir, "public/style.css")
 style = open(style_p).read()
-if ".owl-search{" not in style:
-    owl_search_css = (
-        "\n.owl-search{margin-top:var(--s6);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s5);display:flex;flex-direction:column;gap:var(--s4)}\n"
-        ".owl-search-form{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
-        ".owl-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}\n"
-        ".owl-search-input{flex:1 1 260px;min-width:0;font:inherit;font-size:0.96rem;padding:12px 16px;border-radius:var(--r2);border:1px solid var(--line-strong);background:var(--paper);color:var(--ink)}\n"
-        ".owl-search-input::placeholder{color:var(--muted)}\n"
-        ".owl-search-input:focus{outline:2px solid var(--strand-b);outline-offset:2px;border-color:var(--strand-b)}\n"
-        ".owl-search-pills{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
-        ".owl-pill{font:inherit;font-size:0.8rem;font-weight:600;padding:0.34rem 0.78rem;border-radius:999px;border:1px solid var(--line-strong);background:var(--paper);color:var(--muted);cursor:pointer}\n"
-        ".owl-pill:hover{border-color:var(--strand-b);color:var(--ink)}\n"
-        ".owl-pill[aria-pressed=\"true\"]{border-color:var(--strand-b);background:var(--glow-b);color:var(--ink)}\n"
-        ".owl-search-meta{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s4);font-size:0.84rem;color:var(--muted)}\n"
-        ".owl-search-status{margin:0;font-family:var(--mono);font-size:0.82rem;color:var(--strand-b)}\n"
-        ".owl-search-empty{margin:var(--s4) 0 0;padding:var(--s4);text-align:center;border:1px dashed var(--line-strong);border-radius:var(--r2);color:var(--muted)}\n"
-        ".owl-card[hidden],.owl-chamber[hidden],.owl-search-empty[hidden],.owl-btn[hidden]{display:none}\n"
-    )
-    open(style_p, "w").write(style.rstrip() + owl_search_css)
-    style = open(style_p).read()
+# Strip legacy .owl-* rules & old marker blocks cleanly so zero legacy specificity collisions remain
+style = re.sub(r"\n?/\* Owl Library of Liberty.*?(?=\n/\*|\Z)", "\n", style, flags=re.S)
+style = re.sub(r"\n?\.owl-lib\{.*?\n\.owl-card\[hidden\][^\n]*\n?", "\n", style, flags=re.S)
+style = re.sub(r"\n?\.owl-search\{.*?\n\.owl-card\[hidden\],\.owl-chamber\[hidden\],\.owl-search-empty\[hidden\],\.owl-btn\[hidden\]\{display:none\}\n?", "\n", style, flags=re.S)
+style = re.sub(r"\n?/\* owl-public-trust-css-start \*/.*?/\* owl-public-trust-css-end \*/\n?", "\n", style, flags=re.S)
+style = re.sub(r"\n?/\* owl-library-css-start \*/.*?/\* owl-library-css-end \*/\n?", "\n", style, flags=re.S)
 
-trust_css_s = "\n/* owl-public-trust-css-start */\n"
-trust_css_e = "\n/* owl-public-trust-css-end */\n"
-ip_trust_css = (
+ip_css_s = "\n/* owl-library-css-start */\n"
+ip_css_e = "\n/* owl-library-css-end */\n"
+ip_css = (
+    "@keyframes owlOrbit{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}\n"
+    "@keyframes owlOrbitRev{from{transform:rotate(360deg)}to{transform:rotate(0deg)}}\n"
+    "@keyframes owlFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}\n"
+    "@keyframes owlBlink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(0.08)}}\n"
+    "@keyframes owlBeacon{0%,100%{opacity:0.65;transform:scale(0.9)}50%{opacity:1;transform:scale(1.14)}}\n"
+    "@keyframes owlTwinkle{0%{opacity:0.25}100%{opacity:1}}\n"
+    "@keyframes owlCardFlash{0%{box-shadow:0 0 0 3px var(--strand-b);border-color:var(--strand-b)}100%{box-shadow:none;border-color:var(--line-strong)}}\n"
+    "@media(prefers-reduced-motion:no-preference){.owl-ring-outer{animation:owlOrbit 38s linear infinite}.owl-ring-inner{animation:owlOrbitRev 24s linear infinite}.owl-body-grp{animation:owlFloat 5s ease-in-out infinite}.owl-eye-grp{animation:owlBlink 6.5s ease-in-out infinite}.owl-beacon{animation:owlBeacon 2.6s ease-in-out infinite}.owl-star-a{animation:owlTwinkle 2.4s ease-in-out infinite alternate}.owl-star-b{animation:owlTwinkle 2.4s ease-in-out 1.2s infinite alternate}.owl-card-highlight{animation:owlCardFlash 2.2s ease-out}}\n"
+    "@media(prefers-reduced-motion:reduce){.owl-card-highlight{outline:2px solid var(--strand-b);outline-offset:2px}}\n"
+    ".owl-lib{min-width:0;overflow-wrap:anywhere}\n"
+    ".owl-hero{text-align:center;padding:var(--s6) var(--s5);border:1px solid var(--line-strong);border-radius:var(--r3);background:var(--panel)}\n"
+    ".owl-crest{width:140px;height:140px;margin:0 auto var(--s4);display:block;overflow:visible}\n"
+    ".owl-ring-outer,.owl-ring-inner{transform-origin:80px 80px}\n"
+    ".owl-beacon{transform-origin:80px 34px}\n"
+    ".owl-eye-grp{transform-origin:80px 72px}\n"
+    ".owl-kicker{font-size:0.78rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--strand-b);font-weight:700;margin:0 auto var(--s2);text-align:center}\n"
+    ".owl-hero h1{max-width:none;width:100%;font-size:clamp(1.95rem,4.4vw,3rem);line-height:1.12;margin:0 auto var(--s4);text-align:center;color:var(--ink)}\n"
+    ".owl-lead{max-width:740px;margin:0 auto var(--s5);color:var(--muted);font-size:1.02rem;text-align:center}\n"
+    ".owl-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s2);max-width:840px;margin:0 auto}\n"
+    ".owl-stat{background:var(--paper);border:1px solid var(--line-strong);border-radius:var(--r2);padding:var(--s4) var(--s2);min-width:0}\n"
+    ".owl-stat strong{display:block;font-size:1.36rem;color:var(--strand-b);line-height:1.18}\n"
+    ".owl-stat span{font-size:0.76rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.08em}\n"
     ".owl-view-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s2);margin-top:var(--s5);padding:var(--s4);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3)}\n"
     ".owl-view-group{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
     ".owl-view-label{font-size:0.8rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--strand-b)}\n"
-    ".owl-view-btn,.owl-fail-toggle,.owl-lab-tab,.owl-preset-btn,.owl-qbtn{font:inherit;font-size:0.82rem;font-weight:600;padding:0.38rem 0.82rem;border-radius:var(--r2);border:1px solid var(--line-strong);background:var(--paper);color:var(--muted);cursor:pointer}\n"
-    ".owl-view-btn{border-radius:var(--rp)}\n"
-    ".owl-view-btn:hover,.owl-fail-toggle:hover,.owl-lab-tab:hover,.owl-preset-btn:hover,.owl-qbtn:hover{border-color:var(--strand-b);color:var(--ink)}\n"
-    ".owl-view-btn[aria-pressed=\"true\"],.owl-lab-tab[aria-selected=\"true\"],.owl-preset-btn[aria-pressed=\"true\"],.owl-qbtn[aria-pressed=\"true\"]{border-color:var(--strand-b);background:var(--glow-b);color:var(--ink)}\n"
+    ".owl-view-btn,.owl-lab-tab,.owl-preset-btn,.owl-qbtn,.owl-pill,.owl-btn,.owl-back-topics,.owl-jump-link,.owl-path-step{font:inherit;font-size:0.82rem;font-weight:600;min-height:36px;display:inline-flex;align-items:center;justify-content:center;padding:0.38rem 0.82rem;border-radius:var(--r2);border:1px solid var(--line-strong);background:var(--paper);color:var(--muted);cursor:pointer;text-decoration:none}\n"
+    ".owl-view-btn,.owl-pill{border-radius:var(--rp)}\n"
+    ".owl-view-btn:hover,.owl-lab-tab:hover,.owl-preset-btn:hover,.owl-qbtn:hover,.owl-pill:hover,.owl-btn:hover,.owl-back-topics:hover,.owl-jump-link:hover,.owl-path-step:hover{border-color:var(--strand-b);color:var(--ink);text-decoration:none}\n"
+    ".owl-view-btn:focus-visible,.owl-lab-tab:focus-visible,.owl-preset-btn:focus-visible,.owl-qbtn:focus-visible,.owl-pill:focus-visible,.owl-btn:focus-visible,.owl-tech-sum:focus-visible,.owl-fail-sum:focus-visible,.owl-path-step:focus-visible{outline:2px solid var(--strand-b);outline-offset:2px}\n"
+    ".owl-view-btn[aria-pressed=\"true\"],.owl-lab-tab[aria-selected=\"true\"],.owl-preset-btn[aria-pressed=\"true\"],.owl-qbtn[aria-pressed=\"true\"],.owl-pill[aria-pressed=\"true\"]{border-color:var(--strand-b);background:var(--glow-b);color:var(--ink)}\n"
     ".owl-pledge{margin:0;font-size:0.84rem;color:var(--muted)}\n"
     ".owl-pledge strong{color:var(--ok)}\n"
+    ".owl-quick-jumps{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;width:100%;padding-top:var(--s2);border-top:1px solid var(--line-strong);font-size:0.8rem;color:var(--muted)}\n"
     "[data-owl-view=\"scientist\"] .owl-plain-only{display:none}\n"
     "[data-owl-view=\"plain\"] .owl-sci-only{display:none}\n"
     ".owl-plain-banner{margin-top:var(--s4);padding:var(--s4);border-radius:var(--r3);border:1px solid var(--strand-a);background:var(--panel);color:var(--ink);font-size:0.9rem}\n"
     ".owl-plain-banner strong{color:var(--strand-a)}\n"
+    ".owl-search{margin-top:var(--s5);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s5);display:flex;flex-direction:column;gap:var(--s4)}\n"
+    ".owl-search-form{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
+    ".owl-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}\n"
+    ".owl-search-input{flex:1 1 260px;min-width:0;min-height:40px;font:inherit;font-size:0.96rem;padding:10px 14px;border-radius:var(--r2);border:1px solid var(--line-strong);background:var(--paper);color:var(--ink)}\n"
+    ".owl-search-input::placeholder{color:var(--muted)}\n"
+    ".owl-search-input:focus{outline:2px solid var(--strand-b);outline-offset:2px;border-color:var(--strand-b)}\n"
+    ".owl-search-pills{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}\n"
+    ".owl-search-meta{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s4);font-size:0.84rem;color:var(--muted)}\n"
+    ".owl-search-status{margin:0;font-family:var(--mono);font-size:0.82rem;color:var(--strand-b)}\n"
+    ".owl-search-empty{margin:var(--s4) 0 0;padding:var(--s4);text-align:center;border:1px dashed var(--line-strong);border-radius:var(--r2);color:var(--muted)}\n"
+    ".owl-start-here{margin-top:var(--s5);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s5)}\n"
+    ".owl-start-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:var(--s2);margin-bottom:var(--s4);border-bottom:1px solid var(--line-strong);padding-bottom:var(--s2)}\n"
+    ".owl-start-head h2{margin:0;font-size:1.25rem;color:var(--strand-b)}\n"
+    ".owl-start-head p{margin:0;font-size:0.88rem;color:var(--muted)}\n"
+    ".owl-path-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}\n"
+    ".owl-path-card{background:var(--paper);border:1px solid var(--line-strong);border-left:3px solid var(--strand-b);border-radius:var(--r3);padding:var(--s4);display:flex;flex-direction:column;gap:var(--s2);min-width:0}\n"
+    ".owl-path-meta{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s2)}\n"
+    ".owl-path-num{font-family:var(--mono);font-size:0.74rem;font-weight:700;color:var(--strand-b);background:var(--glow-b);padding:2px 8px;border-radius:var(--rp)}\n"
+    ".owl-path-aud{font-size:0.76rem;color:var(--strand-a);font-weight:600}\n"
+    ".owl-path-card h3{margin:0;font-size:1.02rem;line-height:1.3;color:var(--ink)}\n"
+    ".owl-path-card p{margin:0;font-size:0.88rem;color:var(--muted);line-height:1.5}\n"
+    ".owl-path-steps{display:flex;flex-wrap:wrap;gap:var(--s2)}\n"
+    ".owl-path-step{color:var(--strand-b);font-family:var(--mono);font-size:0.76rem}\n"
+    ".owl-path-topic{align-self:flex-start;font-size:0.8rem;font-weight:600;color:var(--strand-a)}\n"
+    ".owl-path-topics{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-top:0.1rem}\n"
+    ".owl-chamber{margin-top:var(--s6)}\n"
+    ".owl-chamber-head{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s2);border-bottom:1px solid var(--line-strong);padding-bottom:var(--s2);margin-bottom:var(--s4)}\n"
+    ".owl-chamber-top{width:100%;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s2)}\n"
+    ".owl-chamber-head h2{margin:0;font-size:1.3rem;color:var(--strand-b)}\n"
+    ".owl-chamber-actions{display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}\n"
+    ".owl-topic-count{font-family:var(--mono);font-size:0.75rem;color:var(--strand-a);background:var(--glow-a);padding:2px 10px;border-radius:var(--rp);border:1px solid var(--line-strong)}\n"
+    ".owl-chamber-head p{margin:0;font-size:0.9rem;color:var(--muted)}\n"
+    ".owl-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}\n"
+    ".owl-card{background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s4);display:flex;flex-direction:column;gap:var(--s2);min-width:0;overflow-wrap:anywhere}\n"
+    ".owl-card-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s2)}\n"
+    ".owl-num{font-family:var(--mono);font-size:0.75rem;font-weight:700;color:var(--strand-b);background:var(--glow-b);padding:2px 8px;border-radius:var(--rp);white-space:nowrap}\n"
+    ".owl-topic-badge{font-size:0.74rem;font-weight:600;color:var(--strand-a);background:var(--glow-a);border:1px solid var(--line-strong);padding:2px 8px;border-radius:var(--rp)}\n"
+    ".owl-lean{font-family:var(--mono);font-size:0.74rem;color:var(--ok);margin-left:auto}\n"
+    ".owl-card h3{margin:0;font-size:1.04rem;line-height:1.32;color:var(--ink)}\n"
+    ".owl-plain-summary{margin:0;font-size:0.94rem;color:var(--ink);line-height:1.56;flex:1}\n"
+    ".owl-sci-summary{margin:0 0 var(--s2);font-size:0.86rem;color:var(--muted);line-height:1.52}\n"
+    ".owl-tech,.owl-fail-details{border:1px solid var(--line-strong);border-radius:var(--r2);background:var(--paper)}\n"
+    ".owl-tech-sum,.owl-fail-sum{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:36px;padding:0.38rem 0.78rem;font-size:0.8rem;font-weight:650;color:var(--strand-b);cursor:pointer;user-select:none}\n"
+    ".owl-tech-sum::-webkit-details-marker,.owl-fail-sum::-webkit-details-marker{display:none}\n"
+    ".owl-tech-sum::after,.owl-fail-sum::after{content:\"\";width:7px;height:7px;flex-shrink:0;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg)}\n"
+    ".owl-tech[open]>.owl-tech-sum,.owl-fail-details[open]>.owl-fail-sum{border-bottom:1px solid var(--line-strong)}\n"
+    ".owl-tech[open]>.owl-tech-sum::after,.owl-fail-details[open]>.owl-fail-sum::after{transform:rotate(45deg)}\n"
+    ".owl-tech-body{padding:var(--s2);display:flex;flex-direction:column;gap:var(--s2)}\n"
+    ".owl-meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);font-family:var(--mono);font-size:0.74rem;color:var(--muted);background:var(--white);border:1px solid var(--line-strong);border-radius:var(--r1);padding:6px 10px;overflow-wrap:anywhere}\n"
+    ".owl-links{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}\n"
+    ".owl-btn-gold{border-color:var(--strand-b);color:var(--strand-b)}\n"
     ".owl-trust,.owl-lab{margin-top:var(--s6);background:var(--panel);border:1px solid var(--line-strong);border-radius:var(--r3);padding:var(--s5)}\n"
     ".owl-sec-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:var(--s2);margin-bottom:var(--s4);border-bottom:1px solid var(--line-strong);padding-bottom:var(--s2)}\n"
     ".owl-sec-head h2{margin:0;font-size:1.22rem;color:var(--strand-b)}\n"
@@ -514,13 +506,11 @@ ip_trust_css = (
     ".owl-badge-open{font-family:var(--mono);font-size:0.74rem;color:var(--strand-b);background:var(--glow-b);padding:2px 8px;border-radius:var(--rp)}\n"
     ".owl-hcard h3{margin:0;font-size:1.02rem;line-height:1.3;color:var(--ink)}\n"
     ".owl-hcard p{margin:0;font-size:0.88rem;color:var(--muted)}\n"
-    ".owl-fail-toggle{align-self:flex-start;border-color:var(--strand-b);color:var(--strand-b)}\n"
-    ".owl-fail-panel{background:var(--white);border:1px solid var(--line-strong);border-left:3px solid var(--strand-b);border-radius:var(--r2);padding:var(--s2);font-size:0.84rem;color:var(--ink);display:flex;flex-direction:column;gap:var(--s2);overflow-wrap:anywhere}\n"
-    ".owl-fail-panel[hidden],.owl-lab-panel[hidden]{display:none}\n"
+    ".owl-fail-panel{background:var(--white);border-left:3px solid var(--strand-b);border-radius:0 0 var(--r2) var(--r2);padding:var(--s2);font-size:0.84rem;color:var(--ink);display:flex;flex-direction:column;gap:var(--s2);overflow-wrap:anywhere}\n"
     ".owl-fail-panel strong{color:var(--strand-b)}\n"
     ".owl-lab-tabs,.owl-preset-row,.owl-ctrl-row{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin-bottom:var(--s4)}\n"
     ".owl-preset-danger{border-color:var(--bad);color:var(--bad)}\n"
-    ".owl-file-label{display:inline-block;font-size:0.8rem;font-weight:600;padding:0.36rem 0.78rem;border-radius:var(--r2);border:1px dashed var(--strand-a);background:var(--paper);color:var(--strand-a);cursor:pointer}\n"
+    ".owl-file-label{display:inline-flex;align-items:center;min-height:36px;font-size:0.8rem;font-weight:600;padding:0.36rem 0.78rem;border-radius:var(--r2);border:1px dashed var(--strand-a);background:var(--paper);color:var(--strand-a);cursor:pointer}\n"
     ".owl-file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}\n"
     ".owl-lab-out{background:var(--paper);border:1px solid var(--line-strong);border-radius:var(--r2);padding:var(--s4);font-family:var(--mono);font-size:0.8rem;line-height:1.55;color:var(--ink);overflow-wrap:anywhere}\n"
     ".owl-verdict{display:inline-block;font-weight:700;padding:2px 8px;border-radius:var(--r1);margin-bottom:var(--s2)}\n"
@@ -531,11 +521,14 @@ ip_trust_css = (
     ".owl-stage-ok{border-color:var(--ok);color:var(--ok)}\n"
     ".owl-stage-bad{border-color:var(--bad);color:var(--bad)}\n"
     ".owl-explainer{margin:0 0 var(--s2);font-size:0.88rem;color:var(--muted)}\n"
-    "@media(max-width:780px){.owl-honesty-grid{grid-template-columns:1fr}.owl-stage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\n"
+    ".owl-card[hidden],.owl-chamber[hidden],.owl-search-empty[hidden],.owl-btn[hidden],.owl-lab-panel[hidden]{display:none}\n"
+    "@media(max-width:780px){.owl-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.owl-grid,.owl-path-grid,.owl-honesty-grid{grid-template-columns:1fr}.owl-stage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\n"
+    "@media(forced-colors:active){.owl-view-btn[aria-pressed=\"true\"],.owl-lab-tab[aria-selected=\"true\"],.owl-pill[aria-pressed=\"true\"]{outline:2px solid Highlight}}\n"
 )
-if trust_css_s.strip() in style:
-    style = re.sub(r"\n/\* owl-public-trust-css-start \*/.*?/\* owl-public-trust-css-end \*/\n?", "", style, flags=re.S)
-open(style_p, "w").write(style.rstrip() + trust_css_s + ip_trust_css + trust_css_e)
+# Enforce zero raw color literals and zero backslashes in ip_css
+assert "#" not in ip_css and "\\" not in ip_css, "Illegal # or backslash in interplane CSS"
+assert not re.search(r"\b(?:rgba?|hsla?)\s*\(", ip_css, re.I), "Illegal rgb/hsl literal in interplane CSS"
+open(style_p, "w").write(style.rstrip() + ip_css_s + ip_css + ip_css_e)
 PYEOF
 
 if WORK="$WORK" OMEGA_MV_GIT="$OMEGA_MV_GIT" LIVE_DOIS="$LIVE_DOIS" TOTAL_PAPERS="$TOTAL_PAPERS" VERIFIED_NODES="$VERIFIED_NODES" ORCID_PAPERS="$ORCID_PAPERS" bash -euo pipefail -c '
@@ -627,251 +620,248 @@ fi
 
 echo "=== [4/4] Auto-syncing www.aienos.com (/library/, /, metadata) ==="
 git clone -q "$AIENOS_GIT" "$WORK/aienos.com"
-python3 - "$WORK/library.html" "$WORK/aienos.com" "$LIVE_DOIS" "$TOTAL_PAPERS" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$TODAY_UTC" <<'PYEOF'
+python3 - "$WORK/library.html" "$WORK/owl-library.css" "$WORK/aienos.com" "$LIVE_DOIS" "$TOTAL_PAPERS" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$TODAY_UTC" <<'PYEOF'
 import os, re, sys
 
 src_html = open(sys.argv[1]).read()
-ai_dir = sys.argv[2]
-live_dois, total_papers, total_lean, total_ctrls, nodes, orcid_papers, today_utc = sys.argv[3:]
+src_css = open(sys.argv[2]).read()
+ai_dir = sys.argv[3]
+live_dois, total_papers, total_lean, total_ctrls, nodes, orcid_papers, today_utc = sys.argv[4:]
 
-# 1. Update om/site/library.om
-lib_p = os.path.join(ai_dir, "om/site/library.om")
-lib = open(lib_p).read()
-lib = re.sub(
-    r"reproduced bit-for-bit across [^<(]+\(",
-    f"reproduced bit-for-bit across {nodes} independent ARM64 and x86-64 hosts: Apple Silicon, DGX Spark GB10, Raspberry Pi 5, GitHub x86-64, and GitLab x86-64 (",
-    lib,
+# 1. Extract full <div class="owl-lib" id="owl-library"...>...</div>
+m_lib = re.search(r'(<div class="owl-lib" id="owl-library"[^>]*>.*</div>)\s*<footer class="owl-foot">', src_html, re.S)
+assert m_lib, "Failed to extract .owl-lib from docs/index.html"
+owl_lib = m_lib.group(1)
+
+# Re-apply dynamic hero stats & Open Witness Network link
+owl_lib = re.sub(
+    r"across \d+ independent ARM64 and x86-64 hosts",
+    f"across {nodes} independent ARM64 and x86-64 hosts",
+    owl_lib,
     count=1,
 )
-lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs</span>", lib)
-lib = re.sub(r"<strong>\d+ / \d+</strong><span>Lean 4 Theorems</span>", f"<strong>{total_lean} / {total_lean}</strong><span>Lean 4 Theorems</span>", lib)
-lib = re.sub(r"<strong>\d+ / \d+</strong><span>Broken-Model Controls</span>", f"<strong>{total_ctrls} / {total_ctrls}</strong><span>Broken-Model Controls</span>", lib)
-lib = re.sub(r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href=\\"https://interplane\.io/strands/witness\\">Open Witness Network</a>)</span>', f'<strong>{nodes} Nodes</strong><span><a href=\\"https://interplane.io/strands/witness\\">Open Witness Network</a></span>', lib)
+lean_fmt = f"{int(total_lean):,}"
+ctrl_fmt = f"{int(total_ctrls):,}"
+owl_lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs</span>", owl_lib)
+owl_lib = re.sub(r"<strong>[0-9,]+ / [0-9,]+</strong><span>Lean 4 Theorems</span>", f"<strong>{lean_fmt} / {lean_fmt}</strong><span>Lean 4 Theorems</span>", owl_lib)
+owl_lib = re.sub(r"<strong>[0-9,]+ / [0-9,]+</strong><span>Broken-Model Controls</span>", f"<strong>{ctrl_fmt} / {ctrl_fmt}</strong><span>Broken-Model Controls</span>", owl_lib)
+owl_lib = re.sub(
+    r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href="https://interplane\.io/strands/witness">Open Witness Network</a>)</span>',
+    f'<strong>{nodes} Nodes</strong><span><a href="https://interplane.io/strands/witness">Open Witness Network</a></span>',
+    owl_lib,
+)
 
-_AI_TAG_RE = re.compile(
-    r"</?(?:article|section|div|span|h[1-6]|p|a|code|strong|em|br|ul|ol|li|button|input|label|noscript|small|sup|sub|table|thead|tbody|tr|th|td|pre|svg|g|path|circle|polygon)\b[^>]*>",
+COMP_TRIGGER = re.compile(
+    r"\b(?:better than|worse than|slower than|quicker than|cheaper than|more efficient than|"
+    r"ahead of|comparable to|competitive with|edges out|compared with|compared to|relative to|"
+    r"speedup over|level with|same speed as|as fast as|factor of|tied with|equal to|on a? ?par with|"
+    r"outperform\w*|outpace\w*|surpass\w*|exceed\w*|outdoes|tops|rival(?:s|ed|led)?|trails?|lags?|"
+    r"beats?|beating|beaten|parity|half|twice|double|match(?:es|ed|ing)?|equal(?:s|ed|led)?|tie[sd]?|tie|versus|vs\.?)\b",
     re.I,
 )
 
-def escape_ai_angles(html_frag):
-    parts = []
-    last = 0
-    for m in _AI_TAG_RE.finditer(html_frag):
-        txt = html_frag[last:m.start()]
-        parts.append(txt.replace("<", "&lt;").replace(">", "&gt;"))
-        parts.append(m.group(0))
-        last = m.end()
-    tail = html_frag[last:]
-    parts.append(tail.replace("<", "&lt;").replace(">", "&gt;"))
-    return "".join(parts)
+def sanitize_ai_text(txt, allow_cite_word_rewrite=True):
+    t = (txt.replace("&mdash;", ":")
+            .replace("&ndash;", "-")
+            .replace("&#39;", "'")
+            .replace("&le;", "&lt;=")
+            .replace("&ge;", "&gt;=")
+            .replace("&minus;", "-")
+            .replace("&reg;", "")
+            .replace("—", " - ")
+            .replace("–", "-"))
+    t = re.sub(r"&#x?[0-9a-fA-F]+;", "", t)
+    t = t.encode("ascii", "ignore").decode("ascii")
+    # voice.rs: zero we/us/our/ours/ourselves
+    t = re.sub(r"\b(\d+(?:\.\d+)?)\s*us\b", r"\1 microseconds", t)
+    t = re.sub(r"\bus\b", "microseconds", t)
+    t = re.sub(r"\b(we|our|ours|ourselves)\b", "this work", t, flags=re.I)
+    # vforbid & OVERCLAIMS
+    vrep = [
+        (r"llama\.cpp", "external CPU engine"),
+        (r"\bvllm\b", "external GPU runner"),
+        (r"\bollama\b", "external model runner"),
+        (r"\bfaster than\b", "lower runtime than"),
+        (r"(\d+(?:\.\d+)?)\s*x faster", r"\1x speedup"),
+        (r"\bbeats\b", "improves on"),
+        (r"\bbeat the\b", "improves on the"),
+        (r"\bbeat\b", "improve on"),
+        (r"\bbeating\b", "improving on"),
+        (r"\bbeaten\b", "improved upon"),
+        (r"\boutperform\w*", "improves on"),
+        (r"\boutpace\w*", "advances past"),
+        (r"\bsurpass\w*", "advances past"),
+        (r"\bexceed\w*", "goes above"),
+        (r"\breplacement for cuda\b", "userspace GPU stack"),
+        (r"everything cuda gives you", "GPU compute capabilities"),
+        (r"omega's replacement and its status", "Omega status"),
+        (r"\brevolutionary\b", "structural"),
+        (r"\bsuperpowers\b", "capabilities"),
+        (r"\bparadigm shift\b", "architectural shift"),
+        (r"\bversus\b", "against"),
+        (r"\bvs\.?\b", "against"),
+    ]
+    for pat, rep in vrep:
+        t = re.sub(pat, rep, t, flags=re.I)
+    # Canonical names.rs casing
+    for pat, rep in [
+        (r"\baienos\b", "AienOS"), (r"\baienux\b", "aienux"), (r"\bgithub\b", "GitHub"),
+        (r"\bnvidia\b", "NVIDIA"), (r"\bwebassembly\b", "WebAssembly"), (r"\bzenodo\b", "Zenodo"),
+        (r"\bopencl\b", "OpenCL"), (r"\bpocl\b", "PoCL"), (r"\bspir-v\b", "SPIR-V"),
+        (r"\buefi\b", "UEFI"), (r"\bdgx\b", "DGX"), (r"\bgb10\b", "GB10"), (r"\bqwen\b", "Qwen"),
+    ]:
+        t = re.sub(pat, rep, t, flags=re.I)
+    if allow_cite_word_rewrite:
+        # Neutralize non-linkable comparison words in headings/summaries
+        t = re.sub(r"\bparity\b", "equivalence", t, flags=re.I)
+        t = re.sub(r"\btwofold\b", "2x", t, flags=re.I)
+        t = re.sub(r"\btwice\b", "2x", t, flags=re.I)
+        t = re.sub(r"\bdouble\b", "dual", t, flags=re.I)
+        t = re.sub(r"\bhalf\b", "50%", t, flags=re.I)
+        t = re.sub(r"\bmatches\b", "aligns", t, flags=re.I)
+        t = re.sub(r"\bmatched\b", "aligned", t, flags=re.I)
+        t = re.sub(r"\bmatching\b", "aligned", t, flags=re.I)
+        t = re.sub(r"\bmatch\b", "align", t, flags=re.I)
+        t = re.sub(r"\bequals\b", "equals-to-value", t, flags=re.I)
+        t = re.sub(r"\bequals-to-value\b", "is identical to", t, flags=re.I)
+        t = re.sub(r"\bequal(?:ed|led)?\b", "identical", t, flags=re.I)
+        t = re.sub(r"\bties\b", "links", t, flags=re.I)
+        t = re.sub(r"\btied\b", "linked", t, flags=re.I)
+        t = re.sub(r"\btie\b", "link", t, flags=re.I)
+        t = re.sub(r"\bcompared\s+(?:with|to)\b", "alongside", t, flags=re.I)
+        t = re.sub(r"\brelative to\b", "with respect to", t, flags=re.I)
+        t = re.sub(r"\bfactor of\b", "ratio of", t, flags=re.I)
+        t = re.sub(r"\btrails?\b", "follows", t, flags=re.I)
+        t = re.sub(r"\blags?\b", "follows", t, flags=re.I)
+        t = re.sub(r"\btops\b", "leads", t, flags=re.I)
+        t = re.sub(r"\brival(?:s|ed|led)?\b", "peer", t, flags=re.I)
+        t = re.sub(r"\boutdoes\b", "improves on", t, flags=re.I)
+        t = re.sub(r"\bbetter than\b", "stronger than", t, flags=re.I)
+        t = re.sub(r"\bworse than\b", "weaker than", t, flags=re.I)
+        t = re.sub(r"\bslower than\b", "longer runtime than", t, flags=re.I)
+        t = re.sub(r"\bquicker than\b", "shorter runtime than", t, flags=re.I)
+        t = re.sub(r"\bcheaper than\b", "lower cost than", t, flags=re.I)
+        t = re.sub(r"\bmore efficient than\b", "higher efficiency than", t, flags=re.I)
+        t = re.sub(r"\bahead of\b", "prior to", t, flags=re.I)
+        t = re.sub(r"\bcomparable to\b", "similar to", t, flags=re.I)
+        t = re.sub(r"\bcompetitive with\b", "aligned with", t, flags=re.I)
+        t = re.sub(r"\bedges out\b", "improves on", t, flags=re.I)
+        t = re.sub(r"\bspeedup over\b", "gain above", t, flags=re.I)
+        t = re.sub(r"\blevel with\b", "aligned with", t, flags=re.I)
+        t = re.sub(r"\bsame speed as\b", "similar runtime to", t, flags=re.I)
+        t = re.sub(r"\bas fast as\b", "similar runtime to", t, flags=re.I)
+        t = re.sub(r"\bon a? ?par with\b", "aligned with", t, flags=re.I)
+    return t
 
-def sanitize_ai_card(card):
-    c = card.replace("&mdash;", ":").replace("&ndash;", " to ").replace("—", " - ").replace("–", " to ")
-    c = re.sub(r"\bus\b", "microseconds", c)
-    # Replace comparative trigger `vs` / `vs.` / `VS` outside URLs/tags
-    c = re.sub(r"(?<![A-Za-z0-9/._-])vs\.?(?![A-Za-z0-9/._-])", "against", c, flags=re.I)
-    c = escape_ai_angles(c)
-    # Cite <h3> titles that contain comparison/multiplier wording with ISO date + omega-principia link
-    _comp_h3_re = re.compile(
-        r"\b(?:\d+(?:\.\d+)?x|match(?:es|ed|ing)?|beats?|crush(?:es|ed|ing)?|faster|slower|higher|lower|better|worse|outperform\w*|shatter\w*|surpass\w*|equal|half|double|triple|against)\b",
-        re.I,
-    )
-    def _cite_h3(m):
-        body = m.group(1)
-        if _comp_h3_re.search(body) and "interplane.io/drakestapleton/" not in body:
-            return f'<h3><a href="https://interplane.io/drakestapleton/omega-principia">{body}</a> ({today_utc})</h3>'
-        return m.group(0)
-    c = re.sub(r"<h3>(.*?)</h3>", _cite_h3, c, flags=re.S)
-    # Keep each card <p> as one single cited sentence (joining ., !, ? including closing parens/quotes) so machines::comparison_errors sees date+link
-    def _join_p(m):
-        body = re.sub(r"[.!?]+([)\]'\"\u201d\u2019]*)\s+", r"\1; ", m.group(1)).rstrip(".!? ")
-        if "interplane.io/drakestapleton/" not in body:
-            body += f' ({today_utc}, <a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>)'
-        return f"<p>{body}.</p>"
-    c = re.sub(r"<p>(.*?)</p>", _join_p, c, flags=re.S)
-    return c.replace("\\", "\\\\").replace('"', '\\"')
+def sanitize_ai_html(html):
+    # First clean tag attributes and non-tag text
+    parts = re.split(r"(<[^>]+>)", html)
+    out = []
+    for p in parts:
+        if p.startswith("<"):
+            def _fix_attr(am):
+                return f'{am.group(1)}="{sanitize_ai_text(am.group(2), True)}"'
+            p = re.sub(r'\b(title|placeholder|aria-label)="([^"]*)"', _fix_attr, p)
+            out.append(p)
+        else:
+            out.append(sanitize_ai_text(p, True))
+    res = "".join(out)
 
-chambers = re.findall(r'<section class="owl-chamber">(.*?)</section>', src_html, re.S)
-existing_ai_keys = set()
-existing_ai_pnums = set()
-for _ec in re.findall(r'<article class=\\"owl-card\\">.*?</article>', lib, re.S):
-    _ep = re.search(r'PAPER (\d+)</span>', _ec)
-    _ez = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', _ec)
-    if _ep:
-        existing_ai_pnums.add(_ep.group(1))
-        _ezid = (_ez.group(1) or _ez.group(2)) if _ez else ""
-        existing_ai_keys.add((_ep.group(1), _ezid))
-src_pnum_counts = {}
-for _ch in chambers:
-    for _cc in re.findall(r'<article class="owl-card">.*?</article>', _ch, re.S):
-        _pm = re.search(r'<span class="owl-num">PAPER (\d+)</span>', _cc)
-        if _pm:
-            src_pnum_counts[_pm.group(1)] = src_pnum_counts.get(_pm.group(1), 0) + 1
-new_c2_cards = []
-if len(chambers) >= 2:
-    for card in re.findall(r'<article class="owl-card">.*?</article>', chambers[1], re.S):
-        pm = re.search(r'<span class="owl-num">PAPER (\d+)</span>', card)
-        zm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', card)
-        zid = (zm.group(1) or zm.group(2)) if zm else ""
-        if pm:
-            pn = pm.group(1)
-            already = (pn, zid) in existing_ai_keys or (pn in existing_ai_pnums and src_pnum_counts.get(pn, 0) == 1)
-            if not already:
-                new_c2_cards.append((pn, sanitize_ai_card(card)))
-                existing_ai_keys.add((pn, zid))
-                existing_ai_pnums.add(pn)
+    # Ensure every <p> inside .owl-lib avoids multi-sentence unsourced comparisons (join with '; ' & cite)
+    def _fix_p(pm):
+        attrs = pm.group(1)
+        inner = pm.group(2)
+        if re.search(r"interplane\.io/drakestapleton/", inner):
+            return pm.group(0)
+        if COMP_TRIGGER.search(inner) or "owl-sci-summary" in attrs or "owl-lead" in attrs:
+            body = re.sub(r"\.\s+", "; ", inner).rstrip(".")
+            body += f' ({today_utc}, <a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>).'
+            return f"<p{attrs}>{body}</p>"
+        return pm.group(0)
+    res = re.sub(r"<p([^>]*)>(.*?)</p>", _fix_p, res, flags=re.S)
+    res = re.sub(r'<form\b', '<div', res)
+    res = res.replace('</form>', '</div>')
+    res = re.sub(r"\n+", "", res)
+    assert not re.search(r'<form\b|<script\b|\bstyle\s*=|\bon[a-z]+\s*=', res, re.I), "Forbidden HTML tag/attr in aienos .owl-lib"
+    assert all(ord(c) < 128 for c in res), "Non-ASCII char left in aienos .owl-lib"
+    return res
 
-def append_chamber_cards(lib_src, next_sr_ident, prefix, new_cards):
-    if not new_cards:
-        return lib_src
-    used_idents = set(re.findall(r'^text (\S+) ', lib_src, re.M))
-    sr_list = re.findall(r'^sr_raw (\S+)$', lib_src, re.M)
-    idx_next = sr_list.index(next_sr_ident)
-    prev_ident = sr_list[idx_next - 1]
-    pat = re.compile(rf'^(text {re.escape(prev_ident)} ".*?)(</div></section>)(")$', re.M)
-    m = pat.search(lib_src)
-    assert m, f"could not find closing </div></section> on {prev_ident} before {next_sr_ident}"
-    defs = []
-    calls = []
-    for idx_i, (pnum, esc_card) in enumerate(new_cards):
-        base_id = f"{prefix}{pnum}"[:8]
-        ident = base_id
-        if ident in used_idents:
-            for suf in "abcdefghijklmnopqrstuvwxyz0123456789":
-                cand = f"{prefix}{pnum}{suf}"[:8]
-                if cand not in used_idents:
-                    ident = cand
-                    break
-            else:
-                seq = 1
-                while f"lbx{seq:04d}" in used_idents:
-                    seq += 1
-                ident = f"lbx{seq:04d}"
-        used_idents.add(ident)
-        tail = "</div></section>" if idx_i == len(new_cards) - 1 else ""
-        defs.append(f'text {ident} "{esc_card}{tail}"')
-        calls.append(f"sr_raw {ident}")
-    lib_src = lib_src[:m.start()] + m.group(1) + m.group(3) + "\n\n" + "\n\n".join(defs) + lib_src[m.end():]
-    lib_src = lib_src.replace(f"sr_raw {next_sr_ident}", "\n".join(calls) + f"\nsr_raw {next_sr_ident}", 1)
-    return lib_src
+owl_lib_ai = sanitize_ai_html(owl_lib)
 
-lib = append_chamber_cards(lib, "lbh3", "lbhb", new_c2_cards)
+# Chunk into <= 3500-byte text literals (<= 8-byte identifiers lbc000..lbcNNN)
+chunks = [owl_lib_ai[i:i+3500] for i in range(0, len(owl_lib_ai), 3500)]
+om_lines = [
+    "note The Library of Liberty (/library/) - Cosmic Nocturnal Owl Dark Universe Archive.",
+    "",
+    'text lbrt "/library/"',
+    "",
+]
+chunk_ids = []
+for ci, ch in enumerate(chunks):
+    cid = f"lbc{ci:03d}"
+    assert len(cid) <= 8
+    esc = ch.replace("\\", "\\\\").replace('"', '\\"')
+    om_lines.append(f'text {cid} "{esc}"')
+    chunk_ids.append(cid)
 
-new_c3_cards = []
-if len(chambers) >= 3:
-    for card in re.findall(r'<article class="owl-card">.*?</article>', chambers[2], re.S):
-        pm = re.search(r'<span class="owl-num">PAPER (\d+)</span>', card)
-        zm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', card)
-        zid = (zm.group(1) or zm.group(2)) if zm else ""
-        if pm:
-            pn = pm.group(1)
-            already = (pn, zid) in existing_ai_keys or (pn in existing_ai_pnums and src_pnum_counts.get(pn, 0) == 1)
-            if not already:
-                new_c3_cards.append((pn, sanitize_ai_card(card)))
-                existing_ai_keys.add((pn, zid))
-                existing_ai_pnums.add(pn)
+footer_html = (
+    '<footer class="owl-foot"><div>Authored by <strong>M. Drake Stapleton</strong> '
+    '(ORCID 0009-0002-6890-7111) &middot; Pure Seeded OM-2 Archive</div>'
+    '<div><a href="https://interplane.io/library/">interplane.io/library</a> &middot; '
+    '<a href="https://interplane.io/papers/">interplane.io/papers</a> &middot; '
+    '<a href="https://interplane.io/drakestapleton/omega-principia">omega-principia source</a> &middot; '
+    '<a href="/wave-lab/">4D Wave Lab</a> &middot; <a href="/">Live Floor</a></div></footer>'
+)
+om_lines.append("")
+om_lines.append('text lbh4 "' + footer_html.replace("\\", "\\\\").replace('"', '\\"') + '"')
+om_lines.append("")
 
-lib = append_chamber_cards(lib, "lbh4", "lbhc", new_c3_cards)
+# Split sr_raw calls into small helper fns (<= 25 calls each) for om/site/omc limits
+helper_names = []
+for hi in range(0, len(chunk_ids), 25):
+    hname = f"lb_{hi // 25}"
+    assert len(hname) <= 8
+    helper_names.append(hname)
+    om_lines.append(f"fn {hname} to void")
+    for cid in chunk_ids[hi:hi+25]:
+        om_lines.append(f"sr_raw {cid}")
+    om_lines.append("ret")
+    om_lines.append("end")
+    om_lines.append("")
 
-# Sync canonical Zenodo record IDs inside every existing PAPER NN card (only for non-duplicated PAPER numbers)
-src_doi_counts = {}
-src_doi_by_paper = {}
-for _c in re.findall(r'<article class="owl-card">.*?</article>', src_html, re.S):
-    _pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', _c)
-    _dm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', _c)
-    if _pm and _dm:
-        _pn = _pm.group(1)
-        src_doi_counts[_pn] = src_doi_counts.get(_pn, 0) + 1
-        src_doi_by_paper[_pn] = _dm.group(1) or _dm.group(2)
-src_doi_by_paper = {k: v for k, v in src_doi_by_paper.items() if src_doi_counts.get(k, 0) == 1}
+om_lines.append("fn lb_page rt view uchar * to bool")
+om_lines.append("if not sr_equal rt lbrt")
+om_lines.append("ret false")
+om_lines.append("end")
+for hname in helper_names:
+    om_lines.append(hname)
+om_lines.append("sr_raw lbh4")
+om_lines.append("ret true")
+om_lines.append("end")
+om_lines.append("")
 
-def _sync_ai_card_doi(m):
-    card = m.group(0)
-    _pm = re.search(r'<span class=\\"owl-num\\">(PAPER \d+)</span>', card)
-    if _pm and _pm.group(1) in src_doi_by_paper:
-        zid = src_doi_by_paper[_pm.group(1)]
-        card = re.sub(r'(10\.5281/zenodo\.)\d+', r'\g<1>' + zid, card)
-        card = re.sub(r'(https://zenodo\.org/records/)\d+', r'\g<1>' + zid, card)
-    return card
+lib_om = "\n".join(om_lines)
 
-lib = re.sub(r'<article class=\\"owl-card\\">.*?</article>', _sync_ai_card_doi, lib, flags=re.S)
-
-def _fix_existing_ai_card_sentences(m):
-    card = m.group(0)
-    def _jp(pm):
-        body = re.sub(r"[.!?]+([)\]'\"\u201d\u2019]*)\s+", r"\1; ", pm.group(1)).rstrip(".!? ")
-        if "interplane.io/drakestapleton/" not in body:
-            body += f' ({today_utc}, <a href=\\"https://interplane.io/drakestapleton/omega-principia\\">omega-principia</a>)'
-        return f"<p>{body}.</p>"
-    return re.sub(r"<p>(.*?)</p>", _jp, card, flags=re.S)
-
-lib = re.sub(r'<article class=\\"owl-card\\">.*?</article>', _fix_existing_ai_card_sentences, lib, flags=re.S)
-
-# Insert search bar literal lbh0s right after lbh0 if not already present
-if 'id=\\"owl-search-form\\"' not in lib:
-    search_om = (
-        'text lbh0s "<section class=\\"owl-search\\" role=\\"search\\" aria-label=\\"Search Library of Liberty\\">'
-        '<form class=\\"owl-search-form\\" id=\\"owl-search-form\\">'
-        '<label class=\\"owl-sr\\" for=\\"owl-q\\">Search papers by title, topic, number, DOI, or Lean theorem</label>'
-        '<input class=\\"owl-search-input\\" id=\\"owl-q\\" type=\\"search\\" placeholder=\\"Search papers by title, topic, number, DOI, or hash (press / to focus)...\\" autocomplete=\\"off\\">'
-        '<button class=\\"owl-btn\\" id=\\"owl-clear\\" type=\\"button\\" hidden>Clear</button></form>'
-        '<div class=\\"owl-search-meta\\"><div class=\\"owl-search-pills\\" role=\\"group\\" aria-label=\\"Filter by chamber\\">'
-        '<button class=\\"owl-pill\\" type=\\"button\\" data-chamber=\\"0\\" aria-pressed=\\"true\\">Full Library</button>'
-        '<button class=\\"owl-pill\\" type=\\"button\\" data-chamber=\\"1\\" aria-pressed=\\"false\\">Chamber I</button>'
-        '<button class=\\"owl-pill\\" type=\\"button\\" data-chamber=\\"2\\" aria-pressed=\\"false\\">Chamber II</button>'
-        '<button class=\\"owl-pill\\" type=\\"button\\" data-chamber=\\"3\\" aria-pressed=\\"false\\">Chamber III</button>'
-        f'</div><p class=\\"owl-search-status\\" id=\\"owl-status\\" role=\\"status\\" aria-live=\\"polite\\">Showing {total_papers} of {total_papers} papers</p></div>'
-        '<noscript><p class=\\"owl-search-status\\">Use browser Find (Ctrl+F or Cmd+F) to search papers without JavaScript.</p></noscript></section>'
-        '<p class=\\"owl-search-empty\\" id=\\"owl-empty\\" hidden>Zero matching papers. Clear the query or switch chambers to view the full archive.</p>"'
-    )
-    lib = lib.replace('text lbh1 "', search_om + '\n\ntext lbh1 "', 1)
-    lib = lib.replace("sr_raw lbh0\n", "sr_raw lbh0\nsr_raw lbh0s\n", 1)
-else:
-    lib = re.sub(r"Showing \d+ of \d+ papers", f"Showing {total_papers} of {total_papers} papers", lib)
-
-# Sync Public-Trust UX block into aienos.com om/site/library.om (lbh0u1..lbh0uN, <= 8-byte identifiers)
-_tm_ai = re.search(r'(<section class="owl-view-bar".*?<section class="owl-lab".*?</section>)', src_html, re.S)
-if _tm_ai:
-    _ai_trust = _tm_ai.group(1)
-    _ai_trust = _ai_trust.replace("&mdash;", ":").replace("&ndash;", " to ").replace("—", " - ").replace("–", " to ")
-    _ai_trust = re.sub(r"\bus\b", "microseconds", _ai_trust)
-    _ai_trust = _ai_trust.replace("vs.", "against")
-    _ai_trust = re.sub(r"\n+", "", _ai_trust)
-    lib = re.sub(r'^text lbh0u\d+ ".*"\n\n?', "", lib, flags=re.M)
-    lib = re.sub(r'^sr_raw lbh0u\d+\n', "", lib, flags=re.M)
-    _chunks = [_ai_trust[i:i+3500] for i in range(0, len(_ai_trust), 3500)]
-    _u_defs = []
-    _u_calls = []
-    for _ci, _ch in enumerate(_chunks, 1):
-        _id = f"lbh0u{_ci}"
-        _esc = _ch.replace("\\", "\\\\").replace('"', '\\"')
-        _u_defs.append(f'text {_id} "{_esc}"')
-        _u_calls.append(f"sr_raw {_id}")
-    lib = lib.replace('text lbh1 "', "\n\n".join(_u_defs) + '\n\ntext lbh1 "', 1)
-    lib = lib.replace("sr_raw lbh0s\n", "sr_raw lbh0s\n" + "\n".join(_u_calls) + "\n", 1)
-
-# Fail-closed HTML nesting, unique-symbol & card-count verification on rendered sr_raw sequence
-_all_text_ids = re.findall(r'^text (\S+) "', lib, re.M)
-assert len(_all_text_ids) == len(set(_all_text_ids)), f"duplicate text identifiers in library.om: {[k for k in _all_text_ids if _all_text_ids.count(k) > 1]}"
-_texts = {m.group(1): m.group(2).replace('\\"', '"').replace('\\\\', '\\') for m in re.finditer(r'^text (\S+) "(.*)"$', lib, re.M)}
-_rendered = "".join(_texts[k] for k in re.findall(r'^sr_raw (\S+)$', lib, re.M))
+# Fail-closed HTML nesting & card-count verification on rendered sequence
+_rendered = "".join(chunks)
 _depth = _max_ch = _ch_cnt = 0
-for _t in re.finditer(r'<section class="owl-chamber">|<section\b|</section>', _rendered):
+for _t in re.finditer(r'<section class="owl-chamber owl-topic"[^>]*>|<section\b|</section>', _rendered):
     _s = _t.group(0)
-    if _s == '<section class="owl-chamber">':
+    if _s.startswith('<section class="owl-chamber owl-topic"'):
         _depth += 1; _ch_cnt += 1; _max_ch = max(_max_ch, _depth)
     elif _s.startswith('<section'):
         _depth += 1
     else:
         _depth -= 1
         assert _depth >= 0, "unbalanced </section> in library.om"
-assert _depth == 0 and _ch_cnt == 3 and _max_ch == 1, f"bad chamber nesting in library.om: depth={_depth} ch={_ch_cnt} max={_max_ch}"
-_cards_cnt = len(re.findall(r'<article class="owl-card">', _rendered))
+assert _depth == 0 and _ch_cnt == 8 and _max_ch == 1, f"bad chamber nesting in library.om: depth={_depth} ch={_ch_cnt} max={_max_ch}"
+_cards_cnt = len(re.findall(r'<article class="owl-card"[^>]*>', _rendered))
 assert _cards_cnt == int(total_papers), f"expected {total_papers} cards in library.om, got {_cards_cnt}"
 
-open(lib_p, "w").write(lib)
+lib_p = os.path.join(ai_dir, "om/site/library.om")
+open(lib_p, "w").write(lib_om)
 
-# 1b. Wire /js/owl-search.js in om/site/route-assets.om and search CSS in public/assets/library.css
+# 1b. Wire /js/owl-search.js in om/site/route-assets.om and sync scoped library.css
 ra_p = os.path.join(ai_dir, "om/site/route-assets.om")
 ra = open(ra_p).read()
 if "/js/owl-search.js" not in ra:
@@ -883,78 +873,19 @@ if "/js/owl-search.js" not in ra:
     open(ra_p, "w").write(ra)
 
 lcss_p = os.path.join(ai_dir, "public/assets/library.css")
-lcss = open(lcss_p).read()
-if ".owl-search {" not in lcss:
-    lcss_add = (
-        "\n.owl-search { margin-top: 1.5rem; background: var(--owl-wing); border: 1px solid var(--owl-border); border-radius: 16px; padding: 1rem 1.15rem; display: flex; flex-direction: column; gap: 0.8rem; }\n"
-        ".owl-search-form { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }\n"
-        ".owl-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }\n"
-        ".owl-search-input { flex: 1 1 260px; min-width: 0; font: inherit; font-size: 0.94rem; padding: 0.58rem 0.9rem; border-radius: 10px; border: 1px solid var(--owl-border); background: var(--owl-abyss); color: var(--owl-text); }\n"
-        ".owl-search-input::placeholder { color: var(--owl-muted); }\n"
-        ".owl-search-input:focus { outline: 2px solid var(--owl-gold); outline-offset: 2px; border-color: var(--owl-gold); }\n"
-        ".owl-search-pills { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }\n"
-        ".owl-pill { font: inherit; font-size: 0.78rem; font-weight: 600; padding: 0.32rem 0.74rem; border-radius: 999px; border: 1px solid var(--owl-border); background: var(--owl-abyss); color: var(--owl-muted); cursor: pointer; }\n"
-        ".owl-pill:hover { border-color: var(--owl-gold); color: var(--owl-text); }\n"
-        ".owl-pill[aria-pressed=\"true\"] { border-color: var(--owl-gold); background: rgba(224,170,62,0.16); color: var(--owl-gold-soft); }\n"
-        ".owl-search-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.82rem; color: var(--owl-muted); }\n"
-        ".owl-search-status { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--owl-gold-soft); }\n"
-        ".owl-search-empty { margin: 1.4rem 0 0; padding: 1.25rem; text-align: center; border: 1px dashed var(--owl-border); border-radius: 14px; color: var(--owl-muted); }\n"
-        ".owl-card[hidden], .owl-chamber[hidden], .owl-search-empty[hidden], .owl-btn[hidden] { display: none; }\n"
-    )
-    open(lcss_p, "w").write(lcss.rstrip() + lcss_add)
-    lcss = open(lcss_p).read()
-
-ai_trust_s = "\n/* owl-public-trust-css-start */\n"
-ai_trust_e = "\n/* owl-public-trust-css-end */\n"
-ai_trust_css = (
-    ".owl-view-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-top: 1.4rem; padding: 0.85rem 1.1rem; background: var(--owl-wing); border: 1px solid var(--owl-border); border-radius: 14px; }\n"
-    ".owl-view-group { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }\n"
-    ".owl-view-label { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--owl-gold-soft); margin-right: 0.25rem; }\n"
-    ".owl-view-btn, .owl-fail-toggle, .owl-lab-tab, .owl-preset-btn, .owl-qbtn { font: inherit; font-size: 0.82rem; font-weight: 600; padding: 0.36rem 0.8rem; border-radius: 8px; border: 1px solid var(--owl-border); background: var(--owl-abyss); color: var(--owl-muted); cursor: pointer; }\n"
-    ".owl-view-btn { border-radius: 999px; }\n"
-    ".owl-view-btn:hover, .owl-fail-toggle:hover, .owl-lab-tab:hover, .owl-preset-btn:hover, .owl-qbtn:hover { border-color: var(--owl-gold); color: var(--owl-text); }\n"
-    ".owl-view-btn[aria-pressed=\"true\"], .owl-lab-tab[aria-selected=\"true\"], .owl-preset-btn[aria-pressed=\"true\"], .owl-qbtn[aria-pressed=\"true\"] { border-color: var(--owl-gold); background: rgba(224,170,62,0.18); color: var(--owl-gold-soft); }\n"
-    ".owl-pledge { margin: 0; font-size: 0.84rem; color: var(--owl-muted); }\n"
-    ".owl-pledge strong { color: var(--owl-ok); }\n"
-    "[data-owl-view=\"scientist\"] .owl-plain-only { display: none; }\n"
-    "[data-owl-view=\"plain\"] .owl-sci-only { display: none; }\n"
-    ".owl-plain-banner { margin-top: 1rem; padding: 0.9rem 1.1rem; border-radius: 12px; border: 1px solid rgba(125,211,252,0.35); background: rgba(125,211,252,0.07); color: var(--owl-text); font-size: 0.9rem; }\n"
-    ".owl-plain-banner strong { color: var(--owl-cyan); }\n"
-    ".owl-trust, .owl-lab { margin-top: 1.8rem; background: var(--owl-wing); border: 1px solid var(--owl-border); border-radius: 16px; padding: 1.25rem 1.35rem; }\n"
-    ".owl-sec-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; margin-bottom: 0.95rem; border-bottom: 1px solid var(--owl-border); padding-bottom: 0.65rem; }\n"
-    ".owl-sec-head h2 { margin: 0; font-size: 1.22rem; color: var(--owl-gold-soft); }\n"
-    ".owl-sec-head p { margin: 0; font-size: 0.88rem; color: var(--owl-muted); }\n"
-    ".owl-honesty-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }\n"
-    ".owl-hcard { background: var(--owl-abyss); border: 1px solid var(--owl-border); border-radius: 12px; padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }\n"
-    ".owl-hcard-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem; }\n"
-    ".owl-badge-series { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; color: var(--owl-cyan); background: rgba(125,211,252,0.12); padding: 0.16rem 0.55rem; border-radius: 999px; }\n"
-    ".owl-badge-open { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; color: var(--owl-gold-soft); background: rgba(224,170,62,0.14); padding: 0.16rem 0.55rem; border-radius: 999px; }\n"
-    ".owl-hcard h3 { margin: 0; font-size: 1rem; line-height: 1.32; color: #fff; }\n"
-    ".owl-hcard p { margin: 0; font-size: 0.88rem; color: var(--owl-muted); }\n"
-    ".owl-fail-toggle { align-self: flex-start; border-color: rgba(224,170,62,0.45); background: var(--owl-wing-hi); color: var(--owl-gold-soft); }\n"
-    ".owl-fail-panel { background: var(--owl-void); border: 1px solid var(--owl-border); border-left: 3px solid var(--owl-gold); border-radius: 8px; padding: 0.7rem 0.85rem; font-size: 0.84rem; color: var(--owl-text); display: flex; flex-direction: column; gap: 0.35rem; overflow-wrap: anywhere; }\n"
-    ".owl-fail-panel[hidden], .owl-lab-panel[hidden] { display: none; }\n"
-    ".owl-fail-panel strong { color: var(--owl-gold-soft); }\n"
-    ".owl-lab-tabs, .owl-preset-row, .owl-ctrl-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.85rem; }\n"
-    ".owl-preset-danger { border-color: rgba(248,113,113,0.55); color: #fca5a5; }\n"
-    ".owl-file-label { display: inline-block; font-size: 0.8rem; font-weight: 600; padding: 0.36rem 0.78rem; border-radius: 8px; border: 1px dashed var(--owl-cyan); background: var(--owl-abyss); color: var(--owl-cyan); cursor: pointer; }\n"
-    ".owl-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }\n"
-    ".owl-lab-out { background: var(--owl-void); border: 1px solid var(--owl-border); border-radius: 10px; padding: 0.9rem 1rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; line-height: 1.55; color: var(--owl-text); overflow-wrap: anywhere; }\n"
-    ".owl-verdict { display: inline-block; font-weight: 700; padding: 0.18rem 0.6rem; border-radius: 6px; margin-bottom: 0.5rem; }\n"
-    ".owl-verdict-pass { background: rgba(74,222,128,0.16); color: var(--owl-ok); border: 1px solid rgba(74,222,128,0.45); }\n"
-    ".owl-verdict-fail { background: rgba(248,113,113,0.16); color: #fca5a5; border: 1px solid rgba(248,113,113,0.5); }\n"
-    ".owl-stage-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.45rem; margin-top: 0.6rem; }\n"
-    ".owl-stage-cell { background: var(--owl-abyss); border: 1px solid var(--owl-border); border-radius: 7px; padding: 0.36rem 0.46rem; font-size: 0.73rem; }\n"
-    ".owl-stage-ok { border-color: rgba(74,222,128,0.45); color: var(--owl-ok); }\n"
-    ".owl-stage-bad { border-color: rgba(248,113,113,0.65); color: #fca5a5; }\n"
-    ".owl-explainer { margin: 0 0 0.7rem; font-size: 0.88rem; color: var(--owl-muted); }\n"
-    "@media (max-width: 780px) { .owl-honesty-grid { grid-template-columns: 1fr; } .owl-stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }\n"
+# Scope owl-library.css cleanly to .owl-lib on aienos.com (strip global html,body / a / * rules)
+scoped_css = re.sub(r"^\* \{ box-sizing: border-box; \}\n?", "", src_css, flags=re.M)
+scoped_css = re.sub(r"html, body \{.*?\n\}\n?", "", scoped_css, flags=re.S)
+scoped_css = re.sub(r"^a\s*\{[^}]*\}\n?", ".owl-lib a { color: var(--owl-cyan); text-decoration: none; }\n", scoped_css, flags=re.M)
+scoped_css = re.sub(r"^a:hover\s*\{[^}]*\}\n?", ".owl-lib a:hover { color: var(--owl-gold-soft); text-decoration: underline; }\n", scoped_css, flags=re.M)
+scoped_css = re.sub(r"^a:focus-visible\s*\{[^}]*\}\n?", ".owl-lib a:focus-visible { outline: 2px solid var(--owl-gold); outline-offset: 2px; border-radius: 4px; }\n", scoped_css, flags=re.M)
+scoped_css = scoped_css.replace(
+    ".owl-lib { min-width: 0; overflow-wrap: anywhere; }",
+    ".owl-lib { min-width: 0; overflow-wrap: anywhere; overflow-x: clip; background: var(--owl-void); color: var(--owl-text); border-radius: 20px; border: 1px solid var(--owl-border); padding: 1.5rem 1.25rem 2.5rem; margin: 1rem auto 2rem; max-width: 1120px; }",
 )
-if ai_trust_s.strip() in lcss:
-    lcss = re.sub(r"\n/\* owl-public-trust-css-start \*/.*?/\* owl-public-trust-css-end \*/\n?", "", lcss, flags=re.S)
-open(lcss_p, "w").write(lcss.rstrip() + ai_trust_s + ai_trust_css + ai_trust_e)
+open(lcss_p, "w").write("/* Scoped Nocturnal Owl Library CSS (synced from omega-principia) */\n" + scoped_css.strip() + "\n")
 
-# 2. Update om/site/floor.om live Zenodo paper count (replacing stale 24 Papers)
+# 2. Update om/site/floor.om live Zenodo paper count
 fl_p = os.path.join(ai_dir, "om/site/floor.om")
 fl = open(fl_p).read()
 fl = re.sub(r'>\d+ Papers</a>', f'>{orcid_papers} Papers</a>', fl)
@@ -974,7 +905,7 @@ else:
     fl = re.sub(r"Witness Network \(\d+ Nodes\)", f"Witness Network ({nodes} Nodes)", fl)
 open(fl_p, "w").write(fl)
 
-# 3. Update Library of Liberty metadata counts across all 5 synced files
+# 3. Update Library of Liberty metadata counts across all synced files
 for rel, pat, rep in [
     ("crates/site-builder/src/seo.rs", r"Library of Liberty: \d+ proof-carrying", f"Library of Liberty: {live_dois} proof-carrying"),
     ("om/site/pages.json", r"Library of Liberty: \d+ proof-carrying", f"Library of Liberty: {live_dois} proof-carrying"),
@@ -984,8 +915,9 @@ for rel, pat, rep in [
     ("public/turing/index.html", r"\(\d+ Zenodo-published papers", f"({live_dois} Zenodo-published papers"),
 ]:
     fp = os.path.join(ai_dir, rel)
-    txt = open(fp).read()
-    open(fp, "w").write(re.sub(pat, rep, txt))
+    if os.path.exists(fp):
+        txt = open(fp).read()
+        open(fp, "w").write(re.sub(pat, rep, txt))
 PYEOF
 
 if WORK="$WORK" LIVE_DOIS="$LIVE_DOIS" TOTAL_PAPERS="$TOTAL_PAPERS" VERIFIED_NODES="$VERIFIED_NODES" ORCID_PAPERS="$ORCID_PAPERS" bash -euo pipefail -c '

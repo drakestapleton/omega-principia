@@ -1,0 +1,978 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_z31_independent/cwc32_z5_u528.om
+note Pure Seeded OM-2 Z_5 (Frobenius x -> x^2 on GF(32), order 5, 6x5 + 2 fixed) Orbit Solver
+note inside U_528 (s0 + C_11^perp) for Welch_x11, Kasami_x7, and Gold_x3!
+note Because x -> x^2 is an EXACT automorphism of C_11 and C_11^perp:
+note   - Any Z_5-invariant 572-word coset splits into 114 Z_5-orbits + 2 fixed words (114*5+2 = 572)!
+note   - Every 1-for-2 orbit move is a simultaneous 5-for-10 (+5 codewords!) jump!
+note   - 129 Z_5-orbits + 2 fixed words = 647 codewords (strictly beats live 646 record)!
+note Usage: cwc32_z5_u528 <exp: 3|7|11> <seed> <max_iters> <out_witness>
+
+const MAX_O    ulong 65000
+const MAX_S    ulong 256
+
+global g_exp     ulong 1
+global g_cidx    ulong 1
+global g_rng     ulong 1
+global g_miters  ulong 1
+global g_t0      long  1
+global g_n527    ulong 1
+global g_no      ulong 1
+global g_sn      ulong 1
+global g_cur_m   ulong 1
+global g_best_m  ulong 1
+
+global pop16     uchar 65536
+global num_dig   ulong 32
+global argbuf    uchar 256
+global outpath   uchar 256
+global outplen   ulong 1
+global wbuf      uchar 131072
+global wpos      ulong 1
+global obuf      uchar 8192
+global opos      ulong 1
+
+global frob_p    uchar 32
+global b11       uint  16
+global c11       uint  2048
+global rref_p    uchar 32
+global rref_r    uint  32
+global rref_n    ulong 1
+global ns_v      uint  32
+global q_bas     uint  16
+global g527_v    uint  1024
+
+note Z_5 self-ok orbits (size 1 for fixed words, size 5 for 5-cycles)
+global orb_sz    uchar  65000
+global orb_w     uint   325000
+global in_s      uchar  65000
+global blk_n     ushort 65000
+global blk_w     ushort 65000
+global blk_x     uint   65000
+global s_lst     uint   256
+global cand_lst  uint   65000
+global q1_cnt    ushort 65000
+global q1_first  uint   65000
+global evict_b   uint   32
+global aug_c1    uint   1024
+global full_cw   uint   1024
+global best_cw   uint   1024
+
+text s_find  "Z5_SCAN exp="
+text s_inv   " inv572_found="
+text s_init  "Z5_INIT exp="
+text s_s0    " s0=0x"
+text s_no    " self_ok_orbs="
+text s_f1    " fixed1="
+text s_o5    " orb5="
+text s_hit   "Z5_HIT M="
+text s_ko    " orbs="
+text s_it    " iter="
+text s_ms    " ms="
+text s_fin   "FINAL_Z5 best_M="
+text s_nl    "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn ohex32 v ulong to void
+  for i ulong 8 bound 9
+    sh = mul sub 7 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add 48 nib
+    else
+      oput uchar add 87 nib
+    end
+  end
+end
+
+fn wput c uchar to void
+  p = get wpos 0
+  if lt p 131000
+    put wbuf p c
+    put wpos 0 add p 1
+  end
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn read_out_arg idx ulong to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  nr = argread idx argbuf 0 250
+  if le nr 0
+    ret 0
+  end
+  for i ulong ulong nr bound 256
+    put outpath i get argbuf i
+  end
+  ret ulong nr
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      put pop16 i uchar add ulong get pop16 shr i 1 and i 1
+    end
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  ret add ulong get pop16 and x 65535 ulong get pop16 and shr x 16 65535
+end
+
+fn lsb_idx x ulong to ulong
+  for b ulong 32 bound 33
+    if ne and shr x b 1 0
+      ret b
+    end
+  end
+  ret 32
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 ulong 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = s
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn gf_mul a ulong b ulong to ulong
+  r = ulong 0
+  x = a
+  y = b
+  for i ulong 5 bound 6
+    if ne and y 1 0
+      r = xor r x
+    end
+    x = shl x 1
+    if ne and x 32 0
+      x = xor x 37
+    end
+    y = shr y 1
+  end
+  ret and r 31
+end
+
+fn gf_pow a ulong e ulong to ulong
+  r = ulong 1
+  b = a
+  k = e
+  for i ulong 5 bound 6
+    if ne and k 1 0
+      r = gf_mul r b
+    end
+    b = gf_mul b b
+    k = shr k 1
+  end
+  ret r
+end
+
+fn gf_tr a ulong to ulong
+  t = a
+  x = a
+  for i ulong 4 bound 5
+    x = gf_mul x x
+    t = xor t x
+  end
+  ret and t 1
+end
+
+fn init_frob_perm to void
+  for x ulong 32 bound 33
+    put frob_p x uchar gf_mul x x
+  end
+end
+
+fn apply_frob w ulong to ulong
+  res = ulong 0
+  for b ulong 32 bound 33
+    if ne and shr w b 1 0
+      res = or res shl ulong 1 ulong get frob_p b
+    end
+  end
+  ret res
+end
+
+fn build_ab_c11 exp ulong to void
+  put b11 0 uint 0xffffffff
+  for i ulong 5 bound 6
+    a = shl ulong 1 i
+    w1 = ulong 0
+    w2 = ulong 0
+    for x ulong 32 bound 33
+      if ne gf_tr gf_mul a x 0
+        w1 = or w1 shl ulong 1 x
+      end
+      if ne gf_tr gf_mul a gf_pow x exp 0
+        w2 = or w2 shl ulong 1 x
+      end
+    end
+    put b11 add i 1 uint w1
+    put b11 add i 6 uint w2
+  end
+  put c11 0 uint 0
+  sz = ulong 1
+  for i ulong 11 bound 12
+    bi = ulong get b11 i
+    for j ulong sz bound 2049
+      put c11 add sz j uint xor ulong get c11 j bi
+    end
+    sz = shl sz 1
+  end
+end
+
+fn rref_insert v ulong to ulong
+  x = v
+  rn = get rref_n 0
+  for i ulong rn bound 33
+    p = ulong get rref_p i
+    if ne and shr x p 1 0
+      x = xor x ulong get rref_r i
+    end
+  end
+  if eq x 0
+    ret 0
+  end
+  p = lsb_idx x
+  for i ulong rn bound 33
+    r = ulong get rref_r i
+    if ne and shr r p 1 0
+      put rref_r i uint xor r x
+    end
+  end
+  put rref_p rn uchar p
+  put rref_r rn uint x
+  put rref_n 0 add rn 1
+  ret 1
+end
+
+fn is_pivot_bit b ulong to ulong
+  rn = get rref_n 0
+  for i ulong rn bound 33
+    if eq ulong get rref_p i b
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn build_quotient_10 to void
+  put rref_n 0 0
+  for i ulong 11 bound 12
+    ok = rref_insert ulong get b11 i
+  end
+  nn = ulong 0
+  rn = get rref_n 0
+  for f ulong 32 bound 33
+    if eq is_pivot_bit f 0
+      v = shl ulong 1 f
+      for i ulong rn bound 33
+        r = ulong get rref_r i
+        if ne and shr r f 1 0
+          v = or v shl ulong 1 ulong get rref_p i
+        end
+      end
+      put ns_v nn uint v
+      nn = add nn 1
+    end
+  end
+  qn = ulong 0
+  for i ulong nn bound 33
+    v = ulong get ns_v i
+    if eq rref_insert v 1
+      put q_bas qn uint v
+      qn = add qn 1
+    end
+  end
+end
+
+fn min_wt_coset_c11 v ulong to ulong
+  mw = ulong 32
+  for i ulong 2048 bound 2049
+    w = popcnt32 xor v ulong get c11 i
+    if lt w mw
+      mw = w
+      if lt mw 8
+        ret mw
+      end
+    end
+  end
+  ret mw
+end
+
+fn find_good_527_cosets to void
+  gn = ulong 0
+  m = ulong 1
+  while lt m 1024 bound 1025
+    v = ulong 0
+    for k ulong 10 bound 11
+      if ne and shr m k 1 0
+        v = xor v ulong get q_bas k
+      end
+    end
+    if eq and popcnt32 v 3 0
+      if ge min_wt_coset_c11 v 8
+        put g527_v gn uint v
+        gn = add gn 1
+      end
+    end
+    m = add m 1
+  end
+  put g_n527 0 gn
+end
+
+note A Z_5-invariant vector s has 8 free bits: 2 fixed bits (0, 1) + 6 cycles of 5!
+note Only 2^8 = 256 Z_5-invariant vectors exist in F_2^32!! Check ALL 256!
+global core_w    uint  600
+global g_core_n  ulong 1
+global g_bfix    ulong 1
+global g_maxdc   ulong 1
+global cyc_mask uint 8
+
+fn init_z5_masks to void
+  put cyc_mask 0 uint 1
+  put cyc_mask 1 uint 2
+  seen = ulong 3
+  cm = ulong 2
+  for x ulong 32 bound 33
+    if eq and shr seen x 1 0
+      m = ulong 0
+      cur = x
+      for k ulong 5 bound 6
+        m = or m shl ulong 1 cur
+        cur = ulong get frob_p cur
+      end
+      seen = or seen m
+      put cyc_mask cm uint m
+      cm = add cm 1
+    end
+  end
+end
+
+fn count_wt15_coset s ulong to ulong
+  cnt = ulong 0
+  for i ulong 2048 bound 2049
+    if eq popcnt32 xor s ulong get c11 i 15
+      cnt = add cnt 1
+    end
+  end
+  ret cnt
+end
+
+fn find_z5_inv_s0_by_idx target_idx ulong to ulong
+  seen = ulong 0
+  last_s = ulong 0
+  for mask ulong 256 bound 257
+    s = ulong 0
+    for b ulong 8 bound 9
+      if ne and shr mask b 1 0
+        s = or s ulong get cyc_mask b
+      end
+    end
+    if ne and popcnt32 s 1 0
+      if ge count_wt15_coset s 572
+        last_s = s
+        if eq seen target_idx
+          ret s
+        end
+        seen = add seen 1
+      end
+    end
+  end
+  ret last_s
+end
+
+fn count_core_hits_cap w ulong cap ulong to ulong
+  cn = get g_core_n 0
+  dc = ulong 0
+  for k ulong cn bound 601
+    if lt popcnt32 xor w ulong get core_w k 12
+      dc = add dc 1
+      if gt dc cap
+        ret dc
+      end
+    end
+  end
+  ret dc
+end
+
+fn try_register_z5_orbit w ulong to void
+  w1 = apply_frob w
+  if eq w1 w
+    note Fixed word (orbit size 1)
+    no = get g_no 0
+    if lt no MAX_O
+      put orb_sz no uchar 1
+      put orb_w mul no 5 uint w
+      put in_s no uchar 0
+      put blk_n no ushort 0
+      put blk_w no ushort 0
+      put blk_x no uint 0
+      put g_no 0 add no 1
+    end
+    ret
+  end
+  w2 = apply_frob w1
+  w3 = apply_frob w2
+  w4 = apply_frob w3
+  note Canonical rep: w strictly minimum of its 5-orbit!
+  if le w1 w
+    ret
+  end
+  if le w2 w
+    ret
+  end
+  if le w3 w
+    ret
+  end
+  if le w4 w
+    ret
+  end
+  note Self-ok check: d(w, w1) >= 12 and d(w, w2) >= 12!
+  if lt popcnt32 xor w w1 12
+    ret
+  end
+  if lt popcnt32 xor w w2 12
+    ret
+  end
+  no = get g_no 0
+  if lt no MAX_O
+    put orb_sz no uchar 5
+    b = mul no 5
+    put orb_w b uint w
+    put orb_w add b 1 uint w1
+    put orb_w add b 2 uint w2
+    put orb_w add b 3 uint w3
+    put orb_w add b 4 uint w4
+    put in_s no uchar 0
+    put blk_n no ushort 0
+    put blk_w no ushort 0
+    put blk_x no uint 0
+    put g_no 0 add no 1
+  end
+end
+
+fn build_z5_pw16 s0 ulong bf ulong to void
+  if ge bf 32
+    ret
+  end
+  mdc = get g_maxdc 0
+  s_even = xor s0 shl ulong 1 bf
+  for j ulong 2048 bound 2049
+    w16 = xor s_even ulong get c11 j
+    if eq popcnt32 w16 16
+      for b ulong 32 bound 33
+        if ne b bf
+          if ne and shr w16 b 1 0
+            w = xor w16 shl ulong 1 b
+            if le count_core_hits_cap w mdc mdc
+              try_register_z5_orbit w
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+fn add_z5_u528_cosets s0 ulong to void
+  mdc = get g_maxdc 0
+  gn = get g_n527 0
+  for ci ulong gn bound 1025
+    sv = xor s0 ulong get g527_v ci
+    for j ulong 2048 bound 2049
+      w = xor sv ulong get c11 j
+      if eq popcnt32 w 15
+        if le count_core_hits_cap w mdc mdc
+          try_register_z5_orbit w
+        end
+      end
+    end
+  end
+end
+
+fn build_z5_u528 s0 ulong to void
+  put g_no 0 0
+  cn = ulong 0
+  or_c = ulong 0
+  for j ulong 2048 bound 2049
+    w = xor s0 ulong get c11 j
+    if eq popcnt32 w 15
+      put core_w cn uint w
+      or_c = or or_c w
+      cn = add cn 1
+      try_register_z5_orbit w
+    end
+  end
+  put g_core_n 0 cn
+  bf = ulong 99
+  for b ulong 32 bound 33
+    if eq and shr or_c b 1 0
+      bf = b
+      break
+    end
+  end
+  put g_bfix 0 bf
+  add_z5_u528_cosets s0
+  build_z5_pw16 s0 bf
+end
+
+note Because both orbits are Z_5-invariant, O_p and O_q conflict IFF orb_w[p*5+0] conflicts with ANY word of O_q!
+fn orbs_conflict p ulong q ulong to ulong
+  wp = ulong get orb_w mul p 5
+  kq = ulong get orb_sz q
+  bq = mul q 5
+  for j ulong kq bound 6
+    if lt popcnt32 xor wp ulong get orb_w add bq j 12
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn update_orb_neighbors p ulong delta long to void
+  no = get g_no 0
+  sp = ulong get orb_sz p
+  for q ulong no bound 65001
+    if ne q p
+      if eq orbs_conflict p q 1
+        if gt delta 0
+          put blk_n q ushort add ulong get blk_n q 1
+          put blk_w q ushort add ulong get blk_w q sp
+        else
+          put blk_n q ushort sub ulong get blk_n q 1
+          put blk_w q ushort sub ulong get blk_w q sp
+        end
+        put blk_x q uint xor ulong get blk_x q p
+      end
+    end
+  end
+end
+
+fn add_orb p ulong to void
+  put in_s p uchar 1
+  sn = get g_sn 0
+  put s_lst sn uint p
+  put g_sn 0 add sn 1
+  put g_cur_m 0 add get g_cur_m 0 ulong get orb_sz p
+  update_orb_neighbors p 1
+end
+
+fn rem_orb_at pos ulong to void
+  sn = sub get g_sn 0 1
+  p = ulong get s_lst pos
+  put s_lst pos get s_lst sn
+  put g_sn 0 sn
+  put in_s p uchar 0
+  put g_cur_m 0 sub get g_cur_m 0 ulong get orb_sz p
+  update_orb_neighbors p neg long 1
+end
+
+fn rem_orb_by_id p ulong to void
+  sn = get g_sn 0
+  for i ulong sn bound 257
+    if eq ulong get s_lst i p
+      rem_orb_at i
+      ret
+    end
+  end
+end
+
+fn greedy_fill_orbs to void
+  no = get g_no 0
+  for pass ulong 160 bound 161
+    cn = ulong 0
+    for p ulong no bound 65001
+      if eq ulong get in_s p 0
+        if eq ulong get blk_n p 0
+          put cand_lst cn uint p
+          cn = add cn 1
+        end
+      end
+    end
+    if eq cn 0
+      ret
+    end
+    add_orb ulong get cand_lst rem rng_next cn
+  end
+end
+
+fn evict_and_add_orb p ulong to void
+  en = ulong 0
+  sn = get g_sn 0
+  for i ulong sn bound 257
+    u = ulong get s_lst i
+    if eq orbs_conflict p u 1
+      put evict_b en uint u
+      en = add en 1
+    end
+  end
+  for i ulong en bound 33
+    rem_orb_by_id ulong get evict_b i
+  end
+  add_orb p
+  greedy_fill_orbs
+end
+
+fn try_orb_improve to ulong
+  no = get g_no 0
+  st = rem rng_next no
+  for t ulong no bound 65001
+    p = rem add st t no
+    if eq ulong get in_s p 0
+      if lt ulong get blk_w p ulong get orb_sz p
+        evict_and_add_orb p
+        ret 1
+      end
+    end
+  end
+  ret 0
+end
+
+fn try_orb_pair u ulong p1 ulong p ulong to ulong
+  if le add ulong get orb_sz p1 ulong get orb_sz p ulong get orb_sz u
+    ret 0
+  end
+  if ne orbs_conflict p1 p 0
+    ret 0
+  end
+  rem_orb_by_id u
+  add_orb p1
+  add_orb p
+  greedy_fill_orbs
+  ret 1
+end
+
+fn try_orb_1for2 to ulong
+  no = get g_no 0
+  sn = get g_sn 0
+  for i ulong sn bound 257
+    put q1_cnt ulong get s_lst i ushort 0
+  end
+  for p ulong no bound 65001
+    if eq ulong get in_s p 0
+      if eq ulong get blk_n p 1
+        u = ulong get blk_x p
+        if eq ulong get q1_cnt u 0
+          put q1_first u uint p
+          put q1_cnt u ushort 1
+        else
+          if eq try_orb_pair u ulong get q1_first u p 1
+            ret 1
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+note Exact 2-for-3 (10-for-15) augmenting chain in Z_5 orbit space:
+note try swapping a0 (blk_n==1) for its unique blocker u0, then check if 1-for-2 succeeds (+5 codewords)!
+fn try_z5_aug2 to ulong
+  no = get g_no 0
+  cn = ulong 0
+  for p ulong no bound 65001
+    if eq ulong get in_s p 0
+      if eq ulong get blk_n p 1
+        if eq ulong get orb_sz p 5
+          if lt cn 1024
+            put aug_c1 cn uint p
+            cn = add cn 1
+          end
+        end
+      end
+    end
+  end
+  if eq cn 0
+    ret 0
+  end
+  lim = cn
+  if gt lim 48
+    lim = ulong 48
+  end
+  st = rem rng_next cn
+  for t ulong lim bound 49
+    a0 = ulong get aug_c1 rem add st t cn
+    if eq ulong get blk_n a0 1
+      u0 = ulong get blk_x a0
+      if eq ulong get orb_sz u0 5
+        m0 = get g_cur_m 0
+        rem_orb_by_id u0
+        add_orb a0
+        if eq try_orb_improve 1
+          if gt get g_cur_m 0 m0
+            ret 1
+          end
+        end
+        if eq try_orb_1for2 1
+          if gt get g_cur_m 0 m0
+            ret 1
+          end
+        end
+        note Undo if no strict gain!
+        rem_orb_by_id a0
+        add_orb u0
+      end
+    end
+  end
+  ret 0
+end
+
+fn do_orb_plateau to void
+  no = get g_no 0
+  cn = ulong 0
+  for p ulong no bound 65001
+    if eq ulong get in_s p 0
+      if eq ulong get blk_w p ulong get orb_sz p
+        put cand_lst cn uint p
+        cn = add cn 1
+      end
+    end
+  end
+  if eq cn 0
+    ret
+  end
+  evict_and_add_orb ulong get cand_lst rem rng_next cn
+end
+
+fn do_orb_kick k ulong to void
+  for r ulong k bound 33
+    sn = get g_sn 0
+    if eq sn 0
+      ret
+    end
+    rem_orb_at rem rng_next sn
+  end
+  greedy_fill_orbs
+end
+
+fn write_word_32 w ulong to void
+  for b ulong 32 bound 33
+    bit = and shr w sub 31 b 1
+    wput uchar add 48 bit
+  end
+  wput uchar 10
+end
+
+fn verify_and_save_z5 it ulong to void
+  if le get g_cur_m 0 get g_best_m 0
+    ret
+  end
+  m = ulong 0
+  sn = get g_sn 0
+  for i ulong sn bound 257
+    p = ulong get s_lst i
+    sp = ulong get orb_sz p
+    bp = mul p 5
+    for k ulong sp bound 6
+      put full_cw m get orb_w add bp k
+      m = add m 1
+    end
+  end
+  for i ulong m bound 1025
+    wi = ulong get full_cw i
+    if ne popcnt32 wi 15
+      ret
+    end
+    j = add i 1
+    while lt j m bound 1025
+      if lt popcnt32 xor wi ulong get full_cw j 12
+        ret
+      end
+      j = add j 1
+    end
+  end
+  put g_best_m 0 m
+  for i ulong m bound 1025
+    put best_cw i get full_cw i
+  end
+  pl = get outplen 0
+  if gt pl 0
+    put wpos 0 0
+    for i ulong m bound 1025
+      write_word_32 ulong get best_cw i
+    end
+    fd = int fopen outpath 0 pl 577 420
+    if ge fd 0
+      nw = write fd wbuf 0 get wpos 0
+      sc = fclose fd
+    end
+  end
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_hit
+  odec m
+  ostr s_ko
+  odec sn
+  ostr s_it
+  odec it
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+end
+
+fn main to int
+  init_pop16
+  init_frob_perm
+  init_z5_masks
+  put g_t0 0 monons
+  put g_exp 0 parse_u64_arg 1 7
+  put g_rng 0 parse_u64_arg 2 330101
+  put g_miters 0 parse_u64_arg 3 8000
+  put outplen 0 read_out_arg 4
+  put g_cidx 0 parse_u64_arg 5 0
+  put g_maxdc 0 parse_u64_arg 6 4
+  put g_sn 0 0
+  put g_cur_m 0 0
+  put g_best_m 0 0
+
+  build_ab_c11 get g_exp 0
+  build_quotient_10
+  find_good_527_cosets
+  s0 = find_z5_inv_s0_by_idx get g_cidx 0
+  build_z5_u528 s0
+
+  n1 = ulong 0
+  n5 = ulong 0
+  no = get g_no 0
+  for i ulong no bound 65001
+    if eq ulong get orb_sz i 1
+      n1 = add n1 1
+    else
+      n5 = add n5 1
+    end
+  end
+  ostr s_init
+  odec get g_exp 0
+  ostr s_s0
+  ohex32 s0
+  ostr s_no
+  odec no
+  ostr s_f1
+  odec n1
+  ostr s_o5
+  odec n5
+  ostr s_nl
+  oflush
+
+  note Seed with core572 orbits first!
+  for p ulong no bound 65001
+    if eq ulong get blk_n p 0
+      if lt p 130
+        add_orb p
+      end
+    end
+  end
+  greedy_fill_orbs
+  verify_and_save_z5 0
+
+  mit = get g_miters 0
+  for it ulong mit bound 200001
+    imp = ulong 1
+    while eq imp 1 bound 64
+      imp = try_orb_improve
+      if eq imp 1
+        verify_and_save_z5 it
+      else
+        imp = try_orb_1for2
+        if eq imp 1
+          verify_and_save_z5 it
+        else
+          if ge get g_cur_m 0 637
+            imp = try_z5_aug2
+            if eq imp 1
+              verify_and_save_z5 it
+            end
+          end
+        end
+      end
+    end
+    if eq rem it 10 0
+      do_orb_kick add 2 rem rng_next 8
+      verify_and_save_z5 it
+    else
+      do_orb_plateau
+      verify_and_save_z5 it
+    end
+  end
+
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_fin
+  odec get g_best_m 0
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+  ret 0
+end

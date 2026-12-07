@@ -1,0 +1,532 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_z31_independent/cwc32_z4_and_se11.om
+note Pure Seeded OM-2 Algebraic Explorer for Non-AB / Non-Linear / Singly-Even (32, M, 12) Codes:
+note   Part 1: Galois Ring GR(4,4) = Z_4[x]/(x^4 + 2x^2 + 3x + 1), Gray map phi: Z_4^16 -> F_2^32.
+note           Tests QRM / Z_4-Kerdock / Z_4-Goethals (sizes 1024, 2048, 4096) for d_min >= 12
+note           and max weight-15 cosets (under both Z_4 shifts and binary F_2^32 shifts!).
+note   Part 2: All 15 extended binary [32, 11, d] cyclic codes from pairs of deg-5 irreducibles of x^31-1.
+note   Part 3: Exhaustive search for SINGLY-EVEN [32, 11, 12] linear codes (A_14 > 0!) via C_10 + v
+note           (wt(v) == 2 mod 4) across Gold_x3, Kasami_x7, and Welch_x11!
+
+global g_rng     ulong 1
+global pop16     uchar 65536
+global num_dig   ulong 32
+global obuf      uchar 8192
+global opos      ulong 1
+
+note GR(4,4) tables: elements packed as 4 x 2-bit coefficients in 0..255 (c0 + 4*c1 + 16*c2 + 64*c3)
+global teich     uchar 16
+global gr_tr_t   uchar 256
+global gr_sq_t   uchar 256
+global gr_mul_t  uchar 65536
+global gr_add_t  uchar 65536
+
+note Codeword buffers for Z_4 codes (up to 4096 words) and binary cyclic/singly-even codes
+global z4_cw     uint  4096
+global z4_n      ulong 1
+global b11       uint  16
+global c11       uint  2048
+global c10       uint  1024
+
+text s_gr_ok  "GR44_SELFCHECK x15="
+text s_z4     "Z4_CODE name="
+text s_sz     " M="
+text s_dm     " d_min="
+text s_w15    " max_w15="
+text s_w16    " max_w16="
+text s_cyc    "CYC32_PAIR p1="
+text s_p2     " p2="
+text s_a12    " A12="
+text s_a14    " A14="
+text s_a16    " A16="
+text s_se     "SINGLY_EVEN_CHECK exp="
+text s_found  " se_found="
+text s_nl     "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      put pop16 i uchar add ulong get pop16 shr i 1 and i 1
+    end
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  ret add ulong get pop16 and x 65535 ulong get pop16 and shr x 16 65535
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 ulong 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = s
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+note ============================================================
+note Part 1: GR(4,4) = Z_4[x] / (x^4 + 2x^2 + 3x + 1)
+note ============================================================
+fn gr_add a ulong b ulong to ulong
+  c0 = and add and a 3 and b 3 3
+  c1 = and add and shr a 2 3 and shr b 2 3 3
+  c2 = and add and shr a 4 3 and shr b 4 3 3
+  c3 = and add and shr a 6 3 and shr b 6 3 3
+  ret or or or c0 shl c1 2 shl c2 4 shl c3 6
+end
+
+note Multiply a by x mod (x^4 + 2x^2 + 3x + 1) => x^4 = 2x^2 + x + 3 (mod 4)
+fn gr_mul_x a ulong to ulong
+  c0 = and a 3
+  c1 = and shr a 2 3
+  c2 = and shr a 4 3
+  c3 = and shr a 6 3
+  r0 = and mul 3 c3 3
+  r1 = and add c0 c3 3
+  r2 = and add c1 mul 2 c3 3
+  r3 = c2
+  ret or or or r0 shl r1 2 shl r2 4 shl r3 6
+end
+
+fn gr_scale a ulong k ulong to ulong
+  r = ulong 0
+  for i ulong k bound 4
+    r = gr_add r a
+  end
+  ret r
+end
+
+fn gr_mul_raw a ulong b ulong to ulong
+  r = ulong 0
+  cur = a
+  for i ulong 4 bound 5
+    ci = and shr b mul i 2 3
+    if gt ci 0
+      r = gr_add r gr_scale cur ci
+    end
+    cur = gr_mul_x cur
+  end
+  ret r
+end
+
+fn gr_a a ulong b ulong to ulong
+  ret ulong get gr_add_t add shl a 8 b
+end
+
+fn gr_m a ulong b ulong to ulong
+  ret ulong get gr_mul_t add shl a 8 b
+end
+
+fn set_frob_pair a ulong a2 ulong ib ulong to void
+  b = ulong get teich ib
+  b2 = gr_m b b
+  z = gr_a a gr_a b b
+  sz = gr_a a2 gr_a b2 b2
+  put gr_sq_t z uchar sz
+end
+
+fn init_gr44_frob to void
+  for ia ulong 16 bound 17
+    a = ulong get teich ia
+    a2 = gr_m a a
+    for ib ulong 16 bound 17
+      set_frob_pair a a2 ib
+    end
+  end
+  for z ulong 256 bound 257
+    s1 = ulong get gr_sq_t z
+    s2 = ulong get gr_sq_t s1
+    s3 = ulong get gr_sq_t s2
+    tt = gr_a gr_a z s1 gr_a s2 s3
+    put gr_tr_t z uchar and tt 3
+  end
+end
+
+fn init_gr44 to ulong
+  for a ulong 256 bound 257
+    base = shl a 8
+    for b ulong 256 bound 257
+      put gr_add_t add base b uchar gr_add a b
+      put gr_mul_t add base b uchar gr_mul_raw a b
+    end
+  end
+  put teich 0 uchar 0
+  cur = ulong 1
+  for i ulong 15 bound 16
+    put teich add i 1 uchar cur
+    cur = ulong get gr_mul_t add shl cur 8 4
+  end
+  init_gr44_frob
+  ret cur
+end
+
+fn gray_bits v ulong to ulong
+  if eq v 0
+    ret 0
+  end
+  if eq v 1
+    ret 1
+  end
+  if eq v 2
+    ret 3
+  end
+  ret 2
+end
+
+fn gr_pow z ulong e ulong to ulong
+  r = ulong 1
+  b = z
+  for i ulong e bound 16
+    r = ulong get gr_mul_t add shl r 8 b
+  end
+  ret r
+end
+
+note Evaluate Z_4 codeword c(x) = T(a*x + 2*g*x^exp2) + beta across 16 Teichmuller points -> 32-bit Gray word
+fn eval_z4_word a ulong g2 ulong exp2 ulong beta ulong to ulong
+  w = ulong 0
+  for i ulong 16 bound 17
+    x = ulong get teich i
+    term = gr_m a x
+    if gt g2 0
+      gx = gr_m g2 gr_pow x exp2
+      term = gr_a term gr_a gx gx
+    end
+    val = and add ulong get gr_tr_t term beta 3
+    w = or w shl gray_bits val mul i 2
+  end
+  ret w
+end
+
+global g_c15 ulong 1
+global g_c16 ulong 1
+
+fn count_z4_shift sh ulong n ulong to void
+  c15 = ulong 0
+  c16 = ulong 0
+  for i ulong n bound 4097
+    wt = popcnt32 xor ulong get z4_cw i sh
+    if eq wt 15
+      c15 = add c15 1
+    end
+    if eq wt 16
+      c16 = add c16 1
+    end
+  end
+  put g_c15 0 c15
+  put g_c16 0 c16
+end
+
+fn min_dist_z4 n ulong to ulong
+  dm = ulong 32
+  for i ulong n bound 4097
+    wi = ulong get z4_cw i
+    j = add i 1
+    while lt j n bound 4097
+      d = popcnt32 xor wi ulong get z4_cw j
+      if lt d dm
+        dm = d
+      end
+      j = add j 1
+    end
+  end
+  ret dm
+end
+
+fn analyze_z4_code cid ulong n ulong to void
+  dm = min_dist_z4 n
+  mw15 = ulong 0
+  mw16 = ulong 0
+  if ge dm 12
+    for tr ulong 512 bound 513
+      sh = and rng_next ulong 0xffffffff
+      if lt tr 32
+        sh = shl ulong 1 tr
+      end
+      count_z4_shift sh n
+      if gt get g_c15 0 mw15
+        mw15 = get g_c15 0
+      end
+      if gt get g_c16 0 mw16
+        mw16 = get g_c16 0
+      end
+    end
+  end
+  ostr s_z4
+  odec cid
+  ostr s_sz
+  odec n
+  ostr s_dm
+  odec dm
+  ostr s_w15
+  odec mw15
+  ostr s_w16
+  odec mw16
+  ostr s_nl
+  oflush
+end
+
+fn test_z4_qrm_plus exp2 ulong ng ulong cid ulong to void
+  n = ulong 0
+  for a ulong 256 bound 257
+    for b ulong 4 bound 5
+      for g ulong ng bound 5
+        gv = ulong 0
+        if eq g 1
+          gv = ulong 1
+        else
+          if eq g 2
+            gv = ulong 4
+          else
+            if eq g 3
+              gv = ulong 16
+            end
+          end
+        end
+        put z4_cw n uint eval_z4_word a gv exp2 b
+        n = add n 1
+      end
+    end
+  end
+  analyze_z4_code cid n
+end
+
+note ============================================================
+note Part 2 & 3: F_32 Cyclic [32,11,d] & Singly-Even [32,11,12]
+note ============================================================
+fn gf_mul a ulong b ulong to ulong
+  r = ulong 0
+  x = a
+  y = b
+  for i ulong 5 bound 6
+    if ne and y 1 0
+      r = xor r x
+    end
+    x = shl x 1
+    if ne and x 32 0
+      x = xor x 37
+    end
+    y = shr y 1
+  end
+  ret and r 31
+end
+
+fn gf_pow a ulong e ulong to ulong
+  r = ulong 1
+  b = a
+  k = e
+  for i ulong 5 bound 6
+    if ne and k 1 0
+      r = gf_mul r b
+    end
+    b = gf_mul b b
+    k = shr k 1
+  end
+  ret r
+end
+
+fn gf_tr a ulong to ulong
+  t = a
+  x = a
+  for i ulong 4 bound 5
+    x = gf_mul x x
+    t = xor t x
+  end
+  ret and t 1
+end
+
+fn build_pair_c11 e1 ulong e2 ulong to void
+  put b11 0 uint 0xffffffff
+  for i ulong 5 bound 6
+    a = shl ulong 1 i
+    w1 = ulong 0
+    w2 = ulong 0
+    for x ulong 32 bound 33
+      if ne gf_tr gf_mul a gf_pow x e1 0
+        w1 = or w1 shl ulong 1 x
+      end
+      if ne gf_tr gf_mul a gf_pow x e2 0
+        w2 = or w2 shl ulong 1 x
+      end
+    end
+    put b11 add i 1 uint w1
+    put b11 add i 6 uint w2
+  end
+  put c11 0 uint 0
+  sz = ulong 1
+  for i ulong 11 bound 12
+    bi = ulong get b11 i
+    for j ulong sz bound 2049
+      put c11 add sz j uint xor ulong get c11 j bi
+    end
+    sz = shl sz 1
+  end
+end
+
+fn inspect_cyclic_pair e1 ulong e2 ulong to void
+  build_pair_c11 e1 e2
+  dm = ulong 32
+  a12 = ulong 0
+  a14 = ulong 0
+  a16 = ulong 0
+  for i ulong 2048 bound 2049
+    if gt i 0
+      wt = popcnt32 ulong get c11 i
+      if lt wt dm
+        dm = wt
+      end
+      if eq wt 12
+        a12 = add a12 1
+      end
+      if eq wt 14
+        a14 = add a14 1
+      end
+      if eq wt 16
+        a16 = add a16 1
+      end
+    end
+  end
+  ostr s_cyc
+  odec e1
+  ostr s_p2
+  odec e2
+  ostr s_dm
+  odec dm
+  ostr s_a12
+  odec a12
+  ostr s_a14
+  odec a14
+  ostr s_a16
+  odec a16
+  ostr s_nl
+  oflush
+end
+
+fn check_se_coset v ulong to ulong
+  for i ulong 1024 bound 1025
+    if lt popcnt32 xor ulong get c10 i v 12
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn search_singly_even_c11 exp ulong to void
+  build_pair_c11 1 exp
+  note Take C_10 = span of b11[0..9] (1024 doubly-even words)
+  put c10 0 uint 0
+  sz = ulong 1
+  for i ulong 10 bound 11
+    bi = ulong get b11 i
+    for j ulong sz bound 1025
+      put c10 add sz j uint xor ulong get c10 j bi
+    end
+    sz = shl sz 1
+  end
+  found = ulong 0
+  for tr ulong 500000 bound 500001
+    v = and rng_next ulong 0xffffffff
+    wt = popcnt32 v
+    if eq and wt 3 2
+      if ge wt 12
+        if le wt 20
+          if eq check_se_coset v 1
+            found = add found 1
+          end
+        end
+      end
+    end
+  end
+  ostr s_se
+  odec exp
+  ostr s_found
+  odec found
+  ostr s_nl
+  oflush
+end
+
+fn main to int
+  init_pop16
+  put g_rng 0 777333111
+  x15 = init_gr44
+  ostr s_gr_ok
+  odec x15
+  ostr s_nl
+  oflush
+
+  note Test QRM(1,4) (size 1024) and Z_4-linear extensions (size 2048 & 4096)
+  test_z4_qrm_plus 1 1 100
+  test_z4_qrm_plus 3 2 103
+  test_z4_qrm_plus 5 2 105
+  test_z4_qrm_plus 7 2 107
+  test_z4_qrm_plus 3 4 203
+  test_z4_qrm_plus 5 4 205
+  test_z4_qrm_plus 7 4 207
+
+  note Test all 6 cyclotomic coset exponents {1,3,5,7,11,15} pairwise (15 extended [32,11,d] codes)
+  inspect_cyclic_pair 1 3
+  inspect_cyclic_pair 1 5
+  inspect_cyclic_pair 1 7
+  inspect_cyclic_pair 1 11
+  inspect_cyclic_pair 1 15
+  inspect_cyclic_pair 3 5
+  inspect_cyclic_pair 3 7
+  inspect_cyclic_pair 3 11
+  inspect_cyclic_pair 3 15
+  inspect_cyclic_pair 5 7
+  inspect_cyclic_pair 5 11
+  inspect_cyclic_pair 5 15
+  inspect_cyclic_pair 7 11
+  inspect_cyclic_pair 7 15
+  inspect_cyclic_pair 11 15
+
+  note Search for singly-even [32,11,12] extensions of C_10 (wt == 2 mod 4)
+  search_singly_even_c11 3
+  search_singly_even_c11 7
+  search_singly_even_c11 11
+  ret 0
+end

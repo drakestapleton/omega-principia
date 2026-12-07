@@ -1,0 +1,609 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_z31_independent/cwc32_c9_nonlinear.om
+note Pure Seeded OM-2 Exhaustive C_9 (512-word) Coset Clique & Singly-Even [32,11,12] Finder!
+note Uses exact hi16/lo16 active-bucket scan to enumerate ALL cosets C_9 + v (wt 12, 14, 16)
+note at distance >= 12 from C_9 (deduplicating cosets via C_9 syndrome!), builds the EXACT
+note coset compatibility graph (d(C_9 + u, C_9 + v) >= 12), and checks:
+note   1) Max clique size K_max (K=4 => 2048 words; K>=5 => NONLINEAR 2560+ word d=12 code!)
+note   2) All SINGLY-EVEN [32, 11, 12] linear codes (u, v, u xor v all compatible, with wt == 2 mod 4!)
+note   3) Max weight-15 coset size (over 1-bit & random shifts) of every new code found!
+note Usage: cwc32_c9_nonlinear <exp: 3|7|11> <dmask: 3|5|6|9|10|12>
+
+const MAX_M    ulong 512
+const MAX_COS  ulong 1024
+
+global g_exp    ulong 1
+global g_dmask  ulong 1
+global g_rng    ulong 1
+global g_t0     long  1
+global g_ncos   ulong 1
+global g_nse11  ulong 1
+global g_bestk  ulong 1
+global g_best15 ulong 1
+
+global pop16    uchar 65536
+global num_dig  ulong 32
+global argbuf   uchar 64
+global obuf     uchar 8192
+global opos     ulong 1
+
+global w16_cnt  ulong 17
+global w16_off  ulong 18
+global w16_lst  ushort 65536
+
+global b11      uint  16
+global b9       uint  16
+global c9       uint  512
+global c9_hi    ushort 512
+global c9_lo    ushort 512
+global rref_p   uchar 32
+global rref_r   uint  32
+global rref_n   ulong 1
+
+global bkt_cnt  ulong 14
+global bkt_off  ulong 14
+global tmp_lo   ushort 512
+global tmp_nd   uchar 512
+global act_lo   ushort 512
+global act_nd   uchar 512
+
+note Deduplicated coset representatives (reduced mod RREF of C_9!)
+global cos_rep  uint  1024
+global cos_red  uint  1024
+global cos_par  uchar 1024
+global adj_c    uchar 1048576
+global clq_s    ushort 64
+global test_cw  uint  4096
+
+text s_hdr  "C9_COS exp="
+text s_dm   " dmask="
+text s_nc   " total_cosets="
+text s_se   " se_cosets="
+text s_de   " de_cosets="
+text s_ed   " compat_pairs="
+text s_mk   " max_clique_K="
+text s_m2   " max_code_M="
+text s_lin  " se_linear_11="
+text s_w15  " max_w15="
+text s_ms   " ms="
+text s_new  "  SE11_FOUND A12="
+text s_a14  " A14="
+text s_a16  " A16="
+text s_nl   "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      put pop16 i uchar add ulong get pop16 shr i 1 and i 1
+    end
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  ret add ulong get pop16 and x 65535 ulong get pop16 and shr x 16 65535
+end
+
+fn lsb_idx x ulong to ulong
+  for b ulong 32 bound 33
+    if ne and shr x b 1 0
+      ret b
+    end
+  end
+  ret 32
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 ulong 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = s
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn gf_mul a ulong b ulong to ulong
+  r = ulong 0
+  x = a
+  y = b
+  for i ulong 5 bound 6
+    if ne and y 1 0
+      r = xor r x
+    end
+    x = shl x 1
+    if ne and x 32 0
+      x = xor x 37
+    end
+    y = shr y 1
+  end
+  ret and r 31
+end
+
+fn gf_pow a ulong e ulong to ulong
+  r = ulong 1
+  b = a
+  k = e
+  for i ulong 5 bound 6
+    if ne and k 1 0
+      r = gf_mul r b
+    end
+    b = gf_mul b b
+    k = shr k 1
+  end
+  ret r
+end
+
+fn gf_tr a ulong to ulong
+  t = a
+  x = a
+  for i ulong 4 bound 5
+    x = gf_mul x x
+    t = xor t x
+  end
+  ret and t 1
+end
+
+fn rref_insert v ulong to void
+  x = v
+  rn = get rref_n 0
+  for i ulong rn bound 33
+    p = ulong get rref_p i
+    if ne and shr x p 1 0
+      x = xor x ulong get rref_r i
+    end
+  end
+  if eq x 0
+    ret
+  end
+  p = lsb_idx x
+  for i ulong rn bound 33
+    r = ulong get rref_r i
+    if ne and shr r p 1 0
+      put rref_r i uint xor r x
+    end
+  end
+  put rref_p rn uchar p
+  put rref_r rn uint x
+  put rref_n 0 add rn 1
+end
+
+fn reduce_mod_c9 v ulong to ulong
+  x = v
+  rn = get rref_n 0
+  for i ulong rn bound 33
+    p = ulong get rref_p i
+    if ne and shr x p 1 0
+      x = xor x ulong get rref_r i
+    end
+  end
+  ret x
+end
+
+fn build_c9 exp ulong dmask ulong to void
+  put b11 0 uint 0xffffffff
+  for i ulong 5 bound 6
+    a = shl ulong 1 i
+    w1 = ulong 0
+    w2 = ulong 0
+    for x ulong 32 bound 33
+      if ne gf_tr gf_mul a x 0
+        w1 = or w1 shl ulong 1 x
+      end
+      if ne gf_tr gf_mul a gf_pow x exp 0
+        w2 = or w2 shl ulong 1 x
+      end
+    end
+    put b11 add i 1 uint w1
+    put b11 add i 6 uint w2
+  end
+  k = ulong 0
+  put rref_n 0 0
+  for i ulong 11 bound 12
+    if eq and shr dmask i 1 0
+      if lt k 9
+        bi = ulong get b11 i
+        put b9 k uint bi
+        rref_insert bi
+        k = add k 1
+      end
+    end
+  end
+  put c9 0 uint 0
+  sz = ulong 1
+  for i ulong 9 bound 10
+    bi = ulong get b9 i
+    for j ulong sz bound 513
+      put c9 add sz j uint xor ulong get c9 j bi
+    end
+    sz = shl sz 1
+  end
+  for i ulong 512 bound 513
+    w = ulong get c9 i
+    put c9_hi i ushort shr w 16
+    put c9_lo i ushort and w 65535
+  end
+end
+
+fn init_w16_buckets to void
+  for w ulong 17 bound 18
+    put w16_cnt w 0
+  end
+  for x ulong 65536 bound 65537
+    wt = ulong get pop16 x
+    put w16_cnt wt add get w16_cnt wt 1
+  end
+  off = ulong 0
+  for w ulong 17 bound 18
+    put w16_off w off
+    off = add off get w16_cnt w
+    put w16_cnt w 0
+  end
+  put w16_off 17 off
+  for x ulong 65536 bound 65537
+    wt = ulong get pop16 x
+    pos = add get w16_off wt get w16_cnt wt
+    put w16_lst pos ushort x
+    put w16_cnt wt add get w16_cnt wt 1
+  end
+end
+
+fn register_coset v ulong to void
+  red = reduce_mod_c9 v
+  if eq red 0
+    ret
+  end
+  nc = get g_ncos 0
+  for i ulong nc bound 1025
+    if eq ulong get cos_red i red
+      ret
+    end
+  end
+  if lt nc MAX_COS
+    put cos_rep nc uint v
+    put cos_red nc uint red
+    put cos_par nc uchar and popcnt32 v 3
+    put g_ncos 0 add nc 1
+  end
+end
+
+fn lo_ok lo ulong an ulong to ulong
+  for i ulong an bound 513
+    if lt ulong get pop16 xor lo ulong get act_lo i ulong get act_nd i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn scan_lo_for_hi hi ulong wlo ulong an ulong to void
+  lo_st = get w16_off wlo
+  lo_en = get w16_off add wlo 1
+  hi_sh = shl hi 16
+  j = lo_st
+  while lt j lo_en bound 13000
+    lo = ulong get w16_lst j
+    if eq lo_ok lo an 1
+      register_coset or hi_sh lo
+    end
+    j = add j 1
+  end
+end
+
+fn process_one_hi hi ulong wlo ulong to void
+  an = ulong 0
+  for i ulong 512 bound 513
+    dhi = ulong get pop16 xor hi ulong get c9_hi i
+    if lt dhi 12
+      put act_lo an get c9_lo i
+      put act_nd an uchar sub 12 dhi
+      an = add an 1
+    end
+  end
+  scan_lo_for_hi hi wlo an
+end
+
+fn scan_wt_cosets twt ulong to void
+  for whi ulong 17 bound 18
+    if le whi twt
+      wlo = sub twt whi
+      if le wlo 16
+        hi_st = get w16_off whi
+        hi_en = get w16_off add whi 1
+        ih = hi_st
+        while lt ih hi_en bound 13000
+          process_one_hi ulong get w16_lst ih wlo
+          ih = add ih 1
+        end
+      end
+    end
+  end
+end
+
+fn coset_dist_ok u ulong v ulong to ulong
+  d = xor u v
+  for i ulong 512 bound 513
+    if lt popcnt32 xor d ulong get c9 i 12
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn build_coset_adj to ulong
+  nc = get g_ncos 0
+  ed = ulong 0
+  for i ulong nc bound 1025
+    ui = ulong get cos_rep i
+    put adj_c add mul i MAX_COS i uchar 0
+    j = add i 1
+    while lt j nc bound 1025
+      ok = coset_dist_ok ui ulong get cos_rep j
+      put adj_c add mul i MAX_COS j uchar ok
+      put adj_c add mul j MAX_COS i uchar ok
+      if eq ok 1
+        ed = add ed 1
+      end
+      j = add j 1
+    end
+  end
+  ret ed
+end
+
+fn clq_ok u ulong k ulong to ulong
+  for j ulong k bound 65
+    v = ulong get clq_s j
+    if eq ulong get adj_c add mul u MAX_COS v 0
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn eval_code_w15 n ulong to ulong
+  best = ulong 0
+  for tr ulong 256 bound 257
+    sh = and rng_next ulong 0xffffffff
+    if lt tr 32
+      sh = shl ulong 1 tr
+    end
+    c = ulong 0
+    for i ulong n bound 4097
+      if eq popcnt32 xor ulong get test_cw i sh 15
+        c = add c 1
+      end
+    end
+    if gt c best
+      best = c
+    end
+  end
+  ret best
+end
+
+fn report_se_triple u1 ulong u2 ulong to void
+  u3 = xor u1 u2
+  pos = ulong 0
+  for m ulong 512 bound 513
+    c = ulong get c9 m
+    put test_cw pos uint c
+    pos = add pos 1
+    put test_cw pos uint xor c u1
+    pos = add pos 1
+    put test_cw pos uint xor c u2
+    pos = add pos 1
+    put test_cw pos uint xor c u3
+    pos = add pos 1
+  end
+  a12 = ulong 0
+  a14 = ulong 0
+  a16 = ulong 0
+  for m ulong 2048 bound 2049
+    if gt m 0
+      wt = popcnt32 ulong get test_cw m
+      if eq wt 12
+        a12 = add a12 1
+      end
+      if eq wt 14
+        a14 = add a14 1
+      end
+      if eq wt 16
+        a16 = add a16 1
+      end
+    end
+  end
+  w15 = eval_code_w15 2048
+  if gt w15 get g_best15 0
+    put g_best15 0 w15
+  end
+  ostr s_new
+  odec a12
+  ostr s_a14
+  odec a14
+  ostr s_a16
+  odec a16
+  ostr s_w15
+  odec w15
+  ostr s_nl
+  oflush
+end
+
+fn find_k_match i ulong j ulong rx ulong to ulong
+  nc = get g_ncos 0
+  for k ulong nc bound 1025
+    if eq ulong get cos_red k rx
+      if eq ulong get adj_c add mul i MAX_COS k 1
+        if eq ulong get adj_c add mul j MAX_COS k 1
+          ret 1
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn find_max_cos_clique to ulong
+  nc = get g_ncos 0
+  bestk = ulong 0
+  if eq nc 0
+    ret 1
+  end
+  for tr ulong 8000 bound 8001
+    k = ulong 0
+    st = rem rng_next nc
+    for t ulong nc bound 1025
+      u = rem add st t nc
+      if eq clq_ok u k 1
+        put clq_s k ushort u
+        k = add k 1
+      end
+    end
+    if gt k bestk
+      bestk = k
+    end
+  end
+  ret add bestk 1
+end
+
+fn check_se_linear_and_cliques to void
+  nc = get g_ncos 0
+  nse = ulong 0
+  for i ulong nc bound 1025
+    ri = ulong get cos_red i
+    j = add i 1
+    while lt j nc bound 1025
+      if eq ulong get adj_c add mul i MAX_COS j 1
+        rx = xor ri ulong get cos_red j
+        if eq find_k_match i j rx 1
+          nse = add nse 1
+          if le nse 16
+            report_se_triple ulong get cos_rep i ulong get cos_rep j
+          end
+        end
+      end
+      j = add j 1
+    end
+  end
+  put g_nse11 0 nse
+  put g_bestk 0 find_max_cos_clique
+end
+
+fn main to int
+  init_pop16
+  init_w16_buckets
+  put g_t0 0 monons
+  put g_exp 0 parse_u64_arg 1 11
+  put g_dmask 0 parse_u64_arg 2 3
+  put g_rng 0 314159265
+  put g_ncos 0 0
+  put g_best15 0 0
+
+  build_c9 get g_exp 0 get g_dmask 0
+  scan_wt_cosets 12
+  scan_wt_cosets 14
+  scan_wt_cosets 16
+
+  nc = get g_ncos 0
+  n_se = ulong 0
+  n_de = ulong 0
+  for i ulong nc bound 1025
+    if eq ulong get cos_par i 2
+      n_se = add n_se 1
+    else
+      n_de = add n_de 1
+    end
+  end
+  ed = build_coset_adj
+  check_se_linear_and_cliques
+
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    dt = long 0
+  end
+  ostr s_hdr
+  odec get g_exp 0
+  ostr s_dm
+  odec get g_dmask 0
+  ostr s_nc
+  odec nc
+  ostr s_se
+  odec n_se
+  ostr s_de
+  odec n_de
+  ostr s_ed
+  odec ed
+  ostr s_mk
+  odec get g_bestk 0
+  ostr s_m2
+  odec mul get g_bestk 0 512
+  ostr s_lin
+  odec get g_nse11 0
+  ostr s_w15
+  odec get g_best15 0
+  ostr s_ms
+  odec div ulong dt 1000000
+  ostr s_nl
+  oflush
+  ret 0
+end

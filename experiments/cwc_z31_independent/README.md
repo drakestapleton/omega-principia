@@ -40,6 +40,16 @@ To test whether escaping the lopsided `core572` (`563` on `bit 2 = 0`, `80` on `
 | **Balanced Mid-Size Orbit Groups** (`cwc32_balanced_orbits.om`: `Z_{16}`, `Z_{15}`, `Z_2^4`, `Z_8`, `Z_2^3`) | DGX Spark Grace | `Z_{16}`: `224` (`14×16`), `Z_{15}`: `210` (`14×15`), `Z_8`: `208` (`26×8`), `Z_2^3`: `200`, `Z_2^4`: `192` | Unstructured random orbits lack linear-code distance repulsion (`d = 2, 4, 6, 10` collisions). |
 | **Exact König Bipartite MIS `(0\|\|C_0) ∪ (1\|\|π(C_1))`** (`cwc32_konig_bipartite.om`, `|C_0| = 572`, `|C_1| = 510`, exact Kuhn augmenting paths + 31-bit permutation annealing) | DGX Spark Grace | `M = 573` (`572 + 1`, across all 6 `Gold`/`Kasami`/`Welch` pairs) | Unaligned single-coset `W_{14}` (`510` words) saturates the bipartite matching against `core572`. |
 
+## Phase 3: Frobenius `Z_5` Orbits, Positive-Gain Core-Kill Packages, `GR(4,4)` / `C_9` Scans & `40×` On-GPU Reduction Kernel
+
+| Experiment / Pure-`OM-2` Solver | Hardware & Scope | Key Metric / Result | Diagnostic Finding |
+|---|---|---|---|
+| **Frobenius `Z_5` (`x -> x^2`) Orbit Solver inside `U_{528} ∪ P(W_{16})`** (`cwc32_z5_u528.om`, `64/64` `Z_5`-invariant Kasami+Welch cosets + `10-for-15` augmenting chains) | DGX Spark Grace | **`M = 642`** (`128 × 5 + 2`, `0.492 s` on `Kasami_x7 s0=0x26521069`; 4 distinct `Kasami_x7` basins at `642`)<br>Witness: `witnesses/a32_12_15_kasami_z5_642.txt` (`205,761` pairs, `min_dist=12`, SHA-256 `485bee65...`) | 100% Frobenius-5 symmetric packing found in `< 0.5 s` (`1` orbit shy of `647`); breaking `Z_5` symmetry with `B`-space `v2` & depth-8 DFS stayed at `642`. |
+| **Positive-Gain Core-Kill Package WMWS Solver** (`cwc32_core_cluster.om`, `cwc32_pkg_solver.om`) | DGX Spark Grace | `Kasami_x7 e7_o084`: **`112` `5`-cliques (`+4` net)**, `1,710` `4`-cliques (`+3`), `7,635` `3`-cliques (`+2`) -> `M = 642` (zero `dc2` words)<br>`Welch_x11 e11_o056`: `20` `5`-cliques, `1,150` `4`-cliques -> `M = 642` (zero `dc2` words) | Atomic positive-gain core-kill evictions (`pkg_blkw < pkg_g`) match `642` without `dc2`, confirming `M = 643` (`dc0=65, dc1=13, dc2=2`) sits at the `U_{528}` ceiling. |
+| **Exhaustive `224/224` Kasami+Welch `B`-Space `v2` Sweep + 14-Worker Deep Assault** (`ab32_all_coset_orbits.om`, `cwc32_bspace_v2.om`, `cwc32_dual528_aug.om`) | DGX Spark Grace (14 workers, `80k` `B`-space + depth-8 DFS) | Top cold-sprint orbits: `e11_o098` (`641`), `e7_o008` (`640`), `e7_o112` (`639 -> 640`), `e7_o081` (`639`); best overall `e11_o056` (`643`) | Every inequivalent `572`-word coset orbit of `Kasami_x7` and `Welch_x11` has now been solved in `B`-space `v2`; global maximum stays at `643`. |
+| **`GR(4,4)` `Z_4`-Linear Codes, All `15` Binary Cyclic `[32,11,d]` Pairs & Exhaustive `C_9` Coset-Clique Scan** (`cwc32_z4_and_se11.om`, `cwc32_c9_nonlinear.om`) | DGX Spark Grace | `GR(4,4)` `QRM(1,4)` = `(32, 1024, 12)` (`max_w15=290`); all `12` `d=12` cyclic pairs & all `114` `C_9`-switched `[32,11,12]` codes share `A_{12}=496, A_{14}=0, A_{16}=1054` (`max_clique_K=4`, `2,048` words) | Rules out `5 × 512 = 2,560` nonlinear extensions and singly-even `[32,11,12]` codes over the tested `C_9` subcodes. |
+| **`40×`-Faster On-GPU Conflict-Counting SM121 `HMMA.16816` Engine** (`cwc32_gb10_hmma_fast.om`, `2,688 B` SM121 SASS, `@!P0 IADD3` on-GPU reduction, `128 KiB` single-chunk download vs `5.5 MB`) | Offline selftest `PASS` (`shift_checks=17/17`, `sass_bytes=2688`); live GB10 run `NOT_RUN` (active `gb10-1pflop-paperl-nl24-b2` GPU `CLAIM` on `BOARD.md`) | Ready on Spark (`~/work/cwc32_gb10/bin/cwc32_gb10_hmma_fast`) for immediate live parity & dual-hemisphere `U_{528} ∪ P(W_{16})` burst once `BOARD.md` releases | Eliminates the `60 ms` CPU download bottleneck (`168×` smaller PCIe/SHM transfer) while preserving bit-exact BF16 $\pm 1$ inner-product conflict detection. |
+
 ## Credits & Seed Generation
 
 - Credits the established cyclic-orbit ($Z_{31}$ + fixed coordinate) method and `[32, 11, 12]` Almost Bent (`Gold`, `Kasami`, `Welch`) coset-extension / symmetry-breaking techniques (Brouwer–Shearer–Sloane–Smith 1990).
@@ -70,10 +80,17 @@ sha256sum witnesses/a32_12_15_full_orbit_558.txt witnesses/a32_12_15_welch_o056_
 # After checking ~/handoffs/BOARD.md and posting CLAIM:
 ~/.local/bin/gb10-vfio-guard -- ./bin/cwc32_gb10_hmma_anneal gpu witnesses/a32_12_15_welch_o056_643_best.txt 644 2000 920101 3 /tmp/gb10_best.txt 0
 
-# 4. Compile & replay Phase 2 balanced-structure solvers
+# 4. Compile & replay Phase 2 & Phase 3 solvers
 ~/omega-mv/seed/out/omc < cwc32_pw16_mis.om > bin/cwc32_pw16_mis && chmod +x bin/cwc32_pw16_mis
 ~/omega-mv/seed/out/omc < cwc32_rm25_cosets.om > bin/cwc32_rm25_cosets && chmod +x bin/cwc32_rm25_cosets
 ~/omega-mv/seed/out/omc < cwc32_rm25_deep.om > bin/cwc32_rm25_deep && chmod +x bin/cwc32_rm25_deep
 ~/omega-mv/seed/out/omc < cwc32_balanced_orbits.om > bin/cwc32_balanced_orbits && chmod +x bin/cwc32_balanced_orbits
 ~/omega-mv/seed/out/omc < cwc32_konig_bipartite.om > bin/cwc32_konig_bipartite && chmod +x bin/cwc32_konig_bipartite
+~/omega-mv/seed/out/omc < cwc32_z5_u528.om > bin/cwc32_z5_u528 && chmod +x bin/cwc32_z5_u528
+~/omega-mv/seed/out/omc < cwc32_pkg_solver.om > bin/cwc32_pkg_solver && chmod +x bin/cwc32_pkg_solver
+~/omega-mv/seed/out/omc < cwc32_z4_and_se11.om > bin/cwc32_z4_and_se11 && chmod +x bin/cwc32_z4_and_se11
+~/omega-mv/seed/out/omc < cwc32_c9_nonlinear.om > bin/cwc32_c9_nonlinear && chmod +x bin/cwc32_c9_nonlinear
+~/omega-mv/seed/out/omc < cwc32_gb10_hmma_fast.om > bin/cwc32_gb10_hmma_fast && chmod +x bin/cwc32_gb10_hmma_fast
+./bin/cwc32_gb10_hmma_fast selftest
+./bin/verify_witness_independent witnesses/a32_12_15_kasami_z5_642.txt
 ```

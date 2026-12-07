@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/profile.jpg" width="240" alt="omega-principia emblem" /></p>
+
 # Omega Principia (`omega-principia`) — Pure-Omega Mathematical Discovery & Silicon Collider Engine
 
 > **What this unlocks:** Instead of letting AI agents pass informal English prose and unverified claims across a research pipeline, **Omega Principia** (`OMSC01`) turns mathematical discovery, trillion-graph silicon computation, formal **Lean 4** theorem proving, and autonomous DOI publication into one **100% pure seeded Omega (`OM-2`)** engine. Every discovery is cryptographically sealed into a 672-byte binary epistemic capsule (`.omp`) over the Goldilocks prime field $\mathbb{F}_p$ ($p = 2^{64} - 2^{32} + 1$) with `0 sorry`, `0 native_decide`, standard core axioms, and mandatory broken-model negative controls. Translation into formal LaTeX, PDF, `.zenodo.json`, and live Zenodo + alphaXiv publication happens **only** at Stage 9 (`PUBLISH`) after every adversarial and formal gate passes.

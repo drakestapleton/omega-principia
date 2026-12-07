@@ -18,10 +18,12 @@ Model-to-System Link:
       and 0-ULP RNE-optimal equivalence for arbitrary exact dot products in `(-M_17/2, M_17/2)`.
   - Constructive Bezout / Garner CRT reconstruction proved universally (existence, uniqueness, exact signed
     recovery) and specialized directly to `fp64_16p` and `fp64_17p`.
-  - Nine genuine broken-model negative controls (`neg_ctrl_1` .. `neg_ctrl_9`) refuting false hypotheses.
+  - Ten genuine broken-model negative controls (`neg_ctrl_1` .. `neg_ctrl_9`, incl. `3a` & `3b`) refuting false hypotheses.
 
 Hygiene: zero sorry, zero native_decide, zero Mathlib, standard core axioms only.
 -/
+
+set_option maxRecDepth 2048
 
 namespace OMRnsFp64LiveGB10Law
 
@@ -45,7 +47,9 @@ def msbNatFuel : Nat → Nat → Nat
   | fuel + 1, n =>
       if n ≤ 1 then 0 else 1 + msbNatFuel fuel (n / 2)
 
-def msbNat64 (n : Nat) : Nat := msbNatFuel 64 n
+/-- Exact bit-index `floor(log2 n)` for ALL `n < 2^129`, covering the entire 128-bit
+    17-prime RNS dynamic range `(-M_17/2, M_17/2)` (`M_17 < 2^128`) without fuel saturation. -/
+def msbNat128 (n : Nat) : Nat := msbNatFuel 128 n
 
 /-- Round-to-nearest-even right shift by `sh` bits. -/
 def rneShiftRightNat (n sh : Nat) : Nat :=
@@ -57,11 +61,11 @@ def rneShiftRightNat (n sh : Nat) : Nat :=
     let sticky := (n % (2 ^ hb)) != 0
     if half == 1 && (sticky || ((q &&& 1) == 1)) then q + 1 else q
 
-/-- Round nonnegative integer `n` to `sigBits`-bit IEEE-754 RNE integer value. -/
+/-- Round nonnegative integer `n < 2^129` to `sigBits`-bit IEEE-754 RNE integer value. -/
 def roundToSigNat (sigBits n : Nat) : Nat :=
   if n == 0 then 0
   else
-    let h := msbNat64 n
+    let h := msbNat128 n
     if h < sigBits then n
     else
       let sh := (h + 1) - sigBits
@@ -178,7 +182,7 @@ theorem msbNatFuel_bounds {f n : Nat} (hpos : 1 ≤ n) (hlt : n < 2 ^ (f + 1)) :
             rw [Nat.add_comm, Nat.pow_succ, Nat.mul_comm]
           omega
 
-theorem roundToSigNat_exact_of_lt_pow {sig n : Nat} (hs : sig ≥ 1) (hs64 : sig ≤ 64)
+theorem roundToSigNat_exact_of_lt_pow {sig n : Nat} (hs : sig ≥ 1) (hs128 : sig ≤ 128)
     (hn : n < 2 ^ sig) : roundToSigNat sig n = n := by
   unfold roundToSigNat
   by_cases hz : n = 0
@@ -186,8 +190,27 @@ theorem roundToSigNat_exact_of_lt_pow {sig n : Nat} (hs : sig ≥ 1) (hs64 : sig
   · have hne : (n == 0) = false := by
       cases n <;> simp_all
     simp only [hne, Bool.false_eq_true, ↓reduceIte]
-    have hlt : msbNat64 n < sig := msbNatFuel_lt_of_lt_pow hs hs64 hn
+    have hlt : msbNat128 n < sig := msbNatFuel_lt_of_lt_pow hs hs128 hn
     simp [hlt]
+
+/-- Exactness of `msbNat128` across the full 128-bit RNS range (`1 <= n < 2^128`):
+    guarantees `2^(msbNat128 n) <= n < 2^(msbNat128 n + 1)` with zero fuel saturation. -/
+theorem msbNat128_exact_u128 {n : Nat} (hpos : 1 ≤ n) (hlt : n < 2 ^ 128) :
+    2 ^ (msbNat128 n) ≤ n ∧ n < 2 ^ (msbNat128 n + 1) :=
+  msbNatFuel_bounds (f := 128) hpos (Nat.lt_trans hlt (by decide))
+
+/-- Explicit regression witnesses confirming IEEE-754 binary64 RNE rounding above `2^64`
+    (inside `(-M_17/2, M_17/2)`):
+    * `2^100 + 2^30` has `msbNat128 = 100` and rounds down to exact `2^100` (53-bit significand).
+    * `2^100 + 2^47 + 1` (just above midpoint `2^47`) rounds up to `2^100 + 2^48`.
+    * Exact tie `2^100 + 2^47` rounds to even (`2^100`), while `2^100 + 2^48 + 2^47` rounds to even (`2^100 + 2^49`). -/
+theorem roundToFP64Nat_u128_rne_witnesses :
+    msbNat128 (2 ^ 100 + 2 ^ 30) = 100 ∧
+    roundToFP64Nat (2 ^ 100 + 2 ^ 30) = 2 ^ 100 ∧
+    roundToFP64Nat (2 ^ 100 + 2 ^ 47 + 1) = 2 ^ 100 + 2 ^ 48 ∧
+    roundToFP64Nat (2 ^ 100 + 2 ^ 47) = 2 ^ 100 ∧
+    roundToFP64Nat (2 ^ 100 + 2 ^ 48 + 2 ^ 47) = 2 ^ 100 + 2 ^ 49 := by
+  decide
 
 theorem bf16_nat_exact_256 : ∀ n : Nat, n ≤ 256 → roundToBF16Nat n = n ∧ IsExactFloatNat 8 n := by
   intro n hle
@@ -247,9 +270,9 @@ theorem ieee754_binary64_exact_encoding (n : Nat) (hpos : 1 ≤ n) (hle : n ≤ 
     refine ⟨1076, 0, by omega, by omega, by decide, ?_⟩
     decide
   · have hlt53 : n < 2 ^ 53 := by omega
-    have hlt65 : n < 2 ^ 65 := Nat.lt_trans hlt53 (by decide)
-    have ⟨hlo, hhi⟩ := msbNatFuel_bounds (f := 64) hpos hlt65
-    let h := msbNat64 n
+    have hlt128 : n < 2 ^ 128 := Nat.lt_trans hlt53 (by decide)
+    have ⟨hlo, hhi⟩ := msbNat128_exact_u128 hpos hlt128
+    let h := msbNat128 n
     have hh_lt : h < 53 := msbNatFuel_lt_of_lt_pow (by omega) (by omega) hlt53
     have hlo' : 2 ^ h ≤ n := hlo
     have hhi' : n < 2 ^ (h + 1) := hhi
@@ -1124,7 +1147,7 @@ theorem om_rns_fp64_tiled_hmma_0ulp_end_to_end
     exact (fp64_int_exact_2pow53 _ h53).1
   · rw [hEq]
 
-/-! ### 6. Nine Genuine Broken-Model Negative Controls (Refuting False Hypotheses) -/
+/-! ### 6. Ten Genuine Broken-Model Negative Controls (Refuting False Hypotheses) -/
 
 /-- Negative Control 1 (15-prime bank wraparound witness):
     Dropping primes 79 and 73 to 15 primes causes distinct integers `x != y` inside
@@ -1420,6 +1443,8 @@ end OMRnsFp64LiveGB10Law
 #print axioms OMRnsFp64LiveGB10Law.bf16_int_exact_256
 #print axioms OMRnsFp64LiveGB10Law.fp32_int_exact_2pow24
 #print axioms OMRnsFp64LiveGB10Law.fp64_int_exact_2pow53
+#print axioms OMRnsFp64LiveGB10Law.msbNat128_exact_u128
+#print axioms OMRnsFp64LiveGB10Law.roundToFP64Nat_u128_rne_witnesses
 #print axioms OMRnsFp64LiveGB10Law.ieee754_binary64_exact_encoding
 #print axioms OMRnsFp64LiveGB10Law.hmmaDotFP32_eq_exactDot
 #print axioms OMRnsFp64LiveGB10Law.hmmaDotFP32_centered_mod_eq

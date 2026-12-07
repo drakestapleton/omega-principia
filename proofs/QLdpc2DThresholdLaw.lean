@@ -13,12 +13,17 @@ Standalone Zero-Mathlib Lean 4 Formalization:
     * BB(12x9) [[216, 8, 14]]  (rank H_X = rank H_Z = 104, k = 8,  d_wit = 14)
 
 Model-to-System Link:
-  - Code polynomial specs & logical witnesses match verbatim:
-    `src/omsci_pfr_qldpc_hw.om`, `paper/pfr_qldpc_hw.tex`, and `proofs/PfrQldpcHw.lean`.
-  - Distance honesty boundary: `d_wit` (16, 12, 14) is machine-checked as an exact
-    non-trivial logical operator (`wit in ker(H_X)` AND `wit notin rowsp(H_Z)` via exact
-    Farkas/duality conjugate logical X-operator `conjX in ker(H_Z)` with `wit . conjX = 1`),
-    certifying the upper bound `d <= d_wit` without overclaiming exhaustive lower bounds.
+  - Concrete shift tuples and logical witness index lists for the 3 novel codes
+    (`BB(15x6) [[180,8,16]]`, `BB(18x6) [[216,12,12]]`, `BB(12x9) [[216,8,14]]`) match
+    `proofs/PfrQldpcHw.lean` (lines 209-234) verbatim.
+  - Matrix-construction semantics (`H_X = [A | B]`, `H_Z = [B^T | A^T]` over `Z_ell x Z_m`)
+    match `src/omsci_pfr_qldpc_hw.om` (lines 207-253; which hardcodes the 5 Bravyi benchmark
+    codes and discovers novel codes via `hunt_bb_grid`), and catalog parameters (`n, k, d_wit`,
+    biplanar thickness-2, depth-7 AOD) match `paper/pfr_qldpc_hw.tex` Table 1.
+  - Distance honesty boundary: `d_wit` (16, 12, 14) is machine-checked as row 0 of a full
+    canonical symplectic logical basis `(L_Z, L_X)` satisfying `H_X L_Z^T = 0`, `H_Z L_X^T = 0`,
+    `L_Z L_X^T = I_k`, proving both `IsCssLogicalBasis` inhabitation (`exists L`) and
+    `wit in ker(H_X) \ rowsp(H_Z)` (certifying `d <= d_wit` without claiming exhaustive lower bounds).
   - Seven genuine broken-model negative controls (`neg_ctrl_1` .. `neg_ctrl_7`).
 
 Hygiene: zero sorry, zero native_decide, zero Mathlib, standard core axioms only.
@@ -1519,6 +1524,37 @@ theorem findFirstPreimage_spec {a b : Nat} (f : VecF2 a → VecF2 b) (y : VecF2 
       · simp only [↓reduceIte]
         exact (vecEq_iff (f x) y).mp heq
 
+/-- **Finite F_2 Pigeonhole Principle (Injection -> Surjection on Equal Dimension)**:
+    Any injective endomorphism `f : VecF2 n -> VecF2 n` is automatically surjective
+    (constructive, zero `Classical.choice`). -/
+theorem vecF2_inj_imp_surj {n : Nat} (f : VecF2 n → VecF2 n)
+    (hinj : ∀ x y, f x = f y → x = y) :
+    ∀ y : VecF2 n, ∃ x : VecF2 n, f x = y := by
+  intro y
+  have ⟨hlen, hnd, hmemAll⟩ := allVecs_props n
+  let imgs := (allVecs n).map f
+  have hndImgs : IsNodup imgs := isNodup_map hinj hnd
+  cases hfind : imgs.any (fun z => vecEq z y)
+  · exfalso
+    have hnot : y ∉ imgs := by
+      intro hmem
+      have hany : imgs.any (fun z => vecEq z y) = true :=
+        List.any_eq_true.mpr ⟨y, hmem, (vecEq_iff y y).mpr rfl⟩
+      rw [hany] at hfind
+      cases hfind
+    have hndCons : IsNodup (y :: imgs) := IsNodup.cons hnot hndImgs
+    have hsub : ∀ z ∈ y :: imgs, z ∈ allVecs n := fun z _ => hmemAll z
+    have hle := nodup_subset_length_le hndCons hsub
+    simp only [List.length_cons, imgs, List.length_map, hlen] at hle
+    omega
+  · rw [List.any_eq_true] at hfind
+    rcases hfind with ⟨z, hzMem, hzEq⟩
+    have hzy : z = y := (vecEq_iff z y).mp hzEq
+    subst hzy
+    rw [List.mem_map] at hzMem
+    rcases hzMem with ⟨x, _, hfx⟩
+    exact ⟨x, hfx⟩
+
 /-- **Finite F_2 Pigeonhole Principle (Surjection — Constructive, Zero Classical.choice)**:
     Any surjective map `VecF2 a -> VecF2 b` implies `b <= a`. -/
 theorem vecF2_surj_le {a b : Nat} (f : VecF2 a → VecF2 b)
@@ -1730,6 +1766,159 @@ theorem css_logical_dimension_exact {mX mZ rX rZ k n : Nat}
       cases hw1 : w1 idx <;> cases hw2 : w2 idx <;> simp_all
   have hup : (k + rZ) + rX ≤ n := vecF2_inj_le theta hinj
   exact ⟨by omega, by omega⟩
+
+/-- **THEOREM 3C (Constructive Existence of `IsCssLogicalBasis` from Symplectic Dual Pairs)**:
+    Given `k` logical Z-operators `LZ` in `ker(H_X)` and `k` conjugate logical X-operators
+    `LX` in `ker(H_Z)` satisfying canonical symplectic duality `LZ * LX^T = I_k`, where
+    `k + rX + rZ = n`, `LZ` is PROVED to be a full `IsCssLogicalBasis HX HZ k LZ`
+    (inhabiting `IsCssLogicalBasis` non-vacuously via `vecF2_inj_imp_surj`)! -/
+theorem css_logical_basis_of_symplectic_dual {mX mZ rX rZ k n : Nat}
+    (HX : MatF2 mX n) (HZ : MatF2 mZ n)
+    (BX : MatF2 rX n) (RX : MatF2 n rX) (BZ : MatF2 rZ n)
+    (LZ LX : MatF2 k n)
+    (hcss : ∀ i j, matMulF2 HX (matTrans HZ) i j = false)
+    (hSpX : SpansRowSpace HX BX)
+    (hRI : ∀ i j, matMulF2 BX RX i j = idMat rX i j)
+    (hBZ : IsRowBasis HZ BZ)
+    (hDim : (k + rZ) + rX = n)
+    (hKerX : ∀ i : Fin k, InKer HX (LZ i))
+    (hKerZ : ∀ j : Fin k, InKer HZ (LX j))
+    (hSymp : ∀ i j : Fin k, dotF2 (LZ i) (LX j) = (i == j)) :
+    IsCssLogicalBasis HX HZ k LZ := by
+  have hIndepMod : ∀ c : VecF2 k, InRowSpace HZ (vecMatMul c LZ) → c = zeroVec := by
+    rintro c ⟨cz, hcz⟩
+    funext j
+    have hdotL : dotF2 (vecMatMul c LZ) (LX j) = c j := by
+      rw [dotF2_vecMatMul]
+      unfold dotF2 matVecMul
+      have heq : (fun i : Fin k => c i && dotF2 (LZ i) (LX j)) =
+                 (fun i : Fin k => (i == j) && c i) := by
+        funext i
+        rw [hSymp i j, Bool.and_comm]
+      rw [heq, xorSum_indicator]
+    have hdotR : dotF2 (vecMatMul cz HZ) (LX j) = false := by
+      rw [dotF2_vecMatMul, hKerZ j]
+      unfold dotF2 zeroVec
+      simp [xorSum_false]
+    rw [← hcz] at hdotL
+    rw [← hdotL, hdotR]
+    rfl
+  let theta : VecF2 ((k + rZ) + rX) → VecF2 n := fun w =>
+    let cd := splitLeft w
+    let c := splitLeft cd
+    let d := splitRight cd
+    let y := splitRight w
+    vecXor (vecXor (vecMatMul c LZ) (vecMatMul d BZ)) (vecMatMul y (matTrans RX))
+  have hker_of_vecMatMul_L : ∀ c : VecF2 k, InKer BX (vecMatMul c LZ) := by
+    intro c
+    funext i
+    unfold matVecMul zeroVec
+    rw [dotF2_comm, dotF2_vecMatMul]
+    have hzero : ∀ j : Fin k, dotF2 (LZ j) (BX i) = false := by
+      intro j
+      have hkj : InKer BX (LZ j) := (ker_eq_of_spansRowSpace hSpX (LZ j)).mp (hKerX j)
+      rw [dotF2_comm]
+      exact congrFun hkj i
+    unfold dotF2 matVecMul
+    rw [xorSum_congr (g := fun _ => false) (fun j => by simp [hzero j])]
+    exact xorSum_false
+  have hker_of_vecMatMul_BZ : ∀ d : VecF2 rZ, InKer BX (vecMatMul d BZ) := by
+    intro d
+    have hinHZ : InRowSpace HZ (vecMatMul d BZ) := (hBZ.2 _).mpr ⟨d, rfl⟩
+    have hinHX : InKer HX (vecMatMul d BZ) := (css_rowSpace_hz_subset_ker_hx hcss).1 _ hinHZ
+    exact (ker_eq_of_spansRowSpace hSpX _).mp hinHX
+  have hinj : ∀ w1 w2, theta w1 = theta w2 → w1 = w2 := by
+    intro w1 w2 hEq
+    let c := vecXor (splitLeft (splitLeft w1)) (splitLeft (splitLeft w2))
+    let d := vecXor (splitRight (splitLeft w1)) (splitRight (splitLeft w2))
+    let y := vecXor (splitRight w1) (splitRight w2)
+    have hsum0 : vecXor (vecXor (vecMatMul c LZ) (vecMatMul d BZ)) (vecMatMul y (matTrans RX)) = zeroVec := by
+      funext col
+      have hc := congrFun hEq col
+      dsimp only [theta] at hc
+      dsimp only [c, d, y]
+      rw [vecMatMul_xor, vecMatMul_xor, vecMatMul_xor]
+      dsimp only [vecXor, zeroVec] at hc ⊢
+      cases h1 : vecMatMul (splitLeft (splitLeft w1)) LZ col <;>
+      cases h2 : vecMatMul (splitLeft (splitLeft w2)) LZ col <;>
+      cases h3 : vecMatMul (splitRight (splitLeft w1)) BZ col <;>
+      cases h4 : vecMatMul (splitRight (splitLeft w2)) BZ col <;>
+      cases h5 : vecMatMul (splitRight w1) (matTrans RX) col <;>
+      cases h6 : vecMatMul (splitRight w2) (matTrans RX) col <;>
+        rw [h1, h2, h3, h4, h5, h6] at hc <;> simp_all
+    have hy0 : y = zeroVec := by
+      have hBX_app : matVecMul BX (vecXor (vecXor (vecMatMul c LZ) (vecMatMul d BZ)) (vecMatMul y (matTrans RX))) = zeroVec := by
+        rw [hsum0, matVecMul_zero]
+      rw [matVecMul_xor, matVecMul_xor, hker_of_vecMatMul_L c, hker_of_vecMatMul_BZ d,
+          matVecMul_vecMatMul_trans] at hBX_app
+      have hBR : matMulF2 BX RX = idMat rX := by funext i j; exact hRI i j
+      rw [hBR, matVecMul_id] at hBX_app
+      funext i
+      have hi := congrFun hBX_app i
+      simpa [vecXor, zeroVec] using hi
+    have hcd_eq : vecMatMul c LZ = vecMatMul d BZ := by
+      rw [hy0, vecMatMul_zero] at hsum0
+      funext col
+      have hc := congrFun hsum0 col
+      dsimp only [vecXor, zeroVec] at hc
+      cases hcL : vecMatMul c LZ col <;> cases hdB : vecMatMul d BZ col <;> simp_all
+    have hc0 : c = zeroVec := hIndepMod c ((hBZ.2 _).mpr ⟨d, hcd_eq.symm⟩)
+    have hd0 : d = zeroVec := by
+      apply hBZ.1 d
+      rw [← hcd_eq, hc0, vecMatMul_zero]
+    funext idx
+    by_cases h1 : idx.val < k + rZ
+    · by_cases h2 : idx.val < k
+      · have hci := congrFun hc0 ⟨idx.val, h2⟩
+        dsimp only [c, splitLeft, vecXor, zeroVec] at hci
+        cases hw1 : w1 idx <;> cases hw2 : w2 idx <;> simp_all
+      · have hdi := congrFun hd0 ⟨idx.val - k, by omega⟩
+        dsimp only [d, splitRight, splitLeft, vecXor, zeroVec] at hdi
+        have hidx : (⟨k + (idx.val - k), by omega⟩ : Fin ((k + rZ) + rX)) = idx := by
+          apply Fin.ext; dsimp only; omega
+        rw [hidx] at hdi
+        cases hw1 : w1 idx <;> cases hw2 : w2 idx <;> simp_all
+    · have hyi := congrFun hy0 ⟨idx.val - (k + rZ), by omega⟩
+      dsimp only [y, splitRight, vecXor, zeroVec] at hyi
+      have hidx : (⟨(k + rZ) + (idx.val - (k + rZ)), by omega⟩ : Fin ((k + rZ) + rX)) = idx := by
+        apply Fin.ext; dsimp only; omega
+      rw [hidx] at hyi
+      cases hw1 : w1 idx <;> cases hw2 : w2 idx <;> simp_all
+  -- Transport `theta` along `hDim : (k + rZ) + rX = n` to apply `vecF2_inj_imp_surj`!
+  let castIn : VecF2 n → VecF2 ((k + rZ) + rX) := fun w i => w ⟨i.val, by omega⟩
+  let thetaN : VecF2 n → VecF2 n := fun w => theta (castIn w)
+  have hinjN : ∀ w1 w2, thetaN w1 = thetaN w2 → w1 = w2 := by
+    intro w1 w2 hEq
+    have hcEq : castIn w1 = castIn w2 := hinj _ _ hEq
+    funext idx
+    have hi := congrFun hcEq ⟨idx.val, by omega⟩
+    exact hi
+  have hsurjN := vecF2_inj_imp_surj thetaN hinjN
+  refine ⟨hKerX, hIndepMod, ?_⟩
+  intro v hvKer
+  rcases hsurjN v with ⟨wN, hwN⟩
+  let w := castIn wN
+  let c := splitLeft (splitLeft w)
+  let d := splitRight (splitLeft w)
+  let y := splitRight w
+  have hvEq : vecXor (vecXor (vecMatMul c LZ) (vecMatMul d BZ)) (vecMatMul y (matTrans RX)) = v := hwN
+  -- Apply `matVecMul BX` to `hvEq`: since `v in ker BX`, `y = 0`!
+  have hy0 : y = zeroVec := by
+    have hBXv : matVecMul BX v = zeroVec := (ker_eq_of_spansRowSpace hSpX v).mp hvKer
+    have hApp : matVecMul BX (vecXor (vecXor (vecMatMul c LZ) (vecMatMul d BZ)) (vecMatMul y (matTrans RX))) = zeroVec := by
+      rw [hvEq, hBXv]
+    rw [matVecMul_xor, matVecMul_xor, hker_of_vecMatMul_L c, hker_of_vecMatMul_BZ d,
+        matVecMul_vecMatMul_trans] at hApp
+    have hBR : matMulF2 BX RX = idMat rX := by funext i j; exact hRI i j
+    rw [hBR, matVecMul_id] at hApp
+    funext i
+    have hi := congrFun hApp i
+    simpa [vecXor, zeroVec] using hi
+  refine ⟨c, vecMatMul d BZ, (hBZ.2 _).mpr ⟨d, rfl⟩, ?_⟩
+  rw [← hvEq, hy0, vecMatMul_zero]
+  funext col
+  dsimp only [vecXor, zeroVec]
+  cases vecMatMul c LZ col <;> cases vecMatMul d BZ col <;> rfl
 
 /-! ### 5. Hardware Invariants (Thickness-2 Biplanar, 4-Cycle Closure, Depth-7 AOD)
         & Verified Bitmask-to-MatF2 Bridge for the 3 Novel Flagship Codes -/
@@ -2607,6 +2796,117 @@ theorem cert_implies_nontrivial_logical (c : BBSpec) (hell : 0 < c.ell) (hm : 0 
     exact hDot
   exact ⟨hInKerX, not_inRowSpace_of_dual_witness (bbHZ c hell hm) _ _ hInKerZ hDotTrue⟩
 
+/-- Executable checker for a full canonical symplectic logical basis `(logZ, logX)` of size `k`. -/
+def checkSymplecticBasis (c : BBSpec) (logZ logX : List (List Nat)) : Bool :=
+  let n := 2 * (c.ell * c.m)
+  let k := logZ.length
+  (logX.length == k) &&
+  logZ.all (fun z => checkSuppBounds n z && checkAllInKerHX c z) &&
+  logX.all (fun x => checkAllInKerHZ c x) &&
+  (List.range k).all fun i =>
+    (List.range k).all fun j =>
+      checkDotOdd (logZ.getD i []) (logX.getD j []) == (i == j)
+
+/-- **Soundness of Executable Symplectic Logical Basis Certificate**:
+    Certifies `IsCssLogicalBasis (bbHX c) (bbHZ c) logZ.length LZ` directly from `checkSymplecticBasis`! -/
+theorem cert_implies_symplectic_logical_basis (c : BBSpec) (hell : 0 < c.ell) (hm : 0 < c.m)
+    {rX : Nat} (BX : MatF2 rX (2 * (c.ell * c.m))) (RX : MatF2 (2 * (c.ell * c.m)) rX)
+    (BZ : MatF2 rX (2 * (c.ell * c.m)))
+    (logZ logX : List (List Nat))
+    (hSpX : SpansRowSpace (bbHX c hell hm) BX)
+    (hRI : ∀ i j, matMulF2 BX RX i j = idMat rX i j)
+    (hBZ : IsRowBasis (bbHZ c hell hm) BZ)
+    (hDim : (logZ.length + rX) + rX = 2 * (c.ell * c.m))
+    (hChk : checkSymplecticBasis c logZ logX = true) :
+    let n := 2 * (c.ell * c.m)
+    let LZ : MatF2 logZ.length n := fun i => vecOfSupp n (logZ.getD i.val [])
+    let LX : MatF2 logZ.length n := fun j => vecOfSupp n (logX.getD j.val [])
+    IsCssLogicalBasis (bbHX c hell hm) (bbHZ c hell hm) logZ.length LZ ∧
+    (∀ i j, symplecticInner (zStab (LZ i)) (xStab (LX j)) = (i == j)) := by
+  let n := 2 * (c.ell * c.m)
+  let LZ : MatF2 logZ.length n := fun i => vecOfSupp n (logZ.getD i.val [])
+  let LX : MatF2 logZ.length n := fun j => vecOfSupp n (logX.getD j.val [])
+  unfold checkSymplecticBasis at hChk
+  simp only [Bool.and_eq_true, beq_iff_eq] at hChk
+  have hLenX : logX.length = logZ.length := hChk.1.1.1
+  have hZAll := hChk.1.1.2
+  have hXAll := hChk.1.2
+  have hSympAll := hChk.2
+  have hFoldEq : ∀ (cols : List Nat) (mask : Nat) (init : Bool), (∀ col ∈ cols, col < n) →
+      cols.foldl (fun acc col => acc ^^ (if h : col < n then vecOfMask n mask ⟨col, h⟩ else false)) init =
+      cols.foldl (fun acc col => acc ^^ mask.testBit col) init := by
+    intro cols mask
+    induction cols with
+    | nil => intro init _; rfl
+    | cons x rest ih =>
+        intro init hlt
+        have hx : x < n := hlt x (by simp)
+        simp only [List.foldl, hx, ↓reduceDIte]
+        exact ih _ (fun y hy => hlt y (by simp [hy]))
+  have hKerX : ∀ i : Fin logZ.length, InKer (bbHX c hell hm) (LZ i) := by
+    intro i
+    have hmem : logZ.getD i.val [] ∈ logZ := by
+      rw [list_getD_eq_getElem logZ i.val i.isLt []]
+      exact List.getElem_mem i.isLt
+    have hiChk := (List.all_eq_true.mp hZAll) _ hmem
+    simp only [Bool.and_eq_true] at hiChk
+    funext r
+    have hr := (List.all_eq_true.mp hiChk.2) r.val (List.mem_range.mpr r.isLt)
+    have hrow : bbHX c hell hm r = vecOfSupp n (hxRowSupp c r.val) :=
+      funext (fun col => bbHX_eq_vecOfSupp c hell hm r col)
+    unfold matVecMul zeroVec
+    dsimp only [LZ]
+    rw [hrow, dotF2_vecOfSupp _ (hxRowSupp_lt c hell hm r.val)]
+    unfold vecOfSupp
+    rw [hFoldEq _ (suppToMask (logZ.getD i.val [])) false (hxRowSupp_lt c hell hm r.val)]
+    cases hp : (hxRowSupp c r.val).foldl (fun acc col => acc ^^ (suppToMask (logZ.getD i.val [])).testBit col) false <;> simp_all
+  have hKerZ : ∀ j : Fin logZ.length, InKer (bbHZ c hell hm) (LX j) := by
+    intro j
+    have hjLt : j.val < logX.length := by omega
+    have hmem : logX.getD j.val [] ∈ logX := by
+      rw [list_getD_eq_getElem logX j.val hjLt []]
+      exact List.getElem_mem hjLt
+    have hjChk := (List.all_eq_true.mp hXAll) _ hmem
+    funext r
+    have hr := (List.all_eq_true.mp hjChk) r.val (List.mem_range.mpr r.isLt)
+    have hrow : bbHZ c hell hm r = vecOfSupp n (hzRowSupp c r.val) :=
+      funext (fun col => bbHZ_eq_vecOfSupp c hell hm r col)
+    unfold matVecMul zeroVec
+    dsimp only [LX]
+    rw [hrow, dotF2_vecOfSupp _ (hzRowSupp_lt c hell hm r.val)]
+    unfold vecOfSupp
+    rw [hFoldEq _ (suppToMask (logX.getD j.val [])) false (hzRowSupp_lt c hell hm r.val)]
+    cases hp : (hzRowSupp c r.val).foldl (fun acc col => acc ^^ (suppToMask (logX.getD j.val [])).testBit col) false <;> simp_all
+  have hSymp : ∀ i j : Fin logZ.length, dotF2 (LZ i) (LX j) = (i == j) := by
+    intro i j
+    have hmem : logZ.getD i.val [] ∈ logZ := by
+      rw [list_getD_eq_getElem logZ i.val i.isLt []]
+      exact List.getElem_mem i.isLt
+    have hiBnd := ((Bool.and_eq_true _ _).mp ((List.all_eq_true.mp hZAll) _ hmem)).1
+    have hcolLt : ∀ col ∈ logZ.getD i.val [], col < n := fun col hcm =>
+      of_decide_eq_true ((List.all_eq_true.mp hiBnd) col hcm)
+    have hij := (List.all_eq_true.mp ((List.all_eq_true.mp hSympAll) i.val (List.mem_range.mpr i.isLt)))
+      j.val (List.mem_range.mpr j.isLt)
+    simp only [beq_iff_eq] at hij
+    dsimp only [LZ, LX]
+    rw [dotF2_vecOfSupp _ hcolLt]
+    unfold vecOfSupp
+    rw [hFoldEq _ (suppToMask (logX.getD j.val [])) false hcolLt]
+    change checkDotOdd (logZ.getD i.val []) (logX.getD j.val []) = (i == j)
+    rw [hij]
+    cases i; cases j; simp [BEq.beq]
+  have hcss := (bb_polynomial_ring_css_sound hell hm (polyA c) (polyB c)).1
+  have hBasis := css_logical_basis_of_symplectic_dual (bbHX c hell hm) (bbHZ c hell hm)
+    BX RX BZ LZ LX hcss hSpX hRI hBZ hDim hKerX hKerZ hSymp
+  refine ⟨hBasis, ?_⟩
+  intro i j
+  have hsym : symplecticInner (zStab (LZ i)) (xStab (LX j)) = dotF2 (LZ i) (LX j) := by
+    unfold symplecticInner zStab xStab dotF2 zeroVec
+    apply xorSum_congr
+    intro col
+    simp
+  rw [hsym, hSymp i j]
+
 /-! ### 6. Concrete Full Parameter Theorems for the 3 Novel Thickness-2 / Depth-7 Codes -/
 
 def code_bb15x6 : BBSpec := ⟨15, 6, ⟨6,0⟩, ⟨0,1⟩, ⟨0,2⟩, ⟨0,3⟩, ⟨1,0⟩, ⟨2,0⟩⟩
@@ -2643,6 +2943,28 @@ def rightInv_15x6 : List Nat := [
 
 def wit_15x6 : List Nat := [12, 13, 24, 25, 32, 33, 40, 48, 68, 80, 88, 106, 112, 115, 126, 140]
 def conjX_15x6 : List Nat := [0, 3, 6, 9, 18, 21, 24, 27, 36, 39, 42, 45, 54, 57, 60, 63, 72, 75, 78, 81]
+
+def logZ_15x6 : List (List Nat) := [
+  [12, 13, 24, 25, 32, 33, 40, 48, 68, 80, 88, 106, 112, 115, 126, 140],
+  [0, 1, 3, 4, 18, 19, 21, 22, 36, 37, 39, 40, 54, 55, 57, 58, 72, 73, 75, 76],
+  [0, 2, 3, 5, 18, 20, 21, 23, 36, 38, 39, 41, 54, 56, 57, 59, 72, 74, 75, 77],
+  [6, 7, 9, 10, 24, 25, 27, 28, 42, 43, 45, 46, 60, 61, 63, 64, 78, 79, 81, 82],
+  [6, 8, 9, 11, 24, 26, 27, 29, 42, 44, 45, 47, 60, 62, 63, 65, 78, 80, 81, 83],
+  [0, 1, 4, 5, 6, 8, 18, 19, 22, 23, 28, 38, 39, 42, 43, 45, 46, 47, 54, 56, 62, 63, 72, 74, 78, 79, 90, 96],
+  [0, 1, 2, 5, 7, 9, 18, 19, 20, 23, 29, 39, 40, 42, 43, 44, 46, 47, 55, 57, 63, 64, 73, 75, 79, 80, 91, 97],
+  [0, 1, 2, 5, 6, 8, 9, 11, 13, 15, 18, 19, 20, 23, 24, 25, 26, 35, 39, 40, 42, 43, 44, 45, 47, 48, 49, 50, 52, 53, 55, 57, 61, 64, 69, 70, 73, 75, 80, 81, 85, 86, 91, 103]
+]
+
+def logX_15x6 : List (List Nat) := [
+  [0, 1, 3, 4, 6, 7, 9, 10, 18, 19, 21, 22, 24, 25, 27, 28, 36, 37, 39, 40, 42, 43, 45, 46, 54, 55, 57, 58, 60, 61, 63, 64, 72, 73, 75, 76, 78, 79, 81, 82],
+  [1, 7, 11, 14, 20, 22, 23, 25, 26, 31, 32, 34, 37, 43, 46, 49, 55, 70, 73, 79, 82, 85, 97, 98],
+  [1, 3, 7, 9, 10, 11, 13, 14, 18, 19, 20, 23, 26, 27, 30, 32, 33, 34, 37, 39, 43, 46, 48, 49, 55, 57, 60, 63, 69, 70, 73, 75, 79, 82, 84, 85, 96, 98],
+  [0, 3, 4, 5, 8, 12, 13, 14, 15, 17, 18, 20, 21, 22, 25, 26, 28, 30, 33, 34, 36, 39, 43, 48, 51, 52, 54, 55, 57, 58, 64, 66, 69, 70, 72, 75, 79, 84, 87, 88, 91, 92],
+  [0, 5, 6, 8, 9, 10, 12, 13, 14, 17, 18, 19, 20, 22, 25, 26, 31, 33, 36, 39, 45, 46, 49, 51, 55, 58, 60, 61, 67, 69, 72, 75, 81, 82, 85, 87, 90, 92],
+  [0, 1, 3, 4, 12, 13, 15, 16, 18, 19, 21, 22, 30, 31, 33, 34, 36, 37, 39, 40, 48, 49, 51, 52, 54, 55, 57, 58, 66, 67, 69, 70, 72, 73, 75, 76, 84, 85, 87, 88],
+  [0, 3, 6, 7, 9, 10, 13, 16, 18, 21, 24, 25, 27, 28, 31, 34, 36, 39, 42, 43, 45, 46, 49, 52, 54, 57, 60, 61, 63, 64, 67, 70, 72, 75, 78, 79, 81, 82, 85, 88],
+  [1, 4, 7, 10, 19, 22, 25, 28, 37, 40, 43, 46, 55, 58, 61, 64, 73, 76, 79, 82]
+]
 
 def basisRows_18x6 : List Nat :=
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
@@ -2681,6 +3003,36 @@ def rightInv_18x6 : List Nat := [
 def wit_18x6 : List Nat := [93, 101, 102, 103, 107, 195, 201, 203, 205, 207, 210, 213]
 def conjX_18x6 : List Nat := [0, 9, 12, 15, 21, 27, 36, 45, 48, 51, 57, 63, 72, 81, 84, 87, 93, 99]
 
+def logZ_18x6 : List (List Nat) := [
+  [93, 101, 102, 103, 107, 195, 201, 203, 205, 207, 210, 213],
+  [0, 1, 4, 5, 18, 20, 36, 37, 40, 41, 54, 56, 72, 73, 76, 77, 90, 92],
+  [0, 1, 2, 5, 19, 21, 36, 37, 38, 41, 55, 57, 72, 73, 74, 77, 91, 93],
+  [2, 3, 4, 5, 18, 22, 38, 39, 40, 41, 54, 58, 74, 75, 76, 77, 90, 94],
+  [0, 3, 4, 5, 19, 23, 36, 39, 40, 41, 55, 59, 72, 75, 76, 77, 91, 95],
+  [6, 7, 10, 11, 24, 26, 42, 43, 46, 47, 60, 62, 78, 79, 82, 83, 96, 98],
+  [6, 7, 8, 11, 25, 27, 42, 43, 44, 47, 61, 63, 78, 79, 80, 83, 97, 99],
+  [6, 7, 8, 18, 19, 20, 21, 22, 23, 25, 27, 29, 42, 43, 44, 45, 46, 47, 108, 109, 110, 114, 115, 116],
+  [6, 9, 24, 25, 26, 27, 28, 29, 108, 111, 114, 117],
+  [6, 8, 9, 14, 15, 19, 21, 23, 24, 25, 26, 27, 28, 29, 30, 32, 34, 36, 37, 38, 39, 40, 41, 48, 49, 50, 51, 52, 53, 108, 110, 111, 114, 121],
+  [6, 7, 8, 9, 12, 14, 15, 18, 19, 20, 21, 22, 23, 30, 32, 34, 48, 49, 50, 51, 52, 53, 108, 109, 110, 111, 115, 122],
+  [8, 9, 12, 13, 14, 15, 19, 21, 23, 24, 26, 28, 30, 32, 34, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 110, 111, 114, 115, 123]
+]
+
+def logX_18x6 : List (List Nat) := [
+  [1, 2, 4, 6, 7, 8, 13, 15, 18, 19, 20, 21, 22, 24, 25, 26, 30, 31, 41, 44, 45, 46, 48, 49, 50, 53, 54, 55, 56, 57, 58, 60, 61, 62, 66, 67, 77, 80, 81, 82, 84, 85, 86, 89, 90, 91, 92, 93, 94, 96, 97, 98, 102, 103, 109, 110, 112, 113, 114, 116, 117, 119],
+  [0, 1, 2, 5, 7, 11, 15, 17, 109, 111, 117, 119],
+  [0, 1, 2, 3, 7, 8, 9, 10, 13, 15, 110, 112, 115, 117],
+  [1, 2, 3, 4, 8, 9, 10, 11, 14, 16, 111, 113, 116, 118],
+  [2, 3, 4, 5, 7, 11, 12, 13, 16, 17, 108, 112, 114, 115, 118, 119],
+  [6, 7, 9, 10, 12, 13, 15, 16, 114, 115, 117, 118],
+  [6, 8, 9, 11, 12, 14, 15, 17, 114, 116, 117, 119],
+  [0, 3, 5, 6, 8, 9, 10, 13, 14, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 31, 36, 39, 41, 42, 44, 45, 46, 49, 50, 53, 54, 55, 56, 57, 58, 60, 61, 62, 63, 67, 72, 75, 77, 78, 80, 81, 82, 85, 86, 89, 90, 91, 92, 93, 94, 96, 97, 98, 99, 103],
+  [0, 1, 7, 8, 11, 14, 15, 17, 19, 21, 25, 30, 39, 40, 42, 43, 45, 49, 51, 52, 55, 57, 61, 66, 75, 76, 78, 79, 81, 85, 87, 88, 91, 93, 97, 102, 108, 109, 111, 112, 115, 116, 118, 119],
+  [0, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 21, 30, 39, 42, 45, 51, 57, 66, 75, 78, 81, 87, 93, 102, 108, 110, 111, 113, 114, 115, 117, 118],
+  [0, 2, 3, 4, 9, 10, 11, 14, 15, 17, 18, 19, 20, 21, 24, 25, 26, 30, 40, 41, 43, 44, 45, 48, 49, 50, 52, 53, 54, 55, 56, 57, 60, 61, 62, 66, 76, 77, 79, 80, 81, 84, 85, 86, 88, 89, 90, 91, 92, 93, 96, 97, 98, 102, 108, 110, 111, 113, 114, 115, 117, 118],
+  [1, 3, 4, 5, 6, 10, 11, 12, 15, 16, 19, 20, 21, 22, 25, 26, 27, 31, 36, 41, 44, 45, 46, 48, 49, 50, 51, 53, 55, 56, 57, 58, 61, 62, 63, 67, 72, 77, 80, 81, 82, 84, 85, 86, 87, 89, 91, 92, 93, 94, 97, 98, 99, 103, 108, 109, 111, 112, 115, 116, 118, 119]
+]
+
 def basisRows_12x9 : List Nat :=
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
    30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
@@ -2716,13 +3068,37 @@ def rightInv_12x9 : List Nat := [
 def wit_12x9 : List Nat := [19, 45, 53, 77, 78, 102, 176, 179, 185, 188, 191, 197, 206, 212]
 def conjX_12x9 : List Nat := [0, 3, 6, 18, 21, 24, 27, 30, 33, 45, 48, 51, 54, 57, 60, 72, 75, 78, 81, 84, 87, 99, 102, 105]
 
+def logZ_12x9 : List (List Nat) := [
+  [19, 45, 53, 77, 78, 102, 176, 179, 185, 188, 191, 197, 206, 212],
+  [0, 1, 3, 4, 6, 7, 27, 28, 30, 31, 33, 34, 54, 55, 57, 58, 60, 61, 81, 82, 84, 85, 87, 88],
+  [0, 2, 3, 5, 6, 8, 27, 29, 30, 32, 33, 35, 54, 56, 57, 59, 60, 62, 81, 83, 84, 86, 87, 89],
+  [9, 10, 12, 13, 15, 16, 36, 37, 39, 40, 42, 43, 63, 64, 66, 67, 69, 70, 90, 91, 93, 94, 96, 97],
+  [9, 11, 12, 14, 15, 17, 36, 38, 39, 41, 42, 44, 63, 65, 66, 68, 69, 71, 90, 92, 93, 95, 96, 98],
+  [2, 5, 7, 8, 9, 10, 12, 14, 17, 28, 30, 31, 32, 33, 34, 36, 37, 38, 39, 40, 54, 55, 60, 62, 66, 70, 81, 85, 86, 87, 91, 92, 95, 96, 108, 117],
+  [1, 4, 7, 8, 11, 12, 16, 27, 28, 29, 30, 32, 35, 36, 38, 41, 42, 43, 56, 57, 58, 60, 63, 64, 66, 69, 70, 71, 81, 84, 85, 86, 90, 91, 92, 94, 109, 118],
+  [2, 5, 7, 8, 9, 10, 11, 12, 16, 18, 19, 21, 23, 26, 28, 30, 31, 32, 33, 34, 36, 38, 41, 42, 43, 45, 46, 47, 48, 49, 54, 55, 60, 62, 63, 64, 66, 69, 70, 71, 75, 79, 81, 85, 86, 87, 90, 91, 92, 94, 100, 101, 104, 105, 108, 126]
+]
+
+def logX_12x9 : List (List Nat) := [
+  [0, 3, 6, 18, 21, 24, 27, 30, 33, 45, 48, 51, 54, 57, 60, 72, 75, 78, 81, 84, 87, 99, 102, 105],
+  [1, 2, 3, 4, 9, 10, 11, 12, 16, 19, 22, 24, 27, 28, 30, 31, 36, 39, 44, 46, 50, 52, 54, 56, 58, 59, 60, 61, 64, 66, 69, 70, 71, 72, 73, 74, 77, 78, 79, 80, 81, 83, 87, 89, 92, 94, 97, 100, 102, 103, 104, 105, 108, 110, 117, 119],
+  [3, 4, 7, 10, 15, 18, 19, 21, 22, 25, 27, 28, 30, 31, 34, 42, 43, 45, 46, 48, 51, 52, 54, 60, 61, 63, 70, 75, 81, 85, 87, 90, 91, 93, 96, 99, 100, 106, 108, 109, 117, 118],
+  [0, 1, 3, 4, 6, 8, 10, 12, 13, 14, 16, 20, 21, 22, 23, 24, 30, 31, 34, 35, 38, 39, 40, 41, 42, 47, 48, 49, 50, 53, 57, 59, 64, 68, 71, 72, 77, 79, 85, 86, 87, 88, 91, 93, 96, 99, 100, 101, 103, 106, 117, 119],
+  [0, 3, 6, 7, 9, 13, 15, 18, 19, 22, 30, 34, 36, 37, 40, 45, 46, 49, 51, 52, 57, 58, 63, 66, 67, 69, 70, 75, 76, 78, 85, 87, 90, 100, 102, 105, 117, 118],
+  [0, 3, 6, 10, 13, 16, 18, 19, 21, 22, 24, 25, 27, 30, 33, 37, 40, 43, 45, 46, 48, 49, 51, 52, 54, 57, 60, 64, 67, 70, 72, 73, 75, 76, 78, 79, 81, 84, 87, 91, 94, 97, 99, 100, 102, 103, 105, 106],
+  [0, 3, 6, 9, 12, 15, 27, 30, 33, 36, 39, 42, 54, 57, 60, 63, 66, 69, 81, 84, 87, 90, 93, 96],
+  [0, 1, 3, 4, 6, 7, 18, 19, 21, 22, 24, 25, 27, 28, 30, 31, 33, 34, 45, 46, 48, 49, 51, 52, 54, 55, 57, 58, 60, 61, 72, 73, 75, 76, 78, 79, 81, 82, 84, 85, 87, 88, 99, 100, 102, 103, 105, 106]
+]
+
 /-- **CONCRETE FLAGSHIP THEOREM 1 — Novel `BB(15x6) [[180, 8, 16]]`**:
-    Proves:
+    Proves (with explicit `IsCssLogicalBasis` INHABITATION — zero vacuity!):
     1. Exact CSS Pauli commutativity across ALL `90 x 90 = 8,100` `(X-check, Z-check)` pairs.
     2. Exact `F_2` ranks `rank(H_X) = 86`, `rank(H_Z) = 86` (via certified basis + right-inverse + symmetry).
-    3. Exact logical-qubit dimension: ANY CSS logical basis `L` of `BB(15x6)` has **`k = 8`**.
+    3. **Constructive Inhabitation & Exactness of `k = 8`**: exhibits an explicit 8-qubit canonical
+       symplectic logical basis `∃ L : MatF2 8 180, IsCssLogicalBasis HX HZ 8 L`, AND proves
+       EVERY CSS logical basis has exact dimension `k = 8`.
     4. Certified non-trivial logical Z-operator `wit_15x6` of exact weight `16`:
-       `InKer H_X` AND **`¬ InRowSpace H_Z`** (certifying `d <= 16`), with check weight `6`. -/
+       `InKer H_X` AND `¬ InRowSpace H_Z` (certifying `d <= 16`), with check weight `6`. -/
 theorem code_bb15x6_180_8_16_verified :
     let HX := bbHX code_bb15x6 (by decide) (by decide)
     let HZ := bbHZ code_bb15x6 (by decide) (by decide)
@@ -2730,6 +3106,7 @@ theorem code_bb15x6_180_8_16_verified :
     (∀ i j, pauliCommute (xStab (HX i)) (zStab (HZ j))) ∧
     (∃ BX : MatF2 86 180, IsRowBasis HX BX) ∧
     (∃ BZ : MatF2 86 180, IsRowBasis HZ BZ) ∧
+    (∃ L : MatF2 8 180, IsCssLogicalBasis HX HZ 8 L) ∧
     (∀ k (L : MatF2 k 180), IsCssLogicalBasis HX HZ k L → k = 8) ∧
     (allDistinct wit_15x6 = true ∧ wit_15x6.length = 16 ∧
      InKer HX (vecOfSupp 180 wit_15x6) ∧ ¬ InRowSpace HZ (vecOfSupp 180 wit_15x6)) ∧
@@ -2741,16 +3118,19 @@ theorem code_bb15x6_180_8_16_verified :
   have hLen : basisRows_15x6.length = 86 := by decide
   have hBZ_ex := bb_hz_rowBasis_of_hx_rowBasis (by decide : 0 < 15) (by decide : 0 < 6)
     (polyA code_bb15x6) (polyB code_bb15x6) _ hCert.1
+  rcases hBZ_ex with ⟨BZ, hBZ⟩
+  have hLogEx := cert_implies_symplectic_logical_basis code_bb15x6 (by decide) (by decide)
+    _ _ BZ logZ_15x6 logX_15x6 hCert.1.2 hCert.2 hBZ (by decide) (by decide)
   have hWit := cert_implies_nontrivial_logical code_bb15x6 (by decide) (by decide)
     wit_15x6 conjX_15x6 (by decide) (by decide) (by decide) (by decide)
-  refine ⟨rfl, hcss.2.1, ⟨_, hCert.1⟩, hBZ_ex, ?_, ⟨by decide, by decide, hWit.1, hWit.2⟩, by decide⟩
+  refine ⟨rfl, hcss.2.1, ⟨_, hCert.1⟩, ⟨BZ, hBZ⟩, ⟨_, hLogEx.1⟩, ?_, ⟨by decide, by decide, hWit.1, hWit.2⟩, by decide⟩
   intro k L hLog
-  rcases hBZ_ex with ⟨BZ, hBZ⟩
   have hDim := css_logical_dimension_exact _ _ _ _ BZ L hcss.1 hCert.1.2 hCert.2 hBZ hLog
   omega
 
 /-- **CONCRETE FLAGSHIP THEOREM 2 — Novel `BB(18x6) [[216, 12, 12]]`**:
-    Exact CSS commutativity (`108 x 108`), `rank(H_X) = rank(H_Z) = 102`, **`k = 12`**,
+    Exact CSS commutativity (`108 x 108`), `rank(H_X) = rank(H_Z) = 102`, constructive
+    inhabitation `∃ L : MatF2 12 216, IsCssLogicalBasis HX HZ 12 L`, uniqueness `k = 12`,
     and non-trivial weight-12 logical operator `wit_18x6 in ker(H_X) \ rowsp(H_Z)`. -/
 theorem code_bb18x6_216_12_12_verified :
     let HX := bbHX code_bb18x6 (by decide) (by decide)
@@ -2759,6 +3139,7 @@ theorem code_bb18x6_216_12_12_verified :
     (∀ i j, pauliCommute (xStab (HX i)) (zStab (HZ j))) ∧
     (∃ BX : MatF2 102 216, IsRowBasis HX BX) ∧
     (∃ BZ : MatF2 102 216, IsRowBasis HZ BZ) ∧
+    (∃ L : MatF2 12 216, IsCssLogicalBasis HX HZ 12 L) ∧
     (∀ k (L : MatF2 k 216), IsCssLogicalBasis HX HZ k L → k = 12) ∧
     (allDistinct wit_18x6 = true ∧ wit_18x6.length = 12 ∧
      InKer HX (vecOfSupp 216 wit_18x6) ∧ ¬ InRowSpace HZ (vecOfSupp 216 wit_18x6)) ∧
@@ -2770,16 +3151,19 @@ theorem code_bb18x6_216_12_12_verified :
   have hLen : basisRows_18x6.length = 102 := by decide
   have hBZ_ex := bb_hz_rowBasis_of_hx_rowBasis (by decide : 0 < 18) (by decide : 0 < 6)
     (polyA code_bb18x6) (polyB code_bb18x6) _ hCert.1
+  rcases hBZ_ex with ⟨BZ, hBZ⟩
+  have hLogEx := cert_implies_symplectic_logical_basis code_bb18x6 (by decide) (by decide)
+    _ _ BZ logZ_18x6 logX_18x6 hCert.1.2 hCert.2 hBZ (by decide) (by decide)
   have hWit := cert_implies_nontrivial_logical code_bb18x6 (by decide) (by decide)
     wit_18x6 conjX_18x6 (by decide) (by decide) (by decide) (by decide)
-  refine ⟨rfl, hcss.2.1, ⟨_, hCert.1⟩, hBZ_ex, ?_, ⟨by decide, by decide, hWit.1, hWit.2⟩, by decide⟩
+  refine ⟨rfl, hcss.2.1, ⟨_, hCert.1⟩, ⟨BZ, hBZ⟩, ⟨_, hLogEx.1⟩, ?_, ⟨by decide, by decide, hWit.1, hWit.2⟩, by decide⟩
   intro k L hLog
-  rcases hBZ_ex with ⟨BZ, hBZ⟩
   have hDim := css_logical_dimension_exact _ _ _ _ BZ L hcss.1 hCert.1.2 hCert.2 hBZ hLog
   omega
 
 /-- **CONCRETE FLAGSHIP THEOREM 3 — Novel `BB(12x9) [[216, 8, 14]]`**:
-    Exact CSS commutativity (`108 x 108`), `rank(H_X) = rank(H_Z) = 104`, **`k = 8`**,
+    Exact CSS commutativity (`108 x 108`), `rank(H_X) = rank(H_Z) = 104`, constructive
+    inhabitation `∃ L : MatF2 8 216, IsCssLogicalBasis HX HZ 8 L`, uniqueness `k = 8`,
     and non-trivial weight-14 logical operator `wit_12x9 in ker(H_X) \ rowsp(H_Z)`. -/
 theorem code_bb12x9_216_8_14_verified :
     let HX := bbHX code_bb12x9 (by decide) (by decide)
@@ -2788,6 +3172,7 @@ theorem code_bb12x9_216_8_14_verified :
     (∀ i j, pauliCommute (xStab (HX i)) (zStab (HZ j))) ∧
     (∃ BX : MatF2 104 216, IsRowBasis HX BX) ∧
     (∃ BZ : MatF2 104 216, IsRowBasis HZ BZ) ∧
+    (∃ L : MatF2 8 216, IsCssLogicalBasis HX HZ 8 L) ∧
     (∀ k (L : MatF2 k 216), IsCssLogicalBasis HX HZ k L → k = 8) ∧
     (allDistinct wit_12x9 = true ∧ wit_12x9.length = 14 ∧
      InKer HX (vecOfSupp 216 wit_12x9) ∧ ¬ InRowSpace HZ (vecOfSupp 216 wit_12x9)) ∧
@@ -2799,11 +3184,13 @@ theorem code_bb12x9_216_8_14_verified :
   have hLen : basisRows_12x9.length = 104 := by decide
   have hBZ_ex := bb_hz_rowBasis_of_hx_rowBasis (by decide : 0 < 12) (by decide : 0 < 9)
     (polyA code_bb12x9) (polyB code_bb12x9) _ hCert.1
+  rcases hBZ_ex with ⟨BZ, hBZ⟩
+  have hLogEx := cert_implies_symplectic_logical_basis code_bb12x9 (by decide) (by decide)
+    _ _ BZ logZ_12x9 logX_12x9 hCert.1.2 hCert.2 hBZ (by decide) (by decide)
   have hWit := cert_implies_nontrivial_logical code_bb12x9 (by decide) (by decide)
     wit_12x9 conjX_12x9 (by decide) (by decide) (by decide) (by decide)
-  refine ⟨rfl, hcss.2.1, ⟨_, hCert.1⟩, hBZ_ex, ?_, ⟨by decide, by decide, hWit.1, hWit.2⟩, by decide⟩
+  refine ⟨rfl, hcss.2.1, ⟨_, hCert.1⟩, ⟨BZ, hBZ⟩, ⟨_, hLogEx.1⟩, ?_, ⟨by decide, by decide, hWit.1, hWit.2⟩, by decide⟩
   intro k L hLog
-  rcases hBZ_ex with ⟨BZ, hBZ⟩
   have hDim := css_logical_dimension_exact _ _ _ _ BZ L hcss.1 hCert.1.2 hCert.2 hBZ hLog
   omega
 
@@ -2919,7 +3306,7 @@ theorem neg_ctrl_5_inflated_k10_refuted_for_bb15x6 :
       IsCssLogicalBasis (bbHX code_bb15x6 (by decide) (by decide))
                         (bbHZ code_bb15x6 (by decide) (by decide)) 10 L := by
   rintro ⟨L, hLog⟩
-  have hk8 := code_bb15x6_180_8_16_verified.2.2.2.2.1 10 L hLog
+  have hk8 := code_bb15x6_180_8_16_verified.2.2.2.2.2.1 10 L hLog
   omega
 
 /-- Negative Control 6 (Universal Pigeonhole Refutation: Weight-7 checks break Thickness-2 deg <= 3):
@@ -2990,9 +3377,11 @@ end QLdpc2DThresholdLaw
 #print axioms QLdpc2DThresholdLaw.bb_polynomial_ring_css_sound
 #print axioms QLdpc2DThresholdLaw.bb_hz_rowBasis_of_hx_rowBasis
 #print axioms QLdpc2DThresholdLaw.vecF2_inj_le
+#print axioms QLdpc2DThresholdLaw.vecF2_inj_imp_surj
 #print axioms QLdpc2DThresholdLaw.vecF2_surj_le
 #print axioms QLdpc2DThresholdLaw.css_logical_dimension_lower_bound
 #print axioms QLdpc2DThresholdLaw.css_logical_dimension_exact
+#print axioms QLdpc2DThresholdLaw.css_logical_basis_of_symplectic_dual
 #print axioms QLdpc2DThresholdLaw.univ_thickness2_biplanar_deg3
 #print axioms QLdpc2DThresholdLaw.univ_circular_ladder_4cycle_closure
 #print axioms QLdpc2DThresholdLaw.not_inRowSpace_of_dual_witness

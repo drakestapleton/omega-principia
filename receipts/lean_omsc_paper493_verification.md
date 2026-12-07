@@ -82,46 +82,49 @@ audit_metadata:
       summary: "Non-abelian dihedral group D_3 satisfies r*s != s*r and breaks circular-ladder 4-cycle closure."
 ---
 
-# Lean 4 Formal Proof Verification Receipt (Paper #493+ Pre-Packaging)
+# Lean 4 Formal Proof Verification Receipt (Paper #493+ Pre-Packaging, Rev 2)
 
 ## Scope & Honest Status
 - **Status:** `VERIFIED` (formal mathematical models proved across MacBook Lean 4.32.2, MacBook Lean 4.36.0, and DGX Spark Lean 4.36.0 with `sorry_count: 0`, `native_decide_count: 0`, zero warnings, standard core axioms only).
 - **Hardware & Simulation Boundary (`NOT_RUN` here):** These `.lean` files prove the mathematical models only; they do **not** qualify live GB10 hardware execution or Stim BP+OSD threshold runs. Live GB10 FP64 GEMM receipts (`gb10-fp64-fmm`) and live Stim BP+OSD Monte Carlo receipts (`qldpc-stim-bench`) are **not** yet bound and will be attached only after independent `@verifier` sign-off.
 
 ## Module 1: `proofs/OMRnsFp64LiveGB10Law.lean`
-- **SHA-256:** `b4e3144f171bd229d5c0772715fdd7454d19f672a5216e16dc8098e7be5d2913` (`1,450` lines, `70` theorems, `33` printed axiom checks, `10` broken-model negative controls).
+- **SHA-256:** `04eb7e84b31e96450e81a23e14b27cc025ba2360f1c9c2ed4c46da7d078bd089` (`1,475` lines, `72` theorems, `35` printed `#print axioms` checks, `10` broken-model negative controls).
 - **Model-to-System Link:** Prime bank `[241, 229, 223, 211, 199, 193, 181, 163, 157, 151, 139, 127, 109, 103, 97, 79, 73]` and Eisenstein roots `w^2 + w + 1 = 0 (mod p)` copied verbatim from `src/omsci_omega_rns_fp64_on_bf16_hmma_lean4.om` (lines 283–373).
 - **Core Non-Vacuous Theorems Proved:**
-  1. **IEEE-754 Exact Grids & Bit-Level Binary64 Encoding:** `isExactFloatNat_of_le_pow`, universal impossibility `not_isExactFloatNat_pow_succ` (`¬ IsExactFloatNat sig (2^sig + 1)`), `bf16_int_exact_256`, `fp32_int_exact_2pow24`, `fp64_int_exact_2pow53`, and constructive binary64 `(E, F)` normal encoding `ieee754_binary64_exact_encoding` (`1 <= n <= 2^53 -> (2^52 + F) * 2^(E - 1023) = n * 2^52`).
+  1. **IEEE-754 Exact Grids, 128-Bit RNE Non-Saturation & Bit-Level Binary64 Encoding:** `isExactFloatNat_of_le_pow`, universal impossibility `not_isExactFloatNat_pow_succ` (`¬ IsExactFloatNat sig (2^sig + 1)`), `bf16_int_exact_256`, `fp32_int_exact_2pow24`, `fp64_int_exact_2pow53`, full 128-bit `msbNat128` non-saturation `msbNat128_exact_u128` (`1 <= n < 2^128 -> 2^h <= n < 2^(h+1)` covering `(-M_17/2, M_17/2)`), explicit >64-bit RNE rounding witnesses `roundToFP64Nat_u128_rne_witnesses` (`roundToFP64Nat (2^100 + 2^30) = 2^100`, tie-to-even at `2^100 + 2^47`, sticky round-up at `2^100 + 2^47 + 1`), and constructive binary64 `(E, F)` normal encoding `ieee754_binary64_exact_encoding` (`1 <= n <= 2^53 -> (2^52 + F) * 2^(E - 1023) = n * 2^52`).
   2. **Step-by-Step Hardware `HMMA.16816.F32.BF16` Exactness:** `hmmaDotFP32_eq_exactDot` (rounding every BF16 operand, every FP32 product, and every FP32 running accumulator step up to `K <= 1165`), derived residue homomorphism `hmmaDotFP32_centered_mod_eq` (zero assumed hardware oracle), and arbitrary-`K` multi-tile modular accumulation `hmmaTiledMod_eq_exactDot_mod`.
   3. **16/17-Prime Eisenstein Bank Certification:** Semantic primality `fp64_17p_all_prime`, proved `pairwiseCoprime` (`fp64_16p_pairwiseCoprime`, `fp64_17p_pairwiseCoprime` via `checkPairwiseCoprime_sound`), exact 128-bit products (`M_16 > 2^116`, `M_17 > 2^122`, both `< 2^128`), Eisenstein splitting `fp64_17p_eisenstein_splitting`, and uncancelled 53-bit GEMM capacities (`K <= 652` for 16p; `K <= 47,663` for 17p).
-  4. **Constructive Bezout / Garner CRT & End-to-End 0-ULP Theorems:** `xgcd_bezout`, `modInv_spec`, `crt_signed_unique`, `crtSigned_recover_exact`, flagship single-tile `om_rns_fp64_on_bf16_hmma_0ulp_end_to_end` (`K <= 1165`), and multi-tile `om_rns_fp64_tiled_hmma_0ulp_end_to_end` (`K <= 47,663`) — linking live BF16/FP32 HMMA outputs directly to 0-ULP binary64 recovery with zero assumed CRT/hardware oracles.
-- **Compilation Receipts:**
-  - MacBook Lean 4.32.2 (`lean proofs/OMRnsFp64LiveGB10Law.lean`): `exit 0`, 0 warnings, `sorry_count: 0`, `native_decide_count: 0`.
-  - MacBook Lean 4.36.0 (`elan run leanprover/lean4:v4.36.0 lean proofs/OMRnsFp64LiveGB10Law.lean`): `exit 0`, 0 warnings, `sorry_count: 0`, `native_decide_count: 0`.
-  - DGX Spark Lean 4.36.0 (`lean /tmp/lean_omsc_verify/OMRnsFp64LiveGB10Law.lean`): `SPARK_RNS_RC=0`, 0 warnings, `sorry_count: 0`, `native_decide_count: 0`.
-  - Axiom subset across all 33 checked declarations: `[]` (5 theorems), `[propext, Quot.sound]` (14 theorems), `[propext, Classical.choice, Quot.sound]` (14 theorems).
+  4. **Constructive Bezout / Garner CRT & End-to-End 0-ULP Theorems:** `xgcd_bezout`, `modInv_spec`, `crt_signed_unique`, `crtSigned_recover_exact`, flagship single-tile `om_rns_fp64_on_bf16_hmma_0ulp_end_to_end` (`K <= 1165`), and multi-tile `om_rns_fp64_tiled_hmma_0ulp_end_to_end` (`K <= 47,663`).
+- **Exact Per-Toolchain Compilation & `#print axioms` Counts (35 printed declarations):**
+  | Toolchain | Exit | Warnings / `sorry` / `native_decide` | `[]` | `[propext]` | `[propext, Quot.sound]` | `[propext, Classical.choice, Quot.sound]` |
+  |---|---:|---|---:|---:|---:|---:|
+  | MacBook Lean `4.32.2` | `0` | `0 / 0 / 0` | `5` | `1` | `15` | `14` |
+  | MacBook Lean `4.36.0` | `0` | `0 / 0 / 0` | `5` | `1` | `11` | `18` |
+  | DGX Spark Lean `4.36.0` | `0` | `0 / 0 / 0` | `5` | `1` | `11` | `18` |
 
 ## Module 2: `proofs/QLdpc2DThresholdLaw.lean`
-- **SHA-256:** `501af502a0097bb56ad76d2eea2bd3fb22acc0e5908cb7e7761886034641899f` (`3,008` lines, `94` theorems, `25` printed axiom checks, `7` broken-model negative controls).
-- **Model-to-System Link:** Polynomial definitions and logical witnesses for `BB(15x6) [[180,8,16]]`, `BB(18x6) [[216,12,12]]`, and `BB(12x9) [[216,8,14]]` match `src/omsci_pfr_qldpc_hw.om`, `paper/pfr_qldpc_hw.tex`, and `proofs/PfrQldpcHw.lean` verbatim.
+- **SHA-256:** `de4242f3496cafb5a56aaddda4af5a72255bcbb9322c6c42a199c40f3bf15060` (`3,397` lines, `97` theorems, `27` printed `#print axioms` checks, `7` broken-model negative controls).
+- **Model-to-System Link:**
+  - Concrete shift tuples and logical witness index lists for the 3 novel codes (`BB(15x6) [[180,8,16]]`, `BB(18x6) [[216,12,12]]`, `BB(12x9) [[216,8,14]]`) match `proofs/PfrQldpcHw.lean` (lines 209–234) verbatim.
+  - Matrix-construction semantics (`H_X = [A | B]`, `H_Z = [B^T | A^T]` over `Z_ell x Z_m`) match `src/omsci_pfr_qldpc_hw.om` (lines 207–253, which hardcodes the 5 Bravyi benchmark codes and discovers novel codes via `hunt_bb_grid`); catalog summary parameters (`n, k, d_wit`, Thickness-2 biplanar, depth-7 AOD) match `paper/pfr_qldpc_hw.tex` Table 1.
 - **Core Non-Vacuous Theorems Proved:**
   1. **Pauli Symplectic CSS Soundness (IFF):** `css_stabilizer_commutativity_iff` proves `(H_X H_Z^T = 0 mod 2) <-> (∀ i j, pauliCommute (xStab (H_X i)) (zStab (H_Z j)))` plus `css_rowSpace_hz_subset_ker_hx` (`rowsp(H_Z) ⊆ ker(H_X)`).
   2. **Bivariate Polynomial Ring `F_2[x,y]/(x^l - 1, y^m - 1)` Commutativity:** `polyMul_comm`, homomorphism `circMat_mul`, `circMat_comm`, `two_block_css_iff_commute` (`MA*MB = MB*MA <-> H_X H_Z^T = 0`), universal `bb_polynomial_ring_css_sound`, and exact BB symmetry `bb_hz_rowBasis_of_hx_rowBasis` (`H_Z = P_rev * H_X * Q_swap`, proving `rank(H_Z) = rank(H_X)` universally).
-  3. **Exact F_2 Logical-Qubit Dimension Law:** Constructive finite-vector-space Pigeonhole Principle (`vecF2_inj_le`, `vecF2_surj_le` with `[propext, Quot.sound]`, zero `Classical.choice`), universal lower bound `css_logical_dimension_lower_bound` (`k >= n - rank(H_X) - rank(H_Z)`), and exact dimension equality `css_logical_dimension_exact` (`k = n - rank(H_X) - rank(H_Z)`).
-  4. **Concrete Machine-Checked Theorems for All 3 Novel Flagship Codes:**
-     - `code_bb15x6_180_8_16_verified`: `n = 180`, ALL `90x90` pairs commute, `rank(H_X) = rank(H_Z) = 86`, exact `k = 8`, weight-6 checks, and certified non-trivial logical Z-operator `wit_15x6` (`wt = 16`, `InKer H_X` AND `¬ InRowSpace H_Z` via weight-20 dual conjugate X-operator `conjX_15x6`, certifying `d <= 16`).
-     - `code_bb18x6_216_12_12_verified`: `n = 216`, ALL `108x108` pairs commute, `rank(H_X) = rank(H_Z) = 102`, exact `k = 12`, weight-6 checks, and certified non-trivial logical Z-operator `wit_18x6` (`wt = 12`, `InKer H_X` AND `¬ InRowSpace H_Z` via weight-18 `conjX_18x6`, certifying `d <= 12`).
-     - `code_bb12x9_216_8_14_verified`: `n = 216`, ALL `108x108` pairs commute, `rank(H_X) = rank(H_Z) = 104`, exact `k = 8`, weight-6 checks, and certified non-trivial logical Z-operator `wit_12x9` (`wt = 14`, `InKer H_X` AND `¬ InRowSpace H_Z` via weight-24 `conjX_12x9`, certifying `d <= 14`).
+  3. **Exact F_2 Logical-Qubit Dimension Law & Constructive Inhabitation:** Constructive finite-vector-space Pigeonhole Principle (`vecF2_inj_le`, `vecF2_inj_imp_surj`, `vecF2_surj_le` with `[propext, Quot.sound]`, zero `Classical.choice`), universal lower bound `css_logical_dimension_lower_bound` (`k >= n - rank(H_X) - rank(H_Z)`), exact dimension equality `css_logical_dimension_exact` (`k = n - rank(H_X) - rank(H_Z)`), and constructive basis inhabitation `css_logical_basis_of_symplectic_dual` (`H_X L_Z^T = 0 ∧ H_Z L_X^T = 0 ∧ L_Z L_X^T = I_k -> IsCssLogicalBasis HX HZ k L_Z`).
+  4. **Concrete Machine-Checked Theorems (with Explicit `IsCssLogicalBasis` Inhabitation!) for All 3 Novel Flagship Codes:**
+     - `code_bb15x6_180_8_16_verified`: `n = 180`, ALL `90x90` pairs commute, `rank(H_X) = rank(H_Z) = 86`, **constructive inhabitation `∃ L : MatF2 8 180, IsCssLogicalBasis HX HZ 8 L`**, exact uniqueness `k = 8`, weight-6 checks, and certified non-trivial logical Z-operator `wit_15x6` (`wt = 16`, `InKer H_X` AND `¬ InRowSpace H_Z`, certifying `d <= 16`).
+     - `code_bb18x6_216_12_12_verified`: `n = 216`, ALL `108x108` pairs commute, `rank(H_X) = rank(H_Z) = 102`, **constructive inhabitation `∃ L : MatF2 12 216, IsCssLogicalBasis HX HZ 12 L`**, exact uniqueness `k = 12`, weight-6 checks, and certified non-trivial logical Z-operator `wit_18x6` (`wt = 12`, `InKer H_X` AND `¬ InRowSpace H_Z`, certifying `d <= 12`).
+     - `code_bb12x9_216_8_14_verified`: `n = 216`, ALL `108x108` pairs commute, `rank(H_X) = rank(H_Z) = 104`, **constructive inhabitation `∃ L : MatF2 8 216, IsCssLogicalBasis HX HZ 8 L`**, exact uniqueness `k = 8`, weight-6 checks, and certified non-trivial logical Z-operator `wit_12x9` (`wt = 14`, `InKer H_X` AND `¬ InRowSpace H_Z`, certifying `d <= 14`).
   5. **Hardware Topology Invariants:** `univ_thickness2_biplanar_deg3` and `univ_circular_ladder_4cycle_closure`.
-- **Compilation Receipts:**
-  - MacBook Lean 4.32.2 (`lean proofs/QLdpc2DThresholdLaw.lean`): `exit 0`, 0 warnings, `sorry_count: 0`, `native_decide_count: 0`.
-  - MacBook Lean 4.36.0 (`elan run leanprover/lean4:v4.36.0 lean proofs/QLdpc2DThresholdLaw.lean`): `exit 0`, 0 warnings, `sorry_count: 0`, `native_decide_count: 0`.
-  - DGX Spark Lean 4.36.0 (`lean /tmp/lean_omsc_verify/QLdpc2DThresholdLaw.lean`): `SPARK_QLDPC_RC=0`, 0 warnings, `sorry_count: 0`, `native_decide_count: 0`.
-  - Axiom subset across all 25 checked declarations: `[]` (1 theorem), `[propext]` (1 theorem), `[propext, Quot.sound]` (10 theorems), `[propext, Classical.choice, Quot.sound]` (13 theorems).
+- **Exact Per-Toolchain Compilation & `#print axioms` Counts (27 printed declarations):**
+  | Toolchain | Exit | Warnings / `sorry` / `native_decide` | `[]` | `[propext]` | `[propext, Quot.sound]` | `[propext, Classical.choice, Quot.sound]` |
+  |---|---:|---|---:|---:|---:|---:|
+  | MacBook Lean `4.32.2` | `0` | `0 / 0 / 0` | `1` | `1` | `11` | `14` |
+  | MacBook Lean `4.36.0` | `0` | `0 / 0 / 0` | `1` | `1` | `11` | `14` |
+  | DGX Spark Lean `4.36.0` | `0` | `0 / 0 / 0` | `1` | `1` | `11` | `14` |
 
 ## Broken-Model Negative Controls (`broken_model_controls: 17/17 refuted`)
 All 17 deliberately broken models are formally refuted in Lean 4 (`refuted: true`, `REFUTED_AS_EXPECTED`, zero `sorry`, zero `native_decide`):
 - `OMRnsFp64LiveGB10Law`: `neg_ctrl_1_15p_wraparound_witness`, `neg_ctrl_2_duplicate_prime_breaks_coprimality`, `neg_ctrl_3a_universal_single_residue_corruption`, `neg_ctrl_3b_17p_1bit_residue_corruption`, `neg_ctrl_4_bf16_257_loses_lsb`, `neg_ctrl_5_fp32_2pow24_plus1_loses_lsb`, `neg_ctrl_6_fp64_2pow53_plus1_unrepresentable`, `neg_ctrl_7_hmma_k1166_accumulator_drift`, `neg_ctrl_8_16p_overflows_k1024_while_17p_succeeds`, `neg_ctrl_9_naive_fp64_cancellation_vs_rns_exact` (`10/10` refuted).
 - `QLdpc2DThresholdLaw`: `neg_ctrl_1_non_commuting_blocks_break_css`, `neg_ctrl_2_single_check_corruption_anticommutes`, `neg_ctrl_3_single_pauli_error_triggers_syndrome`, `neg_ctrl_4_stabilizer_row_is_trivial_not_logical`, `neg_ctrl_5_inflated_k10_refuted_for_bb15x6`, `neg_ctrl_6_weight7_violates_thickness2_deg3`, `neg_ctrl_7_non_abelian_d3_fails_4cycle` (`7/7` refuted).
-

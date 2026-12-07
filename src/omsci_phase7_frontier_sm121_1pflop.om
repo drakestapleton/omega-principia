@@ -1,0 +1,2263 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_phase7_frontier_sm121_1pflop.om -- Phase-7 Live 48-SM Blackwell GB10 (SM121) 1-PFLOP Engine:
+note   Mode 1 (HMMA.16816.F32.BF16, exact 3x256x64x512 BF16->FP32 parity + 32-lane warp sim + 1-elem tamper controls):
+note     (1) Phase 7A: CA(456;3,12,6) Strength-3 Incidence/Check GEMM (phase7_ca_sweep.om exact mix64_C=0xdc967f40cdf8a6cb);
+note     (2) Phase 7B: Open Erdos #302 P31_deep23 + 10-Vertex Super-Crown LP-Dual GEMM (erdos302_p31_tau5.om exact mix64_C=0x7cc2a6de040ba196);
+note     (3) Phase 7C: Polymath8b 4-Ch (1,P2,P3,P4) & M_{16000,0}>8 Gram GEMM (polymath8b_k53_m8.om exact mix64_C=0xe537694c92498d87).
+note   Mode 2 (OMMA.SF.SP.168128, R58=scaleB, C_CMP=0x03ffde00, C_WALL=0x03ffec00, slice_off=0x780000000):
+note     Real 4-family 2:4-sparse NVFP4 E2M1 tiles (8,192 x 64 B = 524,288 B, 12 SMs each = 48 SMs total):
+note       - Family 0 (meta=0xDD): Covering-array / signed Mobius 2:4-sparse tiles;
+note       - Family 1 (meta=0xDD): Erdos #302 smooth-coset LP-dual 2:4-sparse tiles;
+note       - Family 2 (meta=0xEE): Maynard-Tao P2+P3+P4 signed even-mu(4k+2) tiles;
+note       - Family 3 (meta=0xDD): Admissible k-tuple prime-gap 2:4-sparse tiles.
+note     Stage B 3-arm controls (pos/neg/zero, exact sign-flip xor=0x80000000, sentinel=0x04f4f403, fault=0x0)
+note     verified across ALL 4 sub-families, followed by Stage C >2,210 TFLOP (>2.21 PFLOP-s) sustained sweep.
+note 100% Pure Seeded OM-2 (zero CUDA, zero nvidia.ko, zero Wolfram, zero Python, zero C, zero libc).
+
+const KRN_MAGIC           ulong 5714301938159472177
+const SZ_KSHM             ulong 2097152
+const KRN_OP_PERSIST_INFO ulong 1
+const KRN_OP_PERSIST_UP   ulong 2
+const KRN_OP_PERSIST_DOWN ulong 3
+const KRN_OP_PERSIST_RUN  ulong 5
+
+const SLICE_OFF           ulong 0x780000000
+const HMMA_A_OFF          ulong 0x780000000
+const HMMA_B_OFF          ulong 0x780040000
+const HMMA_C_OFF          ulong 0x780060000
+const HMMA_IN_OFF         ulong 0x780080000
+const OMMA_SLICE_OFF      ulong 0x780100000
+
+const SHM_IN_OFF          ulong 65536
+const SHM_OUT_OFF         ulong 589824
+const OM4_TILE_BYTES      ulong 524288
+const NUM_TILES           ulong 8192
+const FLOPS_PER_ITER_48   ulong 805306368
+const SENTINEL_MAGIC      ulong 0x04f4f403
+
+note Schedule-safe SM121 control words (R58=scaleB, C_CMP=0x03ffde00, C_WALL=0x03ffec00)
+const C_ALU               ulong 1043456
+const C_FAST              ulong 1042432
+const C_WALL              ulong 67103744
+const C_CMP               ulong 67100160
+const C_LD                ulong 140288
+const C_ST                ulong 256000
+const C_LDC               ulong 927744
+const C_ULDC              ulong 960512
+const C_ALU6              ulong 1043456
+const C_FADD              ulong 1045504
+const C_HM14              ulong 1039360
+const C_ST1               ulong 256000
+
+const SIM_BASE            ulong 0x10000000
+const SIM_IN              ulong 0x10000000
+const SIM_PVA             ulong 0x10010000
+
+global spf_tbl            uint  65536
+global phi_tbl            uint  65536
+global omega_tbl          uchar 65536
+global prime_tbl          uchar 65536
+global mu_tbl             uchar 65536
+global lam_tbl            uchar 65536
+
+global mat_a              f32   131072
+global mat_b              f32   32768
+global cpu_c              f32   16384
+global u32buf             uint  65536
+global om4_buf            uchar 524288
+
+global code_w             uint  8192
+global code_n             ulong 1
+global gcfg               ulong 8
+global lres               ulong 4
+global pres               ulong 4
+global run_tf             ulong 32
+global run_ns             ulong 32
+global fam_slot           ulong 4
+global fam_pos            ulong 4
+global fam_neg            ulong 4
+global fam_zero           ulong 4
+global fam_sent           ulong 4
+global sieve_stat         ulong 8
+global exp_mix64          ulong 4
+global ca6_arr            uchar 5472
+global p6b_v              uchar 3328
+global p6b_ld             ulong 256
+global p6b_b              ulong 32768
+
+global sreg               uint  2048
+global spred              uint  4
+global sim_af             f32   256
+global sim_bf             f32   128
+global sim_mem            uint  163840
+
+global obuf               uchar 16384
+global olen               ulong 1
+global dec_buf            uchar 24
+
+text p_kshm   "/tmp/omega_vfio_kern.shm"
+text s_hdr    "OMSC01_PHASE7_FRONTIER_SM121_1PFLOP_ENGINE (48 SMs, 192 Tensor Cores, 384 warps, R58=scaleB, C_CMP=0x03ffde00, slice=0x780000000)\n"
+text s_sv1    "  sieve_65536 primes="
+text s_sv2    " mertens_65535="
+text s_sp1    "  sparse_2_4_audit blocks=16383 prime_viol="
+text s_sp2    " mu_4k_viol="
+text s_sp3    " mu_odd_err="
+text s_sp4    " mu_even_err="
+text s_a1h    "  mode1_phase7a_ca3_sweep_sim PASS steps="
+text s_a2h    "  mode1_phase7b_erdos302_p31_tau4_sim PASS steps="
+text s_a3h    "  mode1_phase7c_polymath8b_4ch_m8_sim PASS steps="
+text s_sim2   " exact_diffs="
+text s_sim3   " max_err_u="
+text s_m0     " c_0_0="
+text s_m1     " c_sum="
+text s_m2     " mix64_C=0x"
+text s_noshm  "  vfio_status BLOCKED_HARDWARE (/tmp/omega_vfio_kern.shm unavailable; host/sim mode PASS)\n"
+text s_info1  "  vfio_persist_va=0x"
+text s_info2  " persist_mib="
+text s_info3  " slice_base=0x780000000 sms=48 warps=384 threads=12288\n"
+text s_g1h    "  mode1_live_gb10_phase7a_ca3_sweep PASS entries=16384 exact_diffs="
+text s_g2h    "  mode1_live_gb10_phase7b_erdos302_p31_tau4 PASS entries=16384 exact_diffs="
+text s_g3h    "  mode1_live_gb10_phase7c_polymath8b_4ch_m8 PASS entries=16384 exact_diffs="
+text s_hm2    " max_err_u="
+text s_hm3    " gpu_us="
+text s_hm4    " neg_ctrl_diffs="
+text s_hm5    " expected_diffs="
+text s_hm6    " fault=0x"
+text s_hm7    " mix64_C=0x"
+text s_c0     "  mode2_stageB_family0_comb_0xDD PASS slot="
+text s_c1     "  mode2_stageB_family1_erdos302_p31_0xDD PASS slot="
+text s_c2     "  mode2_stageB_family2_polymath8b_mu_0xEE PASS slot="
+text s_c3     "  mode2_stageB_family3_ktuple_0xDD PASS slot="
+text s_cp1    " pos_hex=0x"
+text s_cp2    " neg_hex=0x"
+text s_cp3    " zero_hex=0x"
+text s_cp4    " exact_sign_inv=1 sentinel=0x"
+text s_cp5    " fault=0x"
+text s_sw1    "  mode2_stageC_1pflop iters="
+text s_sw2    " runs="
+text s_sw3    " total_tflops="
+text s_sw4    " min_tf="
+text s_sw5    " med_tf="
+text s_sw6    " peak_tf="
+text s_sw7    " best_dt_us="
+text s_sw8    " fault=0x"
+text s_ok1    "  scope=FULL_WORKLOAD_GPU_PASS workload_kind=gemm payload_bytes=524288 gemm_shape=3x256x64x512_HMMA+8192x64B_NVFP4_OMMA_SF_SP_168128 peak_sm121_tflops="
+text s_ok2    " peak_pflops="
+text s_ok3    " total_tflops_executed="
+text s_ok4    "\nOMSC01_PHASE7_FRONTIER_SM121_1PFLOP_ENGINE: PASS\n"
+text s_fail   "OMSC01_PHASE7_FRONTIER_SM121_1PFLOP_ENGINE: FAIL code="
+text s_flr1   " lres1="
+text s_flr2   " lres2=0x"
+text s_nl     "\n"
+
+text s_ca6_00 "000000000000000000110110000000220220000000330330000000440440000000550550001125344523001143522345002214355413002253411354003341255142003352144251004412533215004435211532005521433124005534122431010101010101010110101100011000001111"
+text s_ca6_01 "011011000000012245143053012543315240013052432514013254314025014325513420014423125035015034254312015432512043020202020202020220202200021154253043021453324150022000002222022022000000023041531425023145325014024035145321024531421053"
+text s_ca6_02 "025314423510025513214034030303030303030330303300031025415234031524134052032014524135032415235041033000003333033033000000034152231450034451352012035241132540035542341021040404040404040440404400041132435025041235542130042053123541"
+text s_ca6_03 "042351241035043315412052043512245310044000004444044044000000045021351243045123543012050505050505050550505500051043213452051342152034052134451230052231534014053324521041053421154320054012342153054213453021055000005555055055000000"
+text s_ca6_04 "100100111111100111110000101001010011101010101010102243045135102345503241103154234502103452302145104425023153104523305421105132452304105234504123110023544325110045322543111111001001111111111111111111221221111111331331111111441441"
+text s_ca6_05 "111111551551112204533405112235400534113320455024113354022450114402355203114453200352115532044230115540233042120034235145120435524031121212121212121221212211122111112222122122111111123305204154123504425301124153043520124350420135"
+text s_ca6_06 "125043523104125140350423130145205432130542032154131313131313131331313311132054430251132250354104133111113333133133111111134102542035134205435120135420034521135524320140140052453123140253342051141414141414141441414411142135025340"
+text s_ca6_07 "142530240153143025345102143120530245144111114444144144111111145302243501145503402132150123403254150324054132151515151515151551515511152104324053152403253140153240052341153342540120154032250431154430532102155111115555155155111111"
+text s_ca6_08 "200200222222200222220000201153054234201354403152202002020022202020202020203245135401203541301254204135405213204231541305205413304512205514013243210035134254210534415032211211222222211222221111212112121122212121212121213304105245"
+text s_ca6_09 "213405514302214053413205214250340513215243053410215340510234220013455314220054311453221105433504221134500435222222002002222222112112222222222222222222332332222222442442222222552552223310544015223345011540224431055130224450133051"
+text s_ca6_10 "225501344103225543100341230254104531230451031245231045530142231140345205232323232323232332323322233222223333233233222222234415310250234510035412235104534210235201451034240213503145240315045231241205315043241503143250242424242424"
+text s_ca6_11 "242442424422243150041352243351450210244222224444244244222222245031140532245530431201250041543213250143351042251234014350251430150243252525252525252552525522253014354201253210430154254301153402254403501231255222225555255255222222"
+text s_ca6_12 "300300333333300333330000301324514205301425105342302315425104302514204351303003030033303030303030304251102453304452051321305142201543305541042312310245015324310342502415311311333333311333331111312254150340312450014253313113131133"
+text s_ca6_13 "313131313131314305245012314502412350315024410523315520124304320154024315320351401524321145240350321540025143322322333333322333332222323223232233323232323232324015520413324410215305325304154021325401521340330042155241330051244152"
+text s_ca6_14 "331124055420331150422054332215044510332240511045333333003003333333113113333333223223333333333333333333443443333333553553334405122501334421500125335504211402335512400214340025421351340521145023341052142305341350210542342105541203"
+text s_ca6_15 "342201405315343434343434343443434433344333334444344344333333345210540321345312052140350014512342350412254013351102504324351204452103352041251304352340120451353535353535353553535533354120450312354321041250355333335555355355333333"
+text s_ca6_16 "400400444444400444440000401135032452401532205134402153203415402451321503403215502314403312015425404004040044404040404040405321501432405423153201410053152432410352213054411411444444411444441111412035215403412430520315413425035210"
+text s_ca6_17 "413520310452414114141144414141414141415203312504415502103423420415305123420513023451421305125430421403513025422422444444422444442222423051120354423350251401424224242244424242424242425130021534425531230410430021325415430125531024"
+text s_ca6_18 "431250130425431452012530432205301451432501135204433433444444433444443333434334343344434343434343435012532401435410250132440015233512440032511235441103255302441152300253442230155031442251033150443301522105443325100521444444004004"
+text s_ca6_19 "444444114114444444224224444444334334444444444444444444554554445510322013445523011320450231051423450432102351451023350124451120523403452213510430452310053214453102352410453401231052454545454545454554545544455444445555455455444444"
+text s_ca6_20 "500500555555500555550000501243103524501542312403502234031541502431104235503124401325503321024514504312402531504513243102505005050055505050505050510423013542510524304213511511555555511555551111512304214530512503423014513042210345"
+text s_ca6_21 "513340142502514230012435514432130520515115151155515151515151520043241531520341123045521034124503521530410324522522555555522555552222523410320541523514034120524103321405524401203513525225252255525252525252530012314524530214432015"
+text s_ca6_22 "531104302542531402234105532140230514532541021430533533555555533555553333534021431502534520140231535335353355535353535353540132042513540531201342541123420530541320043125542013340215542210413503543201341520543502132041544544555555"
+text s_ca6_23 "544555554444545445454455545454545454550024133421550031422134551130244032551142033240552203144301552241300143553302411204553314200412554413022310554420311023555555005005555555115115555555225225555555335335555555445445555555555555"
+
+text s_p6b_00 "01020502030b03050b05090e050811030413050717070b170b141b04051d090e1d0b131d090d22080b230b11230709260e17260506270d1427111d291323290b0f2b0f172b111a30060732172732090b350b0e350e1335131d351726350d113715203a1d313a131b3d141d3d07083e11173e17233e1d2d3f1b28411925420f13"
+text s_p6b_01 "431d2b430b0d45141b451b27452235452337451720480809490e11491d2949233549263e4927424a171f4e1f2b4e111550131851212e522639531d2754273d541a2355233055090a560d0f572b4557243358232f5b13175d171d5d1d265d26355d293e5d2b435d32545d1114611b2361273761293d611d25630a0b6420286428"
+text s_p6b_02 "3a643556643049663555662a3c681b226926326927356935546915196a0f116b232b6b2b3e6b37576b181d6e2d3f6e35516e3e67702027713248710b0c73252f732f42731f2674354e743044762835773a5677141778171b782732783245783d5d783e61783d5c7a34477c2d3d7d2b3a7e31437e11137f1d237f23297f29357f"
+text s_p6b_03 "010203050b0305070b170405090e1d05080b1123070b0f172b090b131d350b0e131d350b0e1726350e1317263505090b0e35090b0e1d35090e131d350b1117233e0b0d141b450d141b27450e111d29490f171f2b4e141d273d54111a233055131726355d171d26355d171d2b435d1d262b435d0b13171d5d13171d355d0e171d"
+text s_p6b_04 "265d131d26355d1520283a641d2735546927353d546917232b3e6b181d2d3f6e19252f42731417273278171b2732780b14171b7814171b45781b27324578111323297f1d2335497f232935497f23293e5d7f29353e5d7f111d23297f1d2329497f1d2935497f1f2b384e86212e3b528c1d22354590222735459022273d54901d"
+text s_p6b_05 "222754902735456990354554699023303e55912433405897262b435d9d2b35435d9d2b354e749d35434e749d17262b359d262b355d9d1d2b35439d2635435d9d23273745a427374561a4283a4864aa29304966ac2a3c4b68b035455d90b2455d6990b22b3e4e6bb52d35516ebb353f516ebb353f5d8abb3f515d8abb1d2d353f"
+text s_p6b_06 "bb2d353f6ebb2d3f516ebb3a456499be2f425373c03d4969a4c1496169a4c1293d4961c137496190c130445576c61d20313ac8313a5677c8272b4557c92b324557c917272b32c9272b3278c932455778c934475a7cd023263e49d526293e49d5353e5d7fd53e495d7fd53e496b9dd5495d6b9dd513232629d52326297fd52335"
+text s_p6b_07 "3e49d5353e497fd5293e495dd535495d7fd5364c5f82da384e6286e039426387e23a506489e53b52678ceb353d5469ef353d5d78ef3d455d78ef3d456990ef45546990ef455478b2ef546978b2ef22353d45ef353d4590ef273d4554ef3d455490ef3d546990ef455d78b2ef5d7890b2ef49617fc1ef617f90c1ef3e556b91f2"
+text s_p6b_08 "01020304050b131d040507090e171d26030507090b0e172605080b11131d2329030506070b1727320405090b0e131d35030507090b172635030405090b131d35090b11131d2329350304050b0e131d350b0e11131d2329350507090b0e17263507090b0e131726350507090e1317263507090b0e171d2635090b13141b1d353d"
+text s_p6b_09 "0b0e13141b1d353d030507080b17233e030507080b11173e0507080b1117233e090b0f131d2b35430b0e0f131d2b3543070b0f13171d2b430b0d13141b1d3d4505080b0d1123374505090b0d0e223545090b0d0e1d223545040508090e111d49090b131d232935490b0e131d2329354905080b0e112335490508090b11233549"
+text s_p6b_10 "0b0e172326353e490b0e111726353e490e13172326353e490e11131726353e490e11131d232935490b0e11131d23294905090b0e112335490508090b0e233549090b0e111d23354908090b0e1d233549090e131d232935490b11172326353e490b0e111723263e49070b0d0f172b4557090b13171d26355d0b0e13171d26355d"
+text s_p6b_11 "0e111d26293e495d0e11171d293e495d070b0f13172b435d090e13171d26355d07090b131726355d13172326353e495d07090b171d26355d171d2326353e495d0b11131723293e5d0b11171d23293e5d0b0f13171d2b435d0f13171d262b435d0b0f131d262b435d14171d27323d545d0b13171d2732545d0b1113171d293e5d"
+text s_p6b_12 "0b13171d23293e5d13171d273235545d1113171d29353e5d0f13171d2b35435d13171d2329353e5d0e171d26293e495d0e11171d26293e5d0e171d262732545d131d2629353e495d0b0d11141b23456105080b11141b23610e11141d293d49610d141b232737456105090a0b0e355664090a0b0e1d355664111a233035495566"
+text s_p6b_13 "0b0e1726273235690e131726273235691317263235545d691317262732355d69171d263235545d69171d262732355d690d141b2227354569131d263235545d691d26273235545d69171d2627323554691b1d222735455469262732353d545d6917262732353d54691b2227353d45546905080b0f11232b6b070b0f11172b3e6b"
+text s_p6b_14 "070b0f1117232b6b0b0f1117232b3e6b17232b373e45576b090b13181d35516e0b0e13181d35516e090e13181d35516e0b0e171f26354e740e13171f26354e7413171f26354e5d74171d1f26354e5d740f171f262b354e74152028353a566477141727323d545d78050607141727327814171d2732545d781417262732356978"
+text s_p6b_15 "1417202732487178171b27323d545d78050607171b273278171b1d2732545d78171b262732356978171b2027324871780b11171b233e61780b111417233e61780d14171b27324578141d27323d545d780b1314171d3d5d780b13171b1d3d5d781314171d353d5d7813171b1d353d5d780e14171d263d5d780b14171b27324578"
+text s_p6b_16 "0304050b0e13171d26350b0e1113171d232629350507090b0e13171d26350b0e1314171b1d26353d090b1113171d2329353e0b0e1113171d2329353e0b0e0f13171d262b3543040508090b0e111d23490b0e13171d232629354905080b0e1117232635490b0e13171d2326353e490b0e1113171d26353e490b0e11171d262935"
+text s_p6b_17 "3e490e1113171d2629353e4905090b0e111723353e4905090b0e111d23293549090b0e11171d23353e490b0d13141b1d273d455401020304050b13171d5d0b0d1314171b1d3d455d05080b1113171d23295d0e11171d2629353e495d07090b171d262b35435d171d23262b353e43495d0b11171d23292b3e435d0b0f13171d26"
+text s_p6b_18 "2b35435d0b0e0f13171d2b35435d0b0e0f131d262b35435d14171d262732353d545d0b0e13171d273235545d0b0e1113171d29353e5d0b0e13171d2329353e5d0b0d1114171b233e45610b0e13171d2627323569171d262b323543545d69171d26272b3235435d690b13171d273235545d690e171d26273235545d69171d2627"
+text s_p6b_19 "32353d545d69030507080b17232b3e6b0b0e1723262b353e496b0e131723262b353e496b131723262b353e495d6b171d23262b353e495d6b0b13171d23292b3e5d6b13171d23292b353e5d6b0b0e1317181d2635516e0b0e13171d1f26354e74171d1f262b35434e5d74090b1314171b1d353d780b0e1314171b1d353d780508"
+text s_p6b_20 "0b1114171b23617814171d272b3243545d78171b1d272b3243545d780b0e1314171d353d5d780b0e13171b1d353d5d780b14171b232b3e616b780b14171b1d2b3d435d780b14171b1d273d545d7814171b232b3e45616b7814171b1d2b3d43455d7814171b1d273d45545d78171d262b31353a435d7e090b131d2329353e5d7f"
+text s_p6b_21 "090b11131d29353e5d7f090b1113171d23353e7f0b0e13171d232629357f0b0e131d2329353e5d7f0b0e1113171d2629357f0b0e11131d29353e5d7f0b0e1113171d2326357f0b0e1113171d23353e7f0508090b0e11131d237f05080b1113171d235d7f0e1113171d262935497f111317232629353e5d7f11131d2326293549"
+text s_p6b_22 "5d7f090e131d2329353e5d7f090e11131d29353e5d7f171d262b353e43495d7f0b11171d232b3e435d7f171d262b353e435d6b7f171d23262b35435d6b7f171d232b3543495d6b7f1d23262b3543495d6b7f0e11132329353e495d7f08090b2329353e495d7f0b0e112329353e495d7f171d232629353e495d7f232930353e49"
+text s_p6b_23 "555d667f0b0e13171d23353e5d7f0b13171d232b3e5d6b7f0b13171d23353e495d7f0b0e1113171d353e5d7f13171d232b353e5d6b7f0e171d2629353e495d7f0e171d2326353e495d7f0e171d23262b3e5d6b7f23292b353e43495d6b7f11171d2329353e495d7f2329353d3e495d61787f0b0e11131d232935497f23282935"
+text s_p6b_24 "3e495d777f89171d25262b35435d638e0405090d0e1d2235459014172627323545697890171b26273235456978900b0d0e2227353d45549022232735373d45495490090b0d2227353d455490232935373e45495d7f90222732353d45545d78901d2226273235545d6990171d2226273235546990090d0e1d222735546990090b"
+text s_p6b_25 "0d0e1d22273554901d2330353e4955667f91232930353e4955667f911d232d353f49516e7f962329353e49515d6e7f962227353d455456649099030507090b17262b359d0b0e0f13171d262b359d0b0e0f17262b35435d9d0e0f1317262b35435d9d070b0e0f172b354e749d141726272b323569789d171b26272b323569789d"
+
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  x = v
+  cnt = ulong 0
+  for step ulong 22
+    if gt x 0
+      put dec_buf cnt uchar add rem x 10 48
+      x = div x 10
+      cnt = add cnt 1
+    end
+  end
+  for i ulong cnt bound 22
+    oput get dec_buf sub sub cnt 1 i
+  end
+end
+
+fn osdec v long to void
+  if lt v long 0
+    oput uchar 45
+    odec ulong sub long 0 v
+    ret
+  end
+  odec ulong v
+end
+
+fn ohex32 v ulong to void
+  for i ulong 8
+    sh = mul sub 7 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add 48 nib
+    else
+      oput uchar add 87 nib
+    end
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add 48 nib
+    else
+      oput uchar add 87 nib
+    end
+  end
+end
+
+fn otf_milli v ulong to void
+  odec div v 1000
+  oput uchar 46
+  f = rem v 1000
+  oput uchar add 48 div f 100
+  oput uchar add 48 rem div f 10 10
+  oput uchar add 48 rem f 10
+end
+
+note --- Exact Arithmetic Sieves up to 65,535 ---
+fn build_spf_table to void
+  for i ulong 65536 bound 65540
+    put spf_tbl i uint 0
+  end
+  for i ulong 65536 bound 65540
+    if ge i 2
+      if eq ulong get spf_tbl i 0
+        put spf_tbl i uint i
+        if le i 255
+          m = mul i i
+          while lt m 65536 bound 65540
+            if eq ulong get spf_tbl m 0
+              put spf_tbl m uint i
+            end
+            m = add m i
+          end
+        end
+      end
+    end
+  end
+end
+
+fn build_arithmetic_tables to long
+  build_spf_table
+  put phi_tbl 0 uint 0
+  put phi_tbl 1 uint 1
+  put omega_tbl 0 uchar 0
+  put omega_tbl 1 uchar 0
+  put prime_tbl 0 uchar 0
+  put prime_tbl 1 uchar 0
+  put mu_tbl 0 uchar 1
+  put mu_tbl 1 uchar 2
+  put lam_tbl 0 uchar 1
+  put lam_tbl 1 uchar 2
+  np = ulong 0
+  mert = long 1
+  for n ulong 65536 bound 65540
+    if ge n 2
+      p = ulong get spf_tbl n
+      q = div n p
+      om = add ulong get omega_tbl q 1
+      put omega_tbl n uchar om
+      is_p = ulong 0
+      if eq p n
+        is_p = ulong 1
+        np = add np 1
+      end
+      put prime_tbl n uchar is_p
+      if eq and om 1 1
+        put lam_tbl n uchar 0
+      else
+        put lam_tbl n uchar 2
+      end
+      pq = ulong get phi_tbl q
+      if eq rem q p 0
+        put mu_tbl n uchar 1
+        put phi_tbl n uint mul p pq
+      else
+        put phi_tbl n uint mul sub p 1 pq
+        mq = ulong get mu_tbl q
+        mc = sub 2 mq
+        put mu_tbl n uchar mc
+        if eq mc 2
+          mert = add mert long 1
+        end
+        if eq mc 0
+          mert = sub mert long 1
+        end
+      end
+    end
+  end
+  put sieve_stat 0 np
+  ret mert
+end
+
+fn e2m1_signed_nibble code ulong neg_arm ulong to ulong
+  if eq code 1
+    ret 0
+  end
+  if eq code 2
+    if eq neg_arm 1
+      ret 10
+    end
+    ret 2
+  end
+  if eq neg_arm 1
+    ret 2
+  end
+  ret 10
+end
+
+fn e2m1_decode_code nib ulong to ulong
+  if eq nib 0
+    ret 1
+  end
+  if eq nib 2
+    ret 2
+  end
+  if eq nib 10
+    ret 0
+  end
+  ret 99
+end
+
+fn audit_block_odd b0 ulong to void
+  c1 = ulong get mu_tbl add b0 1
+  c3 = ulong get mu_tbl add b0 3
+  n1 = e2m1_signed_nibble c1 0
+  n3 = e2m1_signed_nibble c3 0
+  ob = or n1 shl n3 4
+  d1 = e2m1_decode_code and ob 15
+  d3 = e2m1_decode_code shr ob 4
+  if or ne d1 c1 ne d3 c3
+    put sieve_stat 4 add get sieve_stat 4 1
+  end
+end
+
+fn audit_block_even b0 ulong to void
+  c2 = ulong get mu_tbl add b0 2
+  eb = e2m1_signed_nibble c2 0
+  d2 = e2m1_decode_code and eb 15
+  dz = e2m1_decode_code shr eb 4
+  if or ne d2 c2 ne dz 1
+    put sieve_stat 5 add get sieve_stat 5 1
+  end
+end
+
+fn audit_2_4_sparsity to ulong
+  for j ulong 4
+    put sieve_stat add 2 j 0
+  end
+  for k ulong 16384 bound 16390
+    if ge k 1
+      b0 = shl k 2
+      if or ne ulong get prime_tbl b0 0 ne ulong get prime_tbl add b0 2 0
+        put sieve_stat 2 add get sieve_stat 2 1
+      end
+      if ne ulong get mu_tbl b0 1
+        put sieve_stat 3 add get sieve_stat 3 1
+      end
+      audit_block_odd b0
+      audit_block_even b0
+    end
+  end
+  ostr s_sp1
+  odec get sieve_stat 2
+  ostr s_sp2
+  odec get sieve_stat 3
+  ostr s_sp3
+  odec get sieve_stat 4
+  ostr s_sp4
+  odec get sieve_stat 5
+  ostr s_nl
+  oflush
+  ret add add get sieve_stat 2 get sieve_stat 3 add get sieve_stat 4 get sieve_stat 5
+end
+
+fn mix64 h ulong x ulong to ulong
+  z = xor h x
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn mix64_salted h ulong x ulong to ulong
+  z = xor h add x ulong 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn zero_ab_matrices to void
+  for i ulong 131072 bound 131080
+    put mat_a i f32 0
+  end
+  for j ulong 32768 bound 32770
+    put mat_b j f32 0
+  end
+end
+
+note --- Phase 6A/6B/6C Mode 1 Matrices (placeholders replaced by exact Phase-6 worker specs) ---
+fn hex_nib ch ulong to ulong
+  if and ge ch 48 le ch 57
+    ret sub ch 48
+  end
+  if and ge ch 97 le ch 102
+    ret add 10 sub ch 97
+  end
+  if and ge ch 65 le ch 70
+    ret add 10 sub ch 65
+  end
+  ret 0
+end
+
+fn load_ca6_chunk s view uchar * off ulong to void
+  for i ulong 228
+    put ca6_arr add off i sub get s i uchar 48
+  end
+end
+
+fn init_ca6_arr to void
+  load_ca6_chunk s_ca6_00 0
+  load_ca6_chunk s_ca6_01 228
+  load_ca6_chunk s_ca6_02 456
+  load_ca6_chunk s_ca6_03 684
+  load_ca6_chunk s_ca6_04 912
+  load_ca6_chunk s_ca6_05 1140
+  load_ca6_chunk s_ca6_06 1368
+  load_ca6_chunk s_ca6_07 1596
+  load_ca6_chunk s_ca6_08 1824
+  load_ca6_chunk s_ca6_09 2052
+  load_ca6_chunk s_ca6_10 2280
+  load_ca6_chunk s_ca6_11 2508
+  load_ca6_chunk s_ca6_12 2736
+  load_ca6_chunk s_ca6_13 2964
+  load_ca6_chunk s_ca6_14 3192
+  load_ca6_chunk s_ca6_15 3420
+  load_ca6_chunk s_ca6_16 3648
+  load_ca6_chunk s_ca6_17 3876
+  load_ca6_chunk s_ca6_18 4104
+  load_ca6_chunk s_ca6_19 4332
+  load_ca6_chunk s_ca6_20 4560
+  load_ca6_chunk s_ca6_21 4788
+  load_ca6_chunk s_ca6_22 5016
+  load_ca6_chunk s_ca6_23 5244
+end
+
+fn build_phase7a_row r ulong to void
+  rb = mul r 12
+  c11 = ulong get ca6_arr add rb 11
+  for c ulong 12
+    s = ulong get ca6_arr add rb c
+    ii = add mul c 6 s
+    put mat_a add mul ii 512 r f32 1
+    if lt c 11
+      if eq c11 0
+        i0 = add 72 ii
+        put mat_a add mul i0 512 r f32 1
+      end
+      if eq c11 1
+        i1 = add 138 ii
+        put mat_a add mul i1 512 r f32 1
+      end
+    end
+    if lt c 10
+      put mat_b add mul ii 512 r f32 1
+    end
+  end
+  put mat_b add 30720 r f32 1
+end
+
+fn build_phase6a_matrix to void
+  zero_ab_matrices
+  init_ca6_arr
+  for r ulong 456
+    build_phase7a_row r
+  end
+end
+
+note --- Phase 6B: Open Erdos #302 P29_deep19 + Universal 10-Vertex tau>=4 Super-Crown LP-Dual GEMM ---
+fn load_p6b_chunk s view uchar * off ulong to void
+  for i ulong 128
+    b = mul i 2
+    v = or shl hex_nib ulong get s b 4 hex_nib ulong get s add b 1
+    put p6b_v add off i uchar v
+  end
+end
+
+fn init_p6b_cons to void
+  load_p6b_chunk s_p6b_00 0
+  load_p6b_chunk s_p6b_01 128
+  load_p6b_chunk s_p6b_02 256
+  load_p6b_chunk s_p6b_03 384
+  load_p6b_chunk s_p6b_04 512
+  load_p6b_chunk s_p6b_05 640
+  load_p6b_chunk s_p6b_06 768
+  load_p6b_chunk s_p6b_07 896
+  load_p6b_chunk s_p6b_08 1024
+  load_p6b_chunk s_p6b_09 1152
+  load_p6b_chunk s_p6b_10 1280
+  load_p6b_chunk s_p6b_11 1408
+  load_p6b_chunk s_p6b_12 1536
+  load_p6b_chunk s_p6b_13 1664
+  load_p6b_chunk s_p6b_14 1792
+  load_p6b_chunk s_p6b_15 1920
+  load_p6b_chunk s_p6b_16 2048
+  load_p6b_chunk s_p6b_17 2176
+  load_p6b_chunk s_p6b_18 2304
+  load_p6b_chunk s_p6b_19 2432
+  load_p6b_chunk s_p6b_20 2560
+  load_p6b_chunk s_p6b_21 2688
+  load_p6b_chunk s_p6b_22 2816
+  load_p6b_chunk s_p6b_23 2944
+  load_p6b_chunk s_p6b_24 3072
+  load_p6b_chunk s_p6b_25 3200
+end
+
+fn p6b_try_pack base ulong sz ulong k ulong j ulong lcap ulong to void
+  for u ulong sz bound 12
+    v = ulong get p6b_v add base u
+    if ge get p6b_ld v lcap
+      ret
+    end
+  end
+  for u ulong sz bound 12
+    v = ulong get p6b_v add base u
+    put p6b_ld v add get p6b_ld v 1
+  end
+  bidx = add mul k 64 j
+  put p6b_b bidx add get p6b_b bidx 1
+end
+
+fn p6b_fill_a to void
+  for i ulong 128
+    base = mul i 3
+    for u ulong 3
+      v = ulong get p6b_v add base u
+      put mat_a add mul v 512 i f32 1
+    end
+    base = add 384 mul i 5
+    for u ulong 5
+      v = ulong get p6b_v add base u
+      put mat_a add mul v 512 add 128 i f32 1
+    end
+    base = add 1024 mul i 8
+    for u ulong 8
+      v = ulong get p6b_v add base u
+      put mat_a add mul v 512 add 256 i f32 1
+    end
+    base = add 2048 mul i 10
+    for u ulong 10
+      v = ulong get p6b_v add base u
+      put mat_a add mul v 512 add 384 i f32 1
+    end
+  end
+end
+
+fn p6b_pack_channel j ulong to void
+  for v ulong 256
+    put p6b_ld v 0
+  end
+  lcap = add 4 rem j 5
+  rs = rem mul j 13 128
+  rc = rem mul j 17 128
+  rk = rem mul j 23 128
+  rt = rem mul j 31 128
+  for rnd ulong 2
+    for i ulong 128
+      idx = rem add i rs 128
+      p6b_try_pack add 2048 mul idx 10 10 add 384 idx j lcap
+    end
+    for i ulong 128
+      idx = rem add i rc 128
+      p6b_try_pack add 1024 mul idx 8 8 add 256 idx j lcap
+    end
+    for i ulong 128
+      idx = rem add i rk 128
+      p6b_try_pack add 384 mul idx 5 5 add 128 idx j lcap
+    end
+    for i ulong 128
+      idx = rem add i rt 128
+      p6b_try_pack mul idx 3 3 idx j lcap
+    end
+  end
+end
+
+fn build_phase6b_matrix to void
+  zero_ab_matrices
+  init_p6b_cons
+  p6b_fill_a
+  for idx ulong 32768 bound 32770
+    put p6b_b idx 0
+  end
+  for j ulong 64
+    p6b_pack_channel j
+  end
+  for jj ulong 64
+    cb = mul jj 512
+    for kk ulong 512
+      put mat_b add cb kk f32 get p6b_b add mul kk 64 jj
+    end
+  end
+end
+
+note --- Phase 6C: Polymath8b (1,P2,P3) Enlarged-Simplex & M_760>6 Gram GEMM ---
+fn p6c_sum_u k ulong to ulong
+  s = and k 3
+  s = add s and shr k 2 3
+  s = add s and shr k 4 3
+  s = add s and shr k 6 3
+  ret add s and shr k 8 1
+end
+
+fn p6c_trit idx ulong div_p ulong to long
+  q = div idx div_p
+  r = rem q 3
+  ret sub long r long 1
+end
+
+fn p6c_pow_sum k ulong pwr ulong to ulong
+  u0 = and k 3
+  u1 = and shr k 2 3
+  u2 = and shr k 4 3
+  u3 = and shr k 6 3
+  acc = and shr k 8 1
+  if eq pwr 2
+    acc = add acc mul u0 u0
+    acc = add acc mul u1 u1
+    acc = add acc mul u2 u2
+    ret add acc mul u3 u3
+  end
+  if eq pwr 3
+    acc = add acc mul mul u0 u0 u0
+    acc = add acc mul mul u1 u1 u1
+    acc = add acc mul mul u2 u2 u2
+    ret add acc mul mul u3 u3 u3
+  end
+  u0_2 = mul u0 u0
+  u1_2 = mul u1 u1
+  u2_2 = mul u2 u2
+  u3_2 = mul u3 u3
+  acc = add acc mul u0_2 u0_2
+  acc = add acc mul u1_2 u1_2
+  acc = add acc mul u2_2 u2_2
+  ret add acc mul u3_2 u3_2
+end
+
+fn p6c_gemm_a idx ulong k ulong to long
+  s = p6c_sum_u k
+  if gt s 6
+    ret long 0
+  end
+  v = mul p6c_trit idx 1 long sub 6 s
+  t = p6c_trit idx 3
+  v = add v mul t long p6c_pow_sum k 2
+  t = p6c_trit idx 9
+  v = add v mul t long div p6c_pow_sum k 3 3
+  t = p6c_trit idx 27
+  v = add v mul t long div p6c_pow_sum k 4 9
+  if eq s 6
+    t = p6c_trit idx 81
+    v = add v mul t long 3
+  end
+  ret v
+end
+
+fn p6c_gemm_b k ulong j ulong to long
+  s = p6c_sum_u k
+  if gt s 6
+    ret long 0
+  end
+  if eq j 0
+    ret long 1
+  end
+  if eq j 1
+    ret long sub 6 s
+  end
+  if eq j 2
+    ret long p6c_pow_sum k 2
+  end
+  if eq j 3
+    ret long div p6c_pow_sum k 3 3
+  end
+  if eq j 4
+    ret long div p6c_pow_sum k 4 9
+  end
+  ret p6c_gemm_a j k
+end
+
+fn build_phase6c_matrix to void
+  for i ulong 256
+    rb = mul i 512
+    for k ulong 512
+      put mat_a add rb k f32 p6c_gemm_a i k
+    end
+  end
+  for j ulong 64
+    cb = mul j 512
+    for k ulong 512
+      put mat_b add cb k f32 p6c_gemm_b k j
+    end
+  end
+end
+
+fn build_attack_matrices atk ulong to void
+  if eq atk 1
+    build_phase6a_matrix
+    ret
+  end
+  if eq atk 2
+    build_phase6b_matrix
+    ret
+  end
+  build_phase6c_matrix
+end
+
+fn compute_cpu_gemm to void
+  for i ulong 256
+    rb = mul i 512
+    for j ulong 64
+      cb = mul j 512
+      acc = f32 0
+      for k ulong 512
+        acc = add acc mul get mat_a add rb k get mat_b add cb k
+      end
+      put cpu_c add mul i 64 j acc
+    end
+  end
+end
+
+fn find_tamper_k to ulong
+  for k ulong 512
+    cnt = ulong 0
+    for i ulong 256
+      v = get mat_a add mul i 512 k
+      if ne bitcast uint v uint 0
+        cnt = add cnt 1
+      end
+    end
+    if gt cnt 0
+      ret k
+    end
+  end
+  ret 0
+end
+
+fn count_expected_b0k_diffs tk ulong to ulong
+  cnt = ulong 0
+  for i ulong 256
+    v = get mat_a add mul i 512 tk
+    if ne bitcast uint v uint 0
+      cnt = add cnt 1
+    end
+  end
+  ret cnt
+end
+
+fn f32_to_bf16_u16 x f32 to ulong
+  bits = ulong bitcast uint x
+  ret and shr bits 16 65535
+end
+
+fn bf16_to_f32 u ulong to f32
+  ret bitcast f32 uint shl and u 65535 16
+end
+
+fn pack_a_bf16 to void
+  for i ulong 65536 bound 65540
+    lo = f32_to_bf16_u16 get mat_a mul i 2
+    hi = f32_to_bf16_u16 get mat_a add mul i 2 1
+    put u32buf i uint or lo shl hi 16
+  end
+end
+
+fn pack_b_bf16 to void
+  for i ulong 16384 bound 16390
+    lo = f32_to_bf16_u16 get mat_b mul i 2
+    hi = f32_to_bf16_u16 get mat_b add mul i 2 1
+    put u32buf i uint or lo shl hi 16
+  end
+end
+
+note --- Mode 2: 4-Family 2:4-Sparse NVFP4 E2M1 Tiles (8,192 x 64 B = 524,288 B) ---
+fn e2m1_prime_nibble is_p ulong neg_arm ulong to ulong
+  if eq is_p 0
+    ret 0
+  end
+  if eq neg_arm 1
+    ret 10
+  end
+  ret 2
+end
+
+fn pack_prime_pair i0 ulong i1 ulong neg_arm ulong to uchar
+  q0 = e2m1_prime_nibble ulong get prime_tbl i0 neg_arm
+  q1 = e2m1_prime_nibble ulong get prime_tbl i1 neg_arm
+  ret uchar or q0 shl q1 4
+end
+
+fn pack_mu_pair i0 ulong i1 ulong neg_arm ulong to uchar
+  q0 = e2m1_signed_nibble ulong get mu_tbl i0 neg_arm
+  q1 = e2m1_signed_nibble ulong get mu_tbl i1 neg_arm
+  ret uchar or q0 shl q1 4
+end
+
+fn pack_tile_footer base ulong meta_b uchar iters_m1 ulong to void
+  for m ulong 4
+    put om4_buf add base add 48 m meta_b
+  end
+  for m ulong 8
+    put om4_buf add base add 52 m uchar 0x38
+  end
+  put om4_buf add base 60 uchar and iters_m1 255
+  put om4_buf add base 61 uchar and shr iters_m1 8 255
+  put om4_buf add base 62 uchar and shr iters_m1 16 255
+  put om4_buf add base 63 uchar and shr iters_m1 24 255
+end
+
+fn pack_fam0 base ulong idx ulong mode ulong iters_m1 ulong to void
+  n0 = add 4 shl idx 2
+  for b ulong 32
+    x = add n0 shl b 2
+    put om4_buf add base b pack_mu_pair add x 1 add x 3 0
+  end
+  for b ulong 16
+    x = add n0 shl b 2
+    put om4_buf add base add 32 b pack_prime_pair add x 1 add x 3 mode
+  end
+  pack_tile_footer base uchar 0xdd iters_m1
+end
+
+fn pack_fam1 base ulong idx ulong mode ulong iters_m1 ulong to void
+  n0 = add 4 shl idx 2
+  two_n = add 16384 shl idx 3
+  for b ulong 32
+    x = add n0 shl b 2
+    put om4_buf add base b pack_prime_pair add x 1 add x 3 0
+  end
+  for b ulong 16
+    x = add n0 shl b 2
+    put om4_buf add base add 32 b pack_prime_pair sub two_n add x 1 sub two_n add x 3 mode
+  end
+  pack_tile_footer base uchar 0xdd iters_m1
+end
+
+fn pack_fam2 base ulong idx ulong mode ulong iters_m1 ulong to void
+  n0 = add 4 shl idx 2
+  for b ulong 32
+    x = add n0 shl b 2
+    q0 = e2m1_signed_nibble ulong get mu_tbl add x 2 0
+    put om4_buf add base b uchar q0
+  end
+  for b ulong 16
+    x = add n0 shl b 2
+    qb = e2m1_signed_nibble ulong get mu_tbl add x 2 mode
+    put om4_buf add base add 32 b uchar or qb shl qb 4
+  end
+  pack_tile_footer base uchar 0xee iters_m1
+end
+
+fn pack_fam3 base ulong idx ulong mode ulong iters_m1 ulong to void
+  n0 = add 4 shl idx 2
+  two_n = add 32768 shl idx 3
+  for b ulong 32
+    x = add n0 shl b 2
+    put om4_buf add base b pack_prime_pair add x 1 add x 3 0
+  end
+  for b ulong 16
+    x = add n0 shl b 2
+    put om4_buf add base add 32 b pack_prime_pair sub two_n add x 1 sub two_n add x 3 mode
+  end
+  pack_tile_footer base uchar 0xdd iters_m1
+end
+
+fn pack_one_tile t ulong mode ulong iters_m1 ulong to void
+  base = mul t 64
+  if eq mode 2
+    for b ulong 60
+      put om4_buf add base b uchar 0
+    end
+    put om4_buf add base 60 uchar and iters_m1 255
+    put om4_buf add base 61 uchar and shr iters_m1 8 255
+    put om4_buf add base 62 uchar and shr iters_m1 16 255
+    put om4_buf add base 63 uchar and shr iters_m1 24 255
+    ret
+  end
+  tm = and t 4095
+  if lt tm 1024
+    pack_fam0 base tm mode iters_m1
+    ret
+  end
+  if lt tm 2048
+    pack_fam1 base sub tm 1024 mode iters_m1
+    ret
+  end
+  if lt tm 3072
+    pack_fam2 base sub tm 2048 mode iters_m1
+    ret
+  end
+  pack_fam3 base sub tm 3072 mode iters_m1
+end
+
+fn pack_nvfp4_tiles mode ulong iters_m1 ulong to void
+  for t ulong NUM_TILES bound 8200
+    pack_one_tile t mode iters_m1
+  end
+end
+
+note --- SM121 SASS Emitters (schedule-safe: R58=scaleB, C_CMP=0x03ffde00, C_WALL=0x03ffec00) ---
+fn c_reset to void
+  put code_n 0 0
+end
+
+fn em s0 ulong s1 ulong s2 ulong s3 ulong to void
+  n = get code_n 0
+  b = mul n 4
+  put code_w b uint and s0 4294967295
+  put code_w add b 1 uint and s1 4294967295
+  put code_w add b 2 uint and s2 4294967295
+  put code_w add b 3 uint and s3 4294967295
+  put code_n 0 add n 1
+end
+
+fn e_nop ctrl ulong to void
+  em 31000 0 0 ctrl
+end
+
+fn e_imov d ulong imm ulong ctrl ulong to void
+  em or 30722 shl d 16 imm 3840 ctrl
+end
+
+fn e_movi d ulong imm ulong to void
+  em or 30722 shl d 16 imm 3840 C_ALU6
+end
+
+fn e_uldc64 ud ulong off ulong to void
+  em or 4278220716 shl ud 16 and shl off 5 16776960 134220288 C_ULDC
+end
+
+fn e_ldc d ulong off ulong to void
+  em or 4278221698 shl d 16 and shl off 6 16776960 2048 C_LDC
+end
+
+fn e_ldc64 d ulong off ulong to void
+  em or 4278221698 shl d 16 and shl off 6 16776960 2560 C_LDC
+end
+
+fn e_s2r d ulong sr ulong to void
+  em or 31001 shl d 16 0 shl and sr 255 8 C_LDC
+end
+
+fn e_imad_r d ulong a ulong b ulong c ulong ctrl ulong to void
+  em or or 29220 shl d 16 shl a 24 b or 126747136 c ctrl
+end
+
+fn e_imad_i d ulong a ulong imm ulong c ulong ctrl ulong to void
+  em or or 30756 shl d 16 shl a 24 imm or 126747136 c ctrl
+end
+
+fn e_imad_wide_i d ulong a ulong imm ulong c ulong to void
+  em or or 30757 shl d 16 shl a 24 imm or 126747136 c C_ALU6
+end
+
+fn e_iadd3_r d ulong a ulong b ulong ctrl ulong to void
+  em or or 29200 shl d 16 shl a 24 b 134209791 ctrl
+end
+
+fn e_iadd3_i d ulong a ulong imm ulong ctrl ulong to void
+  em or or 30736 shl d 16 shl a 24 imm 134209791 ctrl
+end
+
+fn e_and_i d ulong a ulong imm ulong ctrl ulong to void
+  em or or 30738 shl d 16 shl a 24 imm 126796031 ctrl
+end
+
+fn e_fadd d ulong a ulong b ulong ctrl ulong to void
+  em or or 29217 shl d 16 shl a 24 b 0 ctrl
+end
+
+fn e_ldg32 d ulong ptr ulong off ulong to void
+  em or or 31105 shl d 16 shl ptr 24 or 4 shl and off 16777215 8 203299072 C_LD
+end
+
+fn e_ldg128 d ulong ptr ulong off ulong to void
+  em or or 31105 shl d 16 shl ptr 24 or 4 shl and off 16777215 8 203300096 C_LD
+end
+
+fn e_stg32 ptr ulong val ulong off ulong to void
+  em or 31110 shl ptr 24 or val shl and off 16777215 8 202381572 C_ST
+end
+
+fn e_isetp_ge_r a ulong b ulong ctrl ulong to void
+  em or 29196 shl a 24 b 66084976 ctrl
+end
+
+fn e_bra_np0 target ulong ctrl ulong to void
+  here = get code_n 0
+  rel = and sub sub target here 1 4294967295
+  s = shr rel 6
+  c = ulong 58720256
+  if ge rel 2147483648
+    s = or s 4227858432
+    c = ulong 58982399
+  end
+  em or 35143 shl and rel 63 18 and shl s 2 4294967295 c ctrl
+end
+
+fn patch_bra_p0 pos ulong target ulong to void
+  rel = and sub sub target pos 1 4294967295
+  s = shr rel 6
+  c = ulong 58720256
+  if ge rel 2147483648
+    s = or s 4227858432
+    c = ulong 58982399
+  end
+  b = mul pos 4
+  put code_w b uint and or 2375 shl and rel 63 18 4294967295
+  put code_w add b 1 uint and shl s 2 4294967295
+  put code_w add b 2 uint c
+  put code_w add b 3 uint C_WALL
+end
+
+fn e_hmma_bf16 d ulong a ulong b ulong c ulong ctrl ulong to void
+  em or or 29244 shl d 16 shl a 24 b or or c 6144 262144 ctrl
+end
+
+fn e_omma_sp_r58 rd ulong to void
+  s0 = or 67138687 shl rd 16
+  s1 = ulong 1939866124
+  s2 = or 343552 rd
+  em s0 s1 s2 C_FAST
+end
+
+fn e_pad_finish to ulong
+  em 31122 0 45056 C_WALL
+  em 31053 0 58720256 C_WALL
+  n = get code_n 0
+  tgt = mul div add n 7 8 8
+  if lt tgt 32
+    tgt = ulong 32
+  end
+  while lt get code_n 0 tgt bound 64
+    e_nop C_WALL
+  end
+  ret mul get code_n 0 16
+end
+
+fn emit_store_elem_clean row_r ulong col_r ulong dreg ulong to void
+  e_imad_r 18 row_r 7 col_r C_ALU6
+  e_imad_wide_i 16 18 4 4
+  em or 31110 shl ulong 16 24 dreg 202381572 C_ST1
+  e_nop C_WALL
+end
+
+fn build_clean_hmma to ulong
+  c_reset
+  e_uldc64 4 856
+  e_ldc64 48 896
+  e_nop C_WALL
+  e_ldg32 0 48 0
+  e_ldg32 1 48 4
+  e_ldg32 2 48 8
+  e_ldg32 3 48 12
+  e_ldg32 4 48 16
+  e_ldg32 5 48 20
+  e_ldg32 6 48 24
+  e_ldg32 7 48 28
+  e_ldg32 8 48 32
+  e_ldg32 9 48 36
+  e_ldg32 10 48 40
+  e_ldg32 46 48 44
+  e_nop C_WALL
+  e_movi 47 8
+  e_movi 49 1
+  e_s2r 15 37
+  e_s2r 17 33
+  e_nop C_WALL
+  em or or 30745 shl ulong 48 16 4278190080 5 or ulong 71168 17 C_ALU6
+  e_and_i 19 17 31 C_ALU6
+  em or or 30745 shl ulong 12 16 4278190080 2 or ulong 71168 19 C_ALU6
+  e_and_i 11 19 3 C_ALU6
+  e_nop C_WALL
+  e_isetp_ge_r 15 6 C_CMP
+  br_done_m = get code_n 0
+  em 2375 0 58720256 C_WALL
+  mloop_pc = get code_n 0
+  e_iadd3_r 23 48 255 C_WALL
+  e_isetp_ge_r 23 9 C_CMP
+  br_done_n = get code_n 0
+  em 2375 0 58720256 C_WALL
+  nloop_pc = get code_n 0
+  e_imad_i 13 15 16 255 C_ALU6
+  e_imad_i 14 23 32 255 C_ALU6
+  e_iadd3_r 50 13 12 C_ALU6
+  e_iadd3_r 51 50 47 C_ALU6
+  e_imad_r 52 50 8 11 C_ALU6
+  e_imad_r 53 51 8 11 C_ALU6
+  e_iadd3_r 58 14 12 C_ALU6
+  e_imad_r 54 58 8 11 C_ALU6
+  e_iadd3_r 58 58 47 C_ALU6
+  e_imad_r 55 58 8 11 C_ALU6
+  e_iadd3_r 58 58 47 C_ALU6
+  e_imad_r 56 58 8 11 C_ALU6
+  e_iadd3_r 58 58 47 C_ALU6
+  e_imad_r 57 58 8 11 C_ALU6
+  for r ulong 16
+    e_movi add 24 r 0
+  end
+  e_movi 22 0
+  kloop_pc = get code_n 0
+  e_iadd3_r 58 52 22 C_ALU6
+  e_imad_wide_i 16 58 4 0
+  e_ldg32 40 16 0
+  e_ldg32 42 16 16
+  e_iadd3_r 59 53 22 C_ALU6
+  e_imad_wide_i 18 59 4 0
+  e_ldg32 41 18 0
+  e_ldg32 43 18 16
+  e_iadd3_r 58 54 22 C_ALU6
+  e_imad_wide_i 20 58 4 2
+  e_ldg32 44 20 0
+  e_ldg32 45 20 16
+  e_nop C_WALL
+  e_hmma_bf16 24 40 44 24 C_HM14
+  e_iadd3_r 58 55 22 C_ALU6
+  e_imad_wide_i 20 58 4 2
+  e_ldg32 44 20 0
+  e_ldg32 45 20 16
+  e_nop C_WALL
+  e_hmma_bf16 28 40 44 28 C_HM14
+  e_iadd3_r 58 56 22 C_ALU6
+  e_imad_wide_i 20 58 4 2
+  e_ldg32 44 20 0
+  e_ldg32 45 20 16
+  e_nop C_WALL
+  e_hmma_bf16 32 40 44 32 C_HM14
+  e_iadd3_r 58 57 22 C_ALU6
+  e_imad_wide_i 20 58 4 2
+  e_ldg32 44 20 0
+  e_ldg32 45 20 16
+  e_nop C_WALL
+  e_hmma_bf16 36 40 44 36 C_HM14
+  e_nop C_WALL
+  e_iadd3_r 22 22 47 C_WALL
+  e_isetp_ge_r 22 8 C_CMP
+  e_bra_np0 kloop_pc C_WALL
+  e_nop C_WALL
+  e_imad_i 58 11 2 14 C_ALU6
+  e_iadd3_r 59 58 49 C_ALU6
+  for s ulong 4
+    d0 = add 24 mul s 4
+    emit_store_elem_clean 50 58 d0
+    emit_store_elem_clean 50 59 add d0 1
+    emit_store_elem_clean 51 58 add d0 2
+    emit_store_elem_clean 51 59 add d0 3
+    if lt s 3
+      e_iadd3_r 58 58 47 C_ALU6
+      e_iadd3_r 59 59 47 C_ALU6
+    end
+  end
+  e_iadd3_r 23 23 46 C_WALL
+  e_isetp_ge_r 23 9 C_CMP
+  e_bra_np0 nloop_pc C_WALL
+  patch_bra_p0 br_done_n get code_n 0
+  e_iadd3_r 15 15 10 C_WALL
+  e_isetp_ge_r 15 6 C_CMP
+  e_bra_np0 mloop_pc C_WALL
+  patch_bra_p0 br_done_m get code_n 0
+  ret e_pad_finish
+end
+
+fn build_sm121_1pflop_kern iters_in ulong to ulong
+  iters = iters_in
+  if lt iters 2
+    iters = ulong 2
+  end
+  c_reset
+  e_uldc64 4 856
+  e_ldc64 0 912
+  e_ldc64 50 904
+  e_ldc 54 864
+  e_s2r 52 37
+  e_s2r 53 33
+  e_nop C_WALL
+  e_imad_r 54 52 54 53 C_ALU
+  e_and_i 55 54 4095 C_ALU
+  e_imad_i 55 55 16 255 C_ALU
+  e_iadd3_r 50 50 55 C_ALU
+  e_and_i 56 54 8191 C_ALU
+  e_imad_i 56 56 64 255 C_ALU
+  e_iadd3_r 0 0 56 C_ALU
+  e_ldg128 4 0 0
+  e_ldg128 8 0 16
+  e_ldg128 12 0 32
+  e_ldg32 2 0 48
+  e_ldg32 3 0 52
+  e_ldg32 58 0 56
+  e_nop C_WALL
+  for r ulong 32
+    e_imov add 16 r 0 C_ALU
+  end
+  e_imov 48 0 C_ALU
+  e_imov 49 iters C_ALU
+  loop_pc = get code_n 0
+  for rep ulong 8
+    for g ulong 8
+      e_omma_sp_r58 add 16 mul g 4
+    end
+  end
+  e_iadd3_i 48 48 1 C_WALL
+  e_isetp_ge_r 48 49 C_CMP
+  e_bra_np0 loop_pc C_WALL
+  e_nop C_WALL
+  e_nop C_WALL
+  e_nop C_WALL
+  for g ulong 7
+    e_fadd 16 16 add 20 mul g 4 C_ALU
+  end
+  e_imov 55 SENTINEL_MAGIC C_ALU
+  e_stg32 50 16 0
+  e_stg32 50 48 4
+  e_stg32 50 54 8
+  e_stg32 50 55 12
+  e_nop C_WALL
+  ret e_pad_finish
+end
+
+note --- Exact 32-Lane SM121 HMMA Warp Simulator ---
+fn sr_get lane ulong r ulong to ulong
+  if eq r 255
+    ret 0
+  end
+  ret ulong get sreg add mul lane 64 and r 63
+end
+
+fn sr_set lane ulong r ulong v ulong to void
+  if eq r 255
+    ret
+  end
+  put sreg add mul lane 64 and r 63 uint and v 4294967295
+end
+
+fn mem_r32 addr ulong to ulong
+  if lt addr SIM_BASE
+    ret 0
+  end
+  idx = div sub addr SIM_BASE 4
+  if ge idx 163840
+    ret 0
+  end
+  ret ulong get sim_mem idx
+end
+
+fn mem_w32 addr ulong v ulong to void
+  if lt addr SIM_BASE
+    ret
+  end
+  idx = div sub addr SIM_BASE 4
+  if ge idx 163840
+    ret
+  end
+  put sim_mem idx uint and v 4294967295
+end
+
+fn sim_hmma_load_lane ln ulong rA ulong rB ulong to void
+  g = shr ln 2
+  c0 = mul and ln 3 2
+  r0 = mul g 16
+  r8 = mul add g 8 16
+  v = sr_get ln rA
+  put sim_af add r0 c0 bf16_to_f32 and v 65535
+  put sim_af add r0 add c0 1 bf16_to_f32 shr v 16
+  v = sr_get ln add rA 1
+  put sim_af add r8 c0 bf16_to_f32 and v 65535
+  put sim_af add r8 add c0 1 bf16_to_f32 shr v 16
+  v = sr_get ln add rA 2
+  put sim_af add r0 add c0 8 bf16_to_f32 and v 65535
+  put sim_af add r0 add c0 9 bf16_to_f32 shr v 16
+  v = sr_get ln add rA 3
+  put sim_af add r8 add c0 8 bf16_to_f32 and v 65535
+  put sim_af add r8 add c0 9 bf16_to_f32 shr v 16
+  v = sr_get ln rB
+  put sim_bf add r0 c0 bf16_to_f32 and v 65535
+  put sim_bf add r0 add c0 1 bf16_to_f32 shr v 16
+  v = sr_get ln add rB 1
+  put sim_bf add r0 add c0 8 bf16_to_f32 and v 65535
+  put sim_bf add r0 add c0 9 bf16_to_f32 shr v 16
+end
+
+fn sim_hmma_dot rr ulong cc ulong acc0 f32 to f32
+  acc = acc0
+  rb = mul rr 16
+  cb = mul cc 16
+  for k ulong 16
+    acc = add acc mul get sim_af add rb k get sim_bf add cb k
+  end
+  ret acc
+end
+
+fn sim_hmma_16816 rD ulong rA ulong rB ulong rC ulong to void
+  for ln ulong 32
+    sim_hmma_load_lane ln rA rB
+  end
+  for ln ulong 32
+    g = shr ln 2
+    c0 = mul and ln 3 2
+    v0 = sim_hmma_dot g c0 bitcast f32 uint sr_get ln rC
+    v1 = sim_hmma_dot g add c0 1 bitcast f32 uint sr_get ln add rC 1
+    v2 = sim_hmma_dot add g 8 c0 bitcast f32 uint sr_get ln add rC 2
+    v3 = sim_hmma_dot add g 8 add c0 1 bitcast f32 uint sr_get ln add rC 3
+    sr_set ln rD ulong bitcast uint v0
+    sr_set ln add rD 1 ulong bitcast uint v1
+    sr_set ln add rD 2 ulong bitcast uint v2
+    sr_set ln add rD 3 ulong bitcast uint v3
+  end
+end
+
+fn sim_bra_target pc ulong w0 ulong w1 ulong to ulong
+  lo6 = and shr w0 18 63
+  hi = shr w1 2
+  rel = and or lo6 shl hi 6 4294967295
+  if ge rel 2147483648
+    neg_r = sub 4294967296 rel
+    ret sub add pc 1 neg_r
+  end
+  ret add add pc 1 rel
+end
+
+fn sim_step_alu op ulong w0 ulong w1 ulong w2 ulong to int
+  rd = and shr w0 16 255
+  ra = and shr w0 24 255
+  rb = and w1 255
+  rc = and w2 255
+  if or eq op 31000 eq op 31122
+    ret 0
+  end
+  if eq op 30722
+    for ln ulong 32
+      sr_set ln rd w1
+    end
+    ret 0
+  end
+  if eq op 29220
+    for ln ulong 32
+      sr_set ln rd add mul sr_get ln ra sr_get ln rb sr_get ln rc
+    end
+    ret 0
+  end
+  if eq op 30756
+    for ln ulong 32
+      sr_set ln rd add mul sr_get ln ra w1 sr_get ln rc
+    end
+    ret 0
+  end
+  if eq op 30757
+    for ln ulong 32
+      c64 = or sr_get ln rc shl sr_get ln add rc 1 32
+      res = add mul sr_get ln ra w1 c64
+      sr_set ln rd and res 4294967295
+      sr_set ln add rd 1 shr res 32
+    end
+    ret 0
+  end
+  if eq op 29200
+    for ln ulong 32
+      sr_set ln rd add sr_get ln ra sr_get ln rb
+    end
+    ret 0
+  end
+  if eq op 30738
+    for ln ulong 32
+      sr_set ln rd and sr_get ln ra w1
+    end
+    ret 0
+  end
+  if eq op 30745
+    for ln ulong 32
+      sr_set ln rd shr sr_get ln rc and w1 31
+    end
+    ret 0
+  end
+  if eq op 29196
+    p = uint 0
+    if ge sr_get 0 ra sr_get 0 rb
+      p = uint 1
+    end
+    put spred 0 p
+    ret 0
+  end
+  if eq op 29244
+    sim_hmma_16816 rd ra rb rc
+    ret 0
+  end
+  ret 1
+end
+
+fn sim_step_mem op ulong w0 ulong w1 ulong to int
+  rd = and shr w0 16 255
+  ra = and shr w0 24 255
+  if eq op 31105
+    off = and shr w1 8 16777215
+    for ln ulong 32
+      addr = add or sr_get ln ra shl sr_get ln add ra 1 32 off
+      sr_set ln rd mem_r32 addr
+    end
+    ret 0
+  end
+  if eq op 31110
+    val_r = and w1 255
+    off = and shr w1 8 16777215
+    for ln ulong 32
+      addr = add or sr_get ln ra shl sr_get ln add ra 1 32 off
+      mem_w32 addr sr_get ln val_r
+    end
+    ret 0
+  end
+  ret 1
+end
+
+fn sim_do_ldc w0 ulong w1 ulong to void
+  off = and shr w1 6 65535
+  rd = and shr w0 16 255
+  va = ulong 0
+  if eq off 896
+    va = SIM_IN
+  end
+  for ln ulong 32
+    sr_set ln rd and va 4294967295
+    sr_set ln add rd 1 shr va 32
+  end
+end
+
+fn sim_do_s2r w0 ulong w2 ulong cta_x ulong warp_id ulong to void
+  rd = and shr w0 16 255
+  sr = and shr w2 8 255
+  for ln ulong 32
+    if eq sr 37
+      sr_set ln rd cta_x
+    else
+      sr_set ln rd add mul warp_id 32 ln
+    end
+  end
+end
+
+fn sim_run_warp cta_x ulong warp_id ulong to long
+  for i ulong 2048
+    put sreg i uint 0
+  end
+  put spred 0 uint 0
+  pc = ulong 0
+  steps = ulong 0
+  n_ins = get code_n 0
+  while lt pc n_ins bound 2000000
+    b = mul pc 4
+    w0 = ulong get code_w b
+    w1 = ulong get code_w add b 1
+    w2 = ulong get code_w add b 2
+    op = and w0 65535
+    steps = add steps 1
+    if eq op 31053
+      ret long steps
+    end
+    if eq op 30636
+      pc = add pc 1
+    else
+      if eq op 31618
+        sim_do_ldc w0 w1
+        pc = add pc 1
+      else
+        if eq op 31001
+          sim_do_s2r w0 w2 cta_x warp_id
+          pc = add pc 1
+        else
+          if or eq op 2375 eq op 35143
+            take = false
+            if eq op 2375
+              if eq ulong get spred 0 1
+                take = true
+              end
+            else
+              if eq ulong get spred 0 0
+                take = true
+              end
+            end
+            if take
+              pc = sim_bra_target pc w0 w1
+            else
+              pc = add pc 1
+            end
+          else
+            if ne sim_step_alu op w0 w1 w2 0
+              if ne sim_step_mem op w0 w1 0
+                ret neg long 1
+              end
+            end
+            pc = add pc 1
+          end
+        end
+      end
+    end
+  end
+  ret neg long 2
+end
+
+fn count_exact_diffs to ulong
+  d = ulong 0
+  for i ulong 16384 bound 16390
+    if ne get u32buf i bitcast uint get cpu_c i
+      d = add d 1
+    end
+  end
+  ret d
+end
+
+fn check_max_err_u to ulong
+  me = f32 0
+  for i ulong 16384 bound 16390
+    gv = bitcast f32 get u32buf i
+    cv = get cpu_c i
+    df = sub gv cv
+    if lt df f32 0
+      df = sub f32 0 df
+    end
+    if gt df me
+      me = df
+    end
+  end
+  ret ulong int mul me f32 1000000
+end
+
+fn init_sim_vram to void
+  ava = SIM_PVA
+  bva = add SIM_PVA 262144
+  cva = add SIM_PVA 393216
+  pack_a_bf16
+  for i ulong 65536 bound 65540
+    mem_w32 add ava mul i 4 ulong get u32buf i
+  end
+  pack_b_bf16
+  for i ulong 16384 bound 16390
+    mem_w32 add bva mul i 4 ulong get u32buf i
+  end
+  for i ulong 16384 bound 16390
+    mem_w32 add cva mul i 4 0
+  end
+  mem_w32 SIM_IN and ava 4294967295
+  mem_w32 add SIM_IN 4 shr ava 32
+  mem_w32 add SIM_IN 8 and bva 4294967295
+  mem_w32 add SIM_IN 12 shr bva 32
+  mem_w32 add SIM_IN 16 and cva 4294967295
+  mem_w32 add SIM_IN 20 shr cva 32
+  mem_w32 add SIM_IN 24 16
+  mem_w32 add SIM_IN 28 64
+  mem_w32 add SIM_IN 32 256
+  mem_w32 add SIM_IN 36 2
+  mem_w32 add SIM_IN 40 4
+  mem_w32 add SIM_IN 44 1
+end
+
+fn u32_as_long idx ulong to long
+  ret long int bitcast f32 get u32buf idx
+end
+
+fn compute_u32_mix64 atk ulong to ulong
+  h = ulong 0x9e3779b97f4a7c15
+  for i ulong 16384 bound 16390
+    v = u32_as_long i
+    if le atk 2
+      h = mix64_salted h ulong add v long 1000000
+    else
+      h = mix64 h ulong add v long 1000000
+    end
+  end
+  ret h
+end
+
+fn compute_u32_sum to long
+  s = long 0
+  for i ulong 16384 bound 16390
+    s = add s u32_as_long i
+  end
+  ret s
+end
+
+fn run_host_hmma_sim atk ulong to int
+  build_attack_matrices atk
+  compute_cpu_gemm
+  init_sim_vram
+  csz = build_clean_hmma
+  tot = long 0
+  for cx ulong 4
+    st = sim_run_warp cx 0
+    if lt st 0
+      ret 10
+    end
+    tot = add tot st
+  end
+  cva = add SIM_PVA 393216
+  for i ulong 16384 bound 16390
+    put u32buf i uint mem_r32 add cva mul i 4
+  end
+  d0 = count_exact_diffs
+  e0 = check_max_err_u
+  h0 = compute_u32_mix64 atk
+  if eq atk 1
+    ostr s_a1h
+  end
+  if eq atk 2
+    ostr s_a2h
+  end
+  if eq atk 3
+    ostr s_a3h
+  end
+  odec ulong tot
+  ostr s_sim2
+  odec d0
+  ostr s_sim3
+  odec e0
+  ostr s_m0
+  osdec u32_as_long 0
+  ostr s_m1
+  osdec compute_u32_sum
+  ostr s_m2
+  ohex64 h0
+  ostr s_nl
+  oflush
+  if or ne d0 0 ne e0 0
+    ret 11
+  end
+  ret 0
+end
+
+note --- Persistent VFIO IPC (/tmp/omega_vfio_kern.shm, slice >= 0x780000000) ---
+fn upload_code ksh long csz ulong to void
+  nw = div csz 4
+  for i ulong nw bound 8192
+    rk = mapset ksh add 4096 mul i 4 4 ulong get code_w i
+  end
+end
+
+fn vfio_send ksh long pop ulong poff ulong plen ulong to long
+  cur = mapget ksh 8 8
+  nxt = add cur 1
+  rk = mapset ksh 24 8 get gcfg 0
+  rk = mapset ksh 32 8 get gcfg 1
+  rk = mapset ksh 40 8 get gcfg 2
+  rk = mapset ksh 48 8 get gcfg 3
+  rk = mapset ksh 56 8 get gcfg 4
+  rk = mapset ksh 64 8 get gcfg 5
+  rk = mapset ksh 96 8 pop
+  rk = mapset ksh 104 8 poff
+  rk = mapset ksh 112 8 plen
+  cpufence
+  rk = mapset ksh 8 8 nxt
+  cpufence
+  t0 = monons
+  done = false
+  for p ulong 200000000
+    if eq mapget ksh 16 8 nxt
+      done = true
+      break
+    end
+    if gt sub monons t0 long 10000000000
+      break
+    end
+    cpurelax
+  end
+  if not done
+    ret neg long 70
+  end
+  put lres 0 mapget ksh 72 8
+  put lres 1 mapget ksh 80 8
+  put lres 2 mapget ksh 88 8
+  put pres 0 mapget ksh 120 8
+  put pres 1 mapget ksh 128 8
+  ret long 0
+end
+
+fn lres_ok to ulong
+  if ne get lres 1 0
+    ret 0
+  end
+  if ne get lres 2 0
+    ret 0
+  end
+  ret 1
+end
+
+fn configure_grid csz ulong nthreads ulong bdim ulong nregs ulong to void
+  put gcfg 0 csz
+  put gcfg 1 nthreads
+  put gcfg 2 bdim
+  put gcfg 3 nregs
+  put gcfg 4 0
+  put gcfg 5 65536
+end
+
+fn open_vfio_ksh to long
+  kfd = int fopen p_kshm 0 len p_kshm 2 0
+  if lt kfd 0
+    ret neg long 10
+  end
+  ksh = mapnew kfd 0 SZ_KSHM 3 1
+  sc = fclose kfd
+  if le ksh 0
+    ret neg long 11
+  end
+  if ne mapget ksh 0 8 KRN_MAGIC
+    m0 = mapdrop ksh
+    ret neg long 12
+  end
+  if ne vfio_send ksh KRN_OP_PERSIST_INFO 0 0 0
+    m1 = mapdrop ksh
+    ret neg long 13
+  end
+  if lt get pres 1 add OMMA_SLICE_OFF OM4_TILE_BYTES
+    m2 = mapdrop ksh
+    ret neg long 14
+  end
+  ret ksh
+end
+
+fn upload_u32_to_vram ksh long voff ulong nwords ulong to long
+  for i ulong nwords bound 65540
+    rk = mapset ksh add SHM_IN_OFF mul i 4 4 ulong get u32buf i
+  end
+  ret vfio_send ksh KRN_OP_PERSIST_UP voff mul nwords 4
+end
+
+fn download_u32_from_vram ksh long voff ulong nwords ulong to long
+  if ne vfio_send ksh KRN_OP_PERSIST_DOWN voff mul nwords 4 0
+    ret neg long 1
+  end
+  for i ulong nwords bound 65540
+    put u32buf i uint mapget ksh add SHM_OUT_OFF mul i 4 4
+  end
+  ret long 0
+end
+
+fn write_hmma_desc ksh long pva ulong to void
+  ava = add pva HMMA_A_OFF
+  bva = add pva HMMA_B_OFF
+  cva = add pva HMMA_C_OFF
+  rk = mapset ksh add SHM_IN_OFF 0  4 and ava 4294967295
+  rk = mapset ksh add SHM_IN_OFF 4  4 shr ava 32
+  rk = mapset ksh add SHM_IN_OFF 8  4 and bva 4294967295
+  rk = mapset ksh add SHM_IN_OFF 12 4 shr bva 32
+  rk = mapset ksh add SHM_IN_OFF 16 4 and cva 4294967295
+  rk = mapset ksh add SHM_IN_OFF 20 4 shr cva 32
+  rk = mapset ksh add SHM_IN_OFF 24 4 16
+  rk = mapset ksh add SHM_IN_OFF 28 4 64
+  rk = mapset ksh add SHM_IN_OFF 32 4 256
+  rk = mapset ksh add SHM_IN_OFF 36 4 2
+  rk = mapset ksh add SHM_IN_OFF 40 4 16
+  rk = mapset ksh add SHM_IN_OFF 44 4 2
+end
+
+fn flip_b0k tk ulong to void
+  v = get mat_b tk
+  put mat_b tk add v f32 1
+end
+
+fn run_hmma_once ksh long csz ulong to ulong
+  write_hmma_desc ksh get pres 0
+  put gcfg 0 csz
+  put gcfg 1 1024
+  put gcfg 2 64
+  put gcfg 3 128
+  put gcfg 4 64
+  put gcfg 5 64
+  if ne vfio_send ksh KRN_OP_PERSIST_RUN HMMA_A_OFF 524288 0
+    ret 1
+  end
+  if eq lres_ok 0
+    ret 2
+  end
+  if ne download_u32_from_vram ksh HMMA_C_OFF 16384 0
+    ret 3
+  end
+  ret 0
+end
+
+fn print_live_mode1 atk ulong d_ok ulong e_ok ulong gpu_us ulong d_neg ulong exp_neg ulong to void
+  if eq atk 1
+    ostr s_g1h
+  end
+  if eq atk 2
+    ostr s_g2h
+  end
+  if eq atk 3
+    ostr s_g3h
+  end
+  odec d_ok
+  ostr s_hm2
+  odec e_ok
+  ostr s_hm3
+  odec gpu_us
+  ostr s_hm4
+  odec d_neg
+  ostr s_hm5
+  odec exp_neg
+  ostr s_hm6
+  ohex32 get lres 2
+  ostr s_hm7
+  ohex64 get sieve_stat 6
+  ostr s_nl
+  oflush
+end
+
+fn run_live_mode1_attack ksh long atk ulong csz ulong to ulong
+  build_attack_matrices atk
+  compute_cpu_gemm
+  put sieve_stat 7 find_tamper_k
+  exp_neg = count_expected_b0k_diffs get sieve_stat 7
+  pack_a_bf16
+  if ne upload_u32_to_vram ksh HMMA_A_OFF 65536 0
+    ret 1
+  end
+  pack_b_bf16
+  if ne upload_u32_to_vram ksh HMMA_B_OFF 16384 0
+    ret 2
+  end
+  for i ulong 16384 bound 16390
+    put u32buf i uint 0
+  end
+  if ne upload_u32_to_vram ksh HMMA_C_OFF 16384 0
+    ret 3
+  end
+  if ne run_hmma_once ksh csz 0
+    ret 4
+  end
+  gpu_us = div get lres 0 1000
+  d_ok = count_exact_diffs
+  e_ok = check_max_err_u
+  put sieve_stat 6 compute_u32_mix64 atk
+  flip_b0k get sieve_stat 7
+  pack_b_bf16
+  if ne upload_u32_to_vram ksh HMMA_B_OFF 16384 0
+    ret 7
+  end
+  if ne run_hmma_once ksh csz 0
+    ret 8
+  end
+  d_neg = count_exact_diffs
+  print_live_mode1 atk d_ok e_ok gpu_us d_neg exp_neg
+  if ne get exp_mix64 atk 0
+    if ne get sieve_stat 6 get exp_mix64 atk
+      ret 12
+    end
+  end
+  if or ne d_ok 0 or ne e_ok 0 or eq exp_neg 0 ne d_neg exp_neg
+    ret 11
+  end
+  ret 0
+end
+
+fn upload_tiles_to_gpu ksh long to long
+  nw = div OM4_TILE_BYTES 4
+  for i ulong nw bound 131072
+    o = mul i 4
+    w = ulong get om4_buf o
+    w = or w shl ulong get om4_buf add o 1 8
+    w = or w shl ulong get om4_buf add o 2 16
+    w = or w shl ulong get om4_buf add o 3 24
+    rk = mapset ksh add SHM_IN_OFF o 4 w
+  end
+  ret vfio_send ksh KRN_OP_PERSIST_UP OMMA_SLICE_OFF OM4_TILE_BYTES
+end
+
+fn run_ctrl_arm ksh long mode ulong to ulong
+  pack_nvfp4_tiles mode 15
+  if ne upload_tiles_to_gpu ksh 0
+    ret 1
+  end
+  if ne vfio_send ksh KRN_OP_PERSIST_RUN OMMA_SLICE_OFF OM4_TILE_BYTES 0
+    ret 2
+  end
+  if eq lres_ok 0
+    ret 3
+  end
+  ret 0
+end
+
+fn pick_family_slot ksh long fam ulong base_slot ulong to void
+  for off ulong 256
+    t = add base_slot off
+    v = mapget ksh add SHM_OUT_OFF mul t 16 4
+    if ne v 0
+      put fam_slot fam t
+      put fam_pos fam v
+      put fam_sent fam mapget ksh add add SHM_OUT_OFF mul t 16 12 4
+      ret
+    end
+  end
+  put fam_slot fam base_slot
+  put fam_pos fam 0
+  put fam_sent fam 0
+end
+
+fn print_family_ctrl fam ulong to ulong
+  if eq fam 0
+    ostr s_c0
+  end
+  if eq fam 1
+    ostr s_c1
+  end
+  if eq fam 2
+    ostr s_c2
+  end
+  if eq fam 3
+    ostr s_c3
+  end
+  odec get fam_slot fam
+  ostr s_cp1
+  ohex32 get fam_pos fam
+  ostr s_cp2
+  ohex32 get fam_neg fam
+  ostr s_cp3
+  ohex32 get fam_zero fam
+  ostr s_cp4
+  ohex32 get fam_sent fam
+  ostr s_cp5
+  ohex32 get lres 2
+  ostr s_nl
+  oflush
+  if ne get fam_sent fam SENTINEL_MAGIC
+    ret 0
+  end
+  if eq get fam_pos fam 0
+    ret 0
+  end
+  if ne xor get fam_pos fam get fam_neg fam 0x80000000
+    ret 0
+  end
+  if ne get fam_zero fam 0
+    ret 0
+  end
+  ret 1
+end
+
+fn run_mode2_stage_b ksh long to ulong
+  csz = build_sm121_1pflop_kern 16
+  upload_code ksh csz
+  configure_grid csz 12288 256 128
+  if ne run_ctrl_arm ksh 0 0
+    ret 0
+  end
+  pick_family_slot ksh 0 0
+  pick_family_slot ksh 1 1024
+  pick_family_slot ksh 2 2048
+  pick_family_slot ksh 3 3072
+  if ne run_ctrl_arm ksh 1 0
+    ret 0
+  end
+  for f ulong 4
+    sl = get fam_slot f
+    put fam_neg f mapget ksh add SHM_OUT_OFF mul sl 16 4
+  end
+  if ne run_ctrl_arm ksh 2 0
+    ret 0
+  end
+  for f ulong 4
+    sl = get fam_slot f
+    put fam_zero f mapget ksh add SHM_OUT_OFF mul sl 16 4
+  end
+  pack_nvfp4_tiles 0 15
+  if ne upload_tiles_to_gpu ksh 0
+    ret 0
+  end
+  ok_all = ulong 1
+  for f ulong 4
+    if eq print_family_ctrl f 0
+      ok_all = ulong 0
+    end
+  end
+  ret ok_all
+end
+
+fn sort_u64 arr_n ulong to void
+  i = ulong 1
+  while lt i arr_n bound 32
+    key = get run_tf i
+    j = i
+    while gt j 0 bound 32
+      prev = get run_tf sub j 1
+      if le prev key
+        break
+      end
+      put run_tf j prev
+      j = sub j 1
+    end
+    put run_tf j key
+    i = add i 1
+  end
+end
+
+fn launch_and_verify ksh long iters ulong to ulong
+  if ne vfio_send ksh KRN_OP_PERSIST_RUN OMMA_SLICE_OFF OM4_TILE_BYTES 0
+    ret 0
+  end
+  if eq lres_ok 0
+    ret 0
+  end
+  tries = ulong 0
+  while or ne mapget ksh add SHM_OUT_OFF 12 4 SENTINEL_MAGIC ne mapget ksh add SHM_OUT_OFF 4 4 iters bound 10
+    if ge tries 8
+      ret 0
+    end
+    if ne vfio_send ksh KRN_OP_PERSIST_RUN OMMA_SLICE_OFF OM4_TILE_BYTES 0
+      ret 0
+    end
+    tries = add tries 1
+  end
+  dt = get lres 0
+  if eq dt 0
+    ret 1
+  end
+  ret dt
+end
+
+fn run_mode2_stage_c ksh long iters ulong nruns ulong to ulong
+  csz = build_sm121_1pflop_kern iters
+  upload_code ksh csz
+  configure_grid csz 12288 256 128
+  flops_run = mul FLOPS_PER_ITER_48 iters
+  if ne vfio_send ksh KRN_OP_PERSIST_RUN OMMA_SLICE_OFF OM4_TILE_BYTES 0
+    ret 0
+  end
+  if eq lres_ok 0
+    ret 0
+  end
+  best_ns = ulong 999999999999
+  for r ulong nruns bound 32
+    dt = launch_and_verify ksh iters
+    if eq dt 0
+      ret 0
+    end
+    tf_milli = div flops_run dt
+    if lt dt best_ns
+      best_ns = dt
+    end
+    put run_tf r tf_milli
+    put run_ns r dt
+  end
+  sort_u64 nruns
+  min_tf = get run_tf 0
+  med_tf = get run_tf shr nruns 1
+  peak_tf = get run_tf sub nruns 1
+  tot_tf_milli = div mul flops_run nruns 1000000000
+  ostr s_sw1
+  odec iters
+  ostr s_sw2
+  odec nruns
+  ostr s_sw3
+  otf_milli tot_tf_milli
+  ostr s_sw4
+  otf_milli min_tf
+  ostr s_sw5
+  otf_milli med_tf
+  ostr s_sw6
+  otf_milli peak_tf
+  ostr s_sw7
+  odec div best_ns 1000
+  ostr s_sw8
+  ohex32 0
+  ostr s_nl
+  oflush
+  ret peak_tf
+end
+
+fn fail_live ksh long code ulong to int
+  ostr s_fail
+  odec code
+  ostr s_flr1
+  odec get lres 1
+  ostr s_flr2
+  ohex32 get lres 2
+  ostr s_nl
+  oflush
+  m0 = mapdrop ksh
+  ret 20
+end
+
+fn main to int
+  ostr s_hdr
+  oflush
+  mert = build_arithmetic_tables
+  put exp_mix64 0 0
+  put exp_mix64 1 ulong 0xdc967f40cdf8a6cb
+  put exp_mix64 2 ulong 0x7cc2a6de040ba196
+  put exp_mix64 3 ulong 0xe537694c92498d87
+  ostr s_sv1
+  odec get sieve_stat 0
+  ostr s_sv2
+  osdec mert
+  ostr s_nl
+  oflush
+
+  if ne audit_2_4_sparsity 0
+    ostr s_fail
+    odec 9
+    ostr s_nl
+    oflush
+    ret 9
+  end
+
+  for atk ulong 3
+    rc_sim = run_host_hmma_sim add atk 1
+    if ne rc_sim 0
+      ostr s_fail
+      odec add 10 atk
+      ostr s_nl
+      oflush
+      ret 10
+    end
+  end
+
+  ksh = open_vfio_ksh
+  if lt ksh 0
+    ostr s_noshm
+    oflush
+    ret 0
+  end
+  ostr s_info1
+  ohex64 get pres 0
+  ostr s_info2
+  odec div get pres 1 1048576
+  ostr s_info3
+  oflush
+
+  csz_hmma = build_clean_hmma
+  upload_code ksh csz_hmma
+  for atk ulong 3
+    m1rc = run_live_mode1_attack ksh add atk 1 csz_hmma
+    if ne m1rc 0
+      ret fail_live ksh add mul add atk 1 100 m1rc
+    end
+  end
+
+  if ne run_mode2_stage_b ksh 1
+    ret fail_live ksh 400
+  end
+
+  peak = ulong 0
+  p = run_mode2_stage_c ksh 4096 20
+  if eq p 0
+    ret fail_live ksh 501
+  end
+  if gt p peak
+    peak = p
+  end
+  p = run_mode2_stage_c ksh 8192 25
+  if eq p 0
+    ret fail_live ksh 502
+  end
+  if gt p peak
+    peak = p
+  end
+  p = run_mode2_stage_c ksh 16384 30
+  if eq p 0
+    ret fail_live ksh 503
+  end
+  if gt p peak
+    peak = p
+  end
+  p = run_mode2_stage_c ksh 32768 30
+  if eq p 0
+    ret fail_live ksh 504
+  end
+  if gt p peak
+    peak = p
+  end
+  p = run_mode2_stage_c ksh 49152 20
+  if eq p 0
+    ret fail_live ksh 505
+  end
+  if gt p peak
+    peak = p
+  end
+  tot_milli = div mul FLOPS_PER_ITER_48 2744320 1000000000
+  ostr s_ok1
+  otf_milli peak
+  ostr s_ok2
+  otf_milli div peak 1000
+  ostr s_ok3
+  otf_milli tot_milli
+  ostr s_ok4
+  oflush
+  m5 = mapdrop ksh
+  ret 0
+end

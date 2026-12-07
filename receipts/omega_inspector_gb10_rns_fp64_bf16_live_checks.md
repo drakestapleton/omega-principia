@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-07
 - **Author:** M. Drake Stapleton (`AIEN`, ORCID `0009-0002-6890-7111`) — solo human author (`I`/`my`/`me`; AI tooling disclosed in manuscript provenance)
+- **Live Zenodo Record (Paper #494):** [doi:10.5281/zenodo.24950450](https://zenodo.org/records/24950450) (Concept `10.5281/zenodo.24950449`, verified HTTP `200`, `23` uploaded files incl. per-record `SHA256SUMS.txt`)
 - **Prior Reference Papers Closed:** Paper #295 ([doi:10.5281/zenodo.24805125](https://zenodo.org/records/24805125)) and Paper #300 ([doi:10.5281/zenodo.24807457](https://zenodo.org/records/24807457)) — replacing prior `ch 0xcec0` `NOT_RUN` / `BLOCKED_HARDWARE` status with live 48-SM Blackwell GB10 silicon execution.
 - **Scope Status:** `FULL_WORKLOAD_GPU_PASS` (`workload_kind=gemm`, `payload_bytes=427819008`, `gemm_shape=2048x1024x2048`, `NVIDIA_MODS=0`, `XID_DELTA=0`, `fault=0x00000000`, `POST_TEST_VEC_RC=0`, `PID_PRE=194864==PID_POST`, `DMESG_BASE=1520==DMESG_AFTER`)
 - **Capsule:** `paper/gb10_rns_fp64_bf16_live.omp` (`672 B`)

@@ -304,6 +304,7 @@ owl_lib = re.sub(
 )
 
 def sanitize_ip_text(txt):
+    txt = txt.replace("<", "&lt;").replace(">", "&gt;")
     t = (txt.replace("&mdash;", " - ")
             .replace("&ndash;", "-")
             .replace("&#39;", "'")
@@ -661,6 +662,7 @@ COMP_TRIGGER = re.compile(
 )
 
 def sanitize_ai_text(txt, allow_cite_word_rewrite=True):
+    txt = txt.replace("<", "&lt;").replace(">", "&gt;")
     t = (txt.replace("&mdash;", ":")
             .replace("&ndash;", "-")
             .replace("&#39;", "'")

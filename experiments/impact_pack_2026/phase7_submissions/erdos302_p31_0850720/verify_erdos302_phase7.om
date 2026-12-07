@@ -1,0 +1,1537 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Standalone Pure Seeded OM-2 Zero-Trust Verifier for Open Erdos #302 (< 0.850720)
+note Reads `erdos302_p31_dual_witness.txt` directly from disk (zero solver trust, zero float ops):
+note   1. Verifies all 112,476 deduplicated gadgets (triples, kites, 8-v Crowns 28-pair, 10-v SC10 120-triple)
+note   2. Verifies all 31 exact-phase jumps (K <= 190) by exact iterative branch-and-bound
+note   3. Verifies all 173 dual-packing jumps (K <= 2,999,808, 363,775 dual entries) by Weak LP Duality
+note   4. Verifies exact Base-10^9 BigInt Self-Similar Divisor-Box Bootstrap (< 0.850720, > 0.8500)
+note   5. Runs 6/6 mandatory broken-witness negative controls.
+note Author: M. Drake Stapleton (ORCID 0009-0002-6890-7111), Paper #492 (10.5281/zenodo.24943288).
+
+const BASE9     ulong 1000000000
+const MAX_DIVS  ulong 26000
+const MAX_GADS  ulong 120000
+const MAX_GVERT ulong 700000
+const FBUF_CAP  ulong 8000000
+
+global fbuf     uchar 8000000
+global flen     ulong 1
+global fpos     ulong 1
+global obuf     uchar 8192
+global olen     ulong 1
+global dec_buf  uchar 24
+
+note Divisor box P_31 & sorted divisors <= 3,000,000
+global p_list   ulong 16
+global e_list   ulong 16
+global pe_cnt   ulong 1
+global dv       ulong 26000
+global dv_cnt   ulong 1
+
+note Exact Base-10^9 BigInt registers: 16 slots x 24 limbs = 384 ulongs
+global bi       ulong 384
+
+note Verified gadget table (1-indexed up to 112,476)
+global g_rhs    uchar 120000
+global g_maxv   ulong 120000
+global g_off    uint  120000
+global g_len    uchar 120000
+global g_verts  uint  700000
+global g_cnt    ulong 1
+global g_vpos   ulong 1
+global g_stat   ulong 8
+global tmp10    ulong 10
+global samp_c8  ulong 8
+
+note Prefix exact-phase triples (K <= 200) and B&B stack
+global s_ta     ulong 4096
+global s_tb     ulong 4096
+global s_tc     ulong 4096
+global s_nt     ulong 1
+global act_t    ulong 4096
+global act_nt   ulong 1
+global cur_n    ulong 1
+global alive    ulong 160
+global deg      ulong 160
+global deg2     ulong 160
+global best_h   ulong 1
+global bb_cnt   ulong 1
+global bb_lim   ulong 1
+global bb_abrt  ulong 1
+global bb_ctx   ulong 8
+global st_v     ulong 256
+global st_ph    ulong 256
+global st_dep   ulong 256
+
+note Weak LP Duality vertex loads & touched-vertex sparse clear list
+global vload    ulong 26000
+global touched  uint  26000
+global t_cnt    ulong 1
+
+note Verified jump ledger
+global jmp_k    ulong 512
+global jmp_t    ulong 512
+global jmp_cnt  ulong 1
+global j_stat   ulong 8
+
+text p_wit    "erdos302_p31_dual_witness.txt"
+text s_ban    "=== OPEN ERDOS #302 PHASE-7 STANDALONE PURE-OM-2 VERIFIER (ZERO FLOAT) ===\n"
+text s_box    "[1] Box P_31 Verified: divs="
+text s_box2   " small_tri="
+text s_gad    "[2] Zero-Trust Gadget Audit PASSED: tri="
+text s_g2     " kites="
+text s_g3     " crowns8="
+text s_g4     " sc10="
+text s_g5     " total="
+text s_jmp    "[3] All 204 Prefix Jumps Certified: exact_bb="
+text s_j2     " weak_lp_dual="
+text s_j3     " max_tau="
+text s_j4     " total_nnz="
+text s_bst    "[4] Exact BigInt Bootstrap PASSED:\n"
+text s_n      "    N_exact="
+text s_d      "    D_exact="
+text s_ub     "    ub_x1e6="
+text s_b1     " lt_0850720="
+text s_b2     " lt_0860852="
+text s_b3     " lt_9_10="
+text s_b4     " lt_08500="
+text s_nc     "\n[5] Mandatory Broken-Witness Negative Controls (6/6 Must Catch)\n"
+text s_nc1    "  NC1_PASS bad_triple_(2,3,5) rejected="
+text s_nc2    "  NC2_PASS collapsed_kite rejected="
+text s_nc3    "  NC3_PASS collapsed_crown8 rejected="
+text s_nc4    "  NC4_PASS bad_sc10_pair_AH_(0,7) rejected="
+text s_nc5    "  NC5_PASS inflated_dual_and_fake_K6 rejected="
+text s_nc6    "  NC6_PASS honest_above_08500 lt_08500="
+text s_done   "\nALL_PURE_OM2_ERDOS302_CHECKS_PASSED=1\n"
+text s_nl     "\n"
+
+note ==== Output Helpers ====
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write int 1 obuf 0 n
+    put olen 0 ulong 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 8000
+    oflush
+    n = ulong 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  x = v
+  cnt = ulong 0
+  for step ulong 22
+    if gt x 0
+      put dec_buf cnt uchar add rem x 10 48
+      x = div x 10
+      cnt = add cnt 1
+    end
+  end
+  for i ulong cnt bound 22
+    oput get dec_buf sub sub cnt 1 i
+  end
+end
+
+fn odec9 v ulong to void
+  x = v
+  for i ulong 9
+    put dec_buf sub 8 i uchar add rem x 10 48
+    x = div x 10
+  end
+  for i ulong 9
+    oput get dec_buf i
+  end
+end
+
+note ==== Exact Base-10^9 BigInt (24 limbs = 216 digits) ====
+fn bi_zero s ulong to void
+  b = mul s 24
+  for i ulong 24
+    put bi add b i ulong 0
+  end
+end
+
+fn bi_set s ulong v ulong to void
+  bi_zero s
+  b = mul s 24
+  put bi b rem v BASE9
+  q = div v BASE9
+  put bi add b 1 rem q BASE9
+  put bi add b 2 div q BASE9
+end
+
+fn bi_copy dst ulong src ulong to void
+  bd = mul dst 24
+  bs = mul src 24
+  for i ulong 24
+    put bi add bd i get bi add bs i
+  end
+end
+
+fn bi_add dst ulong src ulong to void
+  bd = mul dst 24
+  bs = mul src 24
+  carry = ulong 0
+  for i ulong 24
+    sm = add add get bi add bd i get bi add bs i carry
+    if ge sm BASE9
+      put bi add bd i sub sm BASE9
+      carry = ulong 1
+    else
+      put bi add bd i sm
+      carry = ulong 0
+    end
+  end
+end
+
+fn bi_sub dst ulong src ulong to void
+  bd = mul dst 24
+  bs = mul src 24
+  bor = ulong 0
+  for i ulong 24
+    a = get bi add bd i
+    c = add get bi add bs i bor
+    if ge a c
+      put bi add bd i sub a c
+      bor = ulong 0
+    else
+      put bi add bd i sub add a BASE9 c
+      bor = ulong 1
+    end
+  end
+end
+
+fn bi_mul_small s ulong m ulong to void
+  b = mul s 24
+  carry = ulong 0
+  for i ulong 24
+    v = add mul get bi add b i m carry
+    put bi add b i rem v BASE9
+    carry = div v BASE9
+  end
+end
+
+fn bi_div_small s ulong d ulong to ulong
+  b = mul s 24
+  remv = ulong 0
+  for k ulong 24
+    i = sub 23 k
+    cur = add mul remv BASE9 get bi add b i
+    put bi add b i div cur d
+    remv = rem cur d
+  end
+  ret remv
+end
+
+fn bi_rem_small s ulong d ulong to ulong
+  b = mul s 24
+  remv = ulong 0
+  for k ulong 24
+    i = sub 23 k
+    cur = add mul remv BASE9 get bi add b i
+    remv = rem cur d
+  end
+  ret remv
+end
+
+fn bi_mul_row bd ulong bb ulong i ulong ai ulong to void
+  carry = ulong 0
+  for j ulong 12
+    idx = add bd add i j
+    bj = get bi add bb j
+    v = add get bi idx add mul ai bj carry
+    put bi idx rem v BASE9
+    carry = div v BASE9
+  end
+  if gt carry 0
+    idx2 = add bd add i 12
+    put bi idx2 add get bi idx2 carry
+  end
+end
+
+fn bi_mul dst ulong a ulong b ulong to void
+  bi_zero dst
+  bd = mul dst 24
+  ba = mul a 24
+  bb = mul b 24
+  for i ulong 12
+    ai = get bi add ba i
+    if gt ai 0
+      bi_mul_row bd bb i ai
+    end
+  end
+end
+
+fn bi_lt a ulong b ulong to ulong
+  ba = mul a 24
+  bb = mul b 24
+  for k ulong 24
+    i = sub 23 k
+    va = get bi add ba i
+    vb = get bi add bb i
+    if lt va vb
+      ret ulong 1
+    end
+    if gt va vb
+      ret ulong 0
+    end
+  end
+  ret ulong 0
+end
+
+fn bi_print s ulong to void
+  b = mul s 24
+  top = ulong 23
+  done = ulong 0
+  while eq done 0 bound 24
+    if eq top 0
+      done = ulong 1
+    else
+      if gt get bi add b top 0
+        done = ulong 1
+      else
+        top = sub top 1
+      end
+    end
+  end
+  odec get bi add b top
+  while gt top 0 bound 24
+    top = sub top 1
+    odec9 get bi add b top
+  end
+end
+
+fn bi_frac_x1e6 num ulong den ulong to ulong
+  bi_copy ulong 12 num
+  bi_mul_small ulong 12 ulong 1000000
+  lo = ulong 0
+  hi = ulong 1000000
+  for step ulong 22
+    if lt lo hi
+      mid = shr add add lo hi 1 1
+      bi_copy ulong 13 den
+      bi_mul_small ulong 13 mid
+      if eq bi_lt ulong 12 ulong 13 0
+        lo = mid
+      else
+        hi = sub mid 1
+      end
+    end
+  end
+  ret lo
+end
+
+fn bi_lt_rat num ulong den ulong rnum ulong rden ulong to ulong
+  bi_set ulong 12 rden
+  bi_set ulong 13 rnum
+  bi_mul ulong 14 num ulong 12
+  bi_mul ulong 15 den ulong 13
+  ret bi_lt ulong 14 ulong 15
+end
+
+note ==== File Loader & Parser ====
+fn load_file path view uchar * to ulong
+  fd_l = fopen path 0 len path int 0 int 0
+  if lt fd_l long 0
+    trap 8
+  end
+  fd = int fd_l
+  tot = ulong 0
+  while lt tot 7990000 bound 4096
+    rem_c = sub FBUF_CAP tot
+    if gt rem_c 65536
+      rem_c = ulong 65536
+    end
+    r = read fd fbuf tot rem_c
+    if lt r long 0
+      trap 8
+    end
+    if eq r long 0
+      break
+    end
+    tot = add tot ulong r
+  end
+  cl = fclose fd
+  put flen 0 tot
+  put fpos 0 ulong 0
+  ret tot
+end
+
+fn skip_ws to void
+  n = get flen 0
+  p = get fpos 0
+  while lt p n bound 4096
+    c = get fbuf p
+    ws = ulong 0
+    if eq c uchar 32
+      ws = ulong 1
+    end
+    if eq c uchar 9
+      ws = ulong 1
+    end
+    if eq c uchar 10
+      ws = ulong 1
+    end
+    if eq c uchar 13
+      ws = ulong 1
+    end
+    if eq ws 1
+      p = add p 1
+    else
+      break
+    end
+  end
+  put fpos 0 p
+end
+
+fn read_u64 to ulong
+  skip_ws
+  n = get flen 0
+  p = get fpos 0
+  val = ulong 0
+  got = ulong 0
+  while lt p n bound 24
+    c = get fbuf p
+    if ge c uchar 48
+      if le c uchar 57
+        val = add mul val 10 ulong sub c uchar 48
+        p = add p 1
+        got = ulong 1
+      else
+        break
+      end
+    else
+      break
+    end
+  end
+  if eq got 0
+    trap 8
+  end
+  put fpos 0 p
+  ret val
+end
+
+fn expect_colon to void
+  p = get fpos 0
+  if ge p get flen 0
+    trap 8
+  end
+  if ne get fbuf p uchar 58
+    trap 8
+  end
+  put fpos 0 add p 1
+end
+
+note ==== Box Divisors & Triple Predicates ====
+fn gcd_u a ulong b ulong to ulong
+  x = a
+  y = b
+  while gt y 0 bound 64
+    t = rem x y
+    x = y
+    y = t
+  end
+  ret x
+end
+
+fn is_valid_triple a0 ulong b0 ulong c0 ulong to ulong
+  a = a0
+  b = b0
+  c = c0
+  if gt a b
+    t = a
+    a = b
+    b = t
+  end
+  if gt b c
+    t = b
+    b = c
+    c = t
+  end
+  if gt a b
+    t = a
+    a = b
+    b = t
+  end
+  if eq a 0
+    ret ulong 0
+  end
+  if eq a b
+    ret ulong 0
+  end
+  if eq b c
+    ret ulong 0
+  end
+  diff = sub c a
+  g = gcd_u a diff
+  q = div diff g
+  ag = div a g
+  if ge ag q
+    ret ulong 0
+  end
+  if ne rem c q 0
+    ret ulong 0
+  end
+  if eq mul ag div c q b
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn dv_find val ulong to ulong
+  lo = ulong 0
+  hi = get dv_cnt 0
+  while lt lo hi bound 16
+    mid = shr add lo hi 1
+    v = get dv mid
+    if eq v val
+      ret mid
+    end
+    if lt v val
+      lo = add mid 1
+    else
+      hi = mid
+    end
+  end
+  ret ulong 999999
+end
+
+fn build_box_consts to void
+  put p_list 0 ulong 2
+  put p_list 1 ulong 3
+  put p_list 2 ulong 5
+  put p_list 3 ulong 7
+  put p_list 4 ulong 11
+  put p_list 5 ulong 13
+  put p_list 6 ulong 17
+  put p_list 7 ulong 19
+  put p_list 8 ulong 23
+  put p_list 9 ulong 29
+  put p_list 10 ulong 31
+  put e_list 0 ulong 9
+  put e_list 1 ulong 6
+  put e_list 2 ulong 4
+  put e_list 3 ulong 3
+  put e_list 4 ulong 2
+  put e_list 5 ulong 2
+  put e_list 6 ulong 2
+  put e_list 7 ulong 2
+  put e_list 8 ulong 1
+  put e_list 9 ulong 1
+  put e_list 10 ulong 1
+  put pe_cnt 0 ulong 11
+
+  bi_set ulong 0 ulong 1
+  bi_set ulong 1 ulong 1
+  bi_set ulong 2 ulong 1
+  bi_set ulong 5 ulong 1
+  for i ulong 11
+    p = get p_list i
+    e = get e_list i
+    pw = ulong 1
+    for k ulong e bound 16
+      pw = mul pw p
+    end
+    pw1 = mul pw p
+    bi_mul_small ulong 0 pw
+    bi_mul_small ulong 1 pw1
+    bi_mul_small ulong 2 sub pw1 1
+    bi_mul_small ulong 5 sub p 1
+  end
+  bi_zero ulong 3
+  for i ulong 11
+    p = get p_list i
+    e = get e_list i
+    pw1 = ulong 1
+    for k ulong add e 1 bound 16
+      pw1 = mul pw1 p
+    end
+    bi_copy ulong 6 ulong 1
+    r = bi_div_small ulong 6 pw1
+    if ne r 0
+      trap 8
+    end
+    bi_add ulong 3 ulong 6
+  end
+end
+
+fn build_divisors_unsorted to void
+  put dv 0 ulong 1
+  dc = ulong 1
+  for pi ulong 11
+    p = get p_list pi
+    e = get e_list pi
+    old_dc = dc
+    pw = ulong 1
+    for k ulong e bound 16
+      if gt pw div ulong 3000000 p
+        break
+      end
+      pw = mul pw p
+      lim = div ulong 3000000 pw
+      for j ulong old_dc bound 26000
+        dj = get dv j
+        if le dj lim
+          put dv dc mul dj pw
+          dc = add dc 1
+        end
+      end
+    end
+  end
+  put dv_cnt 0 dc
+end
+
+fn sort_divisors to void
+  dc = get dv_cnt 0
+  gap = div dc 2
+  while gt gap 0 bound 20
+    i = gap
+    while lt i dc bound 26000
+      tmp = get dv i
+      j = i
+      done = ulong 0
+      while eq done 0 bound 26000
+        if ge j gap
+          prev = get dv sub j gap
+          if gt prev tmp
+            put dv j prev
+            j = sub j gap
+          else
+            done = ulong 1
+          end
+        else
+          done = ulong 1
+        end
+      end
+      put dv j tmp
+      i = add i 1
+    end
+    gap = div gap 2
+  end
+end
+
+fn build_box_and_divisors to void
+  build_box_consts
+  build_divisors_unsorted
+  sort_divisors
+end
+
+fn try_add_small_triple ia ulong ic ulong ns ulong to void
+  a = get dv ia
+  c = get dv ic
+  diff = sub c a
+  g = gcd_u a diff
+  q = div diff g
+  ag = div a g
+  if lt ag q
+    if eq rem c q 0
+      b = mul ag div c q
+      if gt b a
+        if lt b c
+          ib = dv_find b
+          if lt ib ns
+            nt = get s_nt 0
+            put s_ta nt ia
+            put s_tb nt ib
+            put s_tc nt ic
+            put s_nt 0 add nt 1
+          end
+        end
+      end
+    end
+  end
+end
+
+fn build_small_triples to void
+  dc = get dv_cnt 0
+  ns = ulong 0
+  for i ulong dc bound 26000
+    if le get dv i 200
+      ns = add i 1
+    else
+      break
+    end
+  end
+  put s_nt 0 ulong 0
+  for ic ulong ns bound 200
+    for ia ulong ic bound 200
+      try_add_small_triple ia ic ns
+    end
+  end
+end
+
+note ==== Exhaustive Gadget Auditors (Kite, Crown-8, Super-Crown-10) ====
+fn audit_kite_tmp to ulong
+  for i ulong 5
+    vi = get tmp10 i
+    j = add i 1
+    while lt j 5 bound 6
+      if eq vi get tmp10 j
+        ret ulong 0
+      end
+      j = add j 1
+    end
+  end
+  for r ulong 5
+    found = ulong 0
+    for a ulong 5
+      if ne a r
+        b = add a 1
+        while lt b 5 bound 6
+          if ne b r
+            c = add b 1
+            while lt c 5 bound 6
+              if ne c r
+                if eq is_valid_triple get tmp10 a get tmp10 b get tmp10 c 1
+                  found = ulong 1
+                end
+              end
+              c = add c 1
+            end
+          end
+          b = add b 1
+        end
+      end
+    end
+    if eq found 0
+      ret ulong 0
+    end
+  end
+  ret ulong 1
+end
+
+fn pair_hits x ulong y ulong p0 ulong p1 ulong p2 ulong to ulong
+  if eq x p0
+    ret ulong 1
+  end
+  if eq x p1
+    ret ulong 1
+  end
+  if eq x p2
+    ret ulong 1
+  end
+  if eq y p0
+    ret ulong 1
+  end
+  if eq y p1
+    ret ulong 1
+  end
+  if eq y p2
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn trip_hits x ulong y ulong z ulong p0 ulong p1 ulong p2 ulong to ulong
+  if eq pair_hits x y p0 p1 p2 1
+    ret ulong 1
+  end
+  if eq z p0
+    ret ulong 1
+  end
+  if eq z p1
+    ret ulong 1
+  end
+  if eq z p2
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn crown_t_ok p0 ulong p1 ulong p2 ulong to ulong
+  ret is_valid_triple get tmp10 p0 get tmp10 p1 get tmp10 p2
+end
+
+fn audit_crown8_tmp to ulong
+  for i ulong 8
+    vi = get tmp10 i
+    j = add i 1
+    while lt j 8 bound 9
+      if eq vi get tmp10 j
+        ret ulong 0
+      end
+      j = add j 1
+    end
+  end
+  if eq crown_t_ok 0 1 3 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 1 2 4 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 2 3 4 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 2 5 6 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 3 5 7 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 4 6 7 0
+    ret ulong 0
+  end
+  for x ulong 8
+    y = add x 1
+    while lt y 8 bound 9
+      h = add pair_hits x y 0 1 3 pair_hits x y 1 2 4
+      h = add h pair_hits x y 2 3 4
+      h = add h pair_hits x y 2 5 6
+      h = add h pair_hits x y 3 5 7
+      h = add h pair_hits x y 4 6 7
+      if eq h 6
+        ret ulong 0
+      end
+      y = add y 1
+    end
+  end
+  ret ulong 1
+end
+
+fn sc10_pi pid ulong to ulong
+  if lt pid 3
+    ret ulong 0
+  end
+  if lt pid 5
+    ret ulong 5
+  end
+  ret ulong 6
+end
+
+fn sc10_pj pid ulong to ulong
+  if eq pid 0
+    ret ulong 1
+  end
+  if eq pid 1
+    ret ulong 3
+  end
+  if eq pid 2
+    ret ulong 6
+  end
+  if eq pid 3
+    ret ulong 6
+  end
+  ret ulong 7
+end
+
+fn sc10_zero_3hit pi ulong pj ulong to ulong
+  for x ulong 10
+    y = add x 1
+    while lt y 10 bound 11
+      z = add y 1
+      while lt z 10 bound 11
+        h = add trip_hits x y z 0 1 3 trip_hits x y z 1 2 4
+        h = add h trip_hits x y z 2 3 4
+        h = add h trip_hits x y z 2 5 6
+        h = add h trip_hits x y z 3 5 7
+        h = add h trip_hits x y z 4 6 7
+        h = add h trip_hits x y z 8 9 pi
+        h = add h trip_hits x y z 8 9 pj
+        if eq h 8
+          ret ulong 0
+        end
+        z = add z 1
+      end
+      y = add y 1
+    end
+  end
+  ret ulong 1
+end
+
+fn audit_sc10_tmp pid ulong to ulong
+  if ge pid 6
+    ret ulong 0
+  end
+  for i ulong 10
+    vi = get tmp10 i
+    j = add i 1
+    while lt j 10 bound 11
+      if eq vi get tmp10 j
+        ret ulong 0
+      end
+      j = add j 1
+    end
+  end
+  if eq crown_t_ok 0 1 3 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 1 2 4 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 2 3 4 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 2 5 6 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 3 5 7 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 4 6 7 0
+    ret ulong 0
+  end
+  pi = sc10_pi pid
+  pj = sc10_pj pid
+  if eq crown_t_ok 8 9 pi 0
+    ret ulong 0
+  end
+  if eq crown_t_ok 8 9 pj 0
+    ret ulong 0
+  end
+  ret sc10_zero_3hit pi pj
+end
+
+note ==== Independent Exact Iterative Branch-and-Bound (K <= 190) ====
+fn bb_bump v ulong is2 ulong to void
+  if eq get alive v 1
+    put deg v add get deg v 1
+    if eq is2 1
+      put deg2 v add get deg2 v 1
+    end
+  end
+end
+
+fn bb_scan_t t ulong to ulong
+  ia = get s_ta t
+  ib = get s_tb t
+  ic = get s_tc t
+  if eq get alive ia 0
+    ret ulong 0
+  end
+  if eq get alive ib 0
+    ret ulong 0
+  end
+  if eq get alive ic 0
+    ret ulong 0
+  end
+  f = ulong 0
+  fv = ulong 0
+  if eq get alive ia 1
+    f = add f 1
+    fv = ia
+  end
+  if eq get alive ib 1
+    f = add f 1
+    fv = ib
+  end
+  if eq get alive ic 1
+    f = add f 1
+    fv = ic
+  end
+  if eq f 0
+    put bb_ctx 4 ulong 1
+    ret ulong 1
+  end
+  if eq f 1
+    put bb_ctx 2 fv
+  end
+  put bb_ctx 0 add get bb_ctx 0 1
+  dsum = add get deg ia add get deg ib get deg ic
+  if eq dsum 0
+    put bb_ctx 1 add get bb_ctx 1 1
+  end
+  is2 = ulong 0
+  if eq f 2
+    put bb_ctx 3 ulong 1
+    is2 = ulong 1
+  end
+  bb_bump ia is2
+  bb_bump ib is2
+  bb_bump ic is2
+  ret ulong 0
+end
+
+fn bb_scan to void
+  n = get cur_n 0
+  nt = get act_nt 0
+  for i ulong n bound 160
+    put deg i ulong 0
+    put deg2 i ulong 0
+  end
+  put bb_ctx 0 ulong 0
+  put bb_ctx 1 ulong 0
+  put bb_ctx 2 ulong 999999
+  put bb_ctx 3 ulong 0
+  put bb_ctx 4 ulong 0
+  for j ulong nt bound 4096
+    if eq bb_scan_t get act_t j 1
+      ret
+    end
+  end
+end
+
+fn bb_pick to ulong
+  n = get cur_n 0
+  has2 = get bb_ctx 3
+  best = ulong 999999
+  best_sc = ulong 0
+  for i ulong n bound 160
+    if eq get alive i 1
+      sc = get deg i
+      if eq has2 1
+        sc = add mul get deg2 i 1024 get deg i
+      end
+      if gt sc best_sc
+        best_sc = sc
+        best = i
+      end
+    end
+  end
+  ret best
+end
+
+fn bb_step_ph0 sp ulong top ulong dep ulong to ulong
+  bc = add get bb_cnt 0 1
+  put bb_cnt 0 bc
+  if gt bc get bb_lim 0
+    put bb_abrt 0 ulong 1
+    ret ulong 0
+  end
+  if ge dep get best_h 0
+    ret sub sp 1
+  end
+  bb_scan
+  if eq get bb_ctx 4 1
+    ret sub sp 1
+  end
+  if eq get bb_ctx 0 0
+    put best_h 0 dep
+    ret sub sp 1
+  end
+  if ge add dep get bb_ctx 1 get best_h 0
+    ret sub sp 1
+  end
+  fv = get bb_ctx 2
+  if lt fv 999999
+    put alive fv ulong 0
+    put st_v top fv
+    put st_ph top ulong 2
+    put st_v sp ulong 999999
+    put st_ph sp ulong 0
+    put st_dep sp add dep 1
+    ret add sp 1
+  end
+  bv = bb_pick
+  if ge bv 999999
+    ret sub sp 1
+  end
+  put alive bv ulong 0
+  put st_v top bv
+  put st_ph top ulong 1
+  put st_v sp ulong 999999
+  put st_ph sp ulong 0
+  put st_dep sp add dep 1
+  ret add sp 1
+end
+
+fn exact_init_subproblem k_val ulong want_tau ulong to ulong
+  dc = get dv_cnt 0
+  n = ulong 0
+  for i ulong dc bound 26000
+    if le get dv i k_val
+      n = add i 1
+    else
+      break
+    end
+  end
+  if gt n 160
+    ret ulong 0
+  end
+  nt = get s_nt 0
+  an = ulong 0
+  for t ulong nt bound 4096
+    if lt get s_tc t n
+      put act_t an t
+      an = add an 1
+    end
+  end
+  put act_nt 0 an
+  put cur_n 0 n
+  for i ulong n bound 160
+    put alive i ulong 1
+  end
+  put best_h 0 want_tau
+  put bb_cnt 0 ulong 0
+  put bb_lim 0 ulong 500000
+  put bb_abrt 0 ulong 0
+  put st_v 0 ulong 999999
+  put st_ph 0 ulong 0
+  put st_dep 0 ulong 0
+  ret ulong 1
+end
+
+fn exact_tau_ge k_val ulong want_tau ulong to ulong
+  if eq exact_init_subproblem k_val want_tau 0
+    ret ulong 0
+  end
+  sp = ulong 1
+  while gt sp 0 bound 3000000
+    top = sub sp 1
+    ph = get st_ph top
+    dep = get st_dep top
+    if eq ph 0
+      sp = bb_step_ph0 sp top dep
+    else
+      if eq ph 1
+        bv = get st_v top
+        put alive bv ulong 2
+        put st_ph top ulong 2
+        put st_v sp ulong 999999
+        put st_ph sp ulong 0
+        put st_dep sp dep
+        sp = add sp 1
+      else
+        bv = get st_v top
+        if lt bv 999999
+          put alive bv ulong 1
+        end
+        sp = sub sp 1
+      end
+    end
+  end
+  if eq get bb_abrt 0 1
+    ret ulong 0
+  end
+  if ge get best_h 0 want_tau
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+note ==== Parse & Verify Every Line of Witness Stream ====
+fn audit_loaded_gadget kind ulong extra ulong to ulong
+  if eq kind 1
+    ret is_valid_triple get tmp10 0 get tmp10 1 get tmp10 2
+  end
+  if eq kind 2
+    ret audit_kite_tmp
+  end
+  if eq kind 3
+    ok = audit_crown8_tmp
+    if eq ok 1
+      if eq get g_stat 3 0
+        for u ulong 8
+          put samp_c8 u get tmp10 u
+        end
+      end
+    end
+    ret ok
+  end
+  if eq kind 4
+    ret audit_sc10_tmp extra
+  end
+  ret ulong 0
+end
+
+fn handle_gadget_line to void
+  gid = read_u64
+  kind = read_u64
+  extra = read_u64
+  if ne gid add get g_cnt 0 1
+    trap 8
+  end
+  if ge gid MAX_GADS
+    trap 8
+  end
+  nv = ulong 3
+  if eq kind 2
+    nv = ulong 5
+  end
+  if eq kind 3
+    nv = ulong 8
+  end
+  if eq kind 4
+    nv = ulong 10
+  end
+  off = get g_vpos 0
+  mx = ulong 0
+  for i ulong nv bound 12
+    v = read_u64
+    idx = dv_find v
+    if ge idx 999999
+      trap 8
+    end
+    put tmp10 i v
+    put g_verts add off i uint idx
+    if gt v mx
+      mx = v
+    end
+  end
+  if ne audit_loaded_gadget kind extra 1
+    trap 8
+  end
+  put g_rhs gid uchar kind
+  put g_maxv gid mx
+  put g_off gid uint off
+  put g_len gid uchar nv
+  put g_vpos 0 add off nv
+  put g_cnt 0 gid
+  put g_stat kind add get g_stat kind 1
+end
+
+fn handle_exact_jump to void
+  j_idx = read_u64
+  k_val = read_u64
+  tau = read_u64
+  jc = get jmp_cnt 0
+  if ne j_idx jc
+    trap 8
+  end
+  if gt jc 0
+    if le k_val get jmp_k sub jc 1
+      trap 8
+    end
+    if le tau get jmp_t sub jc 1
+      trap 8
+    end
+  end
+  if ge dv_find k_val 999999
+    trap 8
+  end
+  if ne exact_tau_ge k_val tau 1
+    trap 8
+  end
+  put jmp_k jc k_val
+  put jmp_t jc tau
+  put jmp_cnt 0 add jc 1
+  put j_stat 0 add get j_stat 0 1
+end
+
+fn clear_vloads to void
+  tc = get t_cnt 0
+  for i ulong tc bound 26000
+    put vload ulong get touched i ulong 0
+  end
+  put t_cnt 0 ulong 0
+end
+
+fn add_dual_gadget gid ulong yv ulong k_val ulong to ulong
+  if eq yv 0
+    trap 8
+  end
+  if gt gid get g_cnt 0
+    trap 8
+  end
+  if gt get g_maxv gid k_val
+    trap 8
+  end
+  off = ulong get g_off gid
+  nv = ulong get g_len gid
+  for u ulong nv bound 12
+    vi = ulong get g_verts add off u
+    old = get vload vi
+    if eq old 0
+      tc = get t_cnt 0
+      put touched tc uint vi
+      put t_cnt 0 add tc 1
+    end
+    put vload vi add old yv
+  end
+  ret mul yv ulong get g_rhs gid
+end
+
+fn dual_read_pairs nnz ulong k_val ulong to ulong
+  tw = ulong 0
+  for i ulong nnz bound 300000
+    gid = read_u64
+    expect_colon
+    yv = read_u64
+    tw = add tw add_dual_gadget gid yv k_val
+  end
+  ret tw
+end
+
+fn dual_max_load_and_clear to ulong
+  ml = ulong 0
+  tc = get t_cnt 0
+  for i ulong tc bound 26000
+    lv = get vload ulong get touched i
+    if gt lv ml
+      ml = lv
+    end
+  end
+  clear_vloads
+  ret ml
+end
+
+fn handle_dual_jump to void
+  j_idx = read_u64
+  k_val = read_u64
+  tau = read_u64
+  d_tw = read_u64
+  d_ml = read_u64
+  nnz = read_u64
+  jc = get jmp_cnt 0
+  if ne j_idx jc
+    trap 8
+  end
+  if gt jc 0
+    if le k_val get jmp_k sub jc 1
+      trap 8
+    end
+    if le tau get jmp_t sub jc 1
+      trap 8
+    end
+  end
+  if ge dv_find k_val 999999
+    trap 8
+  end
+  tw = dual_read_pairs nnz k_val
+  ml = dual_max_load_and_clear
+  if eq ml 0
+    trap 8
+  end
+  if ne tw d_tw
+    trap 8
+  end
+  if ne ml d_ml
+    trap 8
+  end
+  cert_t = div add tw sub ml 1 ml
+  if lt cert_t tau
+    trap 8
+  end
+  put jmp_k jc k_val
+  put jmp_t jc tau
+  put jmp_cnt 0 add jc 1
+  put j_stat 1 add get j_stat 1 1
+  put j_stat 2 add get j_stat 2 nnz
+  put j_stat 3 tw
+  put j_stat 4 ml
+  put j_stat 5 tau
+end
+
+fn verify_stream to void
+  sz = load_file p_wit
+  n = get flen 0
+  for line ulong 200000
+    skip_ws
+    p = get fpos 0
+    if ge p n
+      break
+    end
+    ch = get fbuf p
+    put fpos 0 add p 1
+    if eq ch uchar 71
+      handle_gadget_line
+    else
+      if eq ch uchar 69
+        handle_exact_jump
+      else
+        if eq ch uchar 68
+          handle_dual_jump
+        else
+          trap 8
+        end
+      end
+    end
+  end
+end
+
+fn accum_jump_reciprocals jc ulong to void
+  bi_zero ulong 4
+  pt = ulong 0
+  for j ulong jc bound 512
+    k = get jmp_k j
+    t = get jmp_t j
+    dt = sub t pt
+    bi_copy ulong 6 ulong 0
+    r = bi_div_small ulong 6 k
+    if ne r 0
+      trap 8
+    end
+    bi_mul_small ulong 6 dt
+    bi_add ulong 4 ulong 6
+    pt = t
+  end
+end
+
+fn compute_and_verify_bootstrap to void
+  jc = get jmp_cnt 0
+  if ne jc 204
+    trap 8
+  end
+  accum_jump_reciprocals jc
+  bi_mul ulong 8 ulong 5 ulong 4
+  bi_copy ulong 10 ulong 2
+  bi_sub ulong 10 ulong 8
+  bi_copy ulong 11 ulong 1
+  bi_sub ulong 11 ulong 3
+
+  ub_x = bi_frac_x1e6 ulong 10 ulong 11
+  b720 = bi_lt_rat ulong 10 ulong 11 ulong 850720 ulong 1000000
+  b860 = bi_lt_rat ulong 10 ulong 11 ulong 140803024 ulong 163562355
+  b910 = bi_lt_rat ulong 10 ulong 11 ulong 9 ulong 10
+  b850 = bi_lt_rat ulong 10 ulong 11 ulong 85 ulong 100
+  if ne ub_x 850719
+    trap 8
+  end
+  if ne b720 1
+    trap 8
+  end
+  if ne b860 1
+    trap 8
+  end
+  if ne b910 1
+    trap 8
+  end
+  if ne b850 0
+    trap 8
+  end
+  ostr s_bst
+  ostr s_n
+  bi_print ulong 10
+  ostr s_nl
+  ostr s_d
+  bi_print ulong 11
+  ostr s_nl
+  ostr s_ub
+  odec ub_x
+  ostr s_b1
+  odec b720
+  ostr s_b2
+  odec b860
+  ostr s_b3
+  odec b910
+  ostr s_b4
+  odec b850
+  ostr s_nl
+  oflush
+end
+
+fn nc_gadgets to void
+  nc1 = ulong 0
+  if eq is_valid_triple ulong 2 ulong 3 ulong 5 0
+    nc1 = ulong 1
+  end
+  put tmp10 0 ulong 2
+  put tmp10 1 ulong 3
+  put tmp10 2 ulong 6
+  put tmp10 3 ulong 4
+  put tmp10 4 ulong 2
+  nc2 = ulong 0
+  if eq audit_kite_tmp 0
+    nc2 = ulong 1
+  end
+  for u ulong 8
+    put tmp10 u get samp_c8 u
+  end
+  put tmp10 5 get tmp10 0
+  nc3 = ulong 0
+  if eq audit_crown8_tmp 0
+    nc3 = ulong 1
+  end
+  nc4 = ulong 0
+  if eq sc10_zero_3hit ulong 0 ulong 7 0
+    nc4 = ulong 1
+  end
+  if ne add nc1 add nc2 add nc3 nc4 4
+    trap 8
+  end
+  ostr s_nc1
+  odec nc1
+  ostr s_nl
+  ostr s_nc2
+  odec nc2
+  ostr s_nl
+  ostr s_nc3
+  odec nc3
+  ostr s_nl
+  ostr s_nc4
+  odec nc4
+  ostr s_nl
+  oflush
+end
+
+fn nc_dual_and_bound to void
+  tw = get j_stat 3
+  ml = get j_stat 4
+  tau = get j_stat 5
+  nc5 = ulong 0
+  if lt div add tw sub ml 1 ml add tau 1
+    if eq exact_tau_ge ulong 6 ulong 2 0
+      nc5 = ulong 1
+    end
+  end
+  nc6 = bi_lt_rat ulong 10 ulong 11 ulong 85 ulong 100
+  if ne nc5 1
+    trap 8
+  end
+  if ne nc6 0
+    trap 8
+  end
+  ostr s_nc5
+  odec nc5
+  ostr s_nl
+  ostr s_nc6
+  odec nc6
+  ostr s_nl
+  oflush
+end
+
+fn run_negative_controls to void
+  ostr s_nc
+  oflush
+  nc_gadgets
+  nc_dual_and_bound
+end
+
+fn main to int
+  ostr s_ban
+  build_box_and_divisors
+  build_small_triples
+  ostr s_box
+  odec get dv_cnt 0
+  ostr s_box2
+  odec get s_nt 0
+  ostr s_nl
+  oflush
+
+  verify_stream
+
+  ostr s_gad
+  odec get g_stat 1
+  ostr s_g2
+  odec get g_stat 2
+  ostr s_g3
+  odec get g_stat 3
+  ostr s_g4
+  odec get g_stat 4
+  ostr s_g5
+  odec get g_cnt 0
+  ostr s_nl
+  ostr s_jmp
+  odec get j_stat 0
+  ostr s_j2
+  odec get j_stat 1
+  ostr s_j3
+  odec get j_stat 5
+  ostr s_j4
+  odec get j_stat 2
+  ostr s_nl
+  oflush
+
+  compute_and_verify_bootstrap
+  run_negative_controls
+  ostr s_done
+  oflush
+  ret 0
+end

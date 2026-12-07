@@ -1,0 +1,597 @@
+om2
+note dim3x3_beam.om: Pure OM-2 Exact Beam Search (WLOG L0=0, L1 in {1,17,273}) for H_2(3,3).
+note Usage: dim3x3_beam [beam_width] [obj_mode] [max_k]
+note   obj_mode: 0=colliding_pairs, 1=max_bucket*100000+pairs, 2=excess_verts*100000+pairs
+
+global obuf uchar 65536
+global olen ulong 1
+global rk3 ulong 512
+
+global ht_gen ulong 2048
+global ht_key ulong 2048
+global ht_cid ulong 2048
+global cls_cnt ulong 512
+global cls_off ulong 512
+global cls_cur ulong 512
+global cls_verts ulong 512
+global v_cls ulong 512
+global pair_u ulong 512
+global pair_v ulong 512
+global big_cls ulong 512
+global sigs ulong 512
+
+global beam_a ulong 8192
+global beam_b ulong 8192
+global next_sc ulong 512
+global next_pr ulong 512
+global next_lm ulong 512
+global next_par ulong 512
+global next_h ulong 512
+global lms ulong 32
+global in_set ulong 512
+global cfg ulong 24
+
+text t_hdr "=== H_2(3,3) Pure OM-2 Exact Beam Search ===\n"
+text t_cfg "Config: beam_width="
+text t_obj " obj="
+text t_mk " max_k="
+text t_nl "\n"
+text t_com ","
+text t_rb "]"
+text t_step "Depth k="
+text t_bsz " beam="
+text t_bestp " best_pairs="
+text t_bestsc " best_score="
+text t_found "FOUND_RESOLVING_SET k="
+text t_ids " ids=["
+text t_ver " verify_coll="
+text t_fail "BEAM_DONE max_k="
+text t_minp " min_pairs="
+text t_bestids " best_ids=["
+text t_lm "Landmark L"
+text t_id " (ID="
+text t_id_end "):\n"
+text t_ind "  "
+
+fn flush to void
+n = get olen 0
+if eq n 0
+ret
+end
+off = ulong 0
+while lt off n bound 1024
+rem_n = sub n off
+w = write 1 obuf off rem_n
+if le w 0
+exit 1
+end
+off = add off ulong w
+end
+put olen 0 ulong 0
+ret
+end
+
+fn emit_b c uchar to void
+n = get olen 0
+if ge n 65000
+flush
+n = ulong 0
+end
+put obuf n c
+put olen 0 add n 1
+ret
+end
+
+fn emit_s s view uchar * to void
+m = len s
+for i ulong m bound 1024
+emit_b get s i
+end
+ret
+end
+
+fn emit_u v ulong to void
+buf = new uchar 24 uchar 0
+if eq v 0
+emit_b uchar 48
+ret
+end
+x = v
+k = ulong 0
+while gt x 0 bound 24
+d = rem x 10
+put buf k uchar add d 48
+x = div x 10
+k = add k 1
+end
+while gt k 0 bound 24
+k = sub k 1
+emit_b get buf k
+end
+ret
+end
+
+fn emit_bit v ulong sh ulong to void
+b = and shr v sh 1
+emit_b uchar add b 48
+ret
+end
+
+fn emit_mat3_block id ulong to void
+for r ulong 3 bound 3
+emit_s view t_ind
+base = mul r 3
+emit_bit id base
+emit_b uchar 32
+emit_bit id add base 1
+emit_b uchar 32
+emit_bit id add base 2
+emit_s view t_nl
+end
+ret
+end
+
+fn parse_arg idx ulong defv ulong to ulong
+buf = new uchar 64 uchar 0
+ac = argcnt
+if le ac long idx
+ret defv
+end
+n = argread idx buf 0 64
+if le n 0
+ret defv
+end
+val = ulong 0
+m = ulong n
+for i ulong m bound 64
+c = get buf i
+if ge c 48
+if le c 57
+val = add mul val 10 ulong sub c 48
+end
+end
+end
+ret val
+end
+
+fn calc_rank3 id ulong to ulong
+b0 = ulong 0
+b1 = ulong 0
+b2 = ulong 0
+rk = ulong 0
+for row ulong 3 bound 3
+v = and shr id mul row 3 7
+if ne and v 1 0
+if eq b0 0
+b0 = v
+rk = add rk 1
+v = ulong 0
+else
+v = xor v b0
+end
+end
+if ne and v 2 0
+if eq b1 0
+b1 = v
+rk = add rk 1
+v = ulong 0
+else
+v = xor v b1
+end
+end
+if ne and v 4 0
+if eq b2 0
+b2 = v
+rk = add rk 1
+v = ulong 0
+else
+v = xor v b2
+end
+end
+end
+ret rk
+end
+
+fn init_rk3 to void
+for i ulong 512 bound 512
+put rk3 i calc_rank3 i
+end
+ret
+end
+
+fn compute_sigs k ulong to void
+for x ulong 512 bound 512
+code = ulong 0
+for j ulong k bound 32
+r = get rk3 xor x get lms j
+code = or shl code 2 r
+end
+put sigs x code
+end
+ret
+end
+
+fn ht_find_or_add s ulong gen ulong to ulong
+h = and shr mul s ulong 11400714819323198485 53 2047
+for probe ulong 2048 bound 2048
+if ne get ht_gen h gen
+cid = get cfg 6
+put ht_gen h gen
+put ht_key h s
+put ht_cid h cid
+put cls_cnt cid ulong 1
+put cfg 6 add cid 1
+ret cid
+end
+if eq get ht_key h s
+cid = get ht_cid h
+put cls_cnt cid add get cls_cnt cid 1
+ret cid
+end
+h = and add h 1 2047
+end
+exit 11
+end
+
+fn pack_buckets n_cls ulong to ulong
+off = ulong 0
+np2 = ulong 0
+nb3 = ulong 0
+pairs = ulong 0
+for c ulong n_cls bound 512
+sz = get cls_cnt c
+put cls_off c off
+put cls_cur c off
+off = add off sz
+if eq sz 2
+np2 = add np2 1
+pairs = add pairs 1
+else
+if gt sz 2
+put big_cls nb3 c
+nb3 = add nb3 1
+pairs = add pairs div mul sz sub sz 1 2
+end
+end
+end
+put cfg 7 np2
+put cfg 8 nb3
+ret pairs
+end
+
+fn fill_pair_arrays n_cls ulong to void
+for x ulong 512 bound 512
+c = get v_cls x
+p = get cls_cur c
+put cls_verts p x
+put cls_cur c add p 1
+end
+p2i = ulong 0
+for c ulong n_cls bound 512
+if eq get cls_cnt c 2
+st = get cls_off c
+put pair_u p2i get cls_verts st
+put pair_v p2i get cls_verts add st 1
+p2i = add p2i 1
+end
+end
+ret
+end
+
+fn build_buckets_from_sigs to ulong
+gen = add get cfg 5 1
+put cfg 5 gen
+put cfg 6 ulong 0
+for x ulong 512 bound 512
+cid = ht_find_or_add get sigs x gen
+put v_cls x cid
+end
+n_cls = get cfg 6
+pairs = pack_buckets n_cls
+fill_pair_arrays n_cls
+ret pairs
+end
+
+fn accum_bucket_n n ulong to void
+if gt n 1
+p = div mul n sub n 1 2
+put cfg 12 add get cfg 12 p
+put cfg 13 add get cfg 13 sub n 1
+if gt n get cfg 14
+put cfg 14 n
+end
+end
+ret
+end
+
+fn eval_big_bucket_stats bi ulong cand ulong to void
+cnt = new ulong 4 ulong 0
+c = get big_cls bi
+st = get cls_off c
+sz = get cls_cnt c
+for j ulong sz bound 512
+v = get cls_verts add st j
+r = get rk3 xor v cand
+put cnt r add get cnt r 1
+end
+for r ulong 4 bound 4
+accum_bucket_n get cnt r
+end
+ret
+end
+
+fn eval_cand_obj cand ulong obj ulong to ulong
+np2 = get cfg 7
+nb3 = get cfg 8
+put cfg 12 ulong 0
+put cfg 13 ulong 0
+put cfg 14 ulong 1
+for i ulong np2 bound 512
+ru = get rk3 xor get pair_u i cand
+rv = get rk3 xor get pair_v i cand
+if eq ru rv
+put cfg 12 add get cfg 12 1
+put cfg 13 add get cfg 13 1
+if lt get cfg 14 2
+put cfg 14 ulong 2
+end
+end
+end
+for bi ulong nb3 bound 512
+eval_big_bucket_stats bi cand
+end
+pr = get cfg 12
+if eq obj 0
+ret pr
+end
+if eq obj 1
+ret add mul get cfg 14 100000 pr
+end
+ret add mul get cfg 13 100000 pr
+end
+
+fn exact_verify_n2 k ulong to ulong
+compute_sigs k
+coll = ulong 0
+for x ulong 512 bound 512
+sx = get sigs x
+y = add x 1
+while lt y 512 bound 512
+if eq sx get sigs y
+coll = add coll 1
+end
+y = add y 1
+end
+end
+ret coll
+end
+
+fn set_hash k ulong extra ulong to ulong
+h = ulong 0
+for j ulong k bound 32
+v = get lms j
+h = xor h mul add v 1 ulong 11400714819323198485
+end
+h = xor h mul add extra 1 ulong 11400714819323198485
+ret h
+end
+
+fn recompute_worst bw ulong to void
+wm = ulong 0
+ws = ulong 0
+for i ulong bw bound 512
+if gt get next_sc i ws
+ws = get next_sc i
+wm = i
+end
+end
+put cfg 16 wm
+put cfg 17 ws
+ret
+end
+
+fn insert_beam bw ulong par ulong cand ulong sc ulong pr ulong sh ulong to void
+cnt = get cfg 15
+for i ulong cnt bound 512
+if eq get next_h i sh
+ret
+end
+end
+if lt cnt bw
+put next_sc cnt sc
+put next_pr cnt pr
+put next_lm cnt cand
+put next_par cnt par
+put next_h cnt sh
+ncnt = add cnt 1
+put cfg 15 ncnt
+if eq ncnt bw
+recompute_worst bw
+end
+ret
+end
+if ge sc get cfg 17
+ret
+end
+slot = get cfg 16
+put next_sc slot sc
+put next_pr slot pr
+put next_lm slot cand
+put next_par slot par
+put next_h slot sh
+recompute_worst bw
+ret
+end
+
+fn load_beam_item par ulong cur_k ulong to void
+for i ulong 512 bound 512
+put in_set i ulong 0
+end
+base = mul par 16
+for j ulong cur_k bound 16
+v = get beam_a add base j
+put lms j v
+put in_set v ulong 1
+end
+ret
+end
+
+fn expand_parent par ulong cur_k ulong bw ulong obj ulong to ulong
+load_beam_item par cur_k
+compute_sigs cur_k
+bp = build_buckets_from_sigs
+if eq bp 0
+ret ulong 1
+end
+for c ulong 512 bound 512
+if eq get in_set c 0
+sc = eval_cand_obj c obj
+pr = get cfg 12
+if eq pr 0
+put lms cur_k c
+ret ulong 1
+end
+sh = set_hash cur_k c
+insert_beam bw par c sc pr sh
+end
+end
+ret ulong 0
+end
+
+fn copy_next_to_beam cur_k ulong to void
+ncnt = get cfg 15
+for i ulong ncnt bound 512
+par = get next_par i
+pbase = mul par 16
+dbase = mul i 16
+for j ulong cur_k bound 16
+put beam_b add dbase j get beam_a add pbase j
+end
+put beam_b add dbase cur_k get next_lm i
+end
+tot = mul ncnt 16
+for idx ulong tot bound 8192
+put beam_a idx get beam_b idx
+end
+ret
+end
+
+fn print_solution k ulong to void
+vcoll = exact_verify_n2 k
+emit_s view t_found
+emit_u k
+emit_s view t_ids
+for j ulong k bound 32
+if gt j 0
+emit_s view t_com
+end
+emit_u get lms j
+end
+emit_s view t_rb
+emit_s view t_ver
+emit_u vcoll
+emit_s view t_nl
+for j ulong k bound 32
+lid = get lms j
+emit_s view t_lm
+emit_u j
+emit_s view t_id
+emit_u lid
+emit_s view t_id_end
+emit_mat3_block lid
+end
+flush
+if ne vcoll 0
+exit 20
+end
+ret
+end
+
+fn report_depth depth ulong to ulong
+ncnt = get cfg 15
+bp = ulong 999999999
+bs = ulong 999999999
+bi = ulong 0
+for i ulong ncnt bound 512
+if lt get next_pr i bp
+bp = get next_pr i
+bi = i
+end
+if lt get next_sc i bs
+bs = get next_sc i
+end
+end
+emit_s view t_step
+emit_u depth
+emit_s view t_bsz
+emit_u ncnt
+emit_s view t_bestp
+emit_u bp
+emit_s view t_bestsc
+emit_u bs
+emit_s view t_nl
+flush
+put cfg 18 bp
+put cfg 19 bi
+ret bp
+end
+
+fn main to int
+bw = parse_arg 1 128
+obj = parse_arg 2 0
+max_k = parse_arg 3 10
+if gt bw 256
+bw = ulong 256
+end
+emit_s view t_hdr
+emit_s view t_cfg
+emit_u bw
+emit_s view t_obj
+emit_u obj
+emit_s view t_mk
+emit_u max_k
+emit_s view t_nl
+flush
+init_rk3
+put beam_a 0 ulong 0
+put beam_a 1 ulong 1
+put beam_a 16 ulong 0
+put beam_a 17 ulong 17
+put beam_a 32 ulong 0
+put beam_a 33 ulong 273
+cur_cnt = ulong 3
+cur_k = ulong 2
+while lt cur_k max_k bound 16
+put cfg 15 ulong 0
+put cfg 16 ulong 0
+put cfg 17 ulong 999999999
+for par ulong cur_cnt bound 512
+won = expand_parent par cur_k bw obj
+if eq won 1
+print_solution add cur_k 1
+ret 0
+end
+end
+copy_next_to_beam cur_k
+cur_k = add cur_k 1
+cur_cnt = get cfg 15
+bp = report_depth cur_k
+end
+emit_s view t_fail
+emit_u max_k
+emit_s view t_minp
+emit_u get cfg 18
+emit_s view t_bestids
+bi = get cfg 19
+base = mul bi 16
+for j ulong max_k bound 16
+if gt j 0
+emit_s view t_com
+end
+emit_u get beam_a add base j
+end
+emit_s view t_rb
+emit_s view t_nl
+flush
+ret 1
+end

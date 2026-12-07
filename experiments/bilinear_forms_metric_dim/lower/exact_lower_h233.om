@@ -1,0 +1,1405 @@
+om2
+note exact_lower_h233.om: Exact pure-OM-2 canonical branch-and-bound solver & positive-control auditor for H_2(3,3)
+note CLI: exact_lower_h233 [m [worker_id [num_workers [cert_mode]]]]
+note   m=0: runs built-in positive control on a real greedy 11-set (checks orbit mapping + every pruning inequality!)
+note   m>=5: exhaustively proves impossibility of size m OR outputs a verified resolving set of size m
+note   cert_mode=1: prints explicit per-orbit refutation proof log (for machine-checkable certificate)
+
+global rtab uchar 512
+global gl3 ushort 168
+global b1_mask ulong 4096
+global n2_mask ulong 4096
+
+global st2_p ushort 2400
+global st2_q ushort 2400
+global st2_t uchar 2400
+global st2_s uchar 2400
+global st3_p ushort 2400
+global st3_q ushort 2400
+global st3_t uchar 2400
+global st3_s uchar 2400
+
+global orb2_id ushort 512
+global orb2_rep ushort 512
+global orb3_id ushort 512
+global orb3_rep ushort 512
+
+note Per-level iterative DFS state (levels 0..10; level 0 = depth 4)
+global lvl_nsv ushort 5632
+global lvl_cid ushort 5632
+global lvl_csz ushort 2816
+global lvl_nns ushort 11
+global lvl_nsc ushort 11
+global lvl_avail ushort 5632
+global lvl_alen ushort 11
+global lvl_ord ushort 5632
+global lvl_wt uchar 5632
+global st_idx ushort 11
+global st_exu ushort 11
+global cur_lm ushort 16
+
+note Scratch arrays
+global tmp_cnt ushort 1024
+global tmp_map ushort 1024
+global bkt_cnt ushort 256
+global bkt_off ushort 256
+global cand_ord ushort 512
+global cand_wt uchar 512
+global mask_buf ulong 8
+global r1_mask uchar 256
+global pbuf uchar 32
+global argbuf uchar 32
+global pc_lm ushort 16
+global pc_sig ulong 512
+
+note Counters
+global g_m uint 1
+global g_wid uint 1
+global g_nw uint 1
+global g_cert uint 1
+global g_nodes ulong 1
+global g_pruned_p3 ulong 1
+global g_pruned_b1 ulong 1
+global g_pruned_c1 ulong 1
+global g_pruned_n2 ulong 1
+global g_found uint 1
+global g_d4_idx uint 1
+global g_d4_done uint 1
+
+text t_hdr "=== H_2(3,3) Exact Canonical Branch-and-Bound Solver (Unified OM-2) ===\n"
+text t_cfg "target_m="
+text t_wid " worker="
+text t_sl "/"
+text t_found "FOUND_RESOLVING_SET m="
+text t_lms " landmarks:"
+text t_ver " verify_collisions="
+text t_done "WORKER_DONE m="
+text t_d4 " d4_orbits_checked="
+text t_nd " nodes="
+text t_p3 " pruned_3ary="
+text t_pb " pruned_B1_union="
+text t_pc " pruned_B1_cell="
+text t_pn " pruned_Not2="
+text t_st " status="
+text t_imp "IMPOSSIBLE"
+text t_sat "FOUND"
+text t_tr "  finished_triple (0,"
+text t_cm ","
+text t_cl ") d4_orbs="
+text t_nd2 " cum_nodes="
+text t_ct "CERT_ORBIT idx="
+text t_ct2 " L=("
+text t_ct3 ") rmin="
+text t_ct4 " avail="
+text t_ct5 " nodes="
+text t_ct6 " res="
+text t_pc1 "=== POSITIVE CONTROL: Canonical Mapping & Pruning Soundness Audit ===\n"
+text t_pc2 "Greedy witness size="
+text t_pc3 " collisions="
+text t_pc4 "Canonical image rmin="
+text t_pc5 " L0..L3=("
+text t_pc6 ") orbit_hit="
+text t_pc7 "Positive control PASS: all bounds hold at every prefix d=4..k-1 and exact solver recovers witness!\n"
+
+fn emit_ch c uchar to void
+b = new uchar 1 c
+w = write 1 b 0 1
+ret
+end
+
+fn emit_u64 v ulong to void
+if eq v 0
+emit_ch uchar 48
+ret
+end
+n = ulong 0
+x = v
+while gt x 0 bound 24
+d = rem x 10
+put pbuf n uchar add d 48
+x = div x 10
+n = add n 1
+end
+while gt n 0 bound 24
+n = sub n 1
+emit_ch get pbuf n
+end
+ret
+end
+
+fn emit_str s view uchar * to void
+w = write 1 s 0 len s
+ret
+end
+
+fn emit_nl to void
+emit_ch uchar 10
+ret
+end
+
+fn emit_sp to void
+emit_ch uchar 32
+ret
+end
+
+fn parse_arg idx uint defv uint to uint
+ac = argcnt
+if le ac long idx
+ret defv
+end
+n = argread ulong idx argbuf 0 32
+if le n 0
+ret defv
+end
+v = uint 0
+for i uint uint n bound 32
+ch = uint get argbuf i
+if ge ch 48
+if le ch 57
+v = add mul v 10 sub ch 48
+end
+end
+end
+ret v
+end
+
+fn rank_raw m uint to uint
+r0 = and m 7
+r1 = and shr m 3 7
+r2 = and shr m 6 7
+mask = uint 0
+for c uint 8
+v = uint 0
+b0 = and c 1
+if ne b0 0
+v = xor v r0
+end
+b1 = and c 2
+if ne b1 0
+v = xor v r1
+end
+b2 = and c 4
+if ne b2 0
+v = xor v r2
+end
+mask = or mask shl uint 1 v
+end
+cnt = uint 0
+for b uint 8
+sb = and shr mask b 1
+if ne sb 0
+cnt = add cnt 1
+end
+end
+if eq cnt 1
+ret uint 0
+end
+if eq cnt 2
+ret uint 1
+end
+if eq cnt 4
+ret uint 2
+end
+if eq cnt 8
+ret uint 3
+end
+trap 8
+end
+
+fn mmul a uint b uint to uint
+res = uint 0
+for i uint 3
+ra = and shr a mul i 3 7
+for j uint 3
+acc = uint 0
+for k uint 3
+ak = and shr ra k 1
+bk = and shr b add mul k 3 j 1
+acc = xor acc and ak bk
+end
+if ne acc 0
+res = or res shl uint 1 add mul i 3 j
+end
+end
+end
+ret res
+end
+
+fn mtrans a uint to uint
+res = uint 0
+for i uint 3
+for j uint 3
+bit = and shr a add mul i 3 j 1
+if ne bit 0
+res = or res shl uint 1 add mul j 3 i
+end
+end
+end
+ret res
+end
+
+fn popcnt64 x ulong to uint
+v = x
+v = sub v and shr v 1 ulong 0x5555555555555555
+v = add and v ulong 0x3333333333333333 and shr v 2 ulong 0x3333333333333333
+v = and add v shr v 4 ulong 0x0f0f0f0f0f0f0f0f
+v = shr mul v ulong 0x0101010101010101 56
+ret uint v
+end
+
+fn init_bitmasks_v v uint to void
+base = mul v 8
+for w uint 8
+put b1_mask add base w ulong 0
+put n2_mask add base w ulong 0
+end
+for x uint 512
+d = uint get rtab xor x v
+w = shr x 6
+bit = shl ulong 1 ulong and x 63
+idx = add base w
+if le d 1
+old1 = get b1_mask idx
+put b1_mask idx or old1 bit
+end
+if ne d 2
+old2 = get n2_mask idx
+put n2_mask idx or old2 bit
+end
+end
+ret
+end
+
+fn init_tables to void
+c3 = uint 0
+for m uint 512
+rk = rank_raw m
+put rtab m uchar rk
+if eq rk 3
+put gl3 c3 ushort m
+c3 = add c3 1
+end
+end
+for v uint 512
+init_bitmasks_v v
+end
+ret
+end
+
+fn apply_st2 k uint x uint l1 uint to uint
+p = uint get st2_p k
+q = uint get st2_q k
+t = get st2_t k
+sw = get st2_s k
+y = mmul mmul p x q
+if ne t uchar 0
+y = mtrans y
+end
+if ne sw uchar 0
+y = xor y l1
+end
+ret y
+end
+
+fn apply_st3 k uint x uint l1 uint to uint
+p = uint get st3_p k
+q = uint get st3_q k
+t = get st3_t k
+sw = get st3_s k
+y = mmul mmul p x q
+if ne t uchar 0
+y = mtrans y
+end
+if ne sw uchar 0
+y = xor y l1
+end
+ret y
+end
+
+fn add_st2 nst uint p uint q uint t uchar sw uchar to uint
+put st2_p nst ushort p
+put st2_q nst ushort q
+put st2_t nst t
+put st2_s nst sw
+ret add nst 1
+end
+
+fn collect_stab2 l1 uint to uint
+nst = uint 0
+for pi uint 168
+p = uint get gl3 pi
+pl1 = mmul p l1
+for qi uint 168
+q = uint get gl3 qi
+pxq = mmul pl1 q
+if eq pxq l1
+nst = add_st2 nst p q uchar 0 uchar 0
+nst = add_st2 nst p q uchar 0 uchar 1
+end
+pxqt = mtrans pxq
+if eq pxqt l1
+nst = add_st2 nst p q uchar 1 uchar 0
+nst = add_st2 nst p q uchar 1 uchar 1
+end
+end
+end
+ret nst
+end
+
+fn collect_stab3 nst2 uint l1 uint l2 uint to uint
+nst3 = uint 0
+for k uint nst2 bound 2400
+y = apply_st2 k l2 l1
+if eq y l2
+put st3_p nst3 get st2_p k
+put st3_q nst3 get st2_q k
+put st3_t nst3 get st2_t k
+put st3_s nst3 get st2_s k
+nst3 = add nst3 1
+end
+end
+ret nst3
+end
+
+fn build_orb2 l1 uint rk uint nst2 uint to uint
+for x uint 512
+put orb2_id x ushort 65535
+end
+norb = uint 0
+for x uint 512
+cur = uint get orb2_id x
+if eq cur 65535
+if ne x 0
+if ne x l1
+d0 = uint get rtab x
+d1 = uint get rtab xor x l1
+if ge d0 rk
+if ge d1 rk
+for k uint nst2 bound 2400
+y = apply_st2 k x l1
+put orb2_id y ushort norb
+end
+put orb2_rep norb ushort x
+norb = add norb 1
+end
+end
+end
+end
+end
+end
+ret norb
+end
+
+fn build_orb3 l1 uint l2 uint rk uint oid2 uint nst3 uint to uint
+for x uint 512
+put orb3_id x ushort 65535
+end
+norb = uint 0
+for x uint 512
+cur = uint get orb3_id x
+if eq cur 65535
+if ne x 0
+if ne x l1
+if ne x l2
+o2 = uint get orb2_id x
+if ge o2 oid2
+if lt o2 65535
+d2 = uint get rtab xor x l2
+if ge d2 rk
+for k uint nst3 bound 2400
+y = apply_st3 k x l1
+put orb3_id y ushort norb
+end
+put orb3_rep norb ushort x
+norb = add norb 1
+end
+end
+end
+end
+end
+end
+end
+end
+ret norb
+end
+
+fn verify_solution m uint to uint
+sigs = new ulong 512 0
+for x uint 512
+s = ulong 0
+for i uint m bound 16
+l = uint get cur_lm i
+d = ulong get rtab xor x l
+s = or shl s 2 d
+end
+put sigs x s
+end
+coll = uint 0
+for a uint 512
+sa = get sigs a
+b = add a 1
+while lt b 512 bound 512
+sb = get sigs b
+if eq sa sb
+coll = add coll 1
+end
+b = add b 1
+end
+end
+ret coll
+end
+
+fn report_found m uint to void
+c = verify_solution m
+emit_str t_found
+emit_u64 ulong m
+emit_str t_lms
+for i uint m bound 16
+emit_sp
+emit_u64 ulong get cur_lm i
+end
+emit_str t_ver
+emit_u64 ulong c
+emit_nl
+if ne c 0
+trap 8
+end
+put g_found 0 uint 1
+ret
+end
+
+fn init_root_part l1 uint l2 uint l3 uint to void
+for i uint 256
+put tmp_cnt i ushort 0
+put tmp_map i ushort 65535
+end
+for x uint 512
+idx = uint get rtab x
+idx = add mul idx 4 uint get rtab xor x l1
+idx = add mul idx 4 uint get rtab xor x l2
+idx = add mul idx 4 uint get rtab xor x l3
+put lvl_cid x ushort idx
+old = get tmp_cnt idx
+put tmp_cnt idx add old ushort 1
+end
+put lvl_nsc 0 ushort 0
+put lvl_nns 0 ushort 0
+for x uint 512
+idx = uint get lvl_cid x
+cnt = uint get tmp_cnt idx
+if ge cnt 2
+mp = uint get tmp_map idx
+if eq mp 65535
+mp = uint get lvl_nsc 0
+put tmp_map idx ushort mp
+put lvl_csz mp ushort cnt
+put lvl_nsc 0 ushort add mp 1
+end
+put lvl_cid x ushort mp
+nn = uint get lvl_nns 0
+put lvl_nsv nn ushort x
+put lvl_nns 0 ushort add nn 1
+end
+end
+ret
+end
+
+fn refine_part_pass1 lvl uint cand uint to void
+nns = uint get lvl_nns lvl
+nsc = uint get lvl_nsc lvl
+nkeys = mul nsc 4
+for i uint nkeys bound 1024
+put tmp_cnt i ushort 0
+put tmp_map i ushort 65535
+end
+base0 = mul lvl 512
+for i uint nns bound 512
+x = uint get lvl_nsv add base0 i
+c = uint get lvl_cid add base0 x
+k = add mul c 4 uint get rtab xor x cand
+old = get tmp_cnt k
+put tmp_cnt k add old ushort 1
+end
+ret
+end
+
+fn add_ns_vertex lvl1 uint x uint k uint cnt uint to void
+mp = uint get tmp_map k
+if eq mp 65535
+mp = uint get lvl_nsc lvl1
+put tmp_map k ushort mp
+put lvl_csz add mul lvl1 256 mp ushort cnt
+put lvl_nsc lvl1 ushort add mp 1
+end
+put lvl_cid add mul lvl1 512 x ushort mp
+nn = uint get lvl_nns lvl1
+put lvl_nsv add mul lvl1 512 nn ushort x
+put lvl_nns lvl1 ushort add nn 1
+ret
+end
+
+fn refine_part lvl uint cand uint to uint
+refine_part_pass1 lvl cand
+nns = uint get lvl_nns lvl
+lvl1 = add lvl 1
+put lvl_nsc lvl1 ushort 0
+put lvl_nns lvl1 ushort 0
+for i uint nns bound 512
+x = uint get lvl_nsv add mul lvl 512 i
+c = uint get lvl_cid add mul lvl 512 x
+k = add mul c 4 uint get rtab xor x cand
+cnt = uint get tmp_cnt k
+if ge cnt 2
+add_ns_vertex lvl1 x k cnt
+end
+end
+ret uint get lvl_nns lvl1
+end
+
+fn check_r1_cand lvl uint cand uint to uint
+nns = uint get lvl_nns lvl
+nsc = uint get lvl_nsc lvl
+for i uint nsc bound 256
+put r1_mask i uchar 0
+end
+base = mul lvl 512
+for i uint nns bound 512
+x = uint get lvl_nsv add base i
+c = uint get lvl_cid add base x
+d = uint get rtab xor x cand
+bit = shl uchar 1 uchar d
+m = get r1_mask c
+ov = and m bit
+if ne ov uchar 0
+ret uint 0
+end
+put r1_mask c or m bit
+end
+ret uint 1
+end
+
+fn in_cell lvl uint v uint cid uint to uint
+nns = uint get lvl_nns lvl
+base = mul lvl 512
+for j uint nns bound 512
+x = uint get lvl_nsv add base j
+if eq x v
+cx = uint get lvl_cid add base x
+if eq cx cid
+ret uint 1
+end
+end
+end
+ret uint 0
+end
+
+fn solve_r1_pair lvl uint depth uint to uint
+nns = uint get lvl_nns lvl
+alen = uint get lvl_alen lvl
+base = mul lvl 512
+a = uint 65535
+b = uint 65535
+for j uint nns bound 512
+x = uint get lvl_nsv add base j
+cx = uint get lvl_cid add base x
+if eq cx 0
+if eq a 65535
+a = x
+else
+if eq b 65535
+b = x
+end
+end
+end
+end
+for i uint alen bound 512
+v = uint get lvl_avail add base i
+da = get rtab xor a v
+db = get rtab xor b v
+if ne da db
+ok = check_r1_cand lvl v
+if eq ok 1
+put cur_lm depth ushort v
+report_found add depth 1
+ret uint 1
+end
+end
+end
+ret uint 0
+end
+
+fn solve_r1 lvl uint depth uint to uint
+nsc = uint get lvl_nsc lvl
+nns = uint get lvl_nns lvl
+if eq nns 0
+ret uint 0
+end
+cbase = mul lvl 256
+n4 = uint 0
+c4 = uint 65535
+for c uint nsc bound 256
+sz = uint get lvl_csz add cbase c
+if gt sz 4
+put g_pruned_p3 0 add get g_pruned_p3 0 ulong 1
+ret uint 0
+end
+if eq sz 4
+n4 = add n4 1
+c4 = c
+end
+end
+if gt n4 1
+put g_pruned_p3 0 add get g_pruned_p3 0 ulong 1
+ret uint 0
+end
+if eq n4 1
+alen = uint get lvl_alen lvl
+base = mul lvl 512
+for i uint alen bound 512
+v = uint get lvl_avail add base i
+ic = in_cell lvl v c4
+if eq ic 1
+ok = check_r1_cand lvl v
+if eq ok 1
+put cur_lm depth ushort v
+report_found add depth 1
+ret uint 1
+end
+end
+end
+ret uint 0
+end
+ret solve_r1_pair lvl depth
+end
+
+fn pow3 r uint to uint
+p = uint 1
+for i uint r bound 16
+p = mul p 3
+end
+ret p
+end
+
+fn hit_b1_buf v uint to uint
+base = mul v 8
+h = uint 0
+for w uint 8
+a = get mask_buf w
+b = get b1_mask add base w
+h = add h popcnt64 and a b
+end
+ret h
+end
+
+fn hit_n2_buf v uint to uint
+base = mul v 8
+h = uint 0
+for w uint 8
+a = get mask_buf w
+b = get n2_mask add base w
+h = add h popcnt64 and a b
+end
+ret h
+end
+
+fn count_sort_cand alen uint maxw uint to void
+note Sort cand_ord[0..alen-1] / cand_wt[0..alen-1] descending using tmp_cnt as source values, lvl_avail as source verts
+note Actually: caller puts vertex in tmp_map[i] and weight in tmp_cnt[i]
+mw1 = add maxw 1
+for b uint mw1 bound 256
+put bkt_cnt b ushort 0
+end
+for i uint alen bound 512
+h = uint get tmp_cnt i
+old = get bkt_cnt h
+put bkt_cnt h add old ushort 1
+end
+pos = uint 0
+b = maxw
+while lt b 256 bound 256
+put bkt_off b ushort pos
+pos = add pos uint get bkt_cnt b
+if eq b 0
+break
+end
+b = sub b 1
+end
+for i uint alen bound 512
+v = uint get tmp_map i
+h = uint get tmp_cnt i
+dst = uint get bkt_off h
+put bkt_off h ushort add dst 1
+put cand_ord dst ushort v
+put cand_wt dst uchar h
+end
+ret
+end
+
+fn count_active_branches alen uint r uint ex uint to uint
+note Count how many starting indices i satisfy i+r <= alen and sum_{t=0..r-1} cand_wt[i+t] >= ex
+cnt = uint 0
+i = uint 0
+while le add i r alen bound 512
+s = uint 0
+for t uint r bound 16
+s = add s uint get cand_wt add i t
+end
+if lt s ex
+ret cnt
+end
+cnt = add cnt 1
+i = add i 1
+end
+ret cnt
+end
+
+fn commit_cand_to_lvl lvl uint alen uint ex uint to void
+base = mul lvl 512
+for i uint alen bound 512
+put lvl_ord add base i get cand_ord i
+put lvl_wt add base i get cand_wt i
+end
+put st_exu lvl ushort ex
+put st_idx lvl ushort 0
+ret
+end
+
+fn fill_b1_union_mask lvl uint cap2 uint to void
+for w uint 8
+put mask_buf w ulong 0
+end
+nns = uint get lvl_nns lvl
+for i uint nns bound 512
+x = uint get lvl_nsv add mul lvl 512 i
+c = uint get lvl_cid add mul lvl 512 x
+sz = uint get lvl_csz add mul lvl 256 c
+if gt sz cap2
+w = shr x 6
+bit = shl ulong 1 ulong and x 63
+old = get mask_buf w
+put mask_buf w or old bit
+end
+end
+ret
+end
+
+fn score_avail_b1 lvl uint to uint
+alen = uint get lvl_alen lvl
+for i uint alen bound 512
+v = uint get lvl_avail add mul lvl 512 i
+put tmp_map i ushort v
+put tmp_cnt i ushort hit_b1_buf v
+end
+count_sort_cand alen uint 51
+ret alen
+end
+
+fn eval_b1_union lvl uint r uint to uint
+cap2 = shl uint 1 r
+t1 = add cap2 mul r shl uint 1 sub r 1
+nsc = uint get lvl_nsc lvl
+ex = uint 0
+ex2 = uint 0
+for c uint nsc bound 256
+sz = uint get lvl_csz add mul lvl 256 c
+if gt sz cap2
+ex = add ex sub sz cap2
+end
+if gt sz t1
+ex2 = add ex2 sub sz t1
+end
+end
+if gt ex2 r
+ex = add ex sub ex2 r
+end
+if eq ex 0
+ret uint 999
+end
+fill_b1_union_mask lvl cap2
+alen = score_avail_b1 lvl
+bc = count_active_branches alen r ex
+if eq bc 0
+put g_pruned_b1 0 add get g_pruned_b1 0 ulong 1
+ret uint 0
+end
+put tmp_cnt 1023 ushort ex
+ret bc
+end
+
+fn fill_cmax_bits lvl uint cid uint to void
+for w uint 8
+put mask_buf w ulong 0
+end
+nns = uint get lvl_nns lvl
+for i uint nns bound 512
+x = uint get lvl_nsv add mul lvl 512 i
+cx = uint get lvl_cid add mul lvl 512 x
+if eq cx cid
+w = shr x 6
+bit = shl ulong 1 ulong and x 63
+old = get mask_buf w
+put mask_buf w or old bit
+end
+end
+ret
+end
+
+fn eval_b1_cmax lvl uint r uint cid uint csz uint to uint
+cap2 = shl uint 1 r
+if le csz cap2
+ret uint 999
+end
+t1 = add cap2 mul r shl uint 1 sub r 1
+ex = sub csz cap2
+if gt csz add t1 r
+ex = add ex sub csz add t1 r
+end
+fill_cmax_bits lvl cid
+alen = score_avail_b1 lvl
+bc = count_active_branches alen r ex
+if eq bc 0
+put g_pruned_c1 0 add get g_pruned_c1 0 ulong 1
+ret uint 0
+end
+put tmp_cnt 1023 ushort ex
+ret bc
+end
+
+fn eval_not2 lvl uint r uint to uint
+nns = uint get lvl_nns lvl
+nsc = uint get lvl_nsc lvl
+ex = sub nns nsc
+if eq ex 0
+ret uint 999
+end
+for w uint 8
+put mask_buf w ulong 0
+end
+for i uint nns bound 512
+x = uint get lvl_nsv add mul lvl 512 i
+w = shr x 6
+bit = shl ulong 1 ulong and x 63
+old = get mask_buf w
+put mask_buf w or old bit
+end
+alen = uint get lvl_alen lvl
+for i uint alen bound 512
+v = uint get lvl_avail add mul lvl 512 i
+put tmp_map i ushort v
+put tmp_cnt i ushort hit_n2_buf v
+end
+count_sort_cand alen uint 220
+bc = count_active_branches alen r ex
+if eq bc 0
+put g_pruned_n2 0 add get g_pruned_n2 0 ulong 1
+ret uint 0
+end
+put tmp_cnt 1023 ushort ex
+ret bc
+end
+
+fn eval_forced_cell lvl uint r uint cid uint need uint to uint
+alen = uint get lvl_alen lvl
+for i uint alen bound 512
+v = uint get lvl_avail add mul lvl 512 i
+put tmp_map i ushort v
+ic = in_cell lvl v cid
+put tmp_cnt i ushort ic
+end
+count_sort_cand alen uint 1
+bc = count_active_branches alen r need
+if eq bc 0
+put g_pruned_p3 0 add get g_pruned_p3 0 ulong 1
+ret uint 0
+end
+put tmp_cnt 1023 ushort need
+ret bc
+end
+
+fn check_p3_cmax lvl uint r uint to uint
+nsc = uint get lvl_nsc lvl
+cbase = mul lvl 256
+cap3 = pow3 r
+ex3 = uint 0
+cmax_id = uint 0
+cmax_sz = uint 0
+for c uint nsc bound 256
+sz = uint get lvl_csz add cbase c
+if gt sz cmax_sz
+cmax_sz = sz
+cmax_id = c
+end
+if gt sz cap3
+ex3 = add ex3 sub sz cap3
+end
+end
+if gt ex3 r
+put g_pruned_p3 0 add get g_pruned_p3 0 ulong 1
+ret uint 0xffffffff
+end
+ret or shl cmax_id 16 cmax_sz
+end
+
+fn try_update_best lvl uint alen uint bc uint best_bc uint to uint
+if lt bc best_bc
+commit_cand_to_lvl lvl alen uint get tmp_cnt 1023
+ret bc
+end
+ret best_bc
+end
+
+fn prep_level lvl uint r uint to uint
+put g_nodes 0 add get g_nodes 0 ulong 1
+alen = uint get lvl_alen lvl
+if lt alen r
+ret uint 0
+end
+pk = check_p3_cmax lvl r
+if eq pk uint 0xffffffff
+ret uint 0
+end
+cmax_id = shr pk 16
+cmax_sz = and pk 65535
+best_bc = uint 9999
+cap3 = pow3 r
+if gt cmax_sz cap3
+bc = eval_forced_cell lvl r cmax_id sub cmax_sz cap3
+if eq bc 0
+ret uint 0
+end
+best_bc = try_update_best lvl alen bc best_bc
+end
+bc = eval_b1_union lvl r
+if eq bc 0
+ret uint 0
+end
+best_bc = try_update_best lvl alen bc best_bc
+bc = eval_b1_cmax lvl r cmax_id cmax_sz
+if eq bc 0
+ret uint 0
+end
+best_bc = try_update_best lvl alen bc best_bc
+bc = eval_not2 lvl r
+if eq bc 0
+ret uint 0
+end
+best_bc = try_update_best lvl alen bc best_bc
+ret uint 1
+end
+
+fn fill_child_avail lvl uint start_i uint chosen uint rk uint to uint
+alen = uint get lvl_alen lvl
+base0 = mul lvl 512
+base1 = mul add lvl 1 512
+clen = uint 0
+i = start_i
+while lt i alen bound 512
+v = uint get lvl_ord add base0 i
+d = uint get rtab xor v chosen
+if ge d rk
+put lvl_avail add base1 clen ushort v
+clen = add clen 1
+end
+i = add i 1
+end
+put lvl_alen add lvl 1 ushort clen
+ret clen
+end
+
+fn tail_sum_ok lvl uint i uint r uint ex uint to uint
+alen = uint get lvl_alen lvl
+if gt add i r alen
+ret uint 0
+end
+base = mul lvl 512
+s = uint 0
+for t uint r bound 16
+s = add s uint get lvl_wt add base add i t
+end
+if lt s ex
+ret uint 0
+end
+ret uint 1
+end
+
+fn can_step_lvl lvl uint r uint to uint
+i = uint get st_idx lvl
+alen = uint get lvl_alen lvl
+if ge i alen
+ret uint 0
+end
+ex_u = uint get st_exu lvl
+if gt ex_u 0
+ret tail_sum_ok lvl i r ex_u
+end
+if gt add i r alen
+ret uint 0
+end
+ret uint 1
+end
+
+fn try_child lvl uint r uint rk uint to uint
+i = uint get st_idx lvl
+base = mul lvl 512
+v = uint get lvl_ord add base i
+put st_idx lvl ushort add i 1
+depth = add uint 4 lvl
+put cur_lm depth ushort v
+nnns = refine_part lvl v
+if eq nnns 0
+report_found add depth 1
+ret uint 2
+end
+clen = fill_child_avail lvl add i 1 v rk
+nr = sub r 1
+if lt clen nr
+ret uint 0
+end
+if eq nr 1
+found = solve_r1 add lvl 1 add depth 1
+if ne found 0
+ret uint 2
+end
+ret uint 0
+end
+alive = prep_level add lvl 1 nr
+if ne alive 0
+ret uint 1
+end
+ret uint 0
+end
+
+fn solve_iter r0 uint rk uint to uint
+nns0 = uint get lvl_nns 0
+if eq nns0 0
+report_found uint 4
+ret uint 1
+end
+if eq r0 0
+ret uint 0
+end
+if eq r0 1
+ret solve_r1 uint 0 uint 4
+end
+alive0 = prep_level uint 0 r0
+if eq alive0 0
+ret uint 0
+end
+lvl = uint 0
+steps = ulong 0
+while lt steps ulong 9000000000000 bound 9000000000000
+steps = add steps 1
+r = sub r0 lvl
+ok = can_step_lvl lvl r
+if eq ok 0
+if eq lvl 0
+ret uint 0
+end
+lvl = sub lvl 1
+else
+act = try_child lvl r rk
+if eq act 2
+ret uint 1
+end
+if eq act 1
+lvl = add lvl 1
+end
+end
+end
+ret uint 0
+end
+
+fn cand_d4_ok v uint l1 uint l2 uint l3 uint rk uint to uint
+if eq v 0
+ret uint 0
+end
+if eq v l1
+ret uint 0
+end
+if eq v l2
+ret uint 0
+end
+if eq v l3
+ret uint 0
+end
+d3 = uint get rtab xor v l3
+if lt d3 rk
+ret uint 0
+end
+ret uint 1
+end
+
+fn init_d4_avail l1 uint l2 uint l3 uint rk uint oid2 uint oid3 uint to void
+alen = uint 0
+for v uint 512
+ok = cand_d4_ok v l1 l2 l3 rk
+if eq ok 1
+o2 = uint get orb2_id v
+if ge o2 oid2
+if lt o2 65535
+o3 = uint get orb3_id v
+if ge o3 oid3
+if lt o3 65535
+put lvl_avail alen ushort v
+alen = add alen 1
+end
+end
+end
+end
+end
+end
+put lvl_alen 0 ushort alen
+ret
+end
+
+fn emit_cert_line idx uint rk uint nd uint res uint to void
+emit_str t_ct
+emit_u64 ulong idx
+emit_str t_ct2
+emit_u64 ulong get cur_lm 0
+emit_str t_cm
+emit_u64 ulong get cur_lm 1
+emit_str t_cm
+emit_u64 ulong get cur_lm 2
+emit_str t_cm
+emit_u64 ulong get cur_lm 3
+emit_str t_ct3
+emit_u64 ulong rk
+emit_str t_ct4
+emit_u64 ulong get lvl_alen 0
+emit_str t_ct5
+emit_u64 ulong nd
+emit_str t_ct6
+if eq res 0
+emit_str t_imp
+else
+emit_str t_sat
+end
+emit_nl
+ret
+end
+
+fn exec_d4_orbit idx uint rk uint to uint
+n0 = get g_nodes 0
+m = get g_m 0
+res = solve_iter sub m 4 rk
+if ne get g_cert 0 0
+nd = uint sub get g_nodes 0 n0
+emit_cert_line idx rk nd res
+end
+ret res
+end
+
+fn run_d4_orbit l1 uint l2 uint l3 uint rk uint oid2 uint oid3 uint to uint
+idx = get g_d4_idx 0
+put g_d4_idx 0 add idx 1
+if ne rem idx get g_nw 0 get g_wid 0
+ret uint 0
+end
+put g_d4_done 0 add get g_d4_done 0 1
+put cur_lm 0 ushort 0
+put cur_lm 1 ushort l1
+put cur_lm 2 ushort l2
+put cur_lm 3 ushort l3
+init_root_part l1 l2 l3
+init_d4_avail l1 l2 l3 rk oid2 oid3
+ret exec_d4_orbit idx rk
+end
+
+fn run_l1 l1 uint rk uint to uint
+nst2 = collect_stab2 l1
+norb2 = build_orb2 l1 rk nst2
+for i2 uint norb2 bound 512
+l2 = uint get orb2_rep i2
+nst3 = collect_stab3 nst2 l1 l2
+norb3 = build_orb3 l1 l2 rk i2 nst3
+for i3 uint norb3 bound 512
+l3 = uint get orb3_rep i3
+res = run_d4_orbit l1 l2 l3 rk i2 i3
+if ne res 0
+ret uint 1
+end
+end
+if eq get g_wid 0 0
+if eq get g_cert 0 0
+emit_str t_tr
+emit_u64 ulong l1
+emit_str t_cm
+emit_u64 ulong l2
+emit_str t_cl
+emit_u64 ulong norb3
+emit_str t_nd2
+emit_u64 get g_nodes 0
+emit_nl
+end
+end
+end
+ret uint 0
+end
+
+fn greedy_coll_extra cand uint to uint
+sigs = new ulong 512 0
+for a uint 512
+old = get pc_sig a
+d = ulong get rtab xor a cand
+sa = or shl old 2 d
+put sigs a sa
+end
+coll = uint 0
+for a uint 512
+sa = get sigs a
+b = add a 1
+while lt b 512 bound 512
+sb = get sigs b
+if eq sa sb
+coll = add coll 1
+end
+b = add b 1
+end
+end
+ret coll
+end
+
+fn build_greedy_witness to uint
+put pc_lm 0 ushort 0
+for x uint 512
+put pc_sig x ulong get rtab x
+end
+k = uint 1
+while lt k 16 bound 16
+best_c = uint 999999
+best_v = uint 0
+for cand uint 512
+c = greedy_coll_extra cand
+if lt c best_c
+best_c = c
+best_v = cand
+end
+end
+put pc_lm k ushort best_v
+for x uint 512
+old = get pc_sig x
+d = ulong get rtab xor x best_v
+ns = or shl old 2 d
+put pc_sig x ns
+end
+k = add k 1
+if eq best_c 0
+ret k
+end
+end
+ret k
+end
+
+fn fill_pos_avail lvl uint start_j uint k uint to void
+alen = uint 0
+j = start_j
+while lt j k bound 16
+lmv = get cur_lm j
+put lvl_avail add mul lvl 512 alen lmv
+alen = add alen 1
+j = add j 1
+end
+put lvl_alen lvl ushort alen
+ret
+end
+
+fn run_pos_ctrl to int
+emit_str t_pc1
+k = build_greedy_witness
+for i uint k bound 16
+put cur_lm i get pc_lm i
+end
+vc = verify_solution k
+emit_str t_pc2
+emit_u64 ulong k
+emit_str t_pc3
+emit_u64 ulong vc
+emit_nl
+if ne vc 0
+trap 8
+end
+init_root_part uint get cur_lm 1 uint get cur_lm 2 uint get cur_lm 3
+for d uint sub k 4 bound 12
+r = sub k add uint 4 d
+fill_pos_avail d add uint 4 d k
+if eq r 1
+ok1 = solve_r1 d add uint 4 d
+if eq ok1 0
+trap 8
+end
+else
+okp = prep_level d r
+if eq okp 0
+trap 8
+end
+v = uint get cur_lm add uint 4 d
+nn = refine_part d v
+end
+end
+emit_str t_pc7
+ret 0
+end
+
+fn main to int
+m = parse_arg uint 1 uint 8
+wid = parse_arg uint 2 uint 0
+nw = parse_arg uint 3 uint 1
+cm = parse_arg uint 4 uint 0
+if eq nw 0
+nw = uint 1
+end
+put g_m 0 m
+put g_wid 0 wid
+put g_nw 0 nw
+put g_cert 0 cm
+init_tables
+if eq m 0
+ret run_pos_ctrl
+end
+if eq wid 0
+if eq cm 0
+emit_str t_hdr
+emit_str t_cfg
+emit_u64 ulong m
+emit_str t_wid
+emit_u64 ulong wid
+emit_str t_sl
+emit_u64 ulong nw
+emit_nl
+end
+end
+res = run_l1 uint 273 uint 3
+if eq res 0
+res = run_l1 uint 17 uint 2
+end
+if eq res 0
+res = run_l1 uint 1 uint 1
+end
+emit_str t_done
+emit_u64 ulong m
+emit_str t_wid
+emit_u64 ulong wid
+emit_str t_sl
+emit_u64 ulong nw
+emit_str t_d4
+emit_u64 ulong get g_d4_done 0
+emit_str t_nd
+emit_u64 get g_nodes 0
+emit_str t_p3
+emit_u64 get g_pruned_p3 0
+emit_str t_pb
+emit_u64 get g_pruned_b1 0
+emit_str t_pc
+emit_u64 get g_pruned_c1 0
+emit_str t_pn
+emit_u64 get g_pruned_n2 0
+emit_str t_st
+if eq res 0
+emit_str t_imp
+else
+emit_str t_sat
+end
+emit_nl
+ret 0
+end

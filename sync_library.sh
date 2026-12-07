@@ -529,7 +529,8 @@ $ROOT/paper/su3_gb10_sustained_1pflop_canyon_w1.omp
 $ROOT/paper/su3_balaban_zother_peierls_coupled_4ch_uv.omp
 $ROOT/paper/su3_gb10_wave2_509pflops_fft_atlas.omp
 $ROOT/paper/su3_ir_gap_plaq4_v3_0630_1088.omp
-$ROOT/paper/phase7_frontier_cpu.omp"
+$ROOT/paper/phase7_frontier_cpu.omp
+$ROOT/paper/qldpc_2d_threshold_bench.omp"
 
 ensure_library_gen
 

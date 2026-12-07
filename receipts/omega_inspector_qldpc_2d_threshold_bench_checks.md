@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-07
 - **Author:** M. Drake Stapleton (`AIEN`, ORCID `0009-0002-6890-7111`) — solo human author (`I`/`my`/`me`; AI tooling disclosed in manuscript provenance)
+- **Live Zenodo Record (Paper #493):** [doi:10.5281/zenodo.24948572](https://zenodo.org/records/24948572) (Concept `10.5281/zenodo.24948571`, verified HTTP `200`, `16` uploaded files incl. per-record `SHA256SUMS.txt`)
 - **Prior Reference Paper:** [doi:10.5281/zenodo.24754077](https://zenodo.org/records/24754077) (verified HTTP `200`)
 - **Scope Status:** `CPU_HOST_VERIFIED` · `STIM_MONTE_CARLO_BPOSD_PASS` (20-core NVIDIA DGX Spark Grace CPU; zero GPU touch; physical quantum hardware `NOT_RUN`)
 - **Capsule:** `paper/qldpc_2d_threshold_bench.omp` (`672 B`)

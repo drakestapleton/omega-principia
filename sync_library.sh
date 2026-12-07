@@ -1,10 +1,47 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# sync_library.sh -- Generate Drake's Owl Library of Liberty from 136 verified .omp capsules
+# sync_library.sh -- Generate Drake's Owl Library of Liberty from verified .omp capsules
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-mkdir -p "$ROOT/docs"
+OS="$(uname -s)"
+ARCH="$(uname -m)"
+mkdir -p "$ROOT/docs" "$ROOT/build"
+
+ensure_library_gen() {
+  src="$ROOT/src/omsci_library_gen.om"
+  bin="$ROOT/build/omsci_library_gen"
+  if [ -x "$bin" ] && [ ! "$src" -nt "$bin" ]; then
+    return 0
+  fi
+  OMC_BIN="${OMC:-}"
+  if [ -z "$OMC_BIN" ] || [ ! -x "$OMC_BIN" ]; then
+    for cand in "$HOME/.local/bin/omc" "$HOME/canon/omega-mv/seed/out/omc" "$HOME/omega-mv/seed/out/omc" "/usr/local/bin/omc" "$(command -v omc 2>/dev/null || true)"; do
+      if [ -n "$cand" ] && [ -x "$cand" ]; then
+        OMC_BIN="$cand"
+        break
+      fi
+    done
+  fi
+  if [ -z "$OMC_BIN" ] || [ ! -x "$OMC_BIN" ]; then
+    echo "FAIL: omc compiler not found to build $bin from $src" >&2
+    exit 1
+  fi
+  echo "[sync_library] Compiling $src -> $bin ..."
+  tmp_bin="$bin.tmp.$$"
+  if [ "$OS" = "Darwin" ]; then
+    { printf 'target a64macos\n'; cat "$src"; } | "$OMC_BIN" > "$tmp_bin"
+    chmod +x "$tmp_bin"
+    codesign -s - -f "$tmp_bin" >/dev/null 2>&1
+  elif [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
+    { printf 'target x86linux\n'; cat "$src"; } | "$OMC_BIN" > "$tmp_bin"
+    chmod +x "$tmp_bin"
+  else
+    "$OMC_BIN" < "$src" > "$tmp_bin"
+    chmod +x "$tmp_bin"
+  fi
+  mv -f "$tmp_bin" "$bin"
+}
 
 CAPSULES="
 $ROOT/paper/inaugural.omp
@@ -483,31 +520,40 @@ $ROOT/paper/yang_mills_su3_balaban_polymer_localized_lf_cluster.omp
 $ROOT/paper/su3_balaban_fft_cov_quartic_rg16.omp
 $ROOT/paper/su3_plaquette4_uniform_lb_v2.omp
 $ROOT/paper/phase6_frontier_1pflop.omp
-
 $ROOT/paper/yang_mills_su3_balaban_unconditional_chromatic_peierls.omp
 $ROOT/paper/su3_balaban_fft_quartic_cross_rg16.omp
 $ROOT/paper/yang_mills_su3_balaban_saddle_det_boundary_mayer.omp
 $ROOT/paper/yang_mills_su3_balaban_non_gaussian_quartic_bridge.omp
 $ROOT/paper/su3_balaban_bipartite_kp_haar_uv_collapse.omp"
 
+ensure_library_gen
+
+CAP_COUNT=0
 for c in $CAPSULES; do
   if [ ! -f "$c" ]; then
     echo "FAIL: missing capsule $c" >&2
     exit 61
   fi
+  CAP_COUNT=$((CAP_COUNT + 1))
 done
 
-{ printf 'HTML'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/index.html"
-{ printf 'CSS1'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/owl-library.css"
-{ printf 'SCRP'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/owl-search.js"
-{ printf 'JSON'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/library.json"
+{ printf 'HTML'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/index.html.tmp.$$"
+mv -f "$ROOT/docs/index.html.tmp.$$" "$ROOT/docs/index.html"
+{ printf 'CSS1'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/owl-library.css.tmp.$$"
+mv -f "$ROOT/docs/owl-library.css.tmp.$$" "$ROOT/docs/owl-library.css"
+{ printf 'SCRP'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/owl-search.js.tmp.$$"
+mv -f "$ROOT/docs/owl-search.js.tmp.$$" "$ROOT/docs/owl-search.js"
+{ printf 'JSON'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/library.json.tmp.$$"
+mv -f "$ROOT/docs/library.json.tmp.$$" "$ROOT/docs/library.json"
 
-echo "OWL_LIBRARY_SYNC: PASS (docs/index.html, docs/owl-library.css, docs/owl-search.js, docs/library.json)"
+echo "OWL_LIBRARY_SYNC: PASS ($CAP_COUNT capsules -> docs/index.html, docs/owl-library.css, docs/owl-search.js, docs/library.json)"
 
-python3 - "$ROOT/docs/index.html" "$ROOT/docs/library.json" <<'PYCHK'
+python3 - "$ROOT/docs/index.html" "$ROOT/docs/library.json" "$CAP_COUNT" <<'PYCHK'
 import json, re, sys
 html = open(sys.argv[1]).read()
 meta = json.load(open(sys.argv[2]))
+cap_count = int(sys.argv[3])
+assert cap_count == meta["total_papers"], f"CAPSULE COUNT MISMATCH: {cap_count} vs {meta['total_papers']}"
 chambers = re.findall(r'<section class="owl-chamber">(.*?)</section>', html, re.S)
 cards = [c for ch in chambers for c in re.findall(r'<article class="owl-card">.*?</article>', ch, re.S)]
 assert len(cards) == meta["total_papers"], f"CHAMBER CARD MISMATCH: {len(cards)} vs {meta['total_papers']}"

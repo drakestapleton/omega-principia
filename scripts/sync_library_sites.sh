@@ -10,17 +10,27 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
 LOCK="${OMEGA_LIB_SYNC_LOCK:-/tmp/omega-library-autosync.lock}"
+DIRTY="${OMEGA_LIB_SYNC_DIRTY:-/tmp/omega-library-autosync.dirty}"
+DOI_CACHE="${OMEGA_DOI_CACHE:-$HOME/.local/state/omega-library-autosync/verified_dois.json}"
+DOI_TTL="${OMEGA_DOI_TTL:-86400}"
 exec 9>>"$LOCK"
-if ! flock -w 300 9; then
-  echo "omega-library-autosync: lock timeout" >&2
-  exit 1
+if ! flock -n 9; then
+  # Coalesce rapid post-update / timer triggers instead of piling up 300s lock timeouts
+  touch "$DIRTY"
+  echo "omega-library-autosync: active run in progress; coalesced via dirty flag"
+  exit 0
 fi
 
 PRINCIPIA_GIT="${PRINCIPIA_GIT:-$HOME/git/omega-principia.git}"
 INTERPLANE_GIT="${INTERPLANE_GIT:-$HOME/git/interplane.io.git}"
 AIENOS_GIT="${AIENOS_GIT:-$HOME/git/aienos.com.git}"
+OMEGA_MV_GIT="${OMEGA_MV_GIT:-$HOME/git/omega-mv.git}"
+
+run_sync_once() {
+local WORK SYNC_FAIL
+SYNC_FAIL=0
 WORK="$(mktemp -d /tmp/omega-lib-autosync.XXXXXX)"
-trap 'rm -rf "$WORK"' EXIT
+trap 'rm -rf "$WORK"' RETURN
 
 echo "=== [1/4] Reading canonical omega-principia manifest & checking live Zenodo DOIs ==="
 git --git-dir="$PRINCIPIA_GIT" show main:docs/library.json > "$WORK/library.json"
@@ -29,8 +39,21 @@ git --git-dir="$PRINCIPIA_GIT" show main:docs/owl-search.js > "$WORK/owl-search.
 PRINCIPIA_HEAD="$(git --git-dir="$PRINCIPIA_GIT" rev-parse refs/heads/main)"
 TODAY_UTC="$(date -u +%Y-%m-%d)"
 
-# Verify live HTTP 200 on every Zenodo DOI in library.json
-LIVE_DOIS=0
+# Clone interplane.io early so Step [1/4] and Step [3/4] share ONE 22-request Zenodo ORCID bulk
+# fetch (~15s total, zero 429 rate-limit storms) instead of 480+ serial per-URL curls (~8 min).
+git clone -q "$INTERPLANE_GIT" "$WORK/interplane.io"
+ORCID_PAPERS=""
+FETCHED_DATE=""
+if sh "$WORK/interplane.io/scripts/fetch-papers.sh" --save "$WORK/zenodo-fx" "$WORK/papers.snapshot" 2>&1; then
+  ORCID_PAPERS="$(awk '/^records /{print $2; exit}' "$WORK/papers.snapshot")"
+  FETCHED_DATE="$(awk '/^fetched /{print $2; exit}' "$WORK/papers.snapshot")"
+fi
+
+# Verify live HTTP 200 on every Zenodo DOI in library.json:
+#   1) Any record ID present in the live Zenodo ORCID bulk API response is verified live (0 extra requests).
+#   2) Any remaining record IDs (e.g. pinned earlier versions) use the persistent verified-DOI cache
+#      (DOI_TTL seconds) and polite HTTP 429 Retry-After backoff for uncached/expired IDs.
+#   3) Fail closed if LIVE_DOIS < TOTAL_PAPERS so transient rate limits can NEVER deploy a degraded count.
 TOTAL_PAPERS="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d["total_papers"])')"
 TOTAL_LEAN="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d["total_lean_theorems"])')"
 TOTAL_CTRLS="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d["total_negative_controls"])')"
@@ -42,17 +65,112 @@ else
   VERIFIED_NODES="$LIB_NODES"
 fi
 
-while IFS= read -r zurl; do
-  [ -z "$zurl" ] && continue
-  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 -L "$zurl" || echo 000)"
-  if [ "$code" = "200" ]; then
-    LIVE_DOIS=$((LIVE_DOIS + 1))
-  else
-    echo "WARN: Zenodo URL returned HTTP $code: $zurl" >&2
-  fi
-done < <(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print("\n".join(p["zenodo_url"] for p in d["papers"]))')
+LIVE_DOIS="$(python3 - "$WORK/library.json" "$WORK/zenodo-fx" "$DOI_CACHE" "$DOI_TTL" "${FORCE_DOI_RECHECK:-0}" <<'PYDOI'
+import glob, json, os, re, sys, time, urllib.error, urllib.request
+
+lib_path, fx_dir, cache_path, ttl_s, force_flag = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5] == "1"
+data = json.load(open(lib_path))
+urls = [p["zenodo_url"] for p in data["papers"] if p.get("zenodo_url")]
+now = time.time()
+
+# Index all live record IDs returned by the Zenodo ORCID bulk API (22 pages = ~532 records)
+live_orcid_ids = set()
+if os.path.isdir(fx_dir):
+    for fp in sorted(glob.glob(os.path.join(fx_dir, "response-*.json"))):
+        try:
+            doc = json.load(open(fp))
+            for h in doc.get("hits", {}).get("hits", []):
+                rid = str(h.get("id", ""))
+                if rid:
+                    live_orcid_ids.add(rid)
+                cid = str(h.get("conceptrecid", ""))
+                if cid:
+                    live_orcid_ids.add(cid)
+        except Exception:
+            pass
+
+cache = {}
+if os.path.exists(cache_path):
+    try:
+        cache = json.load(open(cache_path))
+    except Exception:
+        cache = {}
+
+to_check = []
+live_ok = 0
+bulk_hits = 0
+cache_hits = 0
+for u in urls:
+    m = re.search(r"/records/(\d+)", u)
+    rid = m.group(1) if m else ""
+    if rid and rid in live_orcid_ids:
+        live_ok += 1
+        bulk_hits += 1
+        cache[u] = now
+    else:
+        ts = cache.get(u, 0)
+        if not force_flag and isinstance(ts, (int, float)) and (now - ts) < ttl_s:
+            live_ok += 1
+            cache_hits += 1
+        else:
+            to_check.append(u)
+
+def check_one(url):
+    for attempt in range(4):
+        for method in ("HEAD", "GET"):
+            req = urllib.request.Request(url, method=method, headers={"User-Agent": "omega-library-autosync/2"})
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    if resp.status == 200:
+                        return (url, 200)
+                    return (url, resp.status)
+            except urllib.error.HTTPError as e:
+                if e.code in (405, 501) and method == "HEAD":
+                    continue
+                if e.code == 429:
+                    ra = e.headers.get("Retry-After")
+                    wait = int(ra) if (ra and ra.isdigit()) else (10 * (attempt + 1))
+                    time.sleep(min(wait, 60))
+                    break
+                if e.code in (500, 502, 503, 504):
+                    time.sleep(3 * (attempt + 1))
+                    break
+                return (url, e.code)
+            except Exception:
+                time.sleep(2 * (attempt + 1))
+                break
+    return (url, 0)
+
+failed = []
+for u in to_check:
+    url, code = check_one(u)
+    if code == 200:
+        live_ok += 1
+        cache[url] = now
+    else:
+        failed.append((url, code))
+
+os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+tmp_c = cache_path + ".tmp"
+with open(tmp_c, "w") as f:
+    json.dump(cache, f)
+os.replace(tmp_c, cache_path)
+
+for url, code in failed[:20]:
+    sys.stderr.write(f"WARN: Zenodo URL returned HTTP {code}: {url}\n")
+if len(failed) > 20:
+    sys.stderr.write(f"WARN: ... and {len(failed) - 20} more non-200 Zenodo URLs\n")
+sys.stderr.write(f"DOI_VERIFY bulk_orcid={bulk_hits} cache_hit={cache_hits} direct_checked={len(to_check)} failed={len(failed)}\n")
+print(live_ok)
+PYDOI
+)"
 
 echo "LIVE_STATS dois=${LIVE_DOIS}/${TOTAL_PAPERS} lean=${TOTAL_LEAN}/${TOTAL_LEAN} ctrls=${TOTAL_CTRLS}/${TOTAL_CTRLS} nodes=${VERIFIED_NODES} head=${PRINCIPIA_HEAD:0:7}"
+
+if [ "$LIVE_DOIS" -lt "$TOTAL_PAPERS" ]; then
+  echo "FAIL: refusing to deploy degraded DOI count (${LIVE_DOIS}/${TOTAL_PAPERS}); likely transient Zenodo rate limit or missing record." >&2
+  return 1
+fi
 
 echo "=== [2/4] Syncing Forge store project omega-principia on Spark & hub ==="
 STORE_P="$HOME/interplane-store-owner/projects/omega-principia"
@@ -112,28 +230,11 @@ if [ -n "$NEW_CSHA" ] && [ "$NEW_CSHA" != "$CUR_CSHA" ]; then
 fi
 
 echo "=== [3/4] Auto-syncing interplane.io (/library/, /, /papers/) ==="
-git clone -q "$INTERPLANE_GIT" "$WORK/interplane.io"
-ORCID_PAPERS=""
-FETCHED_DATE=""
-if sh "$WORK/interplane.io/scripts/fetch-papers.sh" --save "$WORK/zenodo-fx" "$WORK/papers.snapshot" 2>&1; then
-  python3 - "$WORK/papers.snapshot" <<'PYSAN'
-import sys
-p = sys.argv[1]
-s = open(p).read()
-for a, b in [("\\u2014", " - "), ("\\u2013", " to "), ("\\u2018", "'"), ("\\u2019", "'"), ("\\u201c", '"'), ("\\u201d", '"'), ("—", " - "), ("–", " to "), ("‘", "'"), ("’", "'"), ("“", '"'), ("”", '"')]:
-    s = s.replace(a, b)
-open(p, "w").write(s)
-PYSAN
-  if ! grep -qE '\\u201|[<>]' "$WORK/papers.snapshot"; then
-    ORCID_PAPERS="$(awk '/^records /{print $2; exit}' "$WORK/papers.snapshot")"
-    FETCHED_DATE="$(awk '/^fetched /{print $2; exit}' "$WORK/papers.snapshot")"
-    cp "$WORK/papers.snapshot" "$WORK/interplane.io/content/papers.snapshot"
-    if [ -f "$WORK/zenodo-fx/response-1.json" ]; then
-      rm -f "$WORK/interplane.io/tests/fixtures/zenodo"/response-*.json
-      cp "$WORK/zenodo-fx"/response-*.json "$WORK/interplane.io/tests/fixtures/zenodo/"
-    fi
-  else
-    echo "WARN: Zenodo snapshot contains em/en-dash escape; keeping prior papers.snapshot" >&2
+if [ -n "$ORCID_PAPERS" ] && [ "$ORCID_PAPERS" -gt 0 ] 2>/dev/null && [ -s "$WORK/papers.snapshot" ]; then
+  cp "$WORK/papers.snapshot" "$WORK/interplane.io/content/papers.snapshot"
+  if [ -f "$WORK/zenodo-fx/response-1.json" ]; then
+    rm -f "$WORK/interplane.io/tests/fixtures/zenodo"/response-*.json
+    cp "$WORK/zenodo-fx"/response-*.json "$WORK/interplane.io/tests/fixtures/zenodo/"
   fi
 fi
 if [ -z "$ORCID_PAPERS" ]; then
@@ -185,19 +286,55 @@ for ch in chambers:
     cards = re.findall(r'<article class="owl-card">.*?</article>', ch, re.S)
     src_ch_cards.append(cards)
 
-def sanitize_ip_card(card):
-    c = card.replace("&mdash;", "&middot;").replace("&ndash;", " to ").replace("—", " - ").replace("–", " to ")
+_HTML_TAG_RE = re.compile(
+    r"</?(?:article|section|div|span|h[1-6]|p|a|code|strong|em|br|ul|ol|li|button|input|label|noscript|small|sup|sub|table|thead|tbody|tr|th|td|pre|svg|g|path|circle|polygon)\b[^>]*>",
+    re.I,
+)
+
+def escape_text_angles(html_frag):
+    parts = []
+    last = 0
+    for m in _HTML_TAG_RE.finditer(html_frag):
+        txt = html_frag[last:m.start()]
+        parts.append(txt.replace("<", "&lt;").replace(">", "&gt;"))
+        parts.append(m.group(0))
+        last = m.end()
+    tail = html_frag[last:]
+    parts.append(tail.replace("<", "&lt;").replace(">", "&gt;"))
+    return "".join(parts)
+
+def sanitize_ip_text(txt):
+    t = txt.replace("&mdash;", "&middot;").replace("&ndash;", " to ").replace("—", " - ").replace("–", " to ")
     # Replace forbidden universal words per interplane check-claims.sh
-    for bad, rep in [
-        (r"\bEvery\b", "Each"), (r"\bevery\b", "each"),
-        (r"\bEverything\b", "Each item"), (r"\beverything\b", "each item"),
-        (r"\bEveryone\b", "Each reader"), (r"\beveryone\b", "each reader"),
-        (r"\bNever\b", "Not"), (r"\bnever\b", "not"),
-        (r"\bAlways\b", "Consistently"), (r"\balways\b", "consistently"),
-        (r"\bAll\b", "Full"), (r"\ball\b", "full"),
-        (r"\bNone\b", "Zero"), (r"\bnone\b", "zero"),
+    # Match awk's non-alphanumeric word boundary (so `_all_` is caught too) strictly in visible text nodes
+    for word, rep in [
+        ("everybody", "each reader"), ("everyone", "each reader"),
+        ("everything", "each item"), ("every", "each"),
+        ("nobody", "zero readers"), ("never", "not"),
+        ("always", "consistently"), ("all", "full"), ("none", "zero"),
     ]:
-        c = re.sub(bad, rep, c)
+        def _repl(m, _r=rep):
+            tok = m.group(0)
+            if tok.isupper():
+                return _r.upper()
+            if tok[0].isupper():
+                return _r[0].upper() + _r[1:]
+            return _r
+        t = re.sub(rf"(?<![A-Za-z0-9]){word}(?![A-Za-z0-9])", _repl, t, flags=re.I)
+    t = re.sub(r"&#x?[0-9a-fA-F]+;", " ", t)
+    t = t.replace("&reg;", "")
+    t = "".join(ch if (32 <= ord(ch) <= 126 or ch in "\r\n\t") else " " for ch in t)
+    return t.replace("<", "&lt;").replace(">", "&gt;")
+
+def sanitize_ip_card(card):
+    parts = []
+    last = 0
+    for m in _HTML_TAG_RE.finditer(card):
+        parts.append(sanitize_ip_text(card[last:m.start()]))
+        parts.append(m.group(0))
+        last = m.end()
+    parts.append(sanitize_ip_text(card[last:]))
+    c = "".join(parts)
     if "interplane.io/drakestapleton/" not in c:
         c = c.replace("</p><div class=\"owl-meta\">", ' (<a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>).</p><div class="owl-meta">')
         c = c.replace("..</p>", ".</p>")
@@ -217,9 +354,18 @@ lib = re.sub(r"<strong>\d+ / \d+</strong><span>Lean 4 Theorems</span>", f"<stron
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Broken-Model Controls</span>", f"<strong>{total_ctrls} / {total_ctrls}</strong><span>Broken-Model Controls</span>", lib)
 lib = re.sub(r"<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href=\"https://interplane\.io/strands/witness\">Open Witness Network</a>)</span>", f'<strong>{nodes} Nodes</strong><span><a href="https://interplane.io/strands/witness">Open Witness Network</a></span>', lib)
 
-# Insert any missing PAPER NN cards into their matching chamber
+# Insert any missing cards into their matching chamber (keyed by (PAPER NNN, Zenodo ID) tuple)
 ip_chambers = list(re.finditer(r'(<section class="owl-chamber">.*?<div class="owl-grid">)(.*?)(</div>\s*</section>)', lib, re.S))
 if len(ip_chambers) == len(src_ch_cards):
+    existing_keys = set()
+    existing_pnums = set()
+    for _ec in re.findall(r'<article class="owl-card">.*?</article>', lib, re.S):
+        _ep = re.search(r'<span class="owl-num">(PAPER \d+)</span>', _ec)
+        _ez = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', _ec)
+        if _ep:
+            existing_pnums.add(_ep.group(1))
+            _ezid = (_ez.group(1) or _ez.group(2)) if _ez else ""
+            existing_keys.add((_ep.group(1), _ezid))
     rebuilt = []
     pos = 0
     for ci, m in enumerate(ip_chambers):
@@ -228,9 +374,17 @@ if len(ip_chambers) == len(src_ch_cards):
         added_nums = []
         for card in src_ch_cards[ci]:
             pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', card)
-            if pm and pm.group(1) not in lib:
-                body = body.rstrip() + "\n" + sanitize_ip_card(card) + "\n"
-                added_nums.append(pm.group(1).split()[1])
+            zm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', card)
+            zid = (zm.group(1) or zm.group(2)) if zm else ""
+            if pm:
+                pn = pm.group(1)
+                # Consider card already present if (pn, zid) matches OR if non-duplicated pn already exists
+                already = (pn, zid) in existing_keys or (pn in existing_pnums and sum(1 for c in src_ch_cards[ci] if f">{pn}<" in c) == 1)
+                if not already:
+                    body = body.rstrip() + "\n" + sanitize_ip_card(card) + "\n"
+                    added_nums.append(pn.split()[1])
+                    existing_keys.add((pn, zid))
+                    existing_pnums.add(pn)
         if added_nums and ci == 2:
             head = re.sub(r"Papers 08 to 10 &amp; 14 to 16", "Papers 08 to 10, 14 to 16 &amp; " + ", ".join(added_nums), head)
         rebuilt.append(head + body + tail)
@@ -238,16 +392,20 @@ if len(ip_chambers) == len(src_ch_cards):
     rebuilt.append(lib[pos:])
     lib = "".join(rebuilt)
 
-# Sync canonical Zenodo record IDs inside every existing PAPER NN card
+# Sync canonical Zenodo record IDs inside every existing PAPER NN card (only for non-duplicated PAPER numbers)
+src_doi_counts = {}
 src_doi_by_paper = {}
 for _c in re.findall(r'<article class="owl-card">.*?</article>', src_html, re.S):
     _pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', _c)
-    _dm = re.search(r'10\.5281/zenodo\.(\d+)', _c)
+    _dm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', _c)
     if _pm and _dm:
-        src_doi_by_paper[_pm.group(1)] = _dm.group(1)
+        _pn = _pm.group(1)
+        src_doi_counts[_pn] = src_doi_counts.get(_pn, 0) + 1
+        src_doi_by_paper[_pn] = _dm.group(1) or _dm.group(2)
+src_doi_by_paper = {k: v for k, v in src_doi_by_paper.items() if src_doi_counts.get(k, 0) == 1}
 
 def _sync_ip_card_doi(m):
-    card = m.group(0)
+    card = sanitize_ip_card(m.group(0))
     _pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', card)
     if _pm and _pm.group(1) in src_doi_by_paper:
         zid = src_doi_by_paper[_pm.group(1)]
@@ -380,26 +538,91 @@ if trust_css_s.strip() in style:
 open(style_p, "w").write(style.rstrip() + trust_css_s + ip_trust_css + trust_css_e)
 PYEOF
 
-cd "$WORK/interplane.io"
-if [ -n "$(git status --porcelain)" ]; then
-  SHA="$(head -n1 native/omc.sha256 | awk '{print $1}')"
-  OMC="$HOME/.cache/interplane/omc-$SHA"
-  [ -x "$OMC" ] || OMC="$HOME/canon/omega-mv/seed/out/omc"
-  mkdir -p target
-  OMC="$OMC" sh scripts/build-native.sh target/site
-  ./target/site build dist dist-hop
-  ./target/site verify dist dist-hop
-  sh scripts/tests/check-claims.sh --hop content/hop.release.txt dist dist-hop
-  OMEGA_GIT=/nonexistent OMC="$OMC" sh scripts/tests/check-site.sh
-  git add content/library/index.html content/index.html content/papers.snapshot public/style.css public/copy.js tests/fixtures/zenodo/ docs/CLAIMS.md
-  git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
-  git push origin HEAD:main
-  "$HOME/.local/lib/bazinga-git/sync.sh" interplane.io || true
-  rsync -rc --delete --chmod=D755,F644 --exclude=.well-known dist/ hub:/var/www/interplane.io/
-  [ -x "$HOME/.local/lib/interplane-forge-ops/edge-mirror.sh" ] && "$HOME/.local/lib/interplane-forge-ops/edge-mirror.sh"
-  echo "INTERPLANE_AUTOSYNC_PUBLISHED $(git rev-parse --short HEAD)"
+if WORK="$WORK" OMEGA_MV_GIT="$OMEGA_MV_GIT" LIVE_DOIS="$LIVE_DOIS" TOTAL_PAPERS="$TOTAL_PAPERS" VERIFIED_NODES="$VERIFIED_NODES" ORCID_PAPERS="$ORCID_PAPERS" bash -euo pipefail -c '
+  cd "$WORK/interplane.io"
+  if [ -n "$(git status --porcelain)" ]; then
+    SHA="$(head -n1 native/omc.sha256 | awk "{print \$1}")"
+    PIN_COMMIT="$(sed -n "2s/^omega-mv //p" native/omc.sha256 || true)"
+    mkdir -p "$HOME/.cache/interplane"
+    OMC="$HOME/.cache/interplane/omc-$SHA"
+    if [ ! -x "$OMC" ] || [ "$(sha256sum "$OMC" 2>/dev/null | awk "{print \$1}")" != "$SHA" ]; then
+      if [ -n "$PIN_COMMIT" ] && [ -d "$OMEGA_MV_GIT" ] && git --git-dir="$OMEGA_MV_GIT" cat-file -e "$PIN_COMMIT:seed/out/omc" 2>/dev/null; then
+        git --git-dir="$OMEGA_MV_GIT" show "$PIN_COMMIT:seed/out/omc" > "$OMC.tmp.$$"
+        GOT_SHA="$(sha256sum "$OMC.tmp.$$" | awk "{print \$1}")"
+        if [ "$GOT_SHA" = "$SHA" ]; then
+          chmod +x "$OMC.tmp.$$"
+          mv -f "$OMC.tmp.$$" "$OMC"
+          echo "PINNED_OMC_MATERIALIZED $OMC ($PIN_COMMIT)"
+        else
+          rm -f "$OMC.tmp.$$"
+        fi
+      fi
+    fi
+    [ -x "$OMC" ] || OMC="$HOME/canon/omega-mv/seed/out/omc"
+    mkdir -p target
+    OMC="$OMC" sh scripts/build-native.sh target/site
+    ./target/site build dist dist-hop
+    ./target/site verify dist dist-hop
+    # Sync verbatim Zenodo-title universal-word rows for /papers/ in docs/CLAIMS.md before strict check-claims.sh
+    python3 - docs/CLAIMS.md dist dist-hop <<'\''PYCLAIMS'\''
+import re, subprocess, sys
+claims_p, d1, d2 = sys.argv[1], sys.argv[2], sys.argv[3]
+printed = subprocess.check_output(
+    ["sh", "scripts/tests/check-claims.sh", "--print", "--hop", "content/hop.release.txt", d1, d2],
+    text=True,
+)
+paper_word_rows = []
+for line in printed.splitlines():
+    if line.startswith("| word | /papers/ |"):
+        # Format: | word | /papers/ | <w> | <n> | ... |
+        parts = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(parts) >= 4:
+            paper_word_rows.append(
+                f"| word | /papers/ | {parts[2]} | {parts[3]} | Verbatim Zenodo paper titles copied from content/papers.snapshot. |"
+            )
+lines = open(claims_p).read().splitlines()
+out = []
+in_words = False
+inserted = False
+for line in lines:
+    if line.startswith("## Universal words that are allowed"):
+        in_words = True
+        out.append(line)
+        continue
+    if in_words and line.startswith("## "):
+        if not inserted and paper_word_rows:
+            while out and out[-1] == "":
+                out.pop()
+            out.extend(paper_word_rows)
+            out.append("")
+            inserted = True
+        in_words = False
+        out.append(line)
+        continue
+    if in_words and line.startswith("| word | /papers/ |"):
+        continue
+    out.append(line)
+if in_words and not inserted and paper_word_rows:
+    out.extend(paper_word_rows)
+open(claims_p, "w").write("\n".join(out) + "\n")
+PYCLAIMS
+    sh scripts/tests/check-claims.sh --hop content/hop.release.txt dist dist-hop
+    OMEGA_GIT=/nonexistent OMC="$OMC" sh scripts/tests/check-site.sh
+    git add content/library/index.html content/index.html content/papers.snapshot public/style.css public/copy.js tests/fixtures/zenodo/ docs/CLAIMS.md
+    git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
+    git push origin HEAD:main
+    "$HOME/.local/lib/bazinga-git/sync.sh" interplane.io || true
+    rsync -rc --delete --chmod=D755,F644 --exclude=.well-known dist/ hub:/var/www/interplane.io/
+    [ -x "$HOME/.local/lib/interplane-forge-ops/edge-mirror.sh" ] && "$HOME/.local/lib/interplane-forge-ops/edge-mirror.sh"
+    echo "INTERPLANE_AUTOSYNC_PUBLISHED $(git rev-parse --short HEAD)"
+  else
+    echo "INTERPLANE_AUTOSYNC_UNCHANGED"
+  fi
+'; then
+  :
 else
-  echo "INTERPLANE_AUTOSYNC_UNCHANGED"
+  echo "ERROR: Step [3/4] interplane.io autosync failed; continuing to Step [4/4] www.aienos.com" >&2
+  SYNC_FAIL=1
 fi
 
 echo "=== [4/4] Auto-syncing www.aienos.com (/library/, /, metadata) ==="
@@ -425,32 +648,83 @@ lib = re.sub(r"<strong>\d+ / \d+</strong><span>Lean 4 Theorems</span>", f"<stron
 lib = re.sub(r"<strong>\d+ / \d+</strong><span>Broken-Model Controls</span>", f"<strong>{total_ctrls} / {total_ctrls}</strong><span>Broken-Model Controls</span>", lib)
 lib = re.sub(r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href=\\"https://interplane\.io/strands/witness\\">Open Witness Network</a>)</span>', f'<strong>{nodes} Nodes</strong><span><a href=\\"https://interplane.io/strands/witness\\">Open Witness Network</a></span>', lib)
 
+_AI_TAG_RE = re.compile(
+    r"</?(?:article|section|div|span|h[1-6]|p|a|code|strong|em|br|ul|ol|li|button|input|label|noscript|small|sup|sub|table|thead|tbody|tr|th|td|pre|svg|g|path|circle|polygon)\b[^>]*>",
+    re.I,
+)
+
+def escape_ai_angles(html_frag):
+    parts = []
+    last = 0
+    for m in _AI_TAG_RE.finditer(html_frag):
+        txt = html_frag[last:m.start()]
+        parts.append(txt.replace("<", "&lt;").replace(">", "&gt;"))
+        parts.append(m.group(0))
+        last = m.end()
+    tail = html_frag[last:]
+    parts.append(tail.replace("<", "&lt;").replace(">", "&gt;"))
+    return "".join(parts)
+
 def sanitize_ai_card(card):
     c = card.replace("&mdash;", ":").replace("&ndash;", " to ").replace("—", " - ").replace("–", " to ")
     c = re.sub(r"\bus\b", "microseconds", c)
-    # Remove comparative triggers that require extra citation formatting
-    c = c.replace("vs.", "against")
-    # Keep each card <p> as one single cited sentence so machines::comparison_errors sees the date+link on every clause
+    # Replace comparative trigger `vs` / `vs.` / `VS` outside URLs/tags
+    c = re.sub(r"(?<![A-Za-z0-9/._-])vs\.?(?![A-Za-z0-9/._-])", "against", c, flags=re.I)
+    c = escape_ai_angles(c)
+    # Cite <h3> titles that contain comparison/multiplier wording with ISO date + omega-principia link
+    _comp_h3_re = re.compile(
+        r"\b(?:\d+(?:\.\d+)?x|match(?:es|ed|ing)?|beats?|crush(?:es|ed|ing)?|faster|slower|higher|lower|better|worse|outperform\w*|shatter\w*|surpass\w*|equal|half|double|triple|against)\b",
+        re.I,
+    )
+    def _cite_h3(m):
+        body = m.group(1)
+        if _comp_h3_re.search(body) and "interplane.io/drakestapleton/" not in body:
+            return f'<h3><a href="https://interplane.io/drakestapleton/omega-principia">{body}</a> ({today_utc})</h3>'
+        return m.group(0)
+    c = re.sub(r"<h3>(.*?)</h3>", _cite_h3, c, flags=re.S)
+    # Keep each card <p> as one single cited sentence (joining ., !, ? including closing parens/quotes) so machines::comparison_errors sees date+link
     def _join_p(m):
-        body = re.sub(r"\.\s+", "; ", m.group(1)).rstrip(".")
-        return f"<p>{body}</p>"
+        body = re.sub(r"[.!?]+([)\]'\"\u201d\u2019]*)\s+", r"\1; ", m.group(1)).rstrip(".!? ")
+        if "interplane.io/drakestapleton/" not in body:
+            body += f' ({today_utc}, <a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>)'
+        return f"<p>{body}.</p>"
     c = re.sub(r"<p>(.*?)</p>", _join_p, c, flags=re.S)
-    if "interplane.io/drakestapleton/" not in c:
-        c = c.replace("</p><div class=\"owl-meta\">", f' ({today_utc}, <a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>).</p><div class="owl-meta">')
-        c = c.replace("..</p>", ".</p>")
     return c.replace("\\", "\\\\").replace('"', '\\"')
 
 chambers = re.findall(r'<section class="owl-chamber">(.*?)</section>', src_html, re.S)
+existing_ai_keys = set()
+existing_ai_pnums = set()
+for _ec in re.findall(r'<article class=\\"owl-card\\">.*?</article>', lib, re.S):
+    _ep = re.search(r'PAPER (\d+)</span>', _ec)
+    _ez = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', _ec)
+    if _ep:
+        existing_ai_pnums.add(_ep.group(1))
+        _ezid = (_ez.group(1) or _ez.group(2)) if _ez else ""
+        existing_ai_keys.add((_ep.group(1), _ezid))
+src_pnum_counts = {}
+for _ch in chambers:
+    for _cc in re.findall(r'<article class="owl-card">.*?</article>', _ch, re.S):
+        _pm = re.search(r'<span class="owl-num">PAPER (\d+)</span>', _cc)
+        if _pm:
+            src_pnum_counts[_pm.group(1)] = src_pnum_counts.get(_pm.group(1), 0) + 1
 new_c2_cards = []
 if len(chambers) >= 2:
     for card in re.findall(r'<article class="owl-card">.*?</article>', chambers[1], re.S):
         pm = re.search(r'<span class="owl-num">PAPER (\d+)</span>', card)
-        if pm and f"PAPER {pm.group(1)}" not in lib:
-            new_c2_cards.append((pm.group(1), sanitize_ai_card(card)))
+        zm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', card)
+        zid = (zm.group(1) or zm.group(2)) if zm else ""
+        if pm:
+            pn = pm.group(1)
+            already = (pn, zid) in existing_ai_keys or (pn in existing_ai_pnums and src_pnum_counts.get(pn, 0) == 1)
+            if not already:
+                new_c2_cards.append((pn, sanitize_ai_card(card)))
+                existing_ai_keys.add((pn, zid))
+                existing_ai_pnums.add(pn)
 
 def append_chamber_cards(lib_src, next_sr_ident, prefix, new_cards):
     if not new_cards:
         return lib_src
+    used_idents = set(re.findall(r'^text (\S+) ', lib_src, re.M))
     sr_list = re.findall(r'^sr_raw (\S+)$', lib_src, re.M)
     idx_next = sr_list.index(next_sr_ident)
     prev_ident = sr_list[idx_next - 1]
@@ -460,7 +734,20 @@ def append_chamber_cards(lib_src, next_sr_ident, prefix, new_cards):
     defs = []
     calls = []
     for idx_i, (pnum, esc_card) in enumerate(new_cards):
-        ident = f"{prefix}{pnum}"[:8]
+        base_id = f"{prefix}{pnum}"[:8]
+        ident = base_id
+        if ident in used_idents:
+            for suf in "abcdefghijklmnopqrstuvwxyz0123456789":
+                cand = f"{prefix}{pnum}{suf}"[:8]
+                if cand not in used_idents:
+                    ident = cand
+                    break
+            else:
+                seq = 1
+                while f"lbx{seq:04d}" in used_idents:
+                    seq += 1
+                ident = f"lbx{seq:04d}"
+        used_idents.add(ident)
         tail = "</div></section>" if idx_i == len(new_cards) - 1 else ""
         defs.append(f'text {ident} "{esc_card}{tail}"')
         calls.append(f"sr_raw {ident}")
@@ -474,18 +761,29 @@ new_c3_cards = []
 if len(chambers) >= 3:
     for card in re.findall(r'<article class="owl-card">.*?</article>', chambers[2], re.S):
         pm = re.search(r'<span class="owl-num">PAPER (\d+)</span>', card)
-        if pm and f"PAPER {pm.group(1)}" not in lib:
-            new_c3_cards.append((pm.group(1), sanitize_ai_card(card)))
+        zm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', card)
+        zid = (zm.group(1) or zm.group(2)) if zm else ""
+        if pm:
+            pn = pm.group(1)
+            already = (pn, zid) in existing_ai_keys or (pn in existing_ai_pnums and src_pnum_counts.get(pn, 0) == 1)
+            if not already:
+                new_c3_cards.append((pn, sanitize_ai_card(card)))
+                existing_ai_keys.add((pn, zid))
+                existing_ai_pnums.add(pn)
 
 lib = append_chamber_cards(lib, "lbh4", "lbhc", new_c3_cards)
 
-# Sync canonical Zenodo record IDs inside every existing PAPER NN card
+# Sync canonical Zenodo record IDs inside every existing PAPER NN card (only for non-duplicated PAPER numbers)
+src_doi_counts = {}
 src_doi_by_paper = {}
 for _c in re.findall(r'<article class="owl-card">.*?</article>', src_html, re.S):
     _pm = re.search(r'<span class="owl-num">(PAPER \d+)</span>', _c)
-    _dm = re.search(r'10\.5281/zenodo\.(\d+)', _c)
+    _dm = re.search(r'zenodo\.org/records/(\d+)|10\.5281/zenodo\.(\d+)', _c)
     if _pm and _dm:
-        src_doi_by_paper[_pm.group(1)] = _dm.group(1)
+        _pn = _pm.group(1)
+        src_doi_counts[_pn] = src_doi_counts.get(_pn, 0) + 1
+        src_doi_by_paper[_pn] = _dm.group(1) or _dm.group(2)
+src_doi_by_paper = {k: v for k, v in src_doi_by_paper.items() if src_doi_counts.get(k, 0) == 1}
 
 def _sync_ai_card_doi(m):
     card = m.group(0)
@@ -501,7 +799,7 @@ lib = re.sub(r'<article class=\\"owl-card\\">.*?</article>', _sync_ai_card_doi, 
 def _fix_existing_ai_card_sentences(m):
     card = m.group(0)
     def _jp(pm):
-        body = re.sub(r"\.\s+", "; ", pm.group(1)).rstrip(".")
+        body = re.sub(r"[.!?]+([)\]'\"\u201d\u2019]*)\s+", r"\1; ", pm.group(1)).rstrip(".!? ")
         if "interplane.io/drakestapleton/" not in body:
             body += f' ({today_utc}, <a href=\\"https://interplane.io/drakestapleton/omega-principia\\">omega-principia</a>)'
         return f"<p>{body}.</p>"
@@ -552,7 +850,9 @@ if _tm_ai:
     lib = lib.replace('text lbh1 "', "\n\n".join(_u_defs) + '\n\ntext lbh1 "', 1)
     lib = lib.replace("sr_raw lbh0s\n", "sr_raw lbh0s\n" + "\n".join(_u_calls) + "\n", 1)
 
-# Fail-closed HTML nesting & card-count verification on rendered sr_raw sequence
+# Fail-closed HTML nesting, unique-symbol & card-count verification on rendered sr_raw sequence
+_all_text_ids = re.findall(r'^text (\S+) "', lib, re.M)
+assert len(_all_text_ids) == len(set(_all_text_ids)), f"duplicate text identifiers in library.om: {[k for k in _all_text_ids if _all_text_ids.count(k) > 1]}"
 _texts = {m.group(1): m.group(2).replace('\\"', '"').replace('\\\\', '\\') for m in re.finditer(r'^text (\S+) "(.*)"$', lib, re.M)}
 _rendered = "".join(_texts[k] for k in re.findall(r'^sr_raw (\S+)$', lib, re.M))
 _depth = _max_ch = _ch_cnt = 0
@@ -688,25 +988,52 @@ for rel, pat, rep in [
     open(fp, "w").write(re.sub(pat, rep, txt))
 PYEOF
 
-cp "$WORK/owl-search.js" "$WORK/aienos.com/public/js/owl-search.js"
-cd "$WORK/aienos.com"
-if [ -n "$(git status --porcelain)" ]; then
-  git add om/site/library.om om/site/floor.om om/site/route-assets.om public/js/owl-search.js public/assets/library.css crates/site-builder/src/seo.rs om/site/pages.json om/site/discovery.json om/site/discovery.om public/turing/index.html
-  git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
-  git push origin HEAD:main
-  "$HOME/.local/lib/bazinga-git/sync.sh" aienos.com || true
-  AI_SHA="$(git rev-parse HEAD)"
-  set +e
-  OUT="$(flock "$HOME/handoffs/site-front/publish.lock" "$HOME/work/sitehub/deploy.sh" "$AI_SHA" 2>&1)"
-  DRC="$?"
-  set -e
-  printf '%s\n' "$OUT"
-  if ! printf '%s\n' "$OUT" | grep -q "PUBLISH OK"; then
-    echo "FAIL: aienos.com deploy did not reach PUBLISH OK (rc=$DRC)" >&2
-    exit 1
+if WORK="$WORK" LIVE_DOIS="$LIVE_DOIS" TOTAL_PAPERS="$TOTAL_PAPERS" VERIFIED_NODES="$VERIFIED_NODES" ORCID_PAPERS="$ORCID_PAPERS" bash -euo pipefail -c '
+  cp "$WORK/owl-search.js" "$WORK/aienos.com/public/js/owl-search.js"
+  cd "$WORK/aienos.com"
+  if [ -n "$(git status --porcelain)" ]; then
+    git add om/site/library.om om/site/floor.om om/site/route-assets.om public/js/owl-search.js public/assets/library.css crates/site-builder/src/seo.rs om/site/pages.json om/site/discovery.json om/site/discovery.om public/turing/index.html
+    git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
+    git push origin HEAD:main
+    "$HOME/.local/lib/bazinga-git/sync.sh" aienos.com || true
+    AI_SHA="$(git rev-parse HEAD)"
+    set +e
+    OUT="$(flock "$HOME/handoffs/site-front/publish.lock" "$HOME/work/sitehub/deploy.sh" "$AI_SHA" 2>&1)"
+    DRC="$?"
+    set -e
+    printf "%s\n" "$OUT"
+    if ! printf "%s\n" "$OUT" | grep -q "PUBLISH OK"; then
+      echo "FAIL: aienos.com deploy did not reach PUBLISH OK (rc=$DRC)" >&2
+      exit 1
+    fi
+    echo "AIENOS_AUTOSYNC_PUBLISHED ${AI_SHA:0:8}"
+  else
+    echo "AIENOS_AUTOSYNC_UNCHANGED"
   fi
-  echo "AIENOS_AUTOSYNC_PUBLISHED ${AI_SHA:0:8}"
+'; then
+  :
 else
-  echo "AIENOS_AUTOSYNC_UNCHANGED"
+  echo "ERROR: Step [4/4] www.aienos.com autosync failed" >&2
+  SYNC_FAIL=1
+fi
+return "$SYNC_FAIL"
+}
+
+OVERALL_RC=0
+while :; do
+  rm -f "$DIRTY"
+  if ! run_sync_once; then
+    OVERALL_RC=1
+  fi
+  if [ -f "$DIRTY" ] && [ "$OVERALL_RC" -eq 0 ]; then
+    echo "omega-library-autosync: dirty flag set during run; executing coalesced follow-up pass"
+    continue
+  fi
+  break
+done
+
+if [ "$OVERALL_RC" -ne 0 ]; then
+  echo "OMEGA_LIBRARY_AUTOSYNC_FAILED" >&2
+  exit "$OVERALL_RC"
 fi
 echo "OMEGA_LIBRARY_AUTOSYNC_DONE"

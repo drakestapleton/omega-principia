@@ -729,6 +729,43 @@ resolve_spark_host() {
   fi
 }
 
+# Auto-compile pure-OM-2 gatekeeper binary if missing or older than its .om source
+ensure_gatekeeper_bin() {
+  gk_name="$1"
+  gk_src="$ROOT/src/${gk_name}.om"
+  gk_bin="$ROOT/build/${gk_name}"
+  if [ -x "$gk_bin" ] && [ ! "$gk_src" -nt "$gk_bin" ]; then
+    return 0
+  fi
+  [ -f "$gk_src" ] || { echo "FAIL: missing gatekeeper source $gk_src" >&2; exit 73; }
+  mkdir -p "$ROOT/build"
+  gk_omc="${OMC:-}"
+  if [ -z "$gk_omc" ] || [ ! -x "$gk_omc" ]; then
+    for cand in "$HOME/.local/bin/omc" "$HOME/canon/omega-mv/seed/out/omc" "$HOME/omega-mv/seed/out/omc" "/usr/local/bin/omc" "$(command -v omc 2>/dev/null || true)"; do
+      if [ -n "$cand" ] && [ -x "$cand" ]; then
+        gk_omc="$cand"
+        break
+      fi
+    done
+  fi
+  [ -n "$gk_omc" ] && [ -x "$gk_omc" ] || { echo "FAIL: omc compiler not found to build $gk_bin" >&2; exit 73; }
+  gk_os="$(uname -s)"
+  gk_arch="$(uname -m)"
+  gk_tmp="$gk_bin.tmp.$$"
+  if [ "$gk_os" = "Darwin" ]; then
+    { printf 'target a64macos\n'; cat "$gk_src"; } | "$gk_omc" > "$gk_tmp"
+    chmod +x "$gk_tmp"
+    codesign -s - -f "$gk_tmp" >/dev/null 2>&1
+  elif [ "$gk_arch" = "x86_64" ] || [ "$gk_arch" = "amd64" ]; then
+    { printf 'target x86linux\n'; cat "$gk_src"; } | "$gk_omc" > "$gk_tmp"
+    chmod +x "$gk_tmp"
+  else
+    "$gk_omc" < "$gk_src" > "$gk_tmp"
+    chmod +x "$gk_tmp"
+  fi
+  mv -f "$gk_tmp" "$gk_bin"
+}
+
 # Parse CLI flags
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -1119,6 +1156,7 @@ if [ "$DRY_RUN" = "1" ]; then
   [ -n "$PREV_ID" ] && strip_flag=1
   normalize_meta_json "$META_JSON" "$TMP_PUB/meta_norm.json" "$strip_flag"
   file_cnt="$(wc -l < "$ATTACH_LIST" | tr -d ' ')"
+  ensure_gatekeeper_bin omsci_zenodo
   if [ -x "$ROOT/build/omsci_zenodo" ]; then
     if [ "$SANDBOX_MODE" = "1" ]; then
       gk_mode="SBOX0"
@@ -1134,7 +1172,8 @@ if [ "$DRY_RUN" = "1" ]; then
   exit 0
 fi
 
-# 1. Fail-closed pure-OM-2 gatekeepers (Zenodo; alphaXiv only if not --zenodo-only)
+# 1. Fail-closed pure-OM-2 gatekeepers (auto-compile if missing/stale)
+ensure_gatekeeper_bin omsci_zenodo
 if [ "$SANDBOX_MODE" = "1" ]; then
   ZEN_GK_CMD="SBOX0"
 elif [ "$DRAFT_ONLY" = "1" ]; then
@@ -1147,6 +1186,7 @@ ZEN_EP="$(printf '%s\n' "$ZEN_AUTH" | sed -n 's/^ENDPOINT=//p')"
 ZEN_ACTION="$(printf '%s\n' "$ZEN_AUTH" | sed -n 's/^ACTION=//p')"
 
 if [ "$ZENODO_ONLY" = "0" ]; then
+  ensure_gatekeeper_bin omsci_alphaxiv
   AX_AUTH="$({ printf 'PUBX1'; cat "$CAPSULE"; } | "$ROOT/build/omsci_alphaxiv")"
   DISC_AUTH="$({ printf 'DISC1'; cat "$CAPSULE"; } | "$ROOT/build/omsci_alphaxiv")"
   AX_EP="$(printf '%s\n' "$AX_AUTH" | sed -n 's/^ENDPOINT=//p')"
@@ -1369,9 +1409,30 @@ if [ "$ALPHAXIV_ONLY" = "0" ]; then
     LIVE_DOI="10.5281/zenodo.$DEP_ID"
   fi
   ZEN_URL="https://zenodo.org/records/$DEP_ID"
-  curl -fsSI "$ZEN_URL" | head -n 1
+  # Write publication receipt atomically BEFORE live HTTP 200 propagation check so a transient
+  # Zenodo CDN/502 hiccup can never lose the minted deposition_id and cause a duplicate Concept DOI.
   printf '{\n  "deposition_id": "%s",\n  "conceptrecid": "%s",\n  "conceptdoi": "%s",\n  "doi": "%s",\n  "url": "%s",\n  "status": "published"\n}\n' \
-    "$DEP_ID" "$NEW_CONCEPT_ID" "$NEW_CONCEPT_DOI" "$LIVE_DOI" "$ZEN_URL" > "$PUB_RECORD"
+    "$DEP_ID" "$NEW_CONCEPT_ID" "$NEW_CONCEPT_DOI" "$LIVE_DOI" "$ZEN_URL" > "$PUB_RECORD.tmp.$$"
+  mv -f "$PUB_RECORD.tmp.$$" "$PUB_RECORD"
+  # Verify HTTP 200 on the live Zenodo record with retry backoff (handles CDN propagation lag)
+  zen_ok=0
+  zen_try=0
+  zen_http="000"
+  while [ "$zen_try" -lt 6 ]; do
+    zen_http="$(curl -sSL -o /dev/null -w '%{http_code}' --connect-timeout 15 --max-time 30 "$ZEN_URL" 2>/dev/null || echo 000)"
+    if [ "$zen_http" = "200" ]; then
+      zen_ok=1
+      break
+    fi
+    zen_try=$((zen_try + 1))
+    echo "WARN: $ZEN_URL returned HTTP $zen_http (attempt $zen_try/6); waiting $((zen_try * 2))s..." >&2
+    sleep $((zen_try * 2))
+  done
+  if [ "$zen_ok" -ne 1 ]; then
+    echo "FAIL: Zenodo record $ZEN_URL did not return HTTP 200 after retries (last=$zen_http; receipt already persisted to $PUB_RECORD)" >&2
+    exit 70
+  fi
+  echo "HTTP/2 200 ($ZEN_URL)"
   echo "[$STEM] ZENODO PUBLISHED: $LIVE_DOI (concept=$NEW_CONCEPT_ID, $ZEN_URL)"
 fi
 

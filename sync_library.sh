@@ -487,7 +487,8 @@ $ROOT/paper/phase6_frontier_1pflop.omp
 $ROOT/paper/yang_mills_su3_balaban_unconditional_chromatic_peierls.omp
 $ROOT/paper/su3_balaban_fft_quartic_cross_rg16.omp
 $ROOT/paper/yang_mills_su3_balaban_saddle_det_boundary_mayer.omp
-$ROOT/paper/yang_mills_su3_balaban_non_gaussian_quartic_bridge.omp"
+$ROOT/paper/yang_mills_su3_balaban_non_gaussian_quartic_bridge.omp
+$ROOT/paper/su3_balaban_bipartite_kp_haar_uv_collapse.omp"
 
 for c in $CAPSULES; do
   if [ ! -f "$c" ]; then

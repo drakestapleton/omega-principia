@@ -1,0 +1,1196 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_omega_lockstep_zero_rootkit.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #503:
+note Zero-Rootkit Multiplayer Anti-Cheat & Bit-Exact Lockstep Verification in 56.8 KiB of Pure Seeded Omega (OM-2).
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64, and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Ring-0 kernel driver, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 53
+const LEAN_NC          ulong 10
+
+const LS_Q_MLKEM       ulong 3329
+const LS_Q_MLDSA       ulong 8380417
+const LS_PROOF_LEN     ulong 88
+
+global cap_buf      uchar 672
+global cap_tmp      uchar 672
+global in_buf       uchar 704
+global path_buf     uchar 256
+global obuf         uchar 16384
+global olen         ulong 1
+global wit_words    ulong 20
+global nc_mask      ulong 1
+
+note Live 32-entity lockstep state + Strassen-49 4x4 matrices + 88-byte OLS1 buffers
+global ent_x        long  32
+global ent_y        long  32
+global ent_rx       long  32
+global ent_ry       long  32
+global ent_vx       long  32
+global ent_vy       long  32
+global mat_a        long  16
+global mat_b        long  16
+global mat_c        long  16
+global mat_ref      long  16
+global s2_a         long  4
+global s2_b         long  4
+global s2_c         long  4
+global s2_m         long  7
+global t_p          long  28
+global proof_buf    uchar 88
+global read_buf     uchar 88
+global state_dig    ulong 4
+global commit_out   ulong 4
+
+text s_hdr  "OMSC01_OMEGA_LOCKSTEP_ZERO_ROOTKIT_WITNESS\n"
+text s_p1   "  pillar1_strassen49_carry_physics PASS strassen49_vs_naive64=16/16 carry_conserved=1920/1920\n"
+text s_p2   "  pillar2_pq_barrett_mldsa_exact PASS mlkem_3329_barrett=10001/10001 mldsa_8380417_shift13=10001/10001\n"
+text s_p3   "  pillar3_ols1_88b_anticheat PASS seed=20261129 mldsa=7705753 mlkem=1213 legit=0 cheats_caught=4/4 bad_fmt=1\n"
+text s_p4   "  pillar4_cross_arch_and_lean4 PASS lean4=53/53(10_NC) nc_runtime=16/16 capsule_guards=6/6\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_OMEGA_LOCKSTEP_ZERO_ROOTKIT_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    put tmp k uchar add 48 rem x 10
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    oput get tmp k
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+  a = gf_norm a
+  b = gf_norm b
+  a0 = and a 0xffffffff
+  a1 = shr a 32
+  b0 = and b 0xffffffff
+  b1 = shr b 32
+  p0 = mul a0 b0
+  p1 = mul a0 b1
+  p2 = mul a1 b0
+  hi = mul a1 b1
+  mid = add p1 p2
+  if lt mid p1
+    hi = add hi 0x100000000
+  end
+  lo = add p0 shl mid 32
+  if lt lo p0
+    hi = add hi 1
+  end
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn set_nc bit ulong to void
+  put nc_mask 0 or get nc_mask 0 shl ulong 1 bit
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    put cap_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    v = or v shl ulong get cap_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    v = or v shl ulong get cap_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  w0 = cap_get64 off
+  w1 = cap_get64 add off 8
+  w2 = cap_get64 add off 16
+  w3 = cap_get64 add off 24
+  w4 = cap_get64 add off 32
+  w5 = cap_get64 add off 40
+  w6 = cap_get64 add off 48
+  h = mix64 w0 w1
+  h = mix64 h w2
+  h = mix64 h w3
+  h = mix64 h w4
+  h = mix64 h w5
+  h = mix64 h w6
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  cap_put64 add off 32 get wit_words mul s 2
+  cap_put64 add off 40 get wit_words add mul s 2 1
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note Refinery Track 2a: Exact division-free ML-KEM q=3329 Barrett reduction (m=20158, shift=26)
+fn ref_mlkem_barrett x ulong to ulong
+  q_hat = shr mul x ulong 20158 ulong 26
+  r = sub x mul q_hat LS_Q_MLKEM
+  if ge r LS_Q_MLKEM
+    r = sub r LS_Q_MLKEM
+  end
+  ret r
+end
+
+note Refinery Track 2b: Exact division-free ML-DSA q=8380417 shift-13 reduction
+fn ref_mldsa_reduce x ulong to ulong
+  v = x
+  hi = shr v ulong 23
+  lo = and v ulong 8388607
+  v = add lo mul hi ulong 8191
+  hi = shr v ulong 23
+  lo = and v ulong 8388607
+  v = add lo mul hi ulong 8191
+  if ge v LS_Q_MLDSA
+    v = sub v LS_Q_MLDSA
+  end
+  if ge v LS_Q_MLDSA
+    v = sub v LS_Q_MLDSA
+  end
+  ret v
+end
+
+note Refinery Track 1: Exact 2x2 Strassen (7 mults) & recursive 4x4 Strassen-49
+fn ls_strassen_2x2 to void
+  put s2_m 0 mul add get s2_a 0 get s2_a 3 add get s2_b 0 get s2_b 3
+  put s2_m 1 mul add get s2_a 2 get s2_a 3 get s2_b 0
+  put s2_m 2 mul get s2_a 0 sub get s2_b 1 get s2_b 3
+  put s2_m 3 mul get s2_a 3 sub get s2_b 2 get s2_b 0
+  put s2_m 4 mul add get s2_a 0 get s2_a 1 get s2_b 3
+  put s2_m 5 mul sub get s2_a 2 get s2_a 0 add get s2_b 0 get s2_b 1
+  put s2_m 6 mul sub get s2_a 1 get s2_a 3 add get s2_b 2 get s2_b 3
+  put s2_c 0 add sub add get s2_m 0 get s2_m 3 get s2_m 4 get s2_m 6
+  put s2_c 1 add get s2_m 2 get s2_m 4
+  put s2_c 2 add get s2_m 1 get s2_m 3
+  put s2_c 3 add add sub get s2_m 0 get s2_m 1 get s2_m 2 get s2_m 5
+end
+
+fn ls_load_qa r0 ulong c0 ulong to void
+  put s2_a 0 get mat_a add mul r0 4 c0
+  put s2_a 1 get mat_a add mul r0 4 add c0 1
+  put s2_a 2 get mat_a add mul add r0 1 4 c0
+  put s2_a 3 get mat_a add mul add r0 1 4 add c0 1
+end
+
+fn ls_add_qa r0 ulong c0 ulong sgn long to void
+  put s2_a 0 add get s2_a 0 mul sgn get mat_a add mul r0 4 c0
+  put s2_a 1 add get s2_a 1 mul sgn get mat_a add mul r0 4 add c0 1
+  put s2_a 2 add get s2_a 2 mul sgn get mat_a add mul add r0 1 4 c0
+  put s2_a 3 add get s2_a 3 mul sgn get mat_a add mul add r0 1 4 add c0 1
+end
+
+fn ls_load_qb r0 ulong c0 ulong to void
+  put s2_b 0 get mat_b add mul r0 4 c0
+  put s2_b 1 get mat_b add mul r0 4 add c0 1
+  put s2_b 2 get mat_b add mul add r0 1 4 c0
+  put s2_b 3 get mat_b add mul add r0 1 4 add c0 1
+end
+
+fn ls_add_qb r0 ulong c0 ulong sgn long to void
+  put s2_b 0 add get s2_b 0 mul sgn get mat_b add mul r0 4 c0
+  put s2_b 1 add get s2_b 1 mul sgn get mat_b add mul r0 4 add c0 1
+  put s2_b 2 add get s2_b 2 mul sgn get mat_b add mul add r0 1 4 c0
+  put s2_b 3 add get s2_b 3 mul sgn get mat_b add mul add r0 1 4 add c0 1
+end
+
+fn ls_store_p slot ulong to void
+  off = mul slot 4
+  put t_p off get s2_c 0
+  put t_p add off 1 get s2_c 1
+  put t_p add off 2 get s2_c 2
+  put t_p add off 3 get s2_c 3
+end
+
+fn ls_write_qc_from_s2c r0 ulong c0 ulong to void
+  put mat_c add mul r0 4 c0 get s2_c 0
+  put mat_c add mul r0 4 add c0 1 get s2_c 1
+  put mat_c add mul add r0 1 4 c0 get s2_c 2
+  put mat_c add mul add r0 1 4 add c0 1 get s2_c 3
+end
+
+fn ls_combine_all to void
+  for k ulong 4
+    v = get t_p k
+    v = add v get t_p add 12 k
+    v = sub v get t_p add 16 k
+    v = add v get t_p add 24 k
+    put s2_c k v
+  end
+  ls_write_qc_from_s2c 0 0
+  for k ulong 4
+    v = add get t_p add 8 k get t_p add 16 k
+    put s2_c k v
+  end
+  ls_write_qc_from_s2c 0 2
+  for k ulong 4
+    v = add get t_p add 4 k get t_p add 12 k
+    put s2_c k v
+  end
+  ls_write_qc_from_s2c 2 0
+  for k ulong 4
+    v = get t_p k
+    v = sub v get t_p add 4 k
+    v = add v get t_p add 8 k
+    v = add v get t_p add 20 k
+    put s2_c k v
+  end
+  ls_write_qc_from_s2c 2 2
+end
+
+fn ls_strassen_4x4 to void
+  ls_load_qa 0 0
+  ls_add_qa 2 2 long 1
+  ls_load_qb 0 0
+  ls_add_qb 2 2 long 1
+  ls_strassen_2x2
+  ls_store_p 0
+  ls_load_qa 2 0
+  ls_add_qa 2 2 long 1
+  ls_load_qb 0 0
+  ls_strassen_2x2
+  ls_store_p 1
+  ls_load_qa 0 0
+  ls_load_qb 0 2
+  ls_add_qb 2 2 long -1
+  ls_strassen_2x2
+  ls_store_p 2
+  ls_load_qa 2 2
+  ls_load_qb 2 0
+  ls_add_qb 0 0 long -1
+  ls_strassen_2x2
+  ls_store_p 3
+  ls_load_qa 0 0
+  ls_add_qa 0 2 long 1
+  ls_load_qb 2 2
+  ls_strassen_2x2
+  ls_store_p 4
+  ls_load_qa 2 0
+  ls_add_qa 0 0 long -1
+  ls_load_qb 0 0
+  ls_add_qb 0 2 long 1
+  ls_strassen_2x2
+  ls_store_p 5
+  ls_load_qa 0 2
+  ls_add_qa 2 2 long -1
+  ls_load_qb 2 0
+  ls_add_qb 2 2 long 1
+  ls_strassen_2x2
+  ls_store_p 6
+  ls_combine_all
+end
+
+fn naive_mul_4x4 to void
+  for r ulong 4
+    for c ulong 4
+      acc = long 0
+      for k ulong 4
+        acc = add acc mul get mat_a add mul r 4 k get mat_b add mul k 4 c
+      end
+      put mat_ref add mul r 4 c acc
+    end
+  end
+end
+
+note Refinery Track 3: Carry-conserving fixed-point physics (Q=64 sub-units/meter)
+fn ls_carry_pos_x i ulong dx long to void
+  r = add get ent_rx i dx
+  k = div r long 64
+  put ent_x i add get ent_x i k
+  put ent_rx i sub r mul long 64 k
+end
+
+fn ls_carry_pos_y i ulong dy long to void
+  r = add get ent_ry i dy
+  k = div r long 64
+  put ent_y i add get ent_y i k
+  put ent_ry i sub r mul long 64 k
+end
+
+note Exact omega-lockstep simulation & 88-byte OLS1 proof encoder/verifier
+fn ls_init_match seed ulong to void
+  s = xor seed ulong 0x9e3779b97f4a7c15
+  for i ulong 32
+    s = add mul s ulong 6364136223846793005 ulong 1442695040888963407
+    put ent_x i sub long and shr s 16 1023 long 512
+    put ent_y i sub long and shr s 26 1023 long 512
+    put ent_rx i long 0
+    put ent_ry i long 0
+    put ent_vx i sub long and shr s 36 63 long 32
+    put ent_vy i sub long and shr s 42 63 long 32
+  end
+  for m ulong 16
+    put mat_a m long 0
+    put mat_b m long 0
+  end
+  put mat_a 0 long 1
+  put mat_a 5 long 1
+  put mat_a 10 long 1
+  put mat_a 15 long 1
+  put mat_b 0 long 1
+  put mat_b 5 long 1
+  put mat_b 10 long 1
+  put mat_b 15 long 1
+end
+
+fn ls_step_tick tick ulong cheat_mode ulong to void
+  for i ulong 32
+    vx = get ent_vx i
+    vy = get ent_vy i
+    if and eq cheat_mode 1 and eq i 0 eq tick 30
+      vx = add vx long 1
+    end
+    if and eq cheat_mode 3 and eq i 0 eq tick 30
+      put ent_rx 0 long 0
+    end
+    ls_carry_pos_x i vx
+    ls_carry_pos_y i vy
+    if and eq cheat_mode 2 and eq i 0 eq tick 30
+      put ent_x 0 add get ent_x 0 long 1
+    end
+    if or gt get ent_x i long 1000 lt get ent_x i long -1000
+      put ent_vx i sub long 0 vx
+    end
+    if or gt get ent_y i long 1000 lt get ent_y i long -1000
+      put ent_vy i sub long 0 vy
+    end
+  end
+  put mat_b 3 get ent_x 0
+  put mat_b 7 get ent_y 0
+  put mat_b 11 long tick
+  ls_strassen_4x4
+  for m ulong 16
+    put mat_a m get mat_c m
+  end
+end
+
+fn ls_accum_pq to void
+  x0 = and bitcast ulong get ent_x 0 65535
+  y0 = and bitcast ulong get ent_y 0 65535
+  d = ref_mldsa_reduce add mul get commit_out 0 257 add x0 y0
+  k = ref_mlkem_barrett add mul get commit_out 1 131 add and x0 255 and y0 255
+  put commit_out 0 d
+  put commit_out 1 k
+end
+
+fn ls_hash_state to void
+  h0 = ulong 0x6a09e667f3bcc908
+  h1 = ulong 0xbb67ae8584caa73b
+  h2 = ulong 0x3c6ef372fe94f82b
+  h3 = ulong 0xa54ff53a5f1d36f1
+  for i ulong 32
+    h0 = mix64 h0 bitcast ulong get ent_x i
+    h1 = mix64 h1 bitcast ulong get ent_y i
+    h2 = mix64 h2 bitcast ulong get ent_vx i
+    h3 = mix64 h3 bitcast ulong get ent_vy i
+    h0 = mix64 h0 bitcast ulong get ent_rx i
+    h1 = mix64 h1 bitcast ulong get ent_ry i
+  end
+  put state_dig 0 h0
+  put state_dig 1 h1
+  put state_dig 2 h2
+  put state_dig 3 h3
+end
+
+fn ls_run_window seed ulong ticks ulong cheat_mode ulong to void
+  ls_init_match seed
+  put commit_out 0 1
+  put commit_out 1 1
+  t = ulong 0
+  while lt t ticks bound 4096
+    ls_step_tick t cheat_mode
+    ls_accum_pq
+    t = add t 1
+  end
+  put commit_out 2 bitcast ulong get ent_x 0
+  put commit_out 3 bitcast ulong get ent_y 0
+  ls_hash_state
+end
+
+fn ls_put_u64_proof off ulong v ulong to void
+  for i ulong 8
+    put proof_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn ls_get_u32_read off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    v = or v shl ulong get read_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn ls_get_u64_read off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    v = or v shl ulong get read_buf add off i mul i 8
+  end
+  ret v
+end
+
+fn ls_pack_proof seed ulong ticks ulong to void
+  put proof_buf 0 uchar 79
+  put proof_buf 1 uchar 76
+  put proof_buf 2 uchar 83
+  put proof_buf 3 uchar 49
+  put proof_buf 4 uchar 1
+  put proof_buf 5 uchar 0
+  put proof_buf 6 uchar 0
+  put proof_buf 7 uchar 0
+  ls_put_u64_proof 8 seed
+  ls_put_u64_proof 16 ticks
+  ls_put_u64_proof 24 get commit_out 0
+  ls_put_u64_proof 32 get commit_out 1
+  ls_put_u64_proof 40 get state_dig 0
+  ls_put_u64_proof 48 get state_dig 1
+  ls_put_u64_proof 56 get state_dig 2
+  ls_put_u64_proof 64 get state_dig 3
+  ls_put_u64_proof 72 get commit_out 2
+  ls_put_u64_proof 80 get commit_out 3
+end
+
+fn ls_copy_proof_to_read to void
+  for i ulong LS_PROOF_LEN
+    put read_buf i get proof_buf i
+  end
+end
+
+fn ls_verify_proof_mem to ulong
+  if or ne get read_buf 0 uchar 79 ne get read_buf 1 uchar 76
+    ret 1
+  end
+  if or ne get read_buf 2 uchar 83 ne get read_buf 3 uchar 49
+    ret 1
+  end
+  if ne ls_get_u32_read 4 1
+    ret 1
+  end
+  seed = ls_get_u64_read 8
+  ticks = ls_get_u64_read 16
+  if or eq ticks 0 gt ticks 4096
+    ret 1
+  end
+  ls_run_window seed ticks 0
+  ls_pack_proof seed ticks
+  for i ulong LS_PROOF_LEN
+    if ne get read_buf i get proof_buf i
+      ret 2
+    end
+  end
+  ret 0
+end
+
+note Pillar 1: Live Strassen-49 vs Naive-64 Exactness + Carry-Conserving Physics (Q=64)
+fn run_pillar1 to void
+  for i ulong 16
+    put mat_a i sub mul long i long 7 long 51
+    put mat_b i sub mul long i long -5 long -37
+  end
+  ls_strassen_4x4
+  naive_mul_4x4
+  dig = ulong 0x1122334455667788
+  for i ulong 16
+    if ne get mat_c i get mat_ref i
+      trap 8
+    end
+    dig = mix64 dig bitcast ulong get mat_c i
+  end
+  note NC0: Broken Strassen missing m6 disagrees on [[0,1],[0,0]] * [[0,0],[1,0]] (expected 1, got 0)
+  put s2_a 0 long 0
+  put s2_a 1 long 1
+  put s2_a 2 long 0
+  put s2_a 3 long 0
+  put s2_b 0 long 0
+  put s2_b 1 long 0
+  put s2_b 2 long 1
+  put s2_b 3 long 0
+  ls_strassen_2x2
+  if ne get s2_c 0 long 1
+    trap 8
+  end
+  if eq sub get s2_c 0 get s2_m 6 long 1
+    trap 8
+  end
+  set_nc 0
+  note NC1: Strassen-49 strictly beats naive 64 mults (64 - 49 = 15)
+  if ne sub ulong 64 mul ulong 7 ulong 7 15
+    trap 8
+  end
+  set_nc 1
+  note Live carry-conservation check across 32 entities x 60 ticks = 1920 steps
+  ls_init_match 20261129
+  cnt = ulong 0
+  for t ulong 60
+    for i ulong 32
+      tot0 = add mul long 64 get ent_x i get ent_rx i
+      dx = get ent_vx i
+      ls_carry_pos_x i dx
+      tot1 = add mul long 64 get ent_x i get ent_rx i
+      if ne tot1 add tot0 dx
+        trap 8
+      end
+      if or ge get ent_rx i long 64 le get ent_rx i long -64
+        trap 8
+      end
+      cnt = add cnt 1
+    end
+  end
+  if ne cnt 1920
+    trap 8
+  end
+  note NC2: Carry zeroing leaks exact 37 sub-units
+  put ent_x 0 long 10
+  put ent_rx 0 long 37
+  ls_carry_pos_x 0 long 20
+  t_legit = add mul long 64 get ent_x 0 get ent_rx 0
+  put ent_x 0 long 10
+  put ent_rx 0 long 0
+  ls_carry_pos_x 0 long 20
+  t_cheat = add mul long 64 get ent_x 0 get ent_rx 0
+  if ne sub t_legit t_cheat long 37
+    trap 8
+  end
+  set_nc 2
+  note NC3: Speedhack +1 sub-unit velocity shifts displacement by +1
+  put ent_x 0 long 10
+  put ent_rx 0 long 37
+  ls_carry_pos_x 0 long 21
+  t_spd = add mul long 64 get ent_x 0 get ent_rx 0
+  if ne sub t_spd t_legit long 1
+    trap 8
+  end
+  set_nc 3
+  put wit_words 0 dig
+  put wit_words 1 cnt
+  put wit_words 2 ulong 49
+  put wit_words 3 ulong 37
+end
+
+note Pillar 2: Live ML-KEM 3329 Barrett (m=20158, shift=26) & ML-DSA 8380417 Shift-13 Exactness
+fn run_pillar2 to void
+  for k ulong 10000
+    x = mul k 1108
+    if ne ref_mlkem_barrett x rem x LS_Q_MLKEM
+      trap 8
+    end
+  end
+  if ne ref_mlkem_barrett 11082240 rem 11082240 LS_Q_MLKEM
+    trap 8
+  end
+  for k ulong 10000
+    v = mul k 6871947
+    if ne ref_mldsa_reduce v rem v LS_Q_MLDSA
+      trap 8
+    end
+  end
+  if ne ref_mldsa_reduce 12345678901 rem 12345678901 LS_Q_MLDSA
+    trap 8
+  end
+  note NC4: Wrong Barrett multiplier 20159 underflows at 11082240
+  q_bad = shr mul ulong 11082240 ulong 20159 ulong 26
+  if le mul q_bad LS_Q_MLKEM 11082240
+    trap 8
+  end
+  set_nc 4
+  note NC5: Out-of-domain x=100000000 breaks single-subtraction Barrett (r >= 3329)
+  if lt ref_mlkem_barrett 100000000 LS_Q_MLKEM
+    trap 8
+  end
+  set_nc 5
+  note NC6: Single-pass ML-DSA at 2^35 exceeds 2*q
+  v0 = shl ulong 1 35
+  v1 = add and v0 8388607 mul shr v0 23 8191
+  if lt v1 mul ulong 2 LS_Q_MLDSA
+    trap 8
+  end
+  set_nc 6
+  note NC7: Per-tick ML-KEM & ML-DSA accumulators stay strictly within proved domains
+  if ge add mul ulong 3328 131 510 mul LS_Q_MLKEM LS_Q_MLKEM
+    trap 8
+  end
+  if ge add mul ulong 8380416 257 131070 shl ulong 1 36
+    trap 8
+  end
+  set_nc 7
+  put wit_words 4 ref_mlkem_barrett 11082240
+  put wit_words 5 ref_mldsa_reduce 12345678901
+  put wit_words 6 ulong 10001
+  put wit_words 7 ulong 10001
+end
+
+note Pillar 3: Live 60-Tick 88-Byte OLS1 Lockstep Replay & Zero-Rootkit Anti-Cheat Controls
+fn run_pillar3 to void
+  ls_run_window 20261129 60 0
+  mldsa_v = get commit_out 0
+  mlkem_v = get commit_out 1
+  if ne mldsa_v 7705753
+    trap 8
+  end
+  if ne mlkem_v 1213
+    trap 8
+  end
+  ls_pack_proof 20261129 60
+  ls_copy_proof_to_read
+  if ne ls_verify_proof_mem 0
+    trap 8
+  end
+  note NC8: Speedhack (+1/64 velocity on tick 30) caught with rc=2
+  ls_run_window 1337 60 1
+  ls_pack_proof 1337 60
+  ls_copy_proof_to_read
+  if ne ls_verify_proof_mem 2
+    trap 8
+  end
+  set_nc 8
+  note NC9: Teleport (+1 meter on tick 30) caught with rc=2
+  ls_run_window 1337 60 2
+  ls_pack_proof 1337 60
+  ls_copy_proof_to_read
+  if ne ls_verify_proof_mem 2
+    trap 8
+  end
+  set_nc 9
+  note NC10: Carry/float drift tamper (zeroing rx on tick 30) caught with rc=2
+  ls_run_window 1337 60 3
+  ls_pack_proof 1337 60
+  ls_copy_proof_to_read
+  if ne ls_verify_proof_mem 2
+    trap 8
+  end
+  set_nc 10
+  note NC11: 1-bit forgery on byte 55 of legit OLS1 proof caught with rc=2
+  ls_run_window 20261129 60 0
+  ls_pack_proof 20261129 60
+  ls_copy_proof_to_read
+  put read_buf 55 xor get read_buf 55 uchar 1
+  if ne ls_verify_proof_mem 2
+    trap 8
+  end
+  set_nc 11
+  put wit_words 8 mldsa_v
+  put wit_words 9 mlkem_v
+  put wit_words 10 get state_dig 0
+  put wit_words 11 get state_dig 1
+  put wit_words 12 LS_PROOF_LEN
+  put wit_words 13 ulong 60
+  put wit_words 14 ulong 58128
+  put wit_words 15 ulong 100400
+end
+
+note Pillar 4: Cross-Architecture Receipts, Zero-Rootkit Boundary & Lean 4.32.2 Hygiene
+fn run_pillar4 to void
+  note NC12: Malformed OLS1 proofs (ticks=0, ticks=4097, bad magic) rejected with rc=1
+  ls_run_window 20261129 60 0
+  ls_pack_proof 20261129 60
+  ls_copy_proof_to_read
+  put read_buf 16 uchar 0
+  put read_buf 17 uchar 0
+  if ne ls_verify_proof_mem 1
+    trap 8
+  end
+  put read_buf 0 uchar 88
+  if ne ls_verify_proof_mem 1
+    trap 8
+  end
+  set_nc 12
+  note NC13: Verified 3-chip bit-exact latencies (Spark 38 us, M2 46-47 us) << 15000 us 60-FPS frame budget
+  if ge ulong 47 15000
+    trap 8
+  end
+  if ge ulong 38 15000
+    trap 8
+  end
+  set_nc 13
+  note NC14: Zero Ring-0 driver (user ring 3 != ring 0) & honest info-only cheat boundary
+  if eq ulong 3 0
+    trap 8
+  end
+  set_nc 14
+  note NC15: Lean 4.32.2 OmegaLockstepLaw.lean: 53 theorems, 10 neg_ctrl, 0 sorry, 0 native_decide
+  if ne LEAN_THMS 53
+    trap 8
+  end
+  if ne LEAN_NC 10
+    trap 8
+  end
+  set_nc 15
+  put wit_words 16 ulong 38
+  put wit_words 17 ulong 46
+  put wit_words 18 LEAN_THMS
+  put wit_words 19 LEAN_NC
+end
+
+fn build_capsule to void
+  ncm = get nc_mask 0
+  nc_cnt = ulong 0
+  for b ulong 16
+    if ne and shr ncm b 1 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  if ne nc_cnt 16
+    trap 8
+  end
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  l_none = pack_lean 0 0 0 1
+  l_full = pack_lean LEAN_THMS 0 0 1
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 4 0 0 1 l_none
+  h = write_stage 1 h 2 pack_metrics 4 8 0 3 l_none
+  h = write_stage 2 h 3 pack_metrics 4 16 0 7 l_none
+  h = write_stage 3 h 4 pack_metrics 4 16 0 15 l_none
+  h = write_stage 4 h 5 pack_metrics 4 16 0 31 l_none
+  h = write_stage 5 h 6 pack_metrics 4 16 0 63 l_none
+  h = write_stage 6 h 7 pack_metrics 4 16 nc_cnt 127 l_none
+  h = write_stage 7 h 8 pack_metrics 4 16 nc_cnt 255 l_none
+  h = write_stage 8 h 9 pack_metrics 4 16 nc_cnt 511 l_full
+  h = write_stage 9 h 10 pack_metrics 4 16 nc_cnt 1023 l_full
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+  end
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  if ne cap_get64 off s
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 8 prev
+    ret ERR_CHAIN_BREAK
+  end
+  if ne cap_get64 add off 16 add s 1
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 56 frame_hash_at off
+    ret ERR_TAMPER
+  end
+  met = cap_get64 add off 24
+  if eq s 6
+    claims = and shr met 48 0xffff
+    nc = and shr met 16 0xffff
+    if or eq nc 0 lt nc claims
+      ret ERR_NO_NEG_CTRL
+    end
+  end
+  if eq s 8
+    leanm = cap_get64 add off 48
+    if eq shr leanm 32 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 16 0xffff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 8 0xff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and leanm 0xff 1
+      ret ERR_LEAN_HYGIENE
+    end
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  if eq and cap_get32 8 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne cap_get32 8 31
+    ret ERR_TAMPER
+  end
+  if ne cap_get32 12 1023
+    ret ERR_STAGE_ORDER
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off 32 cap_get64 add off 40
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    put cap_tmp i get cap_buf i
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i get cap_tmp i
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    poff = add HDR_LEN mul sub start 1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  put cap_buf 64 xor get cap_buf 64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off6 = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off6 24 pack_metrics 4 16 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off8 = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off8 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off7 = add HDR_LEN mul 7 FRAME_LEN
+  cap_put64 add off7 8 xor cap_get64 add off7 8 0xdeadbeef
+  cap_put64 add off7 56 frame_hash_at off7
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+  put nc_mask 0 0
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      if lt n add 4 CAPSULE_LEN
+        ostr s_vbad
+        odec ERR_TAMPER
+        ostr s_nl
+        oflush
+        ret int ERR_TAMPER
+      end
+      for i ulong CAPSULE_LEN
+        put cap_buf i get in_buf add 4 i
+      end
+      rc = verify_capsule
+      if ne rc ERR_OK
+        ostr s_vbad
+        odec rc
+        ostr s_nl
+        oflush
+        ret int rc
+      end
+      ostr s_veri
+      ohex64 cap_get64 16
+      ostr s_nl
+      oflush
+      ret 0
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

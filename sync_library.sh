@@ -533,7 +533,22 @@ $ROOT/paper/phase7_frontier_cpu.omp
 $ROOT/paper/qldpc_2d_threshold_bench.omp
 $ROOT/paper/gb10_rns_fp64_bf16_live.omp
 $ROOT/paper/execpure_wx_pattern_sep.omp
-$ROOT/paper/gb10_execpure_hmma_cwc32.omp"
+$ROOT/paper/gb10_execpure_hmma_cwc32.omp
+$ROOT/paper/omega_aegis_post_pnp_crypto.omp
+$ROOT/paper/omega_synapse_1pflop_sm121.omp
+$ROOT/paper/omega_crystal_1p_exact_ai.omp
+$ROOT/paper/omega_forge_bft_4strand_ci.omp
+$ROOT/paper/omega_telepathy_l2_mesh.omp
+$ROOT/paper/omega_browser_zero_http.omp
+$ROOT/paper/omega_resir_universal_silicon.omp
+$ROOT/paper/omega_lockstep_zero_rootkit.omp
+$ROOT/paper/omega_match_proven_lob.omp
+$ROOT/paper/omega_dna_merkle_aligner.omp
+$ROOT/paper/omega_dsp_execpure_audio.omp
+$ROOT/paper/omega_verdant_pure_studio.omp
+$ROOT/paper/su3_canyon_wave4_sub20_ir1096.omp
+$ROOT/paper/nt_phase8_erdos302_h2_h3.omp
+$ROOT/paper/butson_bh130_bh182_tsplib_exact.omp"
 
 ensure_library_gen
 

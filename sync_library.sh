@@ -593,7 +593,15 @@ $ROOT/paper/representation_theory_characters_schur.omp
 $ROOT/paper/group_theory_burnside_sylow.omp
 $ROOT/paper/quadratic_reciprocity_four_squares.omp
 $ROOT/paper/quantum_optics_jaynes_cummings_hom.omp
-$ROOT/paper/combinatorics_catalan_ballot_derangements.omp"
+$ROOT/paper/combinatorics_catalan_ballot_derangements.omp
+$ROOT/paper/optics_fresnel_brewster_fabry.omp
+$ROOT/paper/fluid_rankine_hugoniot_bernoulli.omp
+$ROOT/paper/solid_state_bloch_tightbinding.omp
+$ROOT/paper/particle_physics_su3_eightfold.omp
+$ROOT/paper/number_theory_mobius_partitions.omp
+$ROOT/paper/ode_lyapunov_routh_hurwitz.omp
+$ROOT/paper/logic_lawvere_khrapchenko_circuits.omp
+$ROOT/paper/network_tellegen_rayleigh_reciprocity.omp"
 
 ensure_library_gen
 

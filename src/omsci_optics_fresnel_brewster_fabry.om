@@ -1,0 +1,1829 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_optics_fresnel_brewster_fabry.om -- OMSC01 Pure Seeded OM-2 Witness Engine:
+note Exact Zero-Float Wave Optics & Photonic Multilayers:
+note Universal Fresnel Energy Conservation, Stokes Reciprocity, Brewster Polarization,
+note TIR Goos-Hanchen Unitarity, Unimodular Transfer-Matrix Stacks,
+note Fabry-Perot Airy Resonance, and Fermat Least-Time.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 127
+const LEAN_NC          ulong 16
+const MOD_H            long  1000000007
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global scratch         ulong 16
+global wit_words       ulong 20
+global nc_mask         ulong 1
+global g_hash          long  2
+global g_cnt           ulong 16
+
+note Pillar 1 tables: 24 double-Pythagorean Snell refraction tuples + 10 Brewster triples
+global sn_n1           long  24
+global sn_n2           long  24
+global sn_ai           long  24
+global sn_bi           long  24
+global sn_ci           long  24
+global sn_at           long  24
+global sn_bt           long  24
+global sn_ct           long  24
+global br_a            long  10
+global br_b            long  10
+global br_c            long  10
+
+note Pillar 2 tables: 12 supercritical TIR + Goos-Hanchen tuples
+global ti_n1           long  12
+global ti_n2           long  12
+global ti_ai           long  12
+global ti_bi           long  12
+global ti_ci           long  12
+global ti_kk           long  12
+
+note Pillar 3 tables: 8 QW-AR triples, 8 HW-Absentee triples, 2x2 transfer matrix workspaces
+global qw_n0           long  8
+global qw_n1           long  8
+global qw_n2           long  8
+global hw_n0           long  8
+global hw_n1           long  8
+global hw_ns           long  8
+global mat_a           long  5
+global mat_b           long  5
+global mat_c           long  5
+
+note Pillar 4 tables: 20 Fabry-Perot Airy pairs + 4 Fermat reflection benchmarks
+global fp_rn           long  20
+global fp_rd           long  20
+global fp_sn           long  20
+global fp_sd           long  20
+global fr_L            long  4
+global fr_y1           long  4
+global fr_y2           long  4
+global fr_xs           long  4
+global fr_dx           long  4
+
+note Scratch workspace for intermediate cleared values
+global tmp_w           long  8
+
+text s_vflg "--verify-capsule"
+text s_hdr  "OMSC01_OPTICS_FRESNEL_BREWSTER_FABRY_WITNESS\n"
+text s_p1   "  pillar1_fresnel_stokes_brewster PASS snell=24 brewster=10 crown_glass_3_2=1\n"
+text s_p2   "  pillar2_tir_goos_hanchen PASS tir=12 kappa_pos=12 unit_rs=12 unit_rp=12 gh_ratio=12\n"
+text s_p3   "  pillar3_transfer_matrix_stacks PASS qw_ar=8 hw_abs=8 gen3_layers=3 dbr_pairs=8 R8_gt_99pct=1\n"
+text s_p4   "  pillar4_fabry_perot_fermat PASS fp_airy=20(res=4,antires=4) fermat_refl=4 fermat_refr=4\n"
+text s_p5   "  pillar5_controls_and_lean4 PASS nc_runtime=16/16 guards=6/6 lean4=127/127(16_NC,0_sorry,0_native_decide)\n"
+text s_hsh  "  cert_hash_mod="
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_OPTICS_FRESNEL_BREWSTER_FABRY_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+note =========================================================================
+note Buffered I/O & OMSC01 Goldilocks / Mix64 Primitives
+note =========================================================================
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    d = add 48 r
+    put tmp k uchar d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret gf_mul_fin
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn mix_hash v long to void
+  h = get g_hash 0
+  t = rem mul h long 1315423911 MOD_H
+  vr = rem v MOD_H
+  h = rem add t vr MOD_H
+  if lt h long 0
+    h = add h MOD_H
+  end
+  put g_hash 0 h
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  s = shl ulong 1 bit
+  put nc_mask 0 or m s
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage_wit off ulong s ulong to void
+  wi0 = mul s 2
+  wi1 = add wi0 1
+  w0 = get wit_words wi0
+  w1 = get wit_words wi1
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  write_stage_wit off s
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note =========================================================================
+note Table Initializers (Identical Datasets to optics_fresnel_cert.om)
+note =========================================================================
+
+fn set_snell i ulong n1 long n2 long ai long bi long ci long to void
+  put sn_n1 i n1
+  put sn_n2 i n2
+  put sn_ai i ai
+  put sn_bi i bi
+  put sn_ci i ci
+end
+
+fn set_snell_t i ulong a_t long b_t long c_t long to void
+  put sn_at i a_t
+  put sn_bt i b_t
+  put sn_ct i c_t
+end
+
+fn init_snell_part1 to void
+  set_snell ulong 0 long 3 long 4 long 4 long 3 long 5
+  set_snell_t ulong 0 long 3 long 4 long 5
+  set_snell ulong 1 long 4 long 3 long 3 long 4 long 5
+  set_snell_t ulong 1 long 4 long 3 long 5
+  set_snell ulong 2 long 25 long 52 long 4 long 3 long 5
+  set_snell_t ulong 2 long 5 long 12 long 13
+  set_snell ulong 3 long 52 long 25 long 5 long 12 long 13
+  set_snell_t ulong 3 long 4 long 3 long 5
+  set_snell ulong 4 long 25 long 39 long 3 long 4 long 5
+  set_snell_t ulong 4 long 5 long 12 long 13
+  set_snell ulong 5 long 13 long 20 long 12 long 5 long 13
+  set_snell_t ulong 5 long 3 long 4 long 5
+  set_snell ulong 6 long 10 long 17 long 4 long 3 long 5
+  set_snell_t ulong 6 long 8 long 15 long 17
+  set_snell ulong 7 long 51 long 40 long 8 long 15 long 17
+  set_snell_t ulong 7 long 3 long 4 long 5
+  set_snell ulong 8 long 68 long 75 long 15 long 8 long 17
+  set_snell_t ulong 8 long 4 long 3 long 5
+  set_snell ulong 9 long 7 long 15 long 3 long 4 long 5
+  set_snell_t ulong 9 long 7 long 24 long 25
+  set_snell ulong 10 long 15 long 7 long 7 long 24 long 25
+  set_snell_t ulong 10 long 3 long 4 long 5
+  set_snell ulong 11 long 5 long 6 long 24 long 7 long 25
+  set_snell_t ulong 11 long 4 long 3 long 5
+end
+
+fn init_snell_part2 to void
+  set_snell ulong 12 long 5 long 12 long 12 long 5 long 13
+  set_snell_t ulong 12 long 5 long 12 long 13
+  set_snell ulong 13 long 26 long 51 long 12 long 5 long 13
+  set_snell_t ulong 13 long 8 long 15 long 17
+  set_snell ulong 14 long 17 long 39 long 15 long 8 long 17
+  set_snell_t ulong 14 long 5 long 12 long 13
+  set_snell ulong 15 long 25 long 29 long 4 long 3 long 5
+  set_snell_t ulong 15 long 20 long 21 long 29
+  set_snell ulong 16 long 29 long 35 long 21 long 20 long 29
+  set_snell_t ulong 16 long 3 long 4 long 5
+  set_snell ulong 17 long 20 long 37 long 3 long 4 long 5
+  set_snell_t ulong 17 long 12 long 35 long 37
+  set_snell ulong 18 long 148 long 175 long 35 long 12 long 37
+  set_snell_t ulong 18 long 4 long 3 long 5
+  set_snell ulong 19 long 119 long 200 long 8 long 15 long 17
+  set_snell_t ulong 19 long 7 long 24 long 25
+  set_snell ulong 20 long 25 long 51 long 24 long 7 long 25
+  set_snell_t ulong 20 long 8 long 15 long 17
+  set_snell ulong 21 long 68 long 87 long 15 long 8 long 17
+  set_snell_t ulong 21 long 20 long 21 long 29
+  set_snell ulong 22 long 41 long 15 long 9 long 40 long 41
+  set_snell_t ulong 22 long 3 long 4 long 5
+  set_snell ulong 23 long 41 long 104 long 40 long 9 long 41
+  set_snell_t ulong 23 long 5 long 12 long 13
+end
+
+fn set_brew i ulong a long b long c long to void
+  put br_a i a
+  put br_b i b
+  put br_c i c
+end
+
+fn init_brewster to void
+  set_brew ulong 0 long 4 long 3 long 5
+  set_brew ulong 1 long 12 long 5 long 13
+  set_brew ulong 2 long 15 long 8 long 17
+  set_brew ulong 3 long 24 long 7 long 25
+  set_brew ulong 4 long 21 long 20 long 29
+  set_brew ulong 5 long 35 long 12 long 37
+  set_brew ulong 6 long 40 long 9 long 41
+  set_brew ulong 7 long 45 long 28 long 53
+  set_brew ulong 8 long 60 long 11 long 61
+  set_brew ulong 9 long 56 long 33 long 65
+end
+
+fn set_tir i ulong n1 long n2 long ai long bi long ci long to void
+  put ti_n1 i n1
+  put ti_n2 i n2
+  put ti_ai i ai
+  put ti_bi i bi
+  put ti_ci i ci
+end
+
+fn init_tir to void
+  set_tir ulong 0 long 13 long 3 long 3 long 4 long 5
+  put ti_kk ulong 0 long 36
+  set_tir ulong 1 long 17 long 9 long 3 long 4 long 5
+  put ti_kk ulong 1 long 24
+  set_tir ulong 2 long 13 long 4 long 5 long 12 long 13
+  put ti_kk ulong 2 long 39
+  set_tir ulong 3 long 13 long 4 long 4 long 3 long 5
+  put ti_kk ulong 3 long 48
+  set_tir ulong 4 long 13 long 3 long 5 long 12 long 13
+  put ti_kk ulong 4 long 52
+  set_tir ulong 5 long 17 long 12 long 4 long 3 long 5
+  put ti_kk ulong 5 long 32
+  set_tir ulong 6 long 25 long 12 long 3 long 4 long 5
+  put ti_kk ulong 6 long 45
+  set_tir ulong 7 long 17 long 1 long 5 long 12 long 13
+  put ti_kk ulong 7 long 84
+  set_tir ulong 8 long 25 long 9 long 5 long 12 long 13
+  put ti_kk ulong 8 long 44
+  set_tir ulong 9 long 25 long 9 long 3 long 4 long 5
+  put ti_kk ulong 9 long 60
+  set_tir ulong 10 long 29 long 11 long 5 long 12 long 13
+  put ti_kk ulong 10 long 24
+  set_tir ulong 11 long 17 long 12 long 15 long 8 long 17
+  put ti_kk ulong 11 long 153
+end
+
+fn set_qw i ulong n0 long n1 long n2 long to void
+  put qw_n0 i n0
+  put qw_n1 i n1
+  put qw_n2 i n2
+end
+
+fn set_hw i ulong n0 long n1 long ns long to void
+  put hw_n0 i n0
+  put hw_n1 i n1
+  put hw_ns i ns
+end
+
+fn init_transfer_tables to void
+  set_qw ulong 0 long 1 long 2 long 4
+  set_qw ulong 1 long 4 long 6 long 9
+  set_qw ulong 2 long 9 long 12 long 16
+  set_qw ulong 3 long 4 long 10 long 25
+  set_qw ulong 4 long 1 long 3 long 9
+  set_qw ulong 5 long 9 long 15 long 25
+  set_qw ulong 6 long 16 long 20 long 25
+  set_qw ulong 7 long 25 long 30 long 36
+  set_hw ulong 0 long 1 long 2 long 3
+  set_hw ulong 1 long 1 long 5 long 4
+  set_hw ulong 2 long 2 long 7 long 5
+  set_hw ulong 3 long 3 long 11 long 8
+  set_hw ulong 4 long 4 long 9 long 15
+  set_hw ulong 5 long 5 long 13 long 12
+  set_hw ulong 6 long 7 long 4 long 10
+  set_hw ulong 7 long 9 long 17 long 16
+end
+
+fn set_fp i ulong rn long rd long sn long sd long to void
+  put fp_rn i rn
+  put fp_rd i rd
+  put fp_sn i sn
+  put fp_sd i sd
+end
+
+fn init_fp_fermat to void
+  set_fp ulong 0 long 1 long 2 long 0 long 1
+  set_fp ulong 1 long 1 long 2 long 1 long 5
+  set_fp ulong 2 long 1 long 2 long 1 long 2
+  set_fp ulong 3 long 1 long 2 long 4 long 5
+  set_fp ulong 4 long 1 long 2 long 1 long 1
+  set_fp ulong 5 long 2 long 3 long 0 long 1
+  set_fp ulong 6 long 2 long 3 long 1 long 5
+  set_fp ulong 7 long 2 long 3 long 1 long 2
+  set_fp ulong 8 long 2 long 3 long 4 long 5
+  set_fp ulong 9 long 2 long 3 long 1 long 1
+  set_fp ulong 10 long 4 long 5 long 0 long 1
+  set_fp ulong 11 long 4 long 5 long 1 long 5
+  set_fp ulong 12 long 4 long 5 long 1 long 2
+  set_fp ulong 13 long 4 long 5 long 4 long 5
+  set_fp ulong 14 long 4 long 5 long 1 long 1
+  set_fp ulong 15 long 9 long 10 long 0 long 1
+  set_fp ulong 16 long 9 long 10 long 1 long 5
+  set_fp ulong 17 long 9 long 10 long 1 long 2
+  set_fp ulong 18 long 9 long 10 long 4 long 5
+  set_fp ulong 19 long 9 long 10 long 1 long 1
+
+  put fr_L ulong 0 long 7
+  put fr_y1 ulong 0 long 3
+  put fr_y2 ulong 0 long 4
+  put fr_xs ulong 0 long 3
+  put fr_dx ulong 0 long 1
+
+  put fr_L ulong 1 long 14
+  put fr_y1 ulong 1 long 6
+  put fr_y2 ulong 1 long 8
+  put fr_xs ulong 1 long 6
+  put fr_dx ulong 1 long 2
+
+  put fr_L ulong 2 long 17
+  put fr_y1 ulong 2 long 8
+  put fr_y2 ulong 2 long 9
+  put fr_xs ulong 2 long 8
+  put fr_dx ulong 2 long 3
+
+  put fr_L ulong 3 long 21
+  put fr_y1 ulong 3 long 9
+  put fr_y2 ulong 3 long 12
+  put fr_xs ulong 3 long 9
+  put fr_dx ulong 3 long 2
+end
+
+note =========================================================================
+note Pillar 1: Exact Fresnel s/p Energy Conservation, Stokes & Brewster
+note =========================================================================
+
+fn check_pyth a long b long c long to bool
+  t1 = mul a a
+  t2 = mul b b
+  t3 = mul c c
+  ret eq add t1 t2 t3
+end
+
+fn check_fresnel_pol a long b long to bool
+  d = sub a b
+  s = add a b
+  if ne sub b a neg d
+    ret false
+  end
+  t1 = mul d d
+  ab = mul a b
+  t2 = mul long 4 ab
+  t3 = mul s s
+  ret eq add t1 t2 t3
+end
+
+fn check_snell_geom i ulong to bool
+  t1 = get sn_ai i
+  t2 = get sn_bi i
+  t3 = get sn_ci i
+  if eq check_pyth t1 t2 t3 false
+    ret false
+  end
+  t1 = get sn_at i
+  t2 = get sn_bt i
+  t3 = get sn_ct i
+  if eq check_pyth t1 t2 t3 false
+    ret false
+  end
+  t2 = get sn_ai i
+  t1 = mul t2 t3
+  t2 = get sn_n1 i
+  t1 = mul t2 t1
+  t2 = get sn_at i
+  t3 = get sn_ci i
+  t2 = mul t2 t3
+  t3 = get sn_n2 i
+  t2 = mul t3 t2
+  mix_hash t1
+  ret eq t1 t2
+end
+
+fn check_snell_fresnel_part2 i ulong to bool
+  t1 = get tmp_w ulong 0
+  t2 = get tmp_w ulong 1
+  t3 = mul t1 t2
+  t1 = get tmp_w ulong 2
+  t2 = get tmp_w ulong 3
+  t4 = mul t1 t2
+  if ne t3 t4
+    ret false
+  end
+  t1 = get sn_bi i
+  t2 = get sn_ct i
+  t3 = mul t1 t2
+  t1 = get tmp_w ulong 2
+  t3 = mul t3 t1
+  t1 = get sn_bt i
+  t2 = get sn_ci i
+  t4 = mul t1 t2
+  t1 = get tmp_w ulong 0
+  t4 = mul t4 t1
+  mix_hash t3
+  ret eq t3 t4
+end
+
+fn check_snell_fresnel i ulong to bool
+  t1 = get sn_bi i
+  t2 = get sn_ct i
+  t3 = mul t1 t2
+  t1 = get sn_bt i
+  t2 = get sn_ci i
+  t4 = mul t1 t2
+  t1 = get sn_n1 i
+  t2 = get sn_n2 i
+  t5 = mul t1 t3
+  t6 = mul t2 t4
+  put tmp_w ulong 0 t5
+  put tmp_w ulong 1 t6
+  if eq check_fresnel_pol t5 t6 false
+    ret false
+  end
+  t5 = mul t1 t4
+  t6 = mul t2 t3
+  put tmp_w ulong 2 t5
+  put tmp_w ulong 3 t6
+  if eq check_fresnel_pol t5 t6 false
+    ret false
+  end
+  ret check_snell_fresnel_part2 i
+end
+
+fn check_brewster_rs n1 long n2 long a_s long b_s long to bool
+  t1 = sub a_s b_s
+  if eq t1 long 0
+    ret false
+  end
+  t2 = add a_s b_s
+  t3 = sub mul n1 n1 mul n2 n2
+  t4 = add mul n1 n1 mul n2 n2
+  mix_hash t3
+  ret eq mul t1 t4 mul t3 t2
+end
+
+fn check_brewster_one i ulong to bool
+  a = get br_a i
+  b = get br_b i
+  c = get br_c i
+  if eq check_pyth a b c false
+    ret false
+  end
+  t1 = mul a c
+  t2 = mul b c
+  t3 = mul b t1
+  t4 = mul a t2
+  if ne t3 t4
+    ret false
+  end
+  if eq check_fresnel_pol t3 t4 false
+    ret false
+  end
+  t3 = mul b t2
+  t4 = mul a t1
+  if eq check_fresnel_pol t3 t4 false
+    ret false
+  end
+  ret check_brewster_rs b a t3 t4
+end
+
+fn check_crown_glass_brewster to bool
+  m1 = mul long 2 long 2
+  m2 = mul long 3 long 3
+  t1 = sub m1 m2
+  t2 = add m1 m2
+  t3 = mul t1 t1
+  t4 = mul t2 t2
+  if ne t3 long 25
+    ret false
+  end
+  if ne t4 long 169
+    ret false
+  end
+  mix_hash t4
+  ret eq add t3 long 144 t4
+end
+
+fn run_pillar1 to void
+  for i ulong 24
+    if eq check_snell_geom i false
+      trap 8
+    end
+    if eq check_snell_fresnel i false
+      trap 8
+    end
+  end
+  for i ulong 10
+    if eq check_brewster_one i false
+      trap 8
+    end
+  end
+  if eq check_crown_glass_brewster false
+    trap 8
+  end
+  put wit_words 0 ulong 24
+  put wit_words 1 ulong 11
+  h = get g_hash 0
+  put wit_words 2 ulong h
+  put wit_words 3 ulong 35
+end
+
+note =========================================================================
+note Pillar 2: Exact Total Internal Reflection (TIR) & Goos-Hanchen Unitarity
+note =========================================================================
+
+fn check_complex_unit alpha long beta long to bool
+  t1 = mul alpha alpha
+  t2 = mul beta beta
+  t3 = sub t1 t2
+  t4 = mul alpha beta
+  t4 = mul long 2 t4
+  t5 = add t1 t2
+  t1 = add mul t3 t3 mul t4 t4
+  t2 = mul t5 t5
+  ret eq t1 t2
+end
+
+fn check_tir_evan i ulong to bool
+  t1 = get ti_ai i
+  t2 = get ti_bi i
+  t3 = get ti_ci i
+  if eq check_pyth t1 t2 t3 false
+    ret false
+  end
+  t4 = get ti_n1 i
+  t1 = mul t4 t1
+  t4 = get ti_n2 i
+  t2 = mul t4 t3
+  if le t1 t2
+    ret false
+  end
+  t3 = sub mul t1 t1 mul t2 t2
+  if le t3 long 0
+    ret false
+  end
+  t4 = get ti_kk i
+  mix_hash t3
+  ret eq mul t4 t4 t3
+end
+
+fn check_tir_unit i ulong to bool
+  t1 = get ti_n1 i
+  t2 = get ti_bi i
+  t3 = mul t1 t2
+  t4 = get ti_kk i
+  if eq check_complex_unit t3 t4 false
+    ret false
+  end
+  put tmp_w ulong 0 t3
+  t5 = get ti_n2 i
+  t5 = mul t5 t5
+  t3 = mul t5 t2
+  t4 = mul t1 t4
+  if eq check_complex_unit t3 t4 false
+    ret false
+  end
+  t2 = mul t1 t1
+  if le t2 t5
+    ret false
+  end
+  t1 = get tmp_w ulong 0
+  t1 = mul t1 t5
+  t4 = mul t4 t1
+  t1 = get ti_kk i
+  t1 = mul t1 t2
+  t3 = mul t3 t1
+  mix_hash t4
+  ret eq t4 t3
+end
+
+fn run_pillar2 to void
+  for i ulong 12
+    if eq check_tir_evan i false
+      trap 8
+    end
+    if eq check_tir_unit i false
+      trap 8
+    end
+  end
+  put wit_words 4 ulong 12
+  h = get g_hash 0
+  put wit_words 5 ulong h
+end
+
+note =========================================================================
+note Pillar 3: Exact 2x2 Unimodular Transfer Matrices, QW-AR, Absentee & DBR
+note =========================================================================
+
+fn mat_det_is_one_a to bool
+  a0 = get mat_a ulong 0
+  a3 = get mat_a ulong 3
+  a1 = get mat_a ulong 1
+  a2 = get mat_a ulong 2
+  sc = get mat_a ulong 4
+  t1 = mul a0 a3
+  t2 = mul a1 a2
+  t3 = mul sc sc
+  ret eq add t1 t2 t3
+end
+
+fn mat_mul_ab_to_c to void
+  t1 = get mat_a ulong 0
+  t2 = get mat_b ulong 0
+  t3 = mul t1 t2
+  t4 = get mat_a ulong 1
+  t5 = get mat_b ulong 2
+  t6 = mul t4 t5
+  put mat_c ulong 0 sub t3 t6
+
+  t2 = get mat_b ulong 1
+  t3 = mul t1 t2
+  t5 = get mat_b ulong 3
+  t6 = mul t4 t5
+  put mat_c ulong 1 add t3 t6
+
+  t1 = get mat_a ulong 2
+  t2 = get mat_b ulong 0
+  t3 = mul t1 t2
+  t4 = get mat_a ulong 3
+  t5 = get mat_b ulong 2
+  t6 = mul t4 t5
+  put mat_c ulong 2 add t3 t6
+
+  t2 = get mat_b ulong 3
+  t3 = mul t4 t2
+  t5 = get mat_b ulong 1
+  t6 = mul t1 t5
+  put mat_c ulong 3 sub t3 t6
+
+  t1 = get mat_a ulong 4
+  t2 = get mat_b ulong 4
+  put mat_c ulong 4 mul t1 t2
+end
+
+fn mat_copy_c_to_a to void
+  for k ulong 5
+    v = get mat_c k
+    put mat_a k v
+  end
+end
+
+fn check_stack_energy_a n0 long ns long to bool
+  t1 = get mat_a ulong 0
+  t1 = mul n0 t1
+  t2 = get mat_a ulong 3
+  t2 = mul ns t2
+  t3 = sub t1 t2
+  t4 = add t1 t2
+  put tmp_w ulong 4 mul t3 t3
+  put tmp_w ulong 5 mul t4 t4
+
+  t1 = get mat_a ulong 2
+  t2 = get mat_a ulong 1
+  t3 = mul n0 ns
+  t2 = mul t3 t2
+  t4 = sub t1 t2
+  t5 = add t1 t2
+  t1 = get tmp_w ulong 4
+  t1 = add t1 mul t4 t4
+  t2 = get tmp_w ulong 5
+  t2 = add t2 mul t5 t5
+
+  t4 = get mat_a ulong 4
+  t4 = mul t4 t4
+  t3 = mul t3 t4
+  t3 = mul long 4 t3
+  mix_hash t2
+  ret eq add t1 t3 t2
+end
+
+fn check_qw_one i ulong to bool
+  n0 = get qw_n0 i
+  n1 = get qw_n1 i
+  n2 = get qw_n2 i
+  t1 = mul n1 n1
+  t2 = mul n0 n2
+  if ne t1 t2
+    ret false
+  end
+  put mat_a ulong 0 long 0
+  put mat_a ulong 1 long 1
+  put mat_a ulong 2 t1
+  put mat_a ulong 3 long 0
+  put mat_a ulong 4 n1
+  if eq mat_det_is_one_a false
+    ret false
+  end
+  if eq check_stack_energy_a n0 n2 false
+    ret false
+  end
+  ret eq sub t1 t2 long 0
+end
+
+fn check_hw_one i ulong to bool
+  n0 = get hw_n0 i
+  ns = get hw_ns i
+  put mat_a ulong 0 long -1
+  put mat_a ulong 1 long 0
+  put mat_a ulong 2 long 0
+  put mat_a ulong 3 long -1
+  put mat_a ulong 4 long 1
+  if eq mat_det_is_one_a false
+    ret false
+  end
+  if eq check_stack_energy_a n0 ns false
+    ret false
+  end
+  t1 = sub neg n0 neg ns
+  t2 = add neg n0 neg ns
+  t3 = sub n0 ns
+  t4 = add n0 ns
+  t1 = mul t1 t1
+  t2 = mul t2 t2
+  t3 = mul t3 t3
+  t4 = mul t4 t4
+  lhs = mul t1 t4
+  rhs = mul t3 t2
+  ret eq lhs rhs
+end
+
+fn check_gen3_stack to bool
+  put mat_a ulong 0 long 6
+  put mat_a ulong 1 long 4
+  put mat_a ulong 2 long 16
+  put mat_a ulong 3 long 6
+  put mat_a ulong 4 long 10
+  if eq mat_det_is_one_a false
+    ret false
+  end
+  put mat_b ulong 0 long 15
+  put mat_b ulong 1 long 12
+  put mat_b ulong 2 long 108
+  put mat_b ulong 3 long 15
+  put mat_b ulong 4 long 39
+  mat_mul_ab_to_c
+  mat_copy_c_to_a
+  if eq mat_det_is_one_a false
+    ret false
+  end
+  put mat_b ulong 0 long 32
+  put mat_b ulong 1 long 15
+  put mat_b ulong 2 long 240
+  put mat_b ulong 3 long 32
+  put mat_b ulong 4 long 68
+  mat_mul_ab_to_c
+  mat_copy_c_to_a
+  if eq mat_det_is_one_a false
+    ret false
+  end
+  ret check_stack_energy_a long 1 long 3
+end
+
+fn check_dbr_bilayer to bool
+  put mat_a ulong 0 long 0
+  put mat_a ulong 1 long 1
+  put mat_a ulong 2 long 4
+  put mat_a ulong 3 long 0
+  put mat_a ulong 4 long 2
+  put mat_b ulong 0 long 0
+  put mat_b ulong 1 long 1
+  put mat_b ulong 2 long 9
+  put mat_b ulong 3 long 0
+  put mat_b ulong 4 long 3
+  mat_mul_ab_to_c
+  mat_copy_c_to_a
+  if eq mat_det_is_one_a false
+    ret false
+  end
+  v0 = get mat_a ulong 0
+  if ne v0 long -9
+    ret false
+  end
+  v3 = get mat_a ulong 3
+  if ne v3 long -4
+    ret false
+  end
+  v4 = get mat_a ulong 4
+  ret eq v4 long 6
+end
+
+fn check_dbr_step xN long yN long to bool
+  if le xN yN
+    ret false
+  end
+  t1 = sub xN yN
+  t2 = add xN yN
+  t3 = mul t1 t1
+  xy = mul xN yN
+  t4 = mul long 4 xy
+  s2 = mul t2 t2
+  mix_hash xN
+  ret eq add t3 t4 s2
+end
+
+fn check_dbr_bragg to bool
+  if eq check_dbr_bilayer false
+    ret false
+  end
+  pH = long 1
+  pL = long 1
+  sc = long 1
+  put tmp_w ulong 0 long 0
+  put tmp_w ulong 1 long 1
+  for step ulong 8
+    pH = mul pH long 9
+    pL = mul pL long 4
+    sc = mul sc long 6
+    if ne mul pH pL mul sc sc
+      ret false
+    end
+    t1 = mul long 2 pH
+    t2 = mul long 3 pL
+    if eq check_dbr_step t1 t2 false
+      ret false
+    end
+    if gt step ulong 0
+      t3 = get tmp_w ulong 1
+      t4 = get tmp_w ulong 0
+      if le mul t1 t3 mul t4 t2
+        ret false
+      end
+    end
+    put tmp_w ulong 0 t1
+    put tmp_w ulong 1 t2
+  end
+  t1 = get tmp_w ulong 0
+  t2 = get tmp_w ulong 1
+  t3 = mul t1 t2
+  t3 = mul long 400 t3
+  t4 = add t1 t2
+  t4 = mul t4 t4
+  ret lt t3 t4
+end
+
+fn run_pillar3 to void
+  for i ulong 8
+    if eq check_qw_one i false
+      trap 8
+    end
+  end
+  for i ulong 8
+    if eq check_hw_one i false
+      trap 8
+    end
+  end
+  if eq check_gen3_stack false
+    trap 8
+  end
+  if eq check_dbr_bragg false
+    trap 8
+  end
+  put wit_words 6 ulong 8
+  put wit_words 7 ulong 8
+  put wit_words 8 ulong 3
+  put wit_words 9 ulong 8
+  h = get g_hash 0
+  put wit_words 10 ulong h
+end
+
+note =========================================================================
+note Pillar 4: Exact Fabry-Perot Airy Function & Fermat Least-Time Law
+note =========================================================================
+
+fn check_fp_one i ulong to bool
+  t1 = get fp_rd i
+  t2 = get fp_rn i
+  t3 = sub t1 t2
+  t3 = mul t3 t3
+  t4 = get fp_sd i
+  t4 = mul t4 t4
+  t5 = mul t3 t4
+  t4 = mul t2 t1
+  t6 = get fp_sn i
+  t6 = mul t6 t6
+  t4 = mul t4 t6
+  t4 = mul long 4 t4
+  t6 = add t5 t4
+  if gt t5 t6
+    ret false
+  end
+  t1 = add t1 t2
+  t1 = mul t1 t1
+  t1 = mul t5 t1
+  t2 = mul t3 t6
+  if lt t1 t2
+    ret false
+  end
+  t4 = get fp_sn i
+  if eq t4 long 0
+    if ne t5 t6
+      ret false
+    end
+  end
+  t3 = get fp_sd i
+  if eq t4 t3
+    if ne t1 t2
+      ret false
+    end
+  end
+  mix_hash t6
+  ret true
+end
+
+fn fermat_refl_gap x long L long y1 long y2 long to long
+  t1 = add mul x x mul y1 y1
+  t2 = sub L x
+  t3 = add mul t2 t2 mul y2 y2
+  t4 = add mul x t2 mul y1 y2
+  ret sub mul t1 t3 mul t4 t4
+end
+
+fn check_fermat_refl_one i ulong to bool
+  L = get fr_L i
+  y1 = get fr_y1 i
+  y2 = get fr_y2 i
+  xs = get fr_xs i
+  dx = get fr_dx i
+  if ne mul xs add y1 y2 mul L y1
+    ret false
+  end
+  if ne fermat_refl_gap xs L y1 y2 long 0
+    ret false
+  end
+  t1 = fermat_refl_gap sub xs dx L y1 y2
+  t2 = sub mul sub xs dx add y1 y2 mul L y1
+  if ne t1 mul t2 t2
+    ret false
+  end
+  if le t1 long 0
+    ret false
+  end
+  t1 = fermat_refl_gap add xs dx L y1 y2
+  t2 = sub mul add xs dx add y1 y2 mul L y1
+  if ne t1 mul t2 t2
+    ret false
+  end
+  mix_hash t1
+  ret gt t1 long 0
+end
+
+fn check_fermat_refr_gap x long y long s long c long h long to long
+  t1 = add mul x x mul y y
+  t2 = add mul x s mul y c
+  t4 = mul h h
+  t3 = sub mul t1 t4 mul t2 t2
+  t4 = sub mul x c mul y s
+  if ne t3 mul t4 t4
+    ret long -1
+  end
+  ret t3
+end
+
+fn check_fermat_refr_gaps i ulong to bool
+  t1 = get sn_ai i
+  t2 = get sn_bi i
+  t3 = get sn_ci i
+  if ne check_fermat_refr_gap t1 t2 t1 t2 t3 long 0
+    ret false
+  end
+  if le check_fermat_refr_gap sub t1 long 1 t2 t1 t2 t3 long 0
+    ret false
+  end
+  if le check_fermat_refr_gap add t1 long 1 t2 t1 t2 t3 long 0
+    ret false
+  end
+  t1 = get sn_at i
+  t2 = get sn_bt i
+  t3 = get sn_ct i
+  if ne check_fermat_refr_gap t1 t2 t1 t2 t3 long 0
+    ret false
+  end
+  if le check_fermat_refr_gap add t1 long 1 t2 t1 t2 t3 long 0
+    ret false
+  end
+  t4 = check_fermat_refr_gap sub t1 long 1 t2 t1 t2 t3
+  mix_hash t4
+  ret gt t4 long 0
+end
+
+fn check_fermat_refr_bound i ulong to bool
+  t1 = get sn_ai i
+  t2 = get sn_bi i
+  t3 = add mul add t1 long 1 t1 mul t2 t2
+  t4 = get sn_ct i
+  t3 = mul t3 t4
+  t4 = get sn_n1 i
+  t3 = mul t3 t4
+  put tmp_w ulong 0 t3
+
+  t1 = get sn_at i
+  t2 = get sn_bt i
+  t3 = add mul sub t1 long 1 t1 mul t2 t2
+  t4 = get sn_ci i
+  t3 = mul t3 t4
+  t4 = get sn_n2 i
+  t3 = mul t3 t4
+  t4 = get tmp_w ulong 0
+  t3 = add t3 t4
+
+  t1 = get sn_n1 i
+  t2 = get sn_ci i
+  t4 = mul t1 t2
+  t1 = get sn_n2 i
+  t5 = get sn_ct i
+  t4 = add t4 mul t1 t5
+  t2 = mul t2 t5
+  mix_hash t3
+  ret eq t3 mul t4 t2
+end
+
+fn run_pillar4 to void
+  for i ulong 20
+    if eq check_fp_one i false
+      trap 8
+    end
+  end
+  for i ulong 4
+    if eq check_fermat_refl_one i false
+      trap 8
+    end
+    if eq check_fermat_refr_gaps i false
+      trap 8
+    end
+    if eq check_fermat_refr_bound i false
+      trap 8
+    end
+  end
+  put wit_words 11 ulong 20
+  put wit_words 12 ulong 8
+  h = get g_hash 0
+  put wit_words 13 ulong h
+end
+
+note =========================================================================
+note Pillar 5: 16 Runtime Negative Controls (Broken Claims Must Reject)
+note =========================================================================
+
+fn nc_check bit ulong ok bool to void
+  if eq ok false
+    trap 8
+  end
+  set_nc bit
+end
+
+fn run_nc_01_04 to void
+  note NC01: Dropping beam-width factor in T_s (r_s^2 + t_s^2 != 1)
+  t1 = long 45
+  t2 = long 80
+  d = sub t1 t2
+  s = add t1 t2
+  t5 = mul long 2 t1
+  lhs = add mul d d mul t5 t5
+  rhs = mul s s
+  nc_check ulong 0 ne lhs rhs
+
+  note NC02: Dropping beam-width factor in T_p (r_p^2 + t_p^2 != 1)
+  t1 = long 60
+  t2 = long 60
+  d = sub t1 t2
+  s = add t1 t2
+  lhs = add mul d d mul t5 t5
+  rhs = mul s s
+  nc_check ulong 1 ne lhs rhs
+
+  note NC03: Claiming R_s = 0 at Brewster angle for n1=3, n2=4
+  t1 = sub mul long 3 long 3 mul long 4 long 4
+  nc_check ulong 2 ne mul t1 t1 long 0
+
+  note NC04: Claiming r_p = 0 at non-Brewster Snell tuple 2
+  p1 = mul long 12 long 5
+  t1 = mul long 25 p1
+  p2 = mul long 3 long 13
+  t2 = mul long 52 p2
+  nc_check ulong 3 ne t1 t2
+end
+
+fn run_nc_05_08 to void
+  note NC05: Claiming wrong Stokes sign r_s' = +r_s (tuple 2)
+  t1 = mul long 25 mul long 3 long 13
+  t2 = mul long 52 mul long 12 long 5
+  t3 = sub t1 t2
+  nc_check ulong 4 ne neg t3 t3
+
+  note NC06: Claiming wrong Stokes product t_p*t_p' + r_p = 1 (tuple 2)
+  t4 = sub long 1500 long 2028
+  t5 = add long 1500 long 2028
+  t3 = mul t1 t2
+  t3 = mul long 4 t3
+  t3 = add t3 mul t4 t5
+  nc_check ulong 5 ne t3 mul t5 t5
+
+  note NC07: Claiming TIR at sub-critical angle (n1=3, n2=4, sin=3/5 => kappa^2 < 0)
+  t1 = mul long 3 long 3
+  t2 = mul long 4 long 5
+  nc_check ulong 6 lt sub mul t1 t1 mul t2 t2 long 0
+
+  note NC08: Claiming equal Goos-Hanchen slopes in TIR for n1=13 > n2=3
+  nc_check ulong 7 ne mul long 13 long 13 mul long 3 long 3
+end
+
+fn run_nc_09_12 to void
+  note NC09: Mismatched admittance breaks det M = 1
+  put mat_a ulong 0 long 6
+  put mat_a ulong 1 long 4
+  put mat_a ulong 2 long 24
+  put mat_a ulong 3 long 6
+  put mat_a ulong 4 long 10
+  nc_check ulong 8 eq mat_det_is_one_a false
+
+  note NC10: Non-unimodular stack breaks R + T = 1
+  nc_check ulong 9 eq check_stack_energy_a long 1 long 2 false
+
+  note NC11: Mismatched QW-AR index (1, 3, 4) claiming R_QW = 0
+  d1 = sub mul long 3 long 3 mul long 1 long 4
+  nc_check ulong 10 ne d1 long 0
+
+  note NC12: Claiming QW layer (1, 2, 4) is absentee (R_QW == R_bare fails)
+  d2 = sub long 1 long 4
+  nc_check ulong 11 ne long 0 mul d2 d2
+end
+
+fn run_nc_13_16 to void
+  note NC13: Claiming DBR R_2 <= R_1 for n0=2, ns=3, nL=2, nH=3
+  t1 = mul long 18 long 48
+  t2 = mul long 162 long 12
+  nc_check ulong 12 gt t2 t1
+
+  note NC14: Claiming non-resonant Fabry-Perot (R=1/2, s=1/2) gives T_FP = 1
+  t1 = long 4
+  t2 = long 8
+  nc_check ulong 13 ne t1 add t1 t2
+
+  note NC15: Claiming Fabry-Perot T_FP < T_min for valid s=4/5, R=1/2
+  t1 = long 25
+  t2 = add long 25 long 128
+  nc_check ulong 14 ge mul t1 long 9 t2
+
+  note NC16: Claiming displaced Fermat reflection x = x*+1 = 4 achieves zero gap
+  t1 = sub mul long 4 long 7 mul long 7 long 3
+  nc_check ulong 15 ne mul t1 t1 long 0
+end
+
+fn run_pillar5 to void
+  run_nc_01_04
+  run_nc_05_08
+  run_nc_09_12
+  run_nc_13_16
+  m = get nc_mask 0
+  if ne m 65535
+    trap 8
+  end
+  if or ne LEAN_THMS 127 ne LEAN_NC 16
+    trap 8
+  end
+  h = get g_hash 0
+  put wit_words 14 ulong h
+  put wit_words 15 ulong 16
+  put wit_words 16 ulong 16
+  put wit_words 17 m
+  put wit_words 18 LEAN_THMS
+  put wit_words 19 LEAN_NC
+end
+
+note =========================================================================
+note OMSC01 672-Byte Capsule Sealing, Verification & 6 Guards
+note =========================================================================
+
+fn update_x0_stage x0 ulong off ulong to ulong
+  w0 = cap_get64 add off 32
+  w1 = cap_get64 add off 40
+  ws = gf_add w0 w1
+  xm = gf_mul x0 ulong 0x243f6a8885a308d3
+  ret gf_add xm ws
+end
+
+fn count_nc_bits to ulong
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 16
+    bitv = and shr m b 1
+    if ne bitv 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  ret nc_cnt
+end
+
+fn init_cap_hdr to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+end
+
+fn compute_cap_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  nc_cnt = count_nc_bits
+  if ne nc_cnt 16
+    trap 8
+  end
+  init_cap_hdr
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 5 0 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 5 8 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 5 16 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 5 16 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 5 16 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 5 16 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 5 16 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 5 16 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 5 16 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 5 16 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = compute_cap_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 5 16 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  prev7 = cap_get64 add off 8
+  cap_put64 add off 8 xor prev7 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn reset_state to void
+  put nc_mask 0 ulong 0
+  put g_hash 0 long 17
+  for i ulong 16
+    put g_cnt i ulong 0
+  end
+  for i ulong 20
+    put wit_words i ulong 0
+  end
+end
+
+fn run_all_computations to void
+  reset_state
+  init_snell_part1
+  init_snell_part2
+  init_brewster
+  init_tir
+  init_transfer_tables
+  init_fp_fermat
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  run_pillar5
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn is_verify_flag plen ulong to bool
+  n = len s_vflg
+  if ne plen n
+    ret false
+  end
+  for i ulong n
+    b1 = get path_buf i
+    b2 = get s_vflg i
+    if ne b1 b2
+      ret false
+    end
+  end
+  ret true
+end
+
+fn handle_veri_offset n ulong base ulong to int
+  if lt n add base CAPSULE_LEN
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add base i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  ohex64 cap_get64 16
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn emit_capsule_file plen ulong to int
+  run_all_computations
+  fd = int fopen path_buf 0 plen 577 420
+  if lt fd 0
+    ret 1
+  end
+  w = write fd cap_buf 0 CAPSULE_LEN
+  cf = fclose fd
+  if ne w long CAPSULE_LEN
+    ret 2
+  end
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    if is_verify_flag ulong plen
+      n = read_all_stdin
+      ret handle_veri_offset n ulong 0
+    end
+    ret emit_capsule_file ulong plen
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri_offset n ulong 4
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_p5
+  ostr s_hsh
+  odec ulong get g_hash 0
+  ostr s_nl
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

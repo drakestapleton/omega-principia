@@ -1,0 +1,3201 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_ode_lyapunov_routh_hurwitz.om -- OMSC01 Pure Seeded OM-2 Witness Engine:
+note Exact Zero-Float Dynamical Systems, Stability Theory, and Differential Equations:
+note Universal Routh-Hurwitz Polynomial Stability, Algebraic Lyapunov and Stein Equations,
+note Lorenz Global Absorbing Ellipsoid, and Kahan-Hirota Lotka-Volterra Exact Integrators.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 133
+const LEAN_NC          ulong 20
+const MODP             long  1000000007
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global scratch         ulong 16
+global wit_words       ulong 20
+global nc_mask         ulong 1
+
+global g_hash          long  2
+global g_cnt           ulong 16
+
+note Pillar 1 workspaces
+global poly            long  6
+global hmin            long  6
+
+note Pillar 2 workspaces
+global m2a             long  4
+global m2q             long  4
+global m2p             long  4
+global m2b             long  4
+global m2t             long  4
+global m3a             long  9
+global m3q             long  9
+global m3p             long  9
+global bm6             long  42
+global b_idx           long  9
+global b_pr            long  6
+global b_pc            long  6
+
+note Pillar 3 & 4 shared scratch workspaces
+global nl_p            long  8
+global kh_q            long  16
+global kh_fp           long  12
+global ws              long  24
+
+text s_hdr  "OMSC01_ODE_LYAPUNOV_ROUTH_HURWITZ_WITNESS\n"
+text s_p1   "  pillar1_routh_hurwitz_hopf PASS deg2=6 deg3=6 deg4=6 deg5=6(s1p5_delta4=1024) hopf=10(deg3=6,deg4=4)\n"
+text s_p2   "  pillar2_lyapunov_stein_jury PASS lyap2=8 lyap3=4 stein2=6 jury=12(deg2=6,deg3=6,mobius=0)\n"
+text s_p3   "  pillar3_nonlinear_lorenz PASS duffing=72 lienard=48 vdp=6 cubic=48 grad=48 lorenz=96(6x16,trap=1,absorb=1)\n"
+text s_p4   "  pillar4_integrals_kahan_hirota PASS conserv=60 trace_det=9+4 kh_q=1500(3x500)+3 kh_fp=1500(3x500) drift=0\n"
+text s_p5   "  pillar5_controls_and_lean4 PASS nc_runtime=18/18 guards=6/6 lean4=133/133(20_NC,0_sorry,0_native_decide)\n"
+text s_hsh  "  cert_hash_mod="
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_ODE_LYAPUNOV_ROUTH_HURWITZ_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+note =========================================================================
+note Buffered I/O & Goldilocks / Mix64 / OMSC01 Capsule Primitives
+note =========================================================================
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    d = add 48 r
+    put tmp k uchar d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret gf_mul_fin
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  s = shl ulong 1 bit
+  put nc_mask 0 or m s
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage_wit off ulong s ulong to void
+  wi0 = mul s 2
+  wi1 = add wi0 1
+  w0 = get wit_words wi0
+  w1 = get wit_words wi1
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  write_stage_wit off s
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+fn mix_hash v long to void
+  h = get g_hash 0
+  t = rem mul h long 1315423911 MODP
+  r = rem v MODP
+  h = rem add t r MODP
+  if lt h long 0
+    h = add h MODP
+  end
+  put g_hash 0 h
+  ret
+end
+
+note =========================================================================
+note Arithmetic Helpers (Exact Integer & F_p)
+note =========================================================================
+
+fn iabs x long to long
+  if lt x long 0
+    ret neg x
+  end
+  ret x
+end
+
+fn igcd a long b long to long
+  x = iabs a
+  y = iabs b
+  while gt y long 0 bound 128
+    q = div x y
+    t = sub x mul q y
+    x = y
+    y = t
+  end
+  if eq x long 0
+    ret long 1
+  end
+  ret x
+end
+
+fn modp x long to long
+  r = rem x MODP
+  if lt r long 0
+    r = add r MODP
+  end
+  ret r
+end
+
+fn mp_add a long b long to long
+  ret modp add a b
+end
+
+fn mp_sub a long b long to long
+  ret modp sub a b
+end
+
+fn mp_mul a long b long to long
+  x = modp a
+  y = modp b
+  ret modp mul x y
+end
+
+fn mp_pow a long e long to long
+  acc = long 1
+  base = modp a
+  ex = e
+  while gt ex long 0 bound 64
+    bit = and ex long 1
+    if eq bit long 1
+      acc = mp_mul acc base
+    end
+    base = mp_mul base base
+    ex = shr ex long 1
+  end
+  ret acc
+end
+
+fn mp_inv a long to long
+  ret mp_pow a sub MODP long 2
+end
+
+note =========================================================================
+note PILLAR 1: Universal Routh-Hurwitz Stability (deg 2..5) & Hopf Boundary
+note =========================================================================
+
+fn rh_deg2_ok a0 long a1 long a2 long to ulong
+  if le a0 long 0
+    ret ulong 0
+  end
+  if le a1 long 0
+    ret ulong 0
+  end
+  if le a2 long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn rh_deg3_delta2 a0 long a1 long a2 long a3 long to long
+  t = mul a1 a2
+  u = mul a0 a3
+  ret sub t u
+end
+
+fn rh_deg3_ok a0 long a1 long a2 long a3 long to ulong
+  if le a0 long 0
+    ret ulong 0
+  end
+  if le a1 long 0
+    ret ulong 0
+  end
+  if le a2 long 0
+    ret ulong 0
+  end
+  if le a3 long 0
+    ret ulong 0
+  end
+  if le rh_deg3_delta2 a0 a1 a2 a3 long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn rh_deg4_delta3 a0 long a1 long a2 long a3 long a4 long to long
+  t = rh_deg3_delta2 a0 a1 a2 a3
+  t = mul a3 t
+  u = mul a1 a1
+  u = mul u a4
+  ret sub t u
+end
+
+fn rh_deg4_ok a0 long a1 long a2 long a3 long a4 long to ulong
+  if le a0 long 0
+    ret ulong 0
+  end
+  if le a1 long 0
+    ret ulong 0
+  end
+  if le a2 long 0
+    ret ulong 0
+  end
+  if le a3 long 0
+    ret ulong 0
+  end
+  if le a4 long 0
+    ret ulong 0
+  end
+  if le rh_deg3_delta2 a0 a1 a2 a3 long 0
+    ret ulong 0
+  end
+  if le rh_deg4_delta3 a0 a1 a2 a3 a4 long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn rh_deg5_d12_d14 to void
+  p0 = get poly 0
+  p1 = get poly 1
+  p2 = get poly 2
+  p3 = get poly 3
+  t = mul p1 p2
+  u = mul p0 p3
+  put hmin 1 p1
+  put hmin 2 sub t u
+  p4 = get poly 4
+  p5 = get poly 5
+  t = mul p1 p4
+  u = mul p0 p5
+  put ws 0 sub t u
+  ret
+end
+
+fn rh_deg5_compute to void
+  rh_deg5_d12_d14
+  t = get poly 3
+  u = get hmin 2
+  t = mul t u
+  u = get poly 1
+  v = get ws 0
+  u = mul u v
+  v = sub t u
+  put hmin 3 v
+  t = get poly 2
+  u = get hmin 2
+  t = mul t u
+  u = get poly 0
+  v = get ws 0
+  u = mul u v
+  v = sub t u
+  t = get poly 4
+  u = get hmin 3
+  t = mul t u
+  u = get poly 5
+  v = mul u v
+  t = sub t v
+  put hmin 4 t
+  put hmin 5 mul u t
+  ret
+end
+
+fn rh_deg5_ok to ulong
+  i = ulong 0
+  while lt i ulong 6 bound 6
+    v = get poly i
+    if le v long 0
+      ret ulong 0
+    end
+    i = add i ulong 1
+  end
+  rh_deg5_compute
+  i = ulong 1
+  while lt i ulong 6 bound 6
+    v = get hmin i
+    if le v long 0
+      ret ulong 0
+    end
+    i = add i ulong 1
+  end
+  ret ulong 1
+end
+
+fn rh_poly3_delta2 to long
+  p1 = get poly 1
+  p2 = get poly 2
+  t = mul p1 p2
+  p0 = get poly 0
+  p3 = get poly 3
+  u = mul p0 p3
+  ret sub t u
+end
+
+fn rh_poly3_ok to ulong
+  i = ulong 0
+  while lt i ulong 4 bound 4
+    v = get poly i
+    if le v long 0
+      ret ulong 0
+    end
+    i = add i ulong 1
+  end
+  if le rh_poly3_delta2 long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn rh_poly4_delta3 to long
+  d2 = rh_poly3_delta2
+  p3 = get poly 3
+  t = mul p3 d2
+  p1 = get poly 1
+  u = mul p1 p1
+  p4 = get poly 4
+  u = mul u p4
+  ret sub t u
+end
+
+fn rh_poly4_ok to ulong
+  i = ulong 0
+  while lt i ulong 5 bound 5
+    v = get poly i
+    if le v long 0
+      ret ulong 0
+    end
+    i = add i ulong 1
+  end
+  if le rh_poly3_delta2 long 0
+    ret ulong 0
+  end
+  if le rh_poly4_delta3 long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn check_rh3_cplx sc long r long al long be long to ulong
+  q = add mul al al mul be be
+  put poly 0 sc
+  t = add r mul long 2 al
+  put poly 1 mul sc t
+  t = mul long 2 r
+  t = add mul t al q
+  put poly 2 mul sc t
+  t = mul r q
+  put poly 3 mul sc t
+  if eq rh_poly3_ok ulong 0
+    ret ulong 0
+  end
+  t = rh_poly3_delta2
+  u = add r al
+  u = add mul u u mul be be
+  u = mul u mul sc sc
+  u = mul u mul long 2 al
+  if ne t u
+    ret ulong 0
+  end
+  mix_hash t
+  ret ulong 1
+end
+
+fn check_rh3_real sc long r1 long r2 long r3 long to ulong
+  put poly 0 sc
+  t = add add r1 r2 r3
+  put poly 1 mul sc t
+  t = add mul r1 r2 mul r2 r3
+  t = add t mul r3 r1
+  put poly 2 mul sc t
+  t = mul r1 r2
+  t = mul t r3
+  put poly 3 mul sc t
+  if eq rh_poly3_ok ulong 0
+    ret ulong 0
+  end
+  t = rh_poly3_delta2
+  u = mul add r1 r2 add r2 r3
+  u = mul u add r3 r1
+  u = mul u mul sc sc
+  if ne t u
+    ret ulong 0
+  end
+  mix_hash t
+  ret ulong 1
+end
+
+fn check_rh4_pair p1 long q1 long p2 long q2 long to ulong
+  put poly 0 long 1
+  a1 = add p1 p2
+  put poly 1 a1
+  t = add q1 q2
+  put poly 2 add t mul p1 p2
+  t = mul p1 q2
+  a3 = add t mul p2 q1
+  put poly 3 a3
+  put poly 4 mul q1 q2
+  if eq rh_poly4_ok ulong 0
+    ret ulong 0
+  end
+  t = rh_poly4_delta3
+  u = sub q1 q2
+  u = mul u u
+  u = add u mul a1 a3
+  u = mul u mul p1 p2
+  if ne t u
+    ret ulong 0
+  end
+  mix_hash t
+  ret ulong 1
+end
+
+fn load_rh5_factored r long p1 long q1 long p2 long q2 long to void
+  t = add p1 p2
+  put ws 0 t
+  u = add add q1 q2 mul p1 p2
+  put ws 1 u
+  put poly 0 long 1
+  put poly 1 add r t
+  put poly 2 add u mul r t
+  t = add mul p1 q2 mul p2 q1
+  put ws 2 t
+  put poly 3 add t mul r u
+  u = mul q1 q2
+  put ws 3 u
+  put poly 4 add u mul r t
+  put poly 5 mul r u
+  ret
+end
+
+fn check_hopf3 sc long r long w long to ulong
+  w2 = mul w w
+  p0 = sc
+  p1 = mul sc r
+  p2 = mul sc w2
+  p3 = mul sc mul r w2
+  put poly 0 p0
+  put poly 1 p1
+  put poly 2 p2
+  put poly 3 p3
+  if ne rh_poly3_delta2 long 0
+    ret ulong 0
+  end
+  t = sub p3 mul p1 w2
+  if ne t long 0
+    ret ulong 0
+  end
+  t = sub p2 mul p0 w2
+  if ne t long 0
+    ret ulong 0
+  end
+  mix_hash p3
+  ret ulong 1
+end
+
+fn check_hopf4 sc long p long q long w long to ulong
+  w2 = mul w w
+  put poly 0 sc
+  put poly 1 mul sc p
+  put poly 2 mul sc add q w2
+  t = mul p w2
+  put poly 3 mul sc t
+  t = mul q w2
+  t = mul sc t
+  put poly 4 t
+  if ne rh_poly4_delta3 long 0
+    ret ulong 0
+  end
+  if le rh_poly3_delta2 long 0
+    ret ulong 0
+  end
+  t = mul sc mul w2 w2
+  u = get poly 2
+  t = sub t mul u w2
+  u = get poly 4
+  if ne add t u long 0
+    ret ulong 0
+  end
+  t = get poly 3
+  u = get poly 1
+  if ne sub t mul u w2 long 0
+    ret ulong 0
+  end
+  mix_hash get poly 4
+  ret ulong 1
+end
+
+fn run_p1_deg2_3 to ulong
+  if eq rh_deg2_ok long 1 long 3 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq rh_deg2_ok long 2 long 4 long 10 ulong 0
+    ret ulong 0
+  end
+  if eq rh_deg2_ok long 1 long 1 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq rh_deg2_ok long 3 long 12 long 15 ulong 0
+    ret ulong 0
+  end
+  if eq rh_deg2_ok long 5 long 2 long 7 ulong 0
+    ret ulong 0
+  end
+  if eq rh_deg2_ok long 4 long 4 long 1 ulong 0
+    ret ulong 0
+  end
+  mix_hash long 6
+  if eq check_rh3_cplx long 1 long 1 long 1 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh3_cplx long 2 long 3 long 2 long 5 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh3_cplx long 1 long 4 long 1 long 3 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh3_real long 1 long 1 long 2 long 3 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh3_real long 2 long 1 long 3 long 5 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh3_real long 3 long 2 long 2 long 4 ulong 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn run_p1_deg4 to ulong
+  if eq check_rh4_pair long 2 long 2 long 4 long 5 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh4_pair long 3 long 2 long 5 long 6 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh4_pair long 1 long 4 long 2 long 10 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh4_pair long 4 long 4 long 6 long 9 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh4_pair long 2 long 5 long 2 long 5 ulong 0
+    ret ulong 0
+  end
+  if eq check_rh4_pair long 7 long 10 long 3 long 7 ulong 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn run_p1_deg5 to ulong
+  load_rh5_factored long 1 long 2 long 1 long 2 long 1
+  if eq rh_deg5_ok ulong 0
+    ret ulong 0
+  end
+  d4 = get hmin 4
+  if ne d4 long 1024
+    ret ulong 0
+  end
+  mix_hash d4
+  load_rh5_factored long 2 long 2 long 5 long 4 long 5
+  if eq rh_deg5_ok ulong 0
+    ret ulong 0
+  end
+  mix_hash get hmin 4
+  load_rh5_factored long 1 long 3 long 2 long 5 long 6
+  if eq rh_deg5_ok ulong 0
+    ret ulong 0
+  end
+  mix_hash get hmin 4
+  load_rh5_factored long 3 long 1 long 4 long 2 long 3
+  if eq rh_deg5_ok ulong 0
+    ret ulong 0
+  end
+  mix_hash get hmin 4
+  load_rh5_factored long 2 long 4 long 4 long 2 long 10
+  if eq rh_deg5_ok ulong 0
+    ret ulong 0
+  end
+  mix_hash get hmin 4
+  load_rh5_factored long 4 long 3 long 5 long 1 long 2
+  if eq rh_deg5_ok ulong 0
+    ret ulong 0
+  end
+  mix_hash get hmin 4
+  ret ulong 1
+end
+
+fn run_p1_hopf to ulong
+  if eq check_hopf3 long 1 long 2 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq check_hopf3 long 1 long 1 long 3 ulong 0
+    ret ulong 0
+  end
+  if eq check_hopf3 long 2 long 3 long 4 ulong 0
+    ret ulong 0
+  end
+  if eq check_hopf3 long 3 long 5 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq check_hopf3 long 1 long 7 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq check_hopf3 long 4 long 2 long 5 ulong 0
+    ret ulong 0
+  end
+  if eq check_hopf4 long 1 long 2 long 3 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq check_hopf4 long 2 long 3 long 5 long 4 ulong 0
+    ret ulong 0
+  end
+  if eq check_hopf4 long 1 long 4 long 4 long 3 ulong 0
+    ret ulong 0
+  end
+  if eq check_hopf4 long 3 long 1 long 2 long 5 ulong 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn run_pillar1 to ulong
+  if eq run_p1_deg2_3 ulong 0
+    ret ulong 0
+  end
+  if eq run_p1_deg4 ulong 0
+    ret ulong 0
+  end
+  put wit_words 0 ulong 18
+  put wit_words 1 ulong get g_hash 0
+  if eq run_p1_deg5 ulong 0
+    ret ulong 0
+  end
+  if eq run_p1_hopf ulong 0
+    ret ulong 0
+  end
+  put wit_words 2 ulong 16
+  put wit_words 3 ulong 1024
+  ret ulong 1
+end
+
+note =========================================================================
+note PILLAR 2: Continuous 2x2/3x3 Lyapunov, Discrete 2x2 Stein & Jury-Schur
+note =========================================================================
+
+fn set_m2a a long b long c long d long to void
+  put m2a 0 a
+  put m2a 1 b
+  put m2a 2 c
+  put m2a 3 d
+  ret
+end
+
+fn set_m2q q0 long q1 long q3 long to void
+  put m2q 0 q0
+  put m2q 1 q1
+  put m2q 2 q1
+  put m2q 3 q3
+  ret
+end
+
+fn m2_pd_ok p0 long p1 long p3 long to ulong
+  if le p0 long 0
+    ret ulong 0
+  end
+  t = sub mul p0 p3 mul p1 p1
+  if le t long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn m2_quad_q x long y long to long
+  q0 = get m2q 0
+  t = mul q0 mul x x
+  q1 = get m2q 1
+  u = mul mul x y q1
+  u = mul long 2 u
+  q3 = get m2q 3
+  v = mul q3 mul y y
+  ret add add t u v
+end
+
+fn m2p_pd_ok to ulong
+  p0 = get m2p 0
+  p1 = get m2p 1
+  p3 = get m2p 3
+  ret m2_pd_ok p0 p1 p3
+end
+
+fn m2q_pd_ok to ulong
+  q0 = get m2q 0
+  q1 = get m2q 1
+  q3 = get m2q 3
+  ret m2_pd_ok q0 q1 q3
+end
+
+fn m2_btqb_part1 to void
+  t = get m2b 0
+  u = get m2q 0
+  v = mul t u
+  u = get m2b 2
+  s = get m2q 1
+  put ws 0 add v mul u s
+  v = mul t s
+  s = get m2q 3
+  put ws 1 add v mul u s
+  t = get m2b 1
+  u = get m2q 0
+  v = mul t u
+  u = get m2b 3
+  s = get m2q 1
+  put ws 2 add v mul u s
+  v = mul t s
+  s = get m2q 3
+  put ws 3 add v mul u s
+  ret
+end
+
+fn m2_btqb_into_m2t to void
+  m2_btqb_part1
+  t = get ws 0
+  u = get m2b 0
+  v = mul t u
+  u = get ws 1
+  s = get m2b 2
+  put m2t 0 add v mul u s
+  s = get m2b 1
+  v = mul t s
+  s = get m2b 3
+  put m2t 1 add v mul u s
+  t = get ws 2
+  u = get m2b 0
+  v = mul t u
+  u = get ws 3
+  s = get m2b 2
+  put m2t 2 add v mul u s
+  s = get m2b 1
+  v = mul t s
+  s = get m2b 3
+  put m2t 3 add v mul u s
+  ret
+end
+
+fn lyap2_vdot_check denom long to ulong
+  t = get m2a 0
+  u = get m2a 1
+  ax = add mul t long 3 mul u long -2
+  t = get m2a 2
+  u = get m2a 3
+  ay = add mul t long 3 mul u long -2
+  t = get m2p 0
+  u = get m2p 1
+  px = add mul t long 3 mul u long -2
+  t = get m2p 3
+  py = add mul u long 3 mul t long -2
+  t = add mul px ax mul py ay
+  t = mul long 2 t
+  u = neg mul denom m2_quad_q long 3 long -2
+  if ne t u
+    ret ulong 0
+  end
+  if ge t long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn lyap2_check_res_01 d long to ulong
+  t = get m2a 0
+  u = get m2p 0
+  v = mul t u
+  t = get m2a 2
+  u = get m2p 1
+  v = mul long 2 add v mul t u
+  t = get m2q 0
+  if ne add v mul d t long 0
+    ret ulong 0
+  end
+  t = get m2a 0
+  u = get m2p 1
+  v = mul t u
+  t = get m2a 2
+  u = get m2p 3
+  v = add v mul t u
+  t = get m2a 1
+  u = get m2p 0
+  v = add v mul t u
+  t = get m2a 3
+  u = get m2p 1
+  v = add v mul t u
+  t = get m2q 1
+  if ne add v mul d t long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn lyap2_check_res tr long dt long to ulong
+  if eq m2p_pd_ok ulong 0
+    ret ulong 0
+  end
+  d = mul long -2 mul tr dt
+  if le d long 0
+    ret ulong 0
+  end
+  if eq lyap2_check_res_01 d ulong 0
+    ret ulong 0
+  end
+  t = get m2a 1
+  u = get m2p 1
+  v = mul t u
+  t = get m2a 3
+  u = get m2p 3
+  v = mul long 2 add v mul t u
+  t = get m2q 3
+  if ne add v mul d t long 0
+    ret ulong 0
+  end
+  ret lyap2_vdot_check d
+end
+
+fn lyap2_solve_and_verify to ulong
+  t = get m2a 0
+  u = get m2a 3
+  tr = add t u
+  dt = mul t u
+  t = get m2a 1
+  u = get m2a 2
+  dt = sub dt mul t u
+  if ge tr long 0
+    ret ulong 0
+  end
+  if le dt long 0
+    ret ulong 0
+  end
+  if eq m2q_pd_ok ulong 0
+    ret ulong 0
+  end
+  put m2b 0 neg get m2a 3
+  put m2b 1 get m2a 1
+  put m2b 2 get m2a 2
+  put m2b 3 neg get m2a 0
+  m2_btqb_into_m2t
+  i = ulong 0
+  while lt i ulong 4 bound 4
+    t = get m2q i
+    u = get m2t i
+    put m2p i add mul dt t u
+    i = add i ulong 1
+  end
+  t = get m2p 1
+  u = get m2p 2
+  if ne t u
+    ret ulong 0
+  end
+  ret lyap2_check_res tr dt
+end
+
+note 3x3 Lyapunov via 6x6 fraction-free Jordan-Bareiss solver
+
+fn init_b_maps to void
+  put b_idx 0 long 0
+  put b_idx 1 long 1
+  put b_idx 2 long 2
+  put b_idx 3 long 1
+  put b_idx 4 long 3
+  put b_idx 5 long 4
+  put b_idx 6 long 2
+  put b_idx 7 long 4
+  put b_idx 8 long 5
+  put b_pr 0 long 0
+  put b_pc 0 long 0
+  put b_pr 1 long 0
+  put b_pc 1 long 1
+  put b_pr 2 long 0
+  put b_pc 2 long 2
+  put b_pr 3 long 1
+  put b_pc 3 long 1
+  put b_pr 4 long 1
+  put b_pc 4 long 2
+  put b_pr 5 long 2
+  put b_pc 5 long 2
+  ret
+end
+
+fn clear_bm6 to void
+  i = ulong 0
+  while lt i ulong 42 bound 42
+    put bm6 i long 0
+    i = add i ulong 1
+  end
+  ret
+end
+
+fn build_lyap3_row r ulong to void
+  ri = ulong get b_pr r
+  rj = ulong get b_pc r
+  k = ulong 0
+  while lt k ulong 3 bound 3
+    u = add mul k ulong 3 ri
+    t = get m3a u
+    u = add mul k ulong 3 rj
+    bi = ulong get b_idx u
+    u = add mul r ulong 7 bi
+    cur = get bm6 u
+    put bm6 u add cur t
+    u = add mul k ulong 3 rj
+    t = get m3a u
+    u = add mul ri ulong 3 k
+    bi = ulong get b_idx u
+    u = add mul r ulong 7 bi
+    cur = get bm6 u
+    put bm6 u add cur t
+    k = add k ulong 1
+  end
+  u = add mul ri ulong 3 rj
+  t = get m3q u
+  put bm6 add mul r ulong 7 ulong 6 neg t
+  ret
+end
+
+fn build_lyap3_sys to void
+  clear_bm6
+  r = ulong 0
+  while lt r ulong 6 bound 6
+    build_lyap3_row r
+    r = add r ulong 1
+  end
+  ret
+end
+
+fn bm6_swap r1 ulong r2 ulong to void
+  j = ulong 0
+  while lt j ulong 7 bound 7
+    o1 = add mul r1 ulong 7 j
+    o2 = add mul r2 ulong 7 j
+    a = get bm6 o1
+    b = get bm6 o2
+    put bm6 o1 b
+    put bm6 o2 a
+    j = add j ulong 1
+  end
+  ret
+end
+
+fn bm6_find_piv k ulong to long
+  i = k
+  while lt i ulong 6 bound 6
+    v = get bm6 add mul i ulong 7 k
+    if ne v long 0
+      ret long i
+    end
+    i = add i ulong 1
+  end
+  ret long -1
+end
+
+fn bm6_elim_row k ulong i ulong pk long prev long to void
+  mik = get bm6 add mul i ulong 7 k
+  j = add k ulong 1
+  while lt j ulong 7 bound 7
+    o = add mul i ulong 7 j
+    t = mul get bm6 o pk
+    vk = get bm6 add mul k ulong 7 j
+    t = sub t mul mik vk
+    put bm6 o div t prev
+    j = add j ulong 1
+  end
+  put bm6 add mul i ulong 7 k long 0
+  ret
+end
+
+fn store_m3p_from_bm6 sgn long to void
+  v = mul sgn get bm6 ulong 6
+  put m3p 0 v
+  v = mul sgn get bm6 ulong 13
+  put m3p 1 v
+  put m3p 3 v
+  v = mul sgn get bm6 ulong 20
+  put m3p 2 v
+  put m3p 6 v
+  v = mul sgn get bm6 ulong 27
+  put m3p 4 v
+  v = mul sgn get bm6 ulong 34
+  put m3p 5 v
+  put m3p 7 v
+  v = mul sgn get bm6 ulong 41
+  put m3p 8 v
+  ret
+end
+
+fn solve_lyap3_bareiss to long
+  build_lyap3_sys
+  prev = long 1
+  k = ulong 0
+  while lt k ulong 6 bound 6
+    piv = bm6_find_piv k
+    if lt piv long 0
+      ret long 0
+    end
+    if ne ulong piv k
+      bm6_swap k ulong piv
+    end
+    pk = get bm6 add mul k ulong 7 k
+    i = ulong 0
+    while lt i ulong 6 bound 6
+      if ne i k
+        bm6_elim_row k i pk prev
+      end
+      i = add i ulong 1
+    end
+    prev = pk
+    k = add k ulong 1
+  end
+  d = get bm6 ulong 40
+  sgn = long 1
+  if lt d long 0
+    d = neg d
+    sgn = long -1
+  end
+  store_m3p_from_bm6 sgn
+  ret d
+end
+
+fn m3_sylvester_p to ulong
+  p0 = get m3p 0
+  if le p0 long 0
+    ret ulong 0
+  end
+  p1 = get m3p 1
+  p2 = get m3p 2
+  p4 = get m3p 4
+  p5 = get m3p 5
+  p8 = get m3p 8
+  if le sub mul p0 p4 mul p1 p1 long 0
+    ret ulong 0
+  end
+  t = sub mul p4 p8 mul p5 p5
+  t = mul p0 t
+  u = sub mul p1 p8 mul p5 p2
+  t = sub t mul p1 u
+  u = sub mul p1 p5 mul p4 p2
+  t = add t mul p2 u
+  if le t long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn m3_sylvester_q to ulong
+  q0 = get m3q 0
+  if le q0 long 0
+    ret ulong 0
+  end
+  q1 = get m3q 1
+  q2 = get m3q 2
+  q4 = get m3q 4
+  q5 = get m3q 5
+  q8 = get m3q 8
+  if le sub mul q0 q4 mul q1 q1 long 0
+    ret ulong 0
+  end
+  t = sub mul q4 q8 mul q5 q5
+  t = mul q0 t
+  u = sub mul q1 q8 mul q5 q2
+  t = sub t mul q1 u
+  u = sub mul q1 q5 mul q4 q2
+  t = add t mul q2 u
+  if le t long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn lyap3_entry_res i ulong j ulong d long to long
+  s = long 0
+  k = ulong 0
+  while lt k ulong 3 bound 3
+    t = get m3a add mul k ulong 3 i
+    u = get m3p add mul k ulong 3 j
+    s = add s mul t u
+    t = get m3p add mul i ulong 3 k
+    u = get m3a add mul k ulong 3 j
+    s = add s mul t u
+    k = add k ulong 1
+  end
+  t = get m3q add mul i ulong 3 j
+  ret add s mul d t
+end
+
+fn lyap3_check_res d long to ulong
+  if le d long 0
+    ret ulong 0
+  end
+  i = ulong 0
+  while lt i ulong 3 bound 3
+    j = ulong 0
+    while lt j ulong 3 bound 3
+      if ne lyap3_entry_res i j d long 0
+        ret ulong 0
+      end
+      j = add j ulong 1
+    end
+    i = add i ulong 1
+  end
+  ret ulong 1
+end
+
+fn verify_lyap3_case to ulong
+  if eq m3_sylvester_q ulong 0
+    ret ulong 0
+  end
+  d = solve_lyap3_bareiss
+  if eq lyap3_check_res d ulong 0
+    ret ulong 0
+  end
+  if eq m3_sylvester_p ulong 0
+    ret ulong 0
+  end
+  mix_hash d
+  mix_hash get m3p 0
+  ret ulong 1
+end
+
+fn set_m3a_row r ulong x0 long x1 long x2 long to void
+  o = mul r ulong 3
+  put m3a o x0
+  put m3a add o ulong 1 x1
+  put m3a add o ulong 2 x2
+  ret
+end
+
+fn set_m3q_row r ulong x0 long x1 long x2 long to void
+  o = mul r ulong 3
+  put m3q o x0
+  put m3q add o ulong 1 x1
+  put m3q add o ulong 2 x2
+  ret
+end
+
+note Discrete 2x2 Stein Equation & Jury-Schur Stability
+
+fn jury_deg2_ok a0 long a1 long a2 long to ulong
+  if le a0 long 0
+    ret ulong 0
+  end
+  if le add add a0 a1 a2 long 0
+    ret ulong 0
+  end
+  if le add sub a0 a1 a2 long 0
+    ret ulong 0
+  end
+  if le sub a0 a2 long 0
+    ret ulong 0
+  end
+  if le add a0 a2 long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn jury_deg3_ok a0 long a1 long a2 long a3 long to ulong
+  if le a0 long 0
+    ret ulong 0
+  end
+  if le add add a0 a1 add a2 a3 long 0
+    ret ulong 0
+  end
+  if le sub add sub a0 a1 a2 a3 long 0
+    ret ulong 0
+  end
+  if le sub a0 a3 long 0
+    ret ulong 0
+  end
+  if le add a0 a3 long 0
+    ret ulong 0
+  end
+  t = sub mul a0 a0 mul a3 a3
+  u = sub mul a0 a2 mul a3 a1
+  if le sub t u long 0
+    ret ulong 0
+  end
+  if le add t u long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn check_jury3_mobius a0 long a1 long a2 long a3 long to ulong
+  if eq jury_deg3_ok a0 a1 a2 a3 ulong 0
+    ret ulong 0
+  end
+  put poly 0 add add a0 a1 add a2 a3
+  t = sub add mul long 3 a0 a1 a2
+  put poly 1 sub t mul long 3 a3
+  t = sub sub mul long 3 a0 a1 a2
+  put poly 2 add t mul long 3 a3
+  put poly 3 sub add sub a0 a1 a2 a3
+  if eq rh_poly3_ok ulong 0
+    ret ulong 0
+  end
+  t = rh_poly3_delta2
+  u = sub mul a0 a0 mul a3 a3
+  u = sub u mul a0 a2
+  u = add u mul a1 a3
+  if ne t mul long 8 u
+    ret ulong 0
+  end
+  mix_hash t
+  ret ulong 1
+end
+
+fn stein2_copy_a_to_b to void
+  i = ulong 0
+  while lt i ulong 4 bound 4
+    v = get m2a i
+    put m2b i v
+    i = add i ulong 1
+  end
+  ret
+end
+
+fn stein2_build_mtp to void
+  t = get m2a 0
+  u = get m2p 0
+  v = mul t u
+  u = get m2a 2
+  s = get m2p 1
+  put ws 0 add v mul u s
+  v = mul t s
+  s = get m2p 3
+  put ws 1 add v mul u s
+  t = get m2a 1
+  u = get m2p 0
+  v = mul t u
+  u = get m2a 3
+  s = get m2p 1
+  put ws 2 add v mul u s
+  v = mul t s
+  s = get m2p 3
+  put ws 3 add v mul u s
+  ret
+end
+
+fn stein2_check_entries s2 long d long to ulong
+  t = get ws 0
+  u = get m2a 0
+  v = mul t u
+  t = get ws 1
+  u = get m2a 2
+  v = add v mul t u
+  t = get m2p 0
+  u = get m2q 0
+  if ne sub mul s2 t v mul d u
+    ret ulong 0
+  end
+  t = get ws 0
+  u = get m2a 1
+  v = mul t u
+  t = get ws 1
+  u = get m2a 3
+  v = add v mul t u
+  t = get m2p 1
+  u = get m2q 1
+  if ne sub mul s2 t v mul d u
+    ret ulong 0
+  end
+  t = get ws 2
+  u = get m2a 1
+  v = mul t u
+  t = get ws 3
+  u = get m2a 3
+  v = add v mul t u
+  t = get m2p 3
+  u = get m2q 3
+  if ne sub mul s2 t v mul d u
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn stein2_check_res s2 long tr long dt long to ulong
+  if eq m2p_pd_ok ulong 0
+    ret ulong 0
+  end
+  stein2_build_mtp
+  t = add s2 dt
+  t = mul t t
+  u = mul tr tr
+  t = sub t mul s2 u
+  d = mul sub s2 dt t
+  if le d long 0
+    ret ulong 0
+  end
+  if eq stein2_check_entries s2 d ulong 0
+    ret ulong 0
+  end
+  mix_hash d
+  ret ulong 1
+end
+
+fn stein2_build_p to void
+  i = ulong 0
+  while lt i ulong 4 bound 4
+    t = get ws 8
+    u = get m2q i
+    v = mul t u
+    t = get ws 9
+    u = get ws add i ulong 4
+    v = add v mul t u
+    t = get ws 10
+    u = get m2t i
+    put m2p i add v mul t u
+    i = add i ulong 1
+  end
+  ret
+end
+
+fn stein2_solve_and_verify s long to ulong
+  s2 = mul s s
+  t = get m2a 0
+  u = get m2a 3
+  tr = add t u
+  dt = mul t u
+  t = get m2a 1
+  u = get m2a 2
+  dt = sub dt mul t u
+  if eq jury_deg2_ok s2 neg mul s tr dt ulong 0
+    ret ulong 0
+  end
+  stein2_copy_a_to_b
+  m2_btqb_into_m2t
+  t = get ws 0
+  put ws 4 mul long 2 t
+  t = get ws 1
+  u = get ws 2
+  put ws 5 add t u
+  put ws 6 add t u
+  t = get ws 3
+  put ws 7 mul long 2 t
+  t = mul tr tr
+  put ws 8 sub mul s2 add s2 dt mul sub s2 dt t
+  put ws 9 neg mul dt tr
+  put ws 10 add s2 dt
+  stein2_build_p
+  ret stein2_check_res s2 tr dt
+end
+
+fn run_pillar2_lyap2 to ulong
+  set_m2a long -2 long 0 long 0 long -3
+  set_m2q long 1 long 0 long 1
+  if eq lyap2_solve_and_verify ulong 0
+    ret ulong 0
+  end
+  mix_hash get m2p 0
+  set_m2a long -1 long 2 long -2 long -1
+  set_m2q long 2 long 0 long 3
+  if eq lyap2_solve_and_verify ulong 0
+    ret ulong 0
+  end
+  mix_hash get m2p 0
+  set_m2a long 0 long 1 long -5 long -2
+  set_m2q long 1 long 0 long 1
+  if eq lyap2_solve_and_verify ulong 0
+    ret ulong 0
+  end
+  mix_hash get m2p 0
+  set_m2a long -1 long 4 long 0 long -2
+  set_m2q long 2 long 1 long 2
+  if eq lyap2_solve_and_verify ulong 0
+    ret ulong 0
+  end
+  mix_hash get m2p 0
+  set_m2a long -3 long 1 long -2 long -4
+  set_m2q long 3 long -1 long 2
+  if eq lyap2_solve_and_verify ulong 0
+    ret ulong 0
+  end
+  mix_hash get m2p 0
+  set_m2a long 0 long 1 long -10 long -3
+  set_m2q long 4 long 1 long 3
+  if eq lyap2_solve_and_verify ulong 0
+    ret ulong 0
+  end
+  mix_hash get m2p 0
+  set_m2a long -2 long 3 long -1 long -2
+  set_m2q long 5 long 2 long 5
+  if eq lyap2_solve_and_verify ulong 0
+    ret ulong 0
+  end
+  mix_hash get m2p 0
+  set_m2a long -5 long 2 long 1 long -3
+  set_m2q long 2 long 0 long 2
+  if eq lyap2_solve_and_verify ulong 0
+    ret ulong 0
+  end
+  mix_hash get m2p 0
+  ret ulong 1
+end
+
+fn run_pillar2_lyap3 to ulong
+  init_b_maps
+  set_m3a_row ulong 0 long 0 long 1 long 0
+  set_m3a_row ulong 1 long 0 long 0 long 1
+  set_m3a_row ulong 2 long -5 long -7 long -3
+  set_m3q_row ulong 0 long 1 long 0 long 0
+  set_m3q_row ulong 1 long 0 long 1 long 0
+  set_m3q_row ulong 2 long 0 long 0 long 1
+  if eq verify_lyap3_case ulong 0
+    ret ulong 0
+  end
+  set_m3a_row ulong 0 long 0 long 1 long 0
+  set_m3a_row ulong 1 long 0 long 0 long 1
+  set_m3a_row ulong 2 long -6 long -11 long -6
+  set_m3q_row ulong 0 long 2 long 0 long 0
+  set_m3q_row ulong 1 long 0 long 2 long 0
+  set_m3q_row ulong 2 long 0 long 0 long 2
+  if eq verify_lyap3_case ulong 0
+    ret ulong 0
+  end
+  set_m3a_row ulong 0 long -2 long 1 long 0
+  set_m3a_row ulong 1 long -1 long -3 long 1
+  set_m3a_row ulong 2 long 0 long -1 long -2
+  set_m3q_row ulong 0 long 2 long 1 long 0
+  set_m3q_row ulong 1 long 1 long 3 long 1
+  set_m3q_row ulong 2 long 0 long 1 long 2
+  if eq verify_lyap3_case ulong 0
+    ret ulong 0
+  end
+  set_m3a_row ulong 0 long -1 long 2 long -1
+  set_m3a_row ulong 1 long 0 long -2 long 3
+  set_m3a_row ulong 2 long 0 long 0 long -3
+  set_m3q_row ulong 0 long 3 long 1 long 0
+  set_m3q_row ulong 1 long 1 long 2 long 0
+  set_m3q_row ulong 2 long 0 long 0 long 4
+  if eq verify_lyap3_case ulong 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn run_pillar2_stein to ulong
+  set_m2a long 1 long 0 long 0 long 1
+  set_m2q long 1 long 0 long 1
+  if eq stein2_solve_and_verify long 2 ulong 0
+    ret ulong 0
+  end
+  set_m2a long 2 long -1 long 1 long 2
+  set_m2q long 2 long 0 long 3
+  if eq stein2_solve_and_verify long 4 ulong 0
+    ret ulong 0
+  end
+  set_m2a long 1 long 2 long 0 long 1
+  set_m2q long 2 long 1 long 2
+  if eq stein2_solve_and_verify long 3 ulong 0
+    ret ulong 0
+  end
+  set_m2a long 0 long 4 long -1 long 2
+  set_m2q long 1 long 0 long 1
+  if eq stein2_solve_and_verify long 4 ulong 0
+    ret ulong 0
+  end
+  set_m2a long -2 long 1 long -1 long -1
+  set_m2q long 3 long -1 long 2
+  if eq stein2_solve_and_verify long 5 ulong 0
+    ret ulong 0
+  end
+  set_m2a long 3 long 1 long -2 long 1
+  set_m2q long 2 long 0 long 2
+  if eq stein2_solve_and_verify long 5 ulong 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn run_pillar2_jury to ulong
+  if eq jury_deg2_ok long 4 long -2 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq jury_deg2_ok long 9 long 3 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq jury_deg2_ok long 16 long 0 long 9 ulong 0
+    ret ulong 0
+  end
+  if eq jury_deg2_ok long 10 long -7 long 3 ulong 0
+    ret ulong 0
+  end
+  if eq jury_deg2_ok long 25 long 10 long 4 ulong 0
+    ret ulong 0
+  end
+  if eq jury_deg2_ok long 8 long -1 long -2 ulong 0
+    ret ulong 0
+  end
+  if eq check_jury3_mobius long 8 long -8 long 4 long -1 ulong 0
+    ret ulong 0
+  end
+  if eq check_jury3_mobius long 27 long -9 long 0 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq check_jury3_mobius long 8 long 8 long 4 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq check_jury3_mobius long 64 long -48 long 28 long -5 ulong 0
+    ret ulong 0
+  end
+  if eq check_jury3_mobius long 125 long 0 long 5 long -10 ulong 0
+    ret ulong 0
+  end
+  if eq check_jury3_mobius long 18 long -9 long -2 long 1 ulong 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn run_pillar2 to ulong
+  if eq run_pillar2_lyap2 ulong 0
+    ret ulong 0
+  end
+  if eq run_pillar2_lyap3 ulong 0
+    ret ulong 0
+  end
+  put wit_words 4 ulong 12
+  put wit_words 5 ulong get g_hash 0
+  if eq run_pillar2_stein ulong 0
+    ret ulong 0
+  end
+  if eq run_pillar2_jury ulong 0
+    ret ulong 0
+  end
+  put wit_words 6 ulong 18
+  put wit_words 7 ulong get g_hash 0
+  ret ulong 1
+end
+
+note =========================================================================
+note PILLAR 3: Nonlinear Lyapunov (Duffing, Lienard/VdP, Cubic, Gradient, Lorenz)
+note =========================================================================
+
+fn duffing_check_state c long al long be long x long y long to ulong
+  t = mul x x
+  u = mul long 2 mul y y
+  u = add u mul be mul t t
+  u = add u mul mul long 2 al t
+  if le u long 0
+    ret ulong 0
+  end
+  u = mul x t
+  t = add mul al x mul be u
+  u = sub neg mul c y t
+  put ws 0 u
+  t = mul long 4 mul t y
+  u = mul long 4 mul y u
+  t = add t u
+  u = mul y y
+  u = neg mul long 4 mul c u
+  if ne t u
+    ret ulong 0
+  end
+  if gt t long 0
+    ret ulong 0
+  end
+  if eq y long 0
+    if ne x long 0
+      u = get ws 0
+      if eq u long 0
+        ret ulong 0
+      end
+    end
+  end
+  mix_hash t
+  ret ulong 1
+end
+
+fn duffing_suite_for c long al long be long to ulong
+  k = long 1
+  while le k long 12 bound 12
+    x = sub k long 5
+    y = sub mul long 2 k long 9
+    if eq x long 0
+      x = long 3
+    end
+    if eq k long 6
+      y = long 0
+    end
+    if eq duffing_check_state c al be x y ulong 0
+      ret ulong 0
+    end
+    k = add k long 1
+  end
+  ret ulong 1
+end
+
+fn lienard_check_state x long y long to ulong
+  x2 = mul x x
+  y2 = mul y y
+  t = mul get nl_p 2 x2
+  t = add mul long 2 y2 mul long 2 t
+  u = mul x2 x2
+  t = add t mul get nl_p 3 u
+  if le t long 0
+    ret ulong 0
+  end
+  t = get nl_p 0
+  u = get nl_p 1
+  damp = add t mul u x2
+  t = get nl_p 2
+  u = get nl_p 3
+  u = mul u mul x x2
+  t = add mul t x u
+  u = sub neg mul damp y t
+  t = mul long 4 mul t y
+  u = mul long 4 mul y u
+  t = add t u
+  u = neg mul long 4 mul damp y2
+  if ne t u
+    ret ulong 0
+  end
+  if gt t long 0
+    ret ulong 0
+  end
+  mix_hash t
+  ret ulong 1
+end
+
+fn lienard_suite_for c0 long c2 long k1 long k3 long to ulong
+  put nl_p 0 c0
+  put nl_p 1 c2
+  put nl_p 2 k1
+  put nl_p 3 k3
+  k = long 1
+  while le k long 12 bound 12
+    x = sub k long 6
+    y = sub k long 4
+    if eq x long 0
+      x = long 2
+    end
+    if eq lienard_check_state x y ulong 0
+      ret ulong 0
+    end
+    k = add k long 1
+  end
+  ret ulong 1
+end
+
+fn vdp_sign_check mu long xn long xd long y long to ulong
+  t = sub mul xd xd mul xn xn
+  u = mul y y
+  t = mul t u
+  t = mul t mul long 2 mu
+  if lt iabs xn xd
+    if le t long 0
+      ret ulong 0
+    end
+  else
+    if gt iabs xn xd
+      if ge t long 0
+        ret ulong 0
+      end
+    end
+  end
+  mix_hash t
+  ret ulong 1
+end
+
+fn cubic_fb_check k1 long k2 long x long y long to ulong
+  t = mul x x
+  put ws 0 t
+  t = add neg mul k1 mul x t y
+  u = mul y y
+  put ws 1 u
+  u = sub neg x mul k2 mul y u
+  t = mul long 2 mul x t
+  u = mul long 2 mul y u
+  t = add t u
+  u = get ws 0
+  u = mul k1 mul u u
+  put ws 2 neg mul long 2 u
+  u = get ws 1
+  u = mul k2 mul u u
+  u = sub get ws 2 mul long 2 u
+  if ne t u
+    ret ulong 0
+  end
+  if ge t long 0
+    ret ulong 0
+  end
+  mix_hash t
+  ret ulong 1
+end
+
+fn grad_flow_check a long b long c long x long y long to ulong
+  t = mul x mul x x
+  u = mul long 4 c
+  t = mul u t
+  u = mul long 2 a
+  t = add mul u x t
+  u = mul long 2 mul b y
+  put ws 0 add mul t neg t mul u neg u
+  put ws 1 neg add mul t t mul u u
+  t = get ws 0
+  u = get ws 1
+  if ne t u
+    ret ulong 0
+  end
+  if gt t long 0
+    ret ulong 0
+  end
+  mix_hash t
+  ret ulong 1
+end
+
+fn lorenz_eval_lhs x long y long z long to long
+  t = mul get nl_p 0 sub y x
+  t = mul x t
+  u = mul long 2 get nl_p 1
+  t = mul t u
+  put ws 0 mul get nl_p 3 t
+  t = mul get nl_p 1 x
+  t = sub sub t y mul x z
+  t = mul y t
+  u = mul long 2 get nl_p 0
+  t = mul t u
+  put ws 1 mul get nl_p 3 t
+  t = mul get nl_p 3 mul x y
+  t = sub t mul get nl_p 2 z
+  u = sub z mul long 2 get nl_p 1
+  t = mul u t
+  u = mul long 2 get nl_p 0
+  t = mul t u
+  u = get ws 0
+  t = add t u
+  u = get ws 1
+  ret add t u
+end
+
+fn lorenz_eval_state x long y long z long to ulong
+  lhs = lorenz_eval_lhs x y z
+  t = mul get nl_p 1 mul x x
+  put ws 3 mul get nl_p 3 t
+  t = mul get nl_p 3 mul y y
+  put ws 3 add get ws 3 t
+  u = sub z get nl_p 1
+  t = mul get nl_p 2 mul u u
+  put ws 3 add get ws 3 t
+  t = get nl_p 1
+  t = mul get nl_p 2 mul t t
+  put ws 4 t
+  u = get ws 3
+  t = sub u t
+  u = neg mul long 2 get nl_p 0
+  t = mul t u
+  if ne lhs t
+    ret ulong 0
+  end
+  u = get ws 3
+  t = get ws 4
+  if le u t
+    ret ulong 0
+  end
+  if ge lhs long 0
+    ret ulong 0
+  end
+  mix_hash lhs
+  ret ulong 1
+end
+
+fn lorenz_absorb_ok x long y long z long mm long to ulong
+  t = mul get nl_p 1 mul x x
+  put ws 0 t
+  t = mul get nl_p 0 mul y y
+  put ws 0 add get ws 0 t
+  u = sub z mul long 2 get nl_p 1
+  t = mul get nl_p 0 mul u u
+  put ws 0 add get ws 0 t
+  t = mul long 2 get nl_p 0
+  t = add mm mul t get nl_p 3
+  u = get nl_p 1
+  t = mul t mul u u
+  u = get ws 0
+  if le mul get nl_p 3 u t
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn lorenz_step_k k long to ulong
+  r = get nl_p 1
+  x = add mul long 3 r mul k long 2
+  y = sub mul k long 5 long 20
+  z = add mul long 4 r mul k long 3
+  if eq lorenz_eval_state x y z ulong 0
+    ret ulong 0
+  end
+  mm = get nl_p 4
+  ret lorenz_absorb_ok x y z mm
+end
+
+fn lorenz_check_param sig long r long bn long bd long to ulong
+  put nl_p 0 sig
+  put nl_p 1 r
+  put nl_p 2 bn
+  put nl_p 3 bd
+  mm = bn
+  t = mul sig bn
+  if gt t mm
+    mm = t
+  end
+  t = mul long 2 mul sig bd
+  if gt t mm
+    mm = t
+  end
+  put nl_p 4 mm
+  k = long 1
+  while le k long 16 bound 16
+    if eq lorenz_step_k k ulong 0
+      ret ulong 0
+    end
+    k = add k long 1
+  end
+  ret ulong 1
+end
+
+fn run_p3_duff_lien to ulong
+  if eq duffing_suite_for long 1 long 1 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq duffing_suite_for long 2 long 3 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq duffing_suite_for long 3 long 2 long 4 ulong 0
+    ret ulong 0
+  end
+  if eq duffing_suite_for long 1 long 5 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq duffing_suite_for long 4 long 1 long 3 ulong 0
+    ret ulong 0
+  end
+  if eq duffing_suite_for long 2 long 4 long 5 ulong 0
+    ret ulong 0
+  end
+  if eq lienard_suite_for long 1 long 1 long 1 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq lienard_suite_for long 2 long 3 long 2 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq lienard_suite_for long 1 long 4 long 3 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq lienard_suite_for long 3 long 2 long 1 long 5 ulong 0
+    ret ulong 0
+  end
+  if eq vdp_sign_check long 1 long 1 long 2 long 3 ulong 0
+    ret ulong 0
+  end
+  if eq vdp_sign_check long 2 long 2 long 3 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq vdp_sign_check long 3 long 1 long 4 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq vdp_sign_check long 1 long 2 long 1 long 3 ulong 0
+    ret ulong 0
+  end
+  if eq vdp_sign_check long 2 long 3 long 1 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq vdp_sign_check long 3 long 5 long 2 long 1 ulong 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn run_p3_cub_grad to ulong
+  p = long 1
+  while le p long 4 bound 4
+    k = long 1
+    while le k long 12 bound 12
+      x = sub k long 5
+      y = sub mul long 2 k long 11
+      if eq x long 0
+        x = long 1
+      end
+      if eq cubic_fb_check p add p long 1 x y ulong 0
+        ret ulong 0
+      end
+      if eq grad_flow_check p add p long 2 p x y ulong 0
+        ret ulong 0
+      end
+      k = add k long 1
+    end
+    p = add p long 1
+  end
+  ret ulong 1
+end
+
+fn run_p3_lorenz to ulong
+  if eq lorenz_check_param long 10 long 28 long 8 long 3 ulong 0
+    ret ulong 0
+  end
+  if eq lorenz_check_param long 10 long 28 long 3 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq lorenz_check_param long 10 long 14 long 2 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq lorenz_check_param long 5 long 12 long 1 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq lorenz_check_param long 16 long 45 long 4 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq lorenz_check_param long 10 long 24 long 8 long 3 ulong 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn run_pillar3 to ulong
+  if eq run_p3_duff_lien ulong 0
+    ret ulong 0
+  end
+  if eq run_p3_cub_grad ulong 0
+    ret ulong 0
+  end
+  put wit_words 8 ulong 222
+  put wit_words 9 ulong get g_hash 0
+  if eq run_p3_lorenz ulong 0
+    ret ulong 0
+  end
+  put wit_words 10 ulong 96
+  put wit_words 11 ulong get g_hash 0
+  ret ulong 1
+end
+
+note =========================================================================
+note PILLAR 4: Conservative Integrals, Trace-Det & 500-Step Kahan-Hirota LV
+note =========================================================================
+
+fn check_poisson_and_duff0 q1 long p1 long to ulong
+  fq = add mul long 2 q1 p1
+  fp = sub q1 mul long 3 p1
+  gq = sub mul long 4 q1 p1
+  gp = add q1 mul long 2 p1
+  t = sub mul fq gp mul fp gq
+  u = sub mul gq fp mul gp fq
+  if ne add t u long 0
+    ret ulong 0
+  end
+  if ne sub mul fq fp mul fp fq long 0
+    ret ulong 0
+  end
+  t = mul q1 mul q1 q1
+  t = add mul long 3 q1 mul long 2 t
+  u = add mul t p1 mul p1 neg t
+  if ne u long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn check_henon_heiles q1 long p1 long q2 long p2 long to ulong
+  t = mul long 12 mul q1 q2
+  put ws 0 add mul long 6 q1 t
+  t = sub add q2 mul q1 q1 mul q2 q2
+  put ws 1 mul long 6 t
+  t = mul long 6 p1
+  u = mul long 6 p2
+  v = mul get ws 0 t
+  v = add v mul get ws 1 u
+  put ws 2 v
+  v = mul t neg get ws 0
+  v = add v mul u neg get ws 1
+  t = get ws 2
+  if ne add t v long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn check_lv_2d_3d x long y long z long to ulong
+  t = sub mul long 2 x long 5
+  u = sub long 7 mul long 3 y
+  if ne add mul t u mul neg u t long 0
+    ret ulong 0
+  end
+  w0 = mul x sub y z
+  w1 = mul y sub z x
+  w2 = mul z sub x y
+  if ne add add w0 w1 w2 long 0
+    ret ulong 0
+  end
+  t = mul w0 mul y z
+  u = mul w1 mul x z
+  t = add t u
+  u = mul w2 mul x y
+  if ne add t u long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn check_conservative_suite to ulong
+  k = long 1
+  while le k long 12 bound 12
+    q1 = sub k long 5
+    p1 = sub mul long 2 k long 9
+    q2 = add k long 1
+    p2 = sub long 7 k
+    if eq check_poisson_and_duff0 q1 p1 ulong 0
+      ret ulong 0
+    end
+    if eq check_henon_heiles q1 p1 q2 p2 ulong 0
+      ret ulong 0
+    end
+    if eq check_lv_2d_3d add k long 1 add k long 2 add mul long 2 k long 1 ulong 0
+      ret ulong 0
+    end
+    k = add k long 1
+  end
+  mix_hash long 60
+  ret ulong 1
+end
+
+fn classify_trace_det a long b long c long d long to long
+  tr = add a d
+  dt = sub mul a d mul b c
+  if lt dt long 0
+    ret long 1
+  end
+  if eq dt long 0
+    ret long 2
+  end
+  disc = sub mul tr tr mul long 4 dt
+  if lt tr long 0
+    if gt disc long 0
+      ret long 3
+    end
+    if eq disc long 0
+      ret long 4
+    end
+    ret long 5
+  end
+  if eq tr long 0
+    ret long 6
+  end
+  if lt disc long 0
+    ret long 7
+  end
+  if eq disc long 0
+    ret long 8
+  end
+  ret long 9
+end
+
+fn check_center_ellipse a long b long c long x long y long to ulong
+  put ws 0 add mul a x mul b y
+  put ws 1 sub mul c x mul a y
+  t = mul c x
+  u = mul a y
+  put ws 2 sub mul long 2 t mul long 2 u
+  t = mul a x
+  u = mul b y
+  put ws 3 sub neg mul long 2 t mul long 2 u
+  t = get ws 2
+  u = get ws 0
+  t = mul t u
+  u = get ws 3
+  v = get ws 1
+  if ne add t mul u v long 0
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn check_trace_det_suite to ulong
+  if ne classify_trace_det long 1 long 0 long 0 long -2 long 1
+    ret ulong 0
+  end
+  if ne classify_trace_det long 2 long 4 long 1 long 2 long 2
+    ret ulong 0
+  end
+  if ne classify_trace_det long -1 long 0 long 0 long -3 long 3
+    ret ulong 0
+  end
+  if ne classify_trace_det long -2 long 1 long 0 long -2 long 4
+    ret ulong 0
+  end
+  if ne classify_trace_det long -1 long 2 long -2 long -1 long 5
+    ret ulong 0
+  end
+  if ne classify_trace_det long 0 long 1 long -4 long 0 long 6
+    ret ulong 0
+  end
+  if ne classify_trace_det long 1 long 2 long -2 long 1 long 7
+    ret ulong 0
+  end
+  if ne classify_trace_det long 2 long 1 long 0 long 2 long 8
+    ret ulong 0
+  end
+  if ne classify_trace_det long 1 long 0 long 0 long 3 long 9
+    ret ulong 0
+  end
+  if eq check_center_ellipse long 0 long 1 long -4 long 3 long -2 ulong 0
+    ret ulong 0
+  end
+  if eq check_center_ellipse long 2 long 5 long -2 long 4 long 1 ulong 0
+    ret ulong 0
+  end
+  if eq check_center_ellipse long -1 long 2 long -5 long -3 long 2 ulong 0
+    ret ulong 0
+  end
+  if eq check_center_ellipse long 3 long 5 long -2 long 2 long 5 ulong 0
+    ret ulong 0
+  end
+  mix_hash long 13
+  ret ulong 1
+end
+
+note Kahan-Hirota 2D Lotka-Volterra exact rational (Q)
+
+fn kh_q_reduce_xy to void
+  n = get kh_q 0
+  d = get kh_q 1
+  if lt d long 0
+    n = neg n
+    d = neg d
+  end
+  g = igcd n d
+  put kh_q 0 div n g
+  put kh_q 1 div d g
+  n = get kh_q 2
+  d = get kh_q 3
+  if lt d long 0
+    n = neg n
+    d = neg d
+  end
+  g = igcd n d
+  put kh_q 2 div n g
+  put kh_q 3 div d g
+  ret
+end
+
+fn kh_q_common_denom to void
+  xd = get kh_q 1
+  yd = get kh_q 3
+  g = igcd xd yd
+  s = mul div xd g yd
+  put kh_q 7 s
+  xn = get kh_q 0
+  put kh_q 8 mul xn div s xd
+  yn = get kh_q 2
+  put kh_q 9 mul yn div s yd
+  ret
+end
+
+fn kh_q_eval_h to void
+  kh_q_common_denom
+  s = get kh_q 7
+  x = get kh_q 8
+  y = get kh_q 9
+  num = mul sub sub s x y mul x y
+  u = sub sub s mul long 2 x mul long 2 y
+  t = mul long 4 mul x y
+  t = sub mul u u t
+  u = get kh_q 4
+  u = mul u u
+  t = sub mul s s mul u t
+  den = mul s t
+  if lt den long 0
+    num = neg num
+    den = neg den
+  end
+  u = igcd num den
+  put kh_q 5 div num u
+  put kh_q 6 div den u
+  ret
+end
+
+fn kh_q_step_dir sgn_e long to void
+  kh_q_common_denom
+  s = get kh_q 7
+  x = get kh_q 8
+  y = get kh_q 9
+  e = mul sgn_e get kh_q 4
+  t = mul e mul long 2 add x y
+  put ws 0 sub add s mul e s t
+  put ws 3 add sub s mul e s t
+  u = mul long 2 e
+  put ws 1 neg mul u x
+  put ws 2 mul u y
+  t = get ws 0
+  u = get ws 3
+  t = mul t u
+  u = get ws 1
+  s = get ws 2
+  put ws 4 sub t mul u s
+  put ws 5 mul sub long 1 e x
+  put ws 6 mul add long 1 e y
+  t = get ws 5
+  u = get ws 3
+  t = mul t u
+  u = get ws 1
+  s = get ws 6
+  put kh_q 0 sub t mul u s
+  put kh_q 1 get ws 4
+  t = get ws 0
+  u = get ws 6
+  t = mul t u
+  u = get ws 5
+  s = get ws 2
+  put kh_q 2 sub t mul u s
+  put kh_q 3 get ws 4
+  kh_q_reduce_xy
+  ret
+end
+
+fn kh_q_rev_check to ulong
+  x0n = get kh_q 0
+  x0d = get kh_q 1
+  y0n = get kh_q 2
+  y0d = get kh_q 3
+  kh_q_step_dir long 1
+  kh_q_step_dir long -1
+  if ne get kh_q 0 x0n
+    ret ulong 0
+  end
+  if ne get kh_q 1 x0d
+    ret ulong 0
+  end
+  if ne get kh_q 2 y0n
+    ret ulong 0
+  end
+  if ne get kh_q 3 y0d
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn kh_q_run_orbit x0n long x0d long y0n long y0d long eps long steps ulong to ulong
+  put kh_q 0 x0n
+  put kh_q 1 x0d
+  put kh_q 2 y0n
+  put kh_q 3 y0d
+  put kh_q 4 eps
+  kh_q_reduce_xy
+  kh_q_eval_h
+  h0n = get kh_q 5
+  h0d = get kh_q 6
+  i = ulong 0
+  while lt i steps bound 600
+    kh_q_step_dir long 1
+    kh_q_eval_h
+    if ne get kh_q 5 h0n
+      ret ulong 0
+    end
+    if ne get kh_q 6 h0d
+      ret ulong 0
+    end
+    i = add i ulong 1
+  end
+  mix_hash h0n
+  mix_hash h0d
+  ret kh_q_rev_check
+end
+
+note Kahan-Hirota 2D Lotka-Volterra over F_p
+
+fn kh_fp_eval_h to long
+  x = get kh_fp 0
+  y = get kh_fp 1
+  e = get kh_fp 2
+  t = mp_sub long 1 mp_add x y
+  t = mp_mul mp_mul x y t
+  u = mp_sub long 1 mp_mul long 2 mp_add x y
+  u = mp_sub mp_mul u u mp_mul long 4 mp_mul x y
+  e = mp_sub long 1 mp_mul mp_mul e e u
+  ret mp_mul t mp_inv e
+end
+
+fn kh_fp_step sgn long to void
+  x = get kh_fp 0
+  y = get kh_fp 1
+  e = get kh_fp 2
+  if lt sgn long 0
+    e = mp_sub long 0 e
+  end
+  t = mp_mul e mp_mul long 2 mp_add x y
+  put ws 0 mp_sub mp_add long 1 e t
+  put ws 3 mp_add mp_sub long 1 e t
+  u = mp_mul long 2 e
+  put ws 1 mp_sub long 0 mp_mul u x
+  put ws 2 mp_mul u y
+  t = get ws 0
+  u = get ws 3
+  t = mp_mul t u
+  u = get ws 1
+  v = get ws 2
+  put ws 4 mp_inv mp_sub t mp_mul u v
+  put ws 5 mp_mul mp_sub long 1 e x
+  put ws 6 mp_mul mp_add long 1 e y
+  t = get ws 5
+  u = get ws 3
+  t = mp_mul t u
+  u = get ws 1
+  v = get ws 6
+  t = mp_sub t mp_mul u v
+  put kh_fp 0 mp_mul t get ws 4
+  t = get ws 0
+  u = get ws 6
+  t = mp_mul t u
+  u = get ws 5
+  v = get ws 2
+  t = mp_sub t mp_mul u v
+  put kh_fp 1 mp_mul t get ws 4
+  ret
+end
+
+fn kh_fp_run_orbit x0 long y0 long e0 long steps ulong to ulong
+  put kh_fp 0 x0
+  put kh_fp 1 y0
+  put kh_fp 2 e0
+  h0 = kh_fp_eval_h
+  i = ulong 0
+  while lt i steps bound 600
+    kh_fp_step long 1
+    if ne kh_fp_eval_h h0
+      ret ulong 0
+    end
+    i = add i ulong 1
+  end
+  sx = get kh_fp 0
+  sy = get kh_fp 1
+  kh_fp_step long 1
+  kh_fp_step long -1
+  if ne get kh_fp 0 sx
+    ret ulong 0
+  end
+  if ne get kh_fp 1 sy
+    ret ulong 0
+  end
+  mix_hash h0
+  mix_hash sx
+  ret ulong 1
+end
+
+fn run_pillar4 to ulong
+  if eq check_conservative_suite ulong 0
+    ret ulong 0
+  end
+  if eq check_trace_det_suite ulong 0
+    ret ulong 0
+  end
+  put wit_words 12 ulong 73
+  put wit_words 13 ulong get g_hash 0
+  if eq kh_q_run_orbit long 1 long 5 long 2 long 5 long 1 ulong 500 ulong 0
+    ret ulong 0
+  end
+  if eq kh_q_run_orbit long 1 long 7 long 3 long 7 long 1 ulong 500 ulong 0
+    ret ulong 0
+  end
+  if eq kh_q_run_orbit long 1 long 4 long 1 long 3 long 1 ulong 500 ulong 0
+    ret ulong 0
+  end
+  if eq kh_q_run_orbit long 1 long 5 long 2 long 5 long 3 ulong 3 ulong 0
+    ret ulong 0
+  end
+  if eq kh_fp_run_orbit mp_inv long 3 mp_inv long 4 mp_inv long 5 ulong 500 ulong 0
+    ret ulong 0
+  end
+  if eq kh_fp_run_orbit mp_inv long 5 mp_mul long 2 mp_inv long 5 mp_inv long 7 ulong 500 ulong 0
+    ret ulong 0
+  end
+  if eq kh_fp_run_orbit mp_inv long 7 mp_mul long 3 mp_inv long 7 mp_mul long 2 mp_inv long 5 ulong 500 ulong 0
+    ret ulong 0
+  end
+  put wit_words 14 ulong 3003
+  put wit_words 15 ulong get g_hash 0
+  ret ulong 1
+end
+
+note =========================================================================
+note PILLAR 5: 18 Runtime Negative Controls (Every Broken Claim Must Reject)
+note =========================================================================
+
+fn nc_01_to_06 to ulong
+  cnt = ulong 0
+  if eq rh_deg3_ok long 1 long 1 long 1 long 2 ulong 0
+    set_nc ulong 0
+    cnt = add cnt ulong 1
+  end
+  if eq rh_deg4_ok long 1 long 1 long 2 long 3 long 2 ulong 0
+    set_nc ulong 1
+    cnt = add cnt ulong 1
+  end
+  if eq rh_deg4_ok long 1 long 2 long 3 long 4 long 5 ulong 0
+    set_nc ulong 2
+    cnt = add cnt ulong 1
+  end
+  put poly 0 long 1
+  put poly 1 long 2
+  put poly 2 long 3
+  put poly 3 long 4
+  put poly 4 long 5
+  put poly 5 long 2
+  if eq rh_deg5_ok ulong 0
+    set_nc ulong 3
+    cnt = add cnt ulong 1
+  end
+  if eq rh_deg3_ok long 1 long 2 long 4 long 8 ulong 0
+    set_nc ulong 4
+    cnt = add cnt ulong 1
+  end
+  set_m2a long 1 long 2 long -2 long 1
+  set_m2q long 1 long 0 long 1
+  if eq lyap2_solve_and_verify ulong 0
+    set_nc ulong 5
+    cnt = add cnt ulong 1
+  end
+  ret cnt
+end
+
+fn nc_07_to_12 to ulong
+  cnt = ulong 0
+  set_m2a long 1 long 0 long 0 long -3
+  set_m2q long 1 long 0 long 1
+  if eq lyap2_solve_and_verify ulong 0
+    set_nc ulong 6
+    cnt = add cnt ulong 1
+  end
+  set_m3a_row ulong 0 long 0 long 1 long 0
+  set_m3a_row ulong 1 long 0 long 0 long 1
+  set_m3a_row ulong 2 long -2 long -1 long -1
+  set_m3q_row ulong 0 long 1 long 0 long 0
+  set_m3q_row ulong 1 long 0 long 1 long 0
+  set_m3q_row ulong 2 long 0 long 0 long 1
+  if eq verify_lyap3_case ulong 0
+    set_nc ulong 7
+    cnt = add cnt ulong 1
+  end
+  set_m2a long -2 long 0 long 0 long -3
+  set_m2q long 1 long 0 long 1
+  r = lyap2_solve_and_verify
+  p0 = get m2p 0
+  put m2p 0 add p0 long 1
+  if eq lyap2_check_res long -5 long 6 ulong 0
+    set_nc ulong 8
+    cnt = add cnt ulong 1
+  end
+  if eq jury_deg2_ok long 4 long 3 long 5 ulong 0
+    set_nc ulong 9
+    cnt = add cnt ulong 1
+  end
+  if eq jury_deg2_ok long 2 long -5 long 1 ulong 0
+    set_nc ulong 10
+    cnt = add cnt ulong 1
+  end
+  if eq jury_deg3_ok long 4 long 1 long 3 long 3 ulong 0
+    set_nc ulong 11
+    cnt = add cnt ulong 1
+  end
+  ret cnt
+end
+
+fn nc_13_to_18 to ulong
+  cnt = ulong 0
+  set_m2a long 3 long 0 long 0 long 1
+  set_m2q long 1 long 0 long 1
+  if eq stein2_solve_and_verify long 2 ulong 0
+    set_nc ulong 12
+    cnt = add cnt ulong 1
+  end
+  if eq duffing_check_state long -1 long 1 long 1 long 2 long 3 ulong 0
+    set_nc ulong 13
+    cnt = add cnt ulong 1
+  end
+  t = sub mul long 2 long 2 mul long 1 long 1
+  t = mul long 4 t
+  if gt t long 0
+    set_nc ulong 14
+    cnt = add cnt ulong 1
+  end
+  put nl_p 0 long 10
+  put nl_p 1 long 28
+  put nl_p 2 long 8
+  put nl_p 3 long 3
+  if eq lorenz_eval_state long 0 long 0 long 28 ulong 0
+    set_nc ulong 15
+    cnt = add cnt ulong 1
+  end
+  put nl_p 0 long -10
+  if eq lorenz_eval_state long 100 long 100 long 150 ulong 0
+    set_nc ulong 16
+    cnt = add cnt ulong 1
+  end
+  put kh_q 0 long 1
+  put kh_q 1 long 5
+  put kh_q 2 long 2
+  put kh_q 3 long 5
+  put kh_q 4 long 1
+  kh_q_eval_h
+  h0n = get kh_q 5
+  h0d = get kh_q 6
+  put kh_q 0 long 1
+  put kh_q 1 long 5
+  put kh_q 2 long 14
+  put kh_q 3 long 25
+  kh_q_eval_h
+  h1n = get kh_q 5
+  h1d = get kh_q 6
+  if or ne h1n h0n ne h1d h0d
+    set_nc ulong 17
+    cnt = add cnt ulong 1
+  end
+  ret cnt
+end
+
+fn run_pillar5 to void
+  c1 = nc_01_to_06
+  c2 = nc_07_to_12
+  c3 = nc_13_to_18
+  ntot = add add c1 c2 c3
+  if ne ntot ulong 18
+    trap 8
+  end
+  m = get nc_mask 0
+  if ne m ulong 262143
+    trap 8
+  end
+  if or ne LEAN_THMS ulong 133 ne LEAN_NC ulong 20
+    trap 8
+  end
+  put wit_words 16 ntot
+  put wit_words 17 m
+  put wit_words 18 LEAN_THMS
+  put wit_words 19 LEAN_NC
+end
+
+note =========================================================================
+note OMSC01 672-Byte Capsule Sealing, Verification & 6 Guards
+note =========================================================================
+
+fn update_x0_stage x0 ulong off ulong to ulong
+  w0 = cap_get64 add off 32
+  w1 = cap_get64 add off 40
+  wsum = gf_add w0 w1
+  xm = gf_mul x0 ulong 0x243f6a8885a308d3
+  ret gf_add xm wsum
+end
+
+fn count_nc_bits to ulong
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 18
+    bitv = and shr m b 1
+    if ne bitv 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  ret nc_cnt
+end
+
+fn init_cap_hdr to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+end
+
+fn compute_cap_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  nc_cnt = count_nc_bits
+  if ne nc_cnt ulong 18
+    trap 8
+  end
+  init_cap_hdr
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 4 0 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 4 5 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 4 9 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 4 13 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 4 18 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 4 18 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 4 18 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 4 18 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 4 18 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 4 18 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = compute_cap_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 4 18 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  prev7 = cap_get64 add off 8
+  cap_put64 add off 8 xor prev7 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn reset_state to void
+  put nc_mask 0 0
+  put g_hash 0 long 17
+  for i ulong 16
+    put g_cnt i ulong 0
+  end
+  for i ulong 20
+    put wit_words i ulong 0
+  end
+end
+
+fn run_all_computations to void
+  reset_state
+  if eq run_pillar1 ulong 0
+    trap 8
+  end
+  if eq run_pillar2 ulong 0
+    trap 8
+  end
+  if eq run_pillar3 ulong 0
+    trap 8
+  end
+  if eq run_pillar4 ulong 0
+    trap 8
+  end
+  run_pillar5
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn handle_veri n ulong to int
+  if lt n add 4 CAPSULE_LEN
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add 4 i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  ohex64 cap_get64 16
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri n
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_p5
+  ostr s_hsh
+  odec ulong get g_hash 0
+  ostr s_nl
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

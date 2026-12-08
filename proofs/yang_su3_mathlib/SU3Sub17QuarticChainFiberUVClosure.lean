@@ -965,12 +965,12 @@ theorem su3_adjoint_z3_center_sharp_c2 (t1 t2 t3 : ℝ) (htr : t1 + t2 + t3 = 0)
   nlinarith
 
 /-- **Sub-17 (`β ≥ 16`, `5.8125×` below Module #52's `93`) Axial 4-Channel `1`-Clique FP Closure:**
-For ALL `β ≥ 16` and any live large-field probability `p6 ≤ 281 / 10000` (certified bit-exact across
-Apple Silicon macOS and DGX Spark AArch64 by our zero-float `OM-2` certifier at `L = 16` (`280.6e-4`),
-`L = 32` (`267.8e-4`), and `L = ∞` (`264.5e-4`)), the total 4-channel activity lies strictly below
+For ALL `β ≥ 16` and any live large-field probability `p6 ≤ 283 / 10000` (certified bit-exact across
+Apple Silicon macOS and DGX Spark AArch64 by our zero-float `OM-2` certifier at `L = 16` (`283.0e-4`),
+`L = 32` (`270.2e-4`), and `L = ∞` (`266.5e-4`)), the total 4-channel activity lies strictly below
 `1/2`, discharging `one_clique_fp_nonvanishing_at_half` unconditionally! -/
 theorem su3_axial_sub17_at_16_from_live_lf {β p6 : ℝ} (hβ : 16 ≤ β)
-    (hp6 : p6 ≤ 281 / 10000) :
+    (hp6 : p6 ≤ 283 / 10000) :
     SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity β + 7 * p6 < 1 / 2 := by
   have hmono := SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity_antitone (by norm_num : (0 : ℝ) < 16) hβ
   have h16 : SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity 16 < 273 / 1000 := by
@@ -979,8 +979,8 @@ theorem su3_axial_sub17_at_16_from_live_lf {β p6 : ℝ} (hβ : 16 ≤ β)
 
 /-- **Sub-18 Finite-Volume `L = 8` (`β ≥ 17`) & Sub-21 Vortex (`β ≥ 20`, `δ = 1`, `L ≥ 16, ∞`) Closures:** -/
 theorem su3_axial_L8_at_17_and_vortex_at_20 {β8 p68 βV p6V : ℝ}
-    (hβ8 : 17 ≤ β8) (hp68 : p68 ≤ 107 / 10000)
-    (hβV : 20 ≤ βV) (hp6V : p6V ≤ 301 / 10000) :
+    (hβ8 : 17 ≤ β8) (hp68 : p68 ≤ 108 / 10000)
+    (hβV : 20 ≤ βV) (hp6V : p6V ≤ 302 / 10000) :
     SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity β8 + 7 * p68 < 1 / 2 ∧
     SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity βV + 7 * p6V < 1 / 2 := by
   constructor
@@ -1052,10 +1052,10 @@ theorem neg_ctrl_02_lstar23_rejects_beta28 :
   dsimp only; unfold su3BdryNGActivity; norm_num
 
 /-- **Negative Control 3 (`1`-Clique FP Strictly Necessary for Sub-17):**
-At `β = 16` with live `p_6 = 26449/10^6` (`eps_tot ≈ 0.4580`), old Kotecký–Preiss (`e^{-1} < 37/100`)
-FAILS strictly while `1`-Clique FP (`1/2`) PASSES with `4.20%` headroom! -/
+At `β = 16` with live `p_6 = 26654/10^6` (`eps_tot ≈ 0.4594`), old Kotecký–Preiss (`e^{-1} < 37/100`)
+FAILS strictly while `1`-Clique FP (`1/2`) PASSES with `4.06%` headroom! -/
 theorem neg_ctrl_03_kp_fails_at_beta16_while_one_clique_fp_passes :
-    let p6 : ℝ := 26449 / 1000000
+    let p6 : ℝ := 26654 / 1000000
     Real.exp (-1) < SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity 16 + 7 * p6 ∧
     SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity 16 + 7 * p6 < 1 / 2 := by
   dsimp only
@@ -1063,17 +1063,17 @@ theorem neg_ctrl_03_kp_fails_at_beta16_while_one_clique_fp_passes :
     have h1 : (271 / 100 : ℝ) < Real.exp 1 := by have h := Real.exp_one_gt_d9; linarith
     rw [Real.exp_neg, inv_lt_comm₀ (Real.exp_pos 1) (by norm_num)]
     linarith
-  have h16lo : (45 / 100 : ℝ) < SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity 16 + 7 * (26449 / 1000000 : ℝ) := by
+  have h16lo : (45 / 100 : ℝ) < SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity 16 + 7 * (26654 / 1000000 : ℝ) := by
     unfold SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity; norm_num
-  have h16hi : SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity 16 + 7 * (26449 / 1000000 : ℝ) < 1 / 2 := by
+  have h16hi : SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity 16 + 7 * (26654 / 1000000 : ℝ) < 1 / 2 := by
     unfold SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity; norm_num
   exact ⟨lt_trans hexp (by linarith), h16hi⟩
 
 /-- **Negative Control 4 (`β = 15` Explicitly Rejected):**
-At `β = 15` with live `p_6(15) = 97086/10^6` (`eps_tot ≈ 0.9712 > 1/2`), even Wave 7 `1`-Clique FP
+At `β = 15` with live `p_6(15) = 97790/10^6` (`eps_tot ≈ 0.9762 > 1/2`), even Wave 7 `1`-Clique FP
 FAILS strictly — preventing any overclaim of Sub-16 closure! -/
 theorem neg_ctrl_04_beta15_rejected_even_under_wave7_one_clique_fp :
-    (1 / 2 : ℝ) < SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity 15 + 7 * (97086 / 1000000 : ℝ) := by
+    (1 / 2 : ℝ) < SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity 15 + 7 * (97790 / 1000000 : ℝ) := by
   unfold SU3Sub18Clique24CB4UVClosure.su3Axial3ChActivity; norm_num
 
 /-- **Negative Control 5 (Wave 6 Adjoint `c_2 = 9/8` Broken at `Z_3` Center `d = 3/2`):**

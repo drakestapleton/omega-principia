@@ -6,9 +6,10 @@
 
   Model-to-system link:
     Exact integer invariants matching `src/omsci_lhc_v2_digital_twin.om`, `src/omsci_lhc_v2_20core.om`,
-    and `src/omsci_lhc_v2_gb10_1pflop.om` (verified 2026-12-08).
+    `src/omsci_lhc_v2_gb10_1pflop.om`, `src/omsci_lhc_v2_evidence_seal.om`, and
+    `src/omsci_lhc_v2_digital_twin_publish.om` (verified 2026-12-08).
 
-  20 Theorems (13 universal positive invariants + 7 broken-model negative controls):
+  24 Theorems (16 universal positive invariants + 8 broken-model negative controls) + 3 helper lemmas:
     1.  glauber_eccentricity_sq_le_one
     2.  bdmps_raa_strictly_monotone_in_energy_loss
     3.  quarkonium_sequential_melting_order
@@ -29,6 +30,10 @@
    18.  neg_ctrl_proton_pz_imbalance_destroys_zh_recoil_identity
    19.  neg_ctrl_proton_pz_concrete_shift_nonzero
    20.  neg_ctrl_coulomb_only_and_qed_sign_refuted_by_cms
+   21.  omev01_bundle_exact_length_and_word_count
+   22.  omev01_goldilocks_horner_sensitivity
+   23.  omev01_dynamic_decimal_roundtrip
+   24.  neg_ctrl_broken_digest_and_hardcoded_publisher_refuted
 
   Zero sorry, zero native_decide, strictly standard core axioms.
 -/
@@ -341,7 +346,106 @@ theorem neg_ctrl_coulomb_only_and_qed_sign_refuted_by_cms :
     (816 < 1180 ∧ 1180 < 2129) := by
   decide
 
--- Axiom audit for every theorem and helper lemma (23/23, strictly core axioms, 0 sorryAx, 0 native_decide)
+-- ============================================================================
+-- 21. OMEV01 Multi-Evidence Bundle Exact Length & Word Count (672 + 640 = 1312 B)
+-- ============================================================================
+
+def omscCapsuleLen : Nat := 672
+def omevWordCount : Nat := 80
+def omevPacketLen : Nat := omevWordCount * 8
+def sealedBundleLen : Nat := omscCapsuleLen + omevPacketLen
+
+theorem omev01_bundle_exact_length_and_word_count :
+    omevPacketLen = 640 ∧
+    sealedBundleLen = 1312 ∧
+    (∀ n : Nat, (n < sealedBundleLen ∨ n > sealedBundleLen) → n ≠ sealedBundleLen) := by
+  refine ⟨by decide, by decide, ?_⟩
+  intro n h
+  omega
+
+-- ============================================================================
+-- 22. OMEV01 Goldilocks F_p Horner Checksum Universal Single-Word Sensitivity
+-- ============================================================================
+
+theorem omev01_goldilocks_horner_sensitivity (acc probe w1 w2 : Nat)
+    (hw1 : w1 < goldilocksP) (hw2 : w2 < goldilocksP) (hne : w1 ≠ w2) :
+    (acc * probe + w1) % goldilocksP ≠ (acc * probe + w2) % goldilocksP := by
+  intro heq
+  have hp : 0 < goldilocksP := by decide
+  have hr : (acc * probe) % goldilocksP < goldilocksP := Nat.mod_lt _ hp
+  have hm1 : (acc * probe + w1) % goldilocksP =
+      ((acc * probe) % goldilocksP + w1) % goldilocksP := by
+    rw [Nat.add_mod, Nat.mod_eq_of_lt hw1]
+  have hm2 : (acc * probe + w2) % goldilocksP =
+      ((acc * probe) % goldilocksP + w2) % goldilocksP := by
+    rw [Nat.add_mod, Nat.mod_eq_of_lt hw2]
+  rw [hm1, hm2] at heq
+  generalize (acc * probe) % goldilocksP = r at hr heq
+  cases Nat.lt_or_ge (r + w1) goldilocksP with
+  | inl h1 =>
+    cases Nat.lt_or_ge (r + w2) goldilocksP with
+    | inl h2 =>
+      rw [Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2] at heq; omega
+    | inr h2 =>
+      have hsub2 : (r + w2) % goldilocksP = r + w2 - goldilocksP := by
+        rw [Nat.mod_eq_sub_mod h2, Nat.mod_eq_of_lt (by omega)]
+      rw [Nat.mod_eq_of_lt h1, hsub2] at heq; omega
+  | inr h1 =>
+    have hsub1 : (r + w1) % goldilocksP = r + w1 - goldilocksP := by
+      rw [Nat.mod_eq_sub_mod h1, Nat.mod_eq_of_lt (by omega)]
+    cases Nat.lt_or_ge (r + w2) goldilocksP with
+    | inl h2 =>
+      rw [hsub1, Nat.mod_eq_of_lt h2] at heq; omega
+    | inr h2 =>
+      have hsub2 : (r + w2) % goldilocksP = r + w2 - goldilocksP := by
+        rw [Nat.mod_eq_sub_mod h2, Nat.mod_eq_of_lt (by omega)]
+      rw [hsub1, hsub2] at heq; omega
+
+-- ============================================================================
+-- 23. Dynamic Fixed-Point Decimal Formatting Faithfulness (Injectivity)
+-- ============================================================================
+
+theorem omev01_dynamic_decimal_roundtrip (scale m1 m2 : Nat)
+    (_hs : 0 < scale) (hne : m1 ≠ m2) :
+    (m1 / scale, m1 % scale) ≠ (m2 / scale, m2 % scale) := by
+  intro heq
+  have hq : m1 / scale = m2 / scale := congrArg Prod.fst heq
+  have hr : m1 % scale = m2 % scale := congrArg Prod.snd heq
+  have h1 : scale * (m1 / scale) + m1 % scale = m1 := Nat.div_add_mod m1 scale
+  have h2 : scale * (m2 / scale) + m2 % scale = m2 := Nat.div_add_mod m2 scale
+  rw [hq, hr] at h1
+  exact hne (h1.symm.trans h2)
+
+-- ============================================================================
+-- 24. BROKEN-MODEL CONTROL 8: Broken Digest Verifier & Hardcoded Publisher Refuted
+-- ============================================================================
+
+def hardcodedPublisher (_sqrtSigma : Nat) : Nat := 412
+def dynamicPublisher (sqrtSigma : Nat) : Nat := sqrtSigma
+
+def strictBundleAccept (len evX0 storedX0 evMac storedMac : Nat) : Bool :=
+  decide (len = sealedBundleLen ∧ evX0 = storedX0 ∧ evMac = storedMac)
+
+def brokenIgnoreDigestAccept (_len _evX0 _storedX0 _evMac _storedMac : Nat) : Bool := true
+
+theorem neg_ctrl_broken_digest_and_hardcoded_publisher_refuted :
+    -- Broken constant publisher is blind to metric mutation (412 -> 419), while dynamic publisher reflects it:
+    hardcodedPublisher 412 = hardcodedPublisher 419 ∧
+    dynamicPublisher 412 ≠ dynamicPublisher 419 ∧
+    -- Strict OMEV01 verifier accepts exact sealed bundle and rejects truncation, trailing byte, bare capsule, and 1-bit digest flip:
+    strictBundleAccept 1312 100 100 200 200 = true ∧
+    strictBundleAccept 1311 100 100 200 200 = false ∧
+    strictBundleAccept 1313 100 100 200 200 = false ∧
+    strictBundleAccept 672 100 100 200 200 = false ∧
+    strictBundleAccept 1312 100 101 200 200 = false ∧
+    strictBundleAccept 1312 100 100 200 201 = false ∧
+    -- Broken verifier that ignores length & digests erroneously accepts forged/tampered bundle:
+    brokenIgnoreDigestAccept 1313 100 101 200 201 = true ∧
+    -- Concrete Goldilocks Horner witness: mutating sqrt_sigma 412 -> 419 changes residue mod goldilocksP:
+    (2611923443488327891 + 412) % goldilocksP ≠ (2611923443488327891 + 419) % goldilocksP := by
+  decide
+
+-- Axiom audit for every theorem and helper lemma (27/27, strictly core axioms, 0 sorryAx, 0 native_decide)
 #print axioms pow6_strict_mono
 #print axioms pow4_strict_mono
 #print axioms int_sq_nonneg
@@ -365,5 +469,9 @@ theorem neg_ctrl_coulomb_only_and_qed_sign_refuted_by_cms :
 #print axioms neg_ctrl_proton_pz_imbalance_destroys_zh_recoil_identity
 #print axioms neg_ctrl_proton_pz_concrete_shift_nonzero
 #print axioms neg_ctrl_coulomb_only_and_qed_sign_refuted_by_cms
+#print axioms omev01_bundle_exact_length_and_word_count
+#print axioms omev01_goldilocks_horner_sensitivity
+#print axioms omev01_dynamic_decimal_roundtrip
+#print axioms neg_ctrl_broken_digest_and_hardcoded_publisher_refuted
 
 end LhcV2DigitalTwin

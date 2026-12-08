@@ -1,0 +1,1296 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Copyright 2026 M. Drake Stapleton (AIEN / Omega)
+note
+note sds_discover_om2.om -- Pure Seeded OM-2 Matched Active vs Random Discovery Engine (EXP-003)
+note Implements Profile TURING-SDS-2026-P1 over 4,317 prefix-free arithmetic SDS rules
+note using exact integer micro-bit split entropy H_2(k_pos / |H_t|) from turing_score.om.
+note Zero C, zero GCC, zero Python, zero floats.
+
+const MAX_ROWS ulong 4096
+const MAX_HYP  ulong 4500
+const BQ_LIMIT ulong 24
+const OP_BUDGET ulong 10000
+
+note Input & output buffers
+global g_ibuf   uchar 65536
+global g_ilen   ulong 1
+global g_ipos   ulong 1
+global g_tok    long  8
+global g_obuf   uchar 8192
+global g_olen   ulong 1
+global g_tmp    uchar 32
+
+note Dataset arrays (D_discover, max 4096 rows)
+global d_cnt    ulong 1
+global d_idx    ulong 4096
+global d_v      ulong 4096
+global d_k      ulong 4096
+global d_lam    long  4096
+global d_expg   ulong 4096
+global d_rank   ulong 4096
+global d_y      ulong 4096
+global d_mask   ulong 4096
+
+note Per-instance scratch & op counter
+global g_ops    ulong 1
+global g_maxops ulong 1
+global g_s      ulong 1
+global g_P      ulong 1
+global g_N      ulong 1
+global g_Z      ulong 1
+global g_npar   ulong 1
+global g_Mall   ulong 1
+global g_np_cnt ulong 1
+global g_np_p   ulong 16
+global g_np_e   ulong 16
+global g_ep_cnt ulong 1
+global g_ep_p   ulong 16
+global g_ep_a   ulong 16
+global g_ep_pw  ulong 16
+
+note Hypothesis pool (4,317 rules)
+global h_cnt    ulong 1
+global h_kind   uchar 4500
+global h_a      uchar 4500
+global h_b      uchar 4500
+global h_c      uchar 4500
+global h_d      uchar 4500
+global h_bits   uchar 4500
+global h_err    ulong 4500
+global h_tp     ulong 4500
+global h_fp     ulong 4500
+global h_fn     ulong 4500
+global h_tn     ulong 4500
+global h_in_fr  uchar 4500
+
+note Query tracking (24 queries per arm)
+global q_used   uchar 4096
+global q_list   ulong 32
+global g_rng    ulong 1
+global g_u128   ulong 10
+global g_best   ulong 8
+
+text s_hdr     "# sds_discover_om2 (Profile TURING-SDS-2026-P1, Pure Seeded OM-2)\n"
+text s_loaded  "LOADED rows="
+text s_maxops  " max_ops="
+text s_hyps    " hypotheses="
+text s_arm_a   "\n=== ARM_A ACTIVE_EXPERIMENT_SELECTOR (B_q=24) ===\n"
+text s_arm_b   "\n=== ARM_B RANDOM_EXPERIMENT_CHOOSER (B_q=24, seed=0x5344533230323601) ===\n"
+text s_qstep   "QUERY step="
+text s_idx     " idx="
+text s_v       " v="
+text s_k       " k="
+text s_lam     " lam="
+text s_expg    " exp_g="
+text s_kpos    " k_pos="
+text s_mtot    " m_total="
+text s_ig      " ig_ub="
+text s_y       " y="
+text s_emin    " e_min="
+text s_frsz    " frontier="
+text s_win_a   "WINNER_ACTIVE rule_id="
+text s_win_b   "WINNER_RANDOM rule_id="
+text s_kind    " kind="
+text s_atoms   " atoms="
+text s_lform   " L_formula_bits="
+text s_ltot    " L_total_bits="
+text s_qconf   " q_tp="
+text s_qfp     " q_fp="
+text s_qfn     " q_fn="
+text s_qtn     " q_tn="
+text s_qerr    " q_err="
+text s_tr_a    "DISCOVER_ALL_ACTIVE tp="
+text s_tr_b    "DISCOVER_ALL_RANDOM tp="
+text s_fp      " fp="
+text s_fn      " fn="
+text s_tn      " tn="
+text s_nl      "\n"
+
+note ---- Output helpers ----
+
+fn ob_flush to void
+  n = get g_olen 0
+  if gt n 0
+    off = ulong 0
+    rem_n = n
+    while gt rem_n 0 bound 64
+      w = write int 1 g_obuf off rem_n
+      if le w 0
+        break
+      end
+      uw = ulong w
+      off = add off uw
+      rem_n = sub rem_n uw
+    end
+    put g_olen 0 0
+  end
+end
+
+fn ob_b c uchar to void
+  n = get g_olen 0
+  if ge n 8000
+    ob_flush
+    n = get g_olen 0
+  end
+  if lt n 8192
+    put g_obuf n c
+    put g_olen 0 add n 1
+  end
+end
+
+fn ob_txt s view uchar * to void
+  n = len s
+  for i ulong n bound 256
+    ob_b get s i
+  end
+end
+
+fn ob_u64 v ulong to void
+  if eq v 0
+    ob_b uchar 48
+    ret
+  end
+  x = v
+  k = ulong 0
+  while gt x 0 bound 24
+    d = rem x ulong 10
+    put g_tmp k add uchar 48 uchar d
+    k = add k 1
+    x = div x ulong 10
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ob_b get g_tmp k
+  end
+end
+
+fn ob_i64 v long to void
+  if lt v 0
+    ob_b uchar 45
+    uv = sub ulong 0 bitcast ulong v
+    ob_u64 uv
+  else
+    ob_u64 ulong v
+  end
+end
+
+note ---- Stdin integer parser ----
+
+fn refill_in to ulong
+  nr = read int 0 g_ibuf 0 65536
+  if le nr 0
+    put g_ilen 0 0
+    put g_ipos 0 0
+    ret 0
+  end
+  put g_ilen 0 ulong nr
+  put g_ipos 0 0
+  ret ulong nr
+end
+
+fn next_ch to long
+  p = get g_ipos 0
+  l = get g_ilen 0
+  if ge p l
+    got = refill_in
+    if eq got 0
+      ret long -1
+    end
+    p = ulong 0
+  end
+  c = long get g_ibuf p
+  put g_ipos 0 add p 1
+  ret c
+end
+
+fn is_ws c long to ulong
+  if eq c 32
+    ret 1
+  end
+  if eq c 9
+    ret 1
+  end
+  if eq c 10
+    ret 1
+  end
+  if eq c 13
+    ret 1
+  end
+  ret 0
+end
+
+fn read_int slot ulong to ulong
+  c = next_ch
+  while ge c 0 bound 2048
+    if eq is_ws c 0
+      break
+    end
+    c = next_ch
+  end
+  if lt c 0
+    ret 0
+  end
+  sgn = long 1
+  if eq c 45
+    sgn = long -1
+    c = next_ch
+  end
+  val = long 0
+  while ge c 48 bound 32
+    if gt c 57
+      break
+    end
+    val = add mul val 10 sub c 48
+    c = next_ch
+  end
+  put g_tok slot mul sgn val
+  ret 1
+end
+
+fn load_dataset to ulong
+  cnt = ulong 0
+  while lt cnt MAX_ROWS bound 4096
+    if eq read_int 0 0
+      break
+    end
+    ok = ulong 1
+    for j ulong 6 bound 6
+      if eq read_int add j 1 0
+        ok = ulong 0
+        break
+      end
+    end
+    if eq ok 0
+      break
+    end
+    put d_idx cnt ulong get g_tok 0
+    put d_v cnt ulong get g_tok 1
+    put d_k cnt ulong get g_tok 2
+    put d_lam cnt get g_tok 3
+    put d_expg cnt ulong get g_tok 4
+    put d_rank cnt ulong get g_tok 5
+    put d_y cnt ulong get g_tok 6
+    cnt = add cnt 1
+  end
+  put d_cnt 0 cnt
+  ret cnt
+end
+
+note ---- Exact 128-bit & split-entropy arithmetic (from turing_score.om) ----
+
+fn ty_mul128 a ulong b ulong to void
+  m = ulong 0xffffffff
+  p0 = mul and a m and b m
+  p1 = mul and a m shr b 32
+  p2 = mul shr a 32 and b m
+  mid = add add shr p0 32 and p1 m and p2 m
+  put g_u128 1 or and p0 m shl and mid m 32
+  hi = mul shr a 32 shr b 32
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  put g_u128 0 add hi shr mid 32
+end
+
+fn ty_div128_u64 d ulong to void
+  qlo = ulong 0
+  rhi = ulong 0
+  rlo = ulong 0
+  for i ulong 128
+    bit = ulong 0
+    if lt i 64
+      w = get g_u128 0
+      bit = and shr w sub 63 i 1
+    else
+      w = get g_u128 1
+      bit = and shr w sub 127 i 1
+    end
+    rhi = or shl rhi 1 shr rlo 63
+    rlo = or shl rlo 1 bit
+    qlo = shl qlo 1
+    ge_d = false
+    if gt rhi 0
+      ge_d = true
+    else
+      if ge rlo d
+        ge_d = true
+      end
+    end
+    if ge_d
+      if lt rlo d
+        rhi = sub rhi 1
+      end
+      rlo = sub rlo d
+      qlo = or qlo 1
+    end
+  end
+  put g_u128 3 qlo
+  put g_u128 5 rlo
+end
+
+fn ty_clz64 x ulong to ulong
+  if eq x 0
+    ret 64
+  end
+  n = ulong 0
+  v = x
+  if eq shr v 32 0
+    n = add n 32
+    v = shl v 32
+  end
+  if eq shr v 48 0
+    n = add n 16
+    v = shl v 16
+  end
+  if eq shr v 56 0
+    n = add n 8
+    v = shl v 8
+  end
+  if eq shr v 60 0
+    n = add n 4
+    v = shl v 4
+  end
+  if eq shr v 62 0
+    n = add n 2
+    v = shl v 2
+  end
+  if eq shr v 63 0
+    n = add n 1
+  end
+  ret n
+end
+
+fn ty_log2_q32 x ulong to ulong
+  if eq x 0
+    ret 0
+  end
+  e = sub 63 ty_clz64 x
+  m = ulong 0
+  if le e 62
+    m = shl x sub 62 e
+  else
+    m = shr x 1
+  end
+  frac = ulong 0
+  two = shl ulong 1 63
+  for i ulong 32
+    ty_mul128 m m
+    hi = get g_u128 0
+    lo = get g_u128 1
+    m = or shl hi 2 shr lo 62
+    frac = shl frac 1
+    if ge m two
+      m = shr m 1
+      frac = or frac 1
+    end
+  end
+  ret or shl e 32 frac
+end
+
+fn ty_q32_to_ub v ulong to long
+  ty_mul128 v ulong 1000000
+  hi = get g_u128 0
+  lo = get g_u128 1
+  half = shl ulong 1 31
+  lo2 = add lo half
+  if lt lo2 lo
+    hi = add hi 1
+  end
+  ret long or shl hi 32 shr lo2 32
+end
+
+fn ty_split_ig_ub k ulong m ulong to long
+  if eq m 0
+    ret long 0
+  end
+  if eq k 0
+    ret long 0
+  end
+  if ge k m
+    ret long 0
+  end
+  lm = ty_log2_q32 m
+  ty_mul128 k sub lm ty_log2_q32 k
+  put g_u128 6 get g_u128 0
+  put g_u128 7 get g_u128 1
+  ty_mul128 sub m k sub lm ty_log2_q32 sub m k
+  slo = add get g_u128 7 get g_u128 1
+  shi = add get g_u128 6 get g_u128 0
+  if lt slo get g_u128 7
+    shi = add shi 1
+  end
+  slo2 = add slo shr m 1
+  if lt slo2 slo
+    shi = add shi 1
+  end
+  put g_u128 0 shi
+  put g_u128 1 slo2
+  ty_div128_u64 m
+  ret ty_q32_to_ub get g_u128 3
+end
+
+note ---- Elementary SDS Arithmetic Predicates A0..A15 (op-counted) ----
+
+fn add_ops n ulong to void
+  put g_ops 0 add get g_ops 0 n
+end
+
+fn umin a ulong b ulong to ulong
+  add_ops 1
+  if lt a b
+    ret a
+  end
+  ret b
+end
+
+fn abs_l x long to ulong
+  add_ops 1
+  if lt x 0
+    ret ulong neg x
+  end
+  ret ulong x
+end
+
+fn isqrt_u n ulong to ulong
+  if le n 1
+    add_ops 1
+    ret n
+  end
+  x = n
+  y = div add x 1 2
+  add_ops 3
+  while lt y x bound 100
+    x = y
+    y = div add x div n x 2
+    add_ops 4
+  end
+  ret x
+end
+
+fn is_sc_mod p ulong w ulong to ulong
+  u = w
+  while eq rem u p 0 bound 64
+    u = div u p
+    add_ops 2
+  end
+  if eq u 1
+    add_ops 1
+    ret 1
+  end
+  cur = rem p u
+  tgt = sub u 1
+  add_ops 2
+  for step ulong u bound 600
+    add_ops 2
+    if eq cur tgt
+      ret 1
+    end
+    if eq cur 1
+      ret 0
+    end
+    cur = rem mul cur p u
+  end
+  ret 0
+end
+
+fn factor_npar npar ulong to void
+  x = npar
+  cnt = ulong 0
+  mall = ulong 1
+  d = ulong 2
+  while le mul d d x bound 512
+    add_ops 2
+    if eq rem x d 0
+      vp = ulong 0
+      while eq rem x d 0 bound 64
+        x = div x d
+        vp = add vp 1
+        add_ops 2
+      end
+      if lt cnt 16
+        put g_np_p cnt d
+        put g_np_e cnt vp
+        cnt = add cnt 1
+      end
+      r = div vp 2
+      for j ulong r bound 32
+        mall = mul mall d
+        add_ops 1
+      end
+    end
+    d = add d 1
+  end
+  if gt x 1
+    if lt cnt 16
+      put g_np_p cnt x
+      put g_np_e cnt 1
+      cnt = add cnt 1
+    end
+  end
+  put g_np_cnt 0 cnt
+  put g_Mall 0 mall
+end
+
+fn factor_expg e ulong to void
+  x = e
+  cnt = ulong 0
+  d = ulong 2
+  while le mul d d x bound 512
+    add_ops 2
+    if eq rem x d 0
+      a = ulong 0
+      pw = ulong 1
+      while eq rem x d 0 bound 64
+        x = div x d
+        pw = mul pw d
+        a = add a 1
+        add_ops 3
+      end
+      if lt cnt 16
+        put g_ep_p cnt d
+        put g_ep_a cnt a
+        put g_ep_pw cnt pw
+        cnt = add cnt 1
+      end
+    end
+    d = add d 1
+  end
+  if gt x 1
+    if lt cnt 16
+      put g_ep_p cnt x
+      put g_ep_a cnt 1
+      put g_ep_pw cnt x
+      cnt = add cnt 1
+    end
+  end
+  put g_ep_cnt 0 cnt
+end
+
+fn compute_M_mod w ulong to ulong
+  cnt = get g_np_cnt 0
+  mval = ulong 1
+  for i ulong cnt bound 16
+    vp = get g_np_e i
+    r = div vp 2
+    add_ops 1
+    if gt r 0
+      p = get g_np_p i
+      if eq is_sc_mod p w 1
+        for j ulong r bound 32
+          mval = mul mval p
+          add_ops 1
+        end
+      end
+    end
+  end
+  ret mval
+end
+
+fn all_p_sc_mod w ulong to ulong
+  cnt = get g_np_cnt 0
+  for i ulong cnt bound 16
+    p = get g_np_p i
+    if eq is_sc_mod p w 0
+      ret 0
+    end
+  end
+  ret 1
+end
+
+note Evaluate 1-step Kronecker branch for (q, sgn, v):
+note Returns: 0 = not q-divisible, 1 = q-divisible & odd_lb > Z (and fails),
+note          2 = q-divisible & fails other invariant (odd_lb <= Z), 3 = passes all lvl1 invariants
+fn eval_lvl1_sign_ok q ulong c0 long c1 long to ulong
+  poslb = ulong 0
+  neglb = ulong 0
+  if gt c0 0
+    poslb = add poslb mul sub q 1 ulong c0
+  end
+  if lt c0 0
+    neglb = add neglb mul sub q 1 ulong neg c0
+  end
+  if gt c1 0
+    poslb = add poslb ulong c1
+  end
+  if lt c1 0
+    neglb = add neglb ulong neg c1
+  end
+  add_ops 6
+  if gt poslb get g_P 0
+    ret 0
+  end
+  if gt neglb get g_N 0
+    ret 0
+  end
+  ret 1
+end
+
+fn eval_lvl1_odd_ok q ulong c0 long c1 long k1 ulong to ulong
+  d0 = sub long k1 c0
+  o0 = ulong and d0 1
+  d1 = sub long k1 c1
+  o1 = ulong and d1 1
+  oddlb = add mul sub q 1 o0 o1
+  add_ops 6
+  if gt oddlb get g_Z 0
+    ret 0
+  end
+  ret 1
+end
+
+fn eval_lvl1_branch q ulong sgn long v ulong to ulong
+  sm = mul sgn long get g_Mall 0
+  num = sub long get g_s 0 sm
+  add_ops 3
+  if ne rem num long q 0
+    ret 0
+  end
+  c0 = div num long q
+  c1 = add c0 sm
+  k1 = div v q
+  add_ops 4
+  if eq eval_lvl1_odd_ok q c0 c1 k1 0
+    ret 1
+  end
+  if gt abs_l c0 k1
+    ret 2
+  end
+  if gt abs_l c1 k1
+    ret 2
+  end
+  if eq eval_lvl1_sign_ok q c0 c1 0
+    ret 2
+  end
+  ret 3
+end
+
+fn eval_lvl1_for_q q ulong a ulong v ulong to ulong
+  bits = ulong 0
+  if eq all_p_sc_mod q 0
+    ret 0
+  end
+  r1 = eval_lvl1_branch q 1 v
+  r2 = ulong 0
+  if ne q 2
+    r2 = eval_lvl1_branch q -1 v
+  end
+  if eq add r1 r2 0
+    bits = or bits shl ulong 1 10
+    bits = or bits shl ulong 1 12
+  else
+    all_odd = ulong 1
+    if gt r1 0
+      if ne r1 1
+        all_odd = ulong 0
+      end
+    end
+    if gt r2 0
+      if ne r2 1
+        all_odd = ulong 0
+      end
+    end
+    if eq all_odd 1
+      bits = or bits shl ulong 1 11
+    end
+    any_ok = ulong 0
+    if eq r1 3
+      any_ok = ulong 1
+    end
+    if eq r2 3
+      any_ok = ulong 1
+    end
+    if eq any_ok 0
+      bits = or bits shl ulong 1 12
+    end
+  end
+  if ge a 2
+    if eq all_p_sc_mod mul q q 1
+      bits = or bits shl ulong 1 15
+    end
+  end
+  ret bits
+end
+
+fn eval_lvl1_atoms v ulong to ulong
+  bits = ulong 0
+  ecnt = get g_ep_cnt 0
+  for j ulong ecnt bound 16
+    q = get g_ep_p j
+    a = get g_ep_a j
+    bits = or bits eval_lvl1_for_q q a v
+  end
+  ret bits
+end
+
+fn eval_pp_atoms v ulong to ulong
+  mask = ulong 0
+  te = get g_ep_cnt 0
+  pc = get g_P 0
+  nc = get g_N 0
+  for j ulong te bound 16
+    pw = get g_ep_pw j
+    mpw = compute_M_mod pw
+    if gt mpw 1
+      mask = or mask shl ulong 1 5
+      kpw = div v pw
+      add_ops 3
+      if lt mul 2 kpw mpw
+        mask = or mask shl ulong 1 6
+      end
+      sb = add umin kpw pc umin kpw nc
+      add_ops 2
+      if lt sb mpw
+        mask = or mask shl ulong 1 7
+      end
+    end
+  end
+  ret mask
+end
+
+fn eval_exp_atoms v ulong expg ulong to ulong
+  mask = ulong 0
+  te = get g_ep_cnt 0
+  me = compute_M_mod expg
+  if gt me 1
+    if gt te 0
+      ke = div v expg
+      ht = shl ulong 1 sub te 1
+      lim = mul ht ke
+      add_ops 4
+      if lt mul 2 lim me
+        mask = or mask shl ulong 1 8
+      end
+      sbe = add umin lim get g_P 0 umin lim get g_N 0
+      add_ops 2
+      if lt sbe me
+        mask = or mask shl ulong 1 9
+      end
+    end
+  end
+  ret mask
+end
+
+fn eval_basic_atoms v ulong expg ulong to ulong
+  mask = ulong 0
+  mall = get g_Mall 0
+  te = get g_ep_cnt 0
+  ke = div v expg
+  add_ops 3
+  if gt mall 1
+    mask = or mask shl ulong 1 1
+    if eq mul mall mall get g_npar 0
+      mask = or mask shl ulong 1 0
+    end
+    if lt mul get g_Z 0 2 v
+      mask = or mask shl ulong 1 13
+    end
+    if ge mall mul 2 ke
+      mask = or mask shl ulong 1 14
+    end
+  end
+  if eq expg v
+    mask = or mask shl ulong 1 2
+  end
+  if eq te 1
+    mask = or mask shl ulong 1 3
+  end
+  if le te 2
+    mask = or mask shl ulong 1 4
+  end
+  ret mask
+end
+
+fn eval_atoms_row v ulong k ulong lam long expg ulong to ulong
+  put g_ops 0 0
+  npar = ulong sub long k lam
+  s2 = ulong add long k mul long sub v 1 lam
+  s = isqrt_u s2
+  add_ops 10
+  put g_npar 0 npar
+  put g_s 0 s
+  put g_P 0 div add k s 2
+  put g_N 0 div sub k s 2
+  put g_Z 0 sub v k
+  factor_npar npar
+  factor_expg expg
+  mask = eval_basic_atoms v expg
+  mask = or mask eval_pp_atoms v
+  mask = or mask eval_exp_atoms v expg
+  if eq and mask 1 1
+    mask = or mask eval_lvl1_atoms v
+  end
+  opcnt = get g_ops 0
+  if gt opcnt get g_maxops 0
+    put g_maxops 0 opcnt
+  end
+  ret mask
+end
+
+note ---- Hypothesis Pool Generation (4,317 canonical prefix-free rules) ----
+
+fn add_hyp kind ulong a ulong b ulong c ulong d ulong bits ulong to void
+  idx = get h_cnt 0
+  if lt idx MAX_HYP
+    put h_kind idx uchar kind
+    put h_a idx uchar a
+    put h_b idx uchar b
+    put h_c idx uchar c
+    put h_d idx uchar d
+    put h_bits idx uchar bits
+    put h_cnt 0 add idx 1
+  end
+end
+
+fn build_hyp_pool to void
+  put h_cnt 0 0
+  note Kind 0: CONST_FALSE (2 bits)
+  add_hyp 0 0 0 0 0 2
+  note Kind 1: ATOM (6 bits)
+  for a ulong 16
+    add_hyp 1 a 0 0 0 6
+  end
+  note Kind 2: OR2 (11 bits)
+  for a ulong 16
+    for b ulong 16
+      if gt b a
+        add_hyp 2 a b 0 0 11
+      end
+    end
+  end
+  note Kind 3: AND2 (11 bits)
+  for a ulong 16
+    for b ulong 16
+      if gt b a
+        add_hyp 3 a b 0 0 11
+      end
+    end
+  end
+  note Kind 4: OR3 (15 bits)
+  for a ulong 16
+    for b ulong 16
+      if gt b a
+        for c ulong 16
+          if gt c b
+            add_hyp 4 a b c 0 15
+          end
+        end
+      end
+    end
+  end
+  note Kind 5: AND2_OR1 (a & b) | c (16 bits)
+  for a ulong 16
+    for b ulong 16
+      if gt b a
+        for c ulong 16
+          if ne c a
+            if ne c b
+              add_hyp 5 a b c 0 16
+            end
+          end
+        end
+      end
+    end
+  end
+  note Kind 6: OR4 (20 bits)
+  for a ulong 16
+    for b ulong 16
+      if gt b a
+        for c ulong 16
+          if gt c b
+            for d ulong 16
+              if gt d c
+                add_hyp 6 a b c d 20
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+fn eval_hyp r ulong mask ulong to ulong
+  k = ulong get h_kind r
+  if eq k 0
+    ret 0
+  end
+  ia = ulong get h_a r
+  ba = and shr mask ia 1
+  if eq k 1
+    ret ba
+  end
+  ib = ulong get h_b r
+  bb = and shr mask ib 1
+  if eq k 2
+    ret or ba bb
+  end
+  if eq k 3
+    ret and ba bb
+  end
+  ic = ulong get h_c r
+  bc = and shr mask ic 1
+  if eq k 4
+    ret or or ba bb bc
+  end
+  if eq k 5
+    ret or and ba bb bc
+  end
+  id = ulong get h_d r
+  bd = and shr mask id 1
+  ret or or or ba bb bc bd
+end
+
+note ---- Shared discovery state & final rule selector ----
+
+fn reset_arm_state to void
+  hc = get h_cnt 0
+  for r ulong hc bound 4500
+    put h_err r 0
+    put h_tp r 0
+    put h_fp r 0
+    put h_fn r 0
+    put h_tn r 0
+    put h_in_fr r uchar 0
+  end
+  dc = get d_cnt 0
+  for i ulong dc bound 4096
+    put q_used i uchar 0
+  end
+end
+
+fn update_hyps_with_query row ulong to void
+  mask = get d_mask row
+  y = get d_y row
+  hc = get h_cnt 0
+  for r ulong hc bound 4500
+    pred = eval_hyp r mask
+    if eq pred 1
+      if eq y 1
+        put h_tp r add get h_tp r 1
+      else
+        put h_fp r add get h_fp r 1
+        put h_err r add get h_err r 1
+      end
+    else
+      if eq y 1
+        put h_fn r add get h_fn r 1
+        put h_err r add get h_err r 1
+      else
+        put h_tn r add get h_tn r 1
+      end
+    end
+  end
+end
+
+fn is_non_inverted r ulong to ulong
+  if eq ulong get h_kind r 0
+    ret 1
+  end
+  tp = get h_tp r
+  fp = get h_fp r
+  fnv = get h_fn r
+  tn = get h_tn r
+  lhs = mul tp add fnv tn
+  rhs = mul fnv add tp fp
+  if ge lhs rhs
+    ret 1
+  end
+  ret 0
+end
+
+fn select_winner to ulong
+  hc = get h_cnt 0
+  best_r = ulong 0
+  best_err = ulong 999999
+  best_bits = ulong 999
+  for r ulong hc bound 4500
+    if eq is_non_inverted r 1
+      er = get h_err r
+      bt = ulong get h_bits r
+      if lt er best_err
+        best_r = r
+        best_err = er
+        best_bits = bt
+      else
+        if eq er best_err
+          if lt bt best_bits
+            best_r = r
+            best_err = er
+            best_bits = bt
+          end
+        end
+      end
+    end
+  end
+  ret best_r
+end
+
+fn print_discover_all r ulong alltag view uchar * to void
+  tp = ulong 0
+  fp = ulong 0
+  fnv = ulong 0
+  tn = ulong 0
+  dc = get d_cnt 0
+  for i ulong dc bound 4096
+    p = eval_hyp r get d_mask i
+    y = get d_y i
+    if eq p 1
+      if eq y 1
+        tp = add tp 1
+      else
+        fp = add fp 1
+      end
+    else
+      if eq y 1
+        fnv = add fnv 1
+      else
+        tn = add tn 1
+      end
+    end
+  end
+  ob_txt alltag
+  ob_u64 tp
+  ob_txt s_fp
+  ob_u64 fp
+  ob_txt s_fn
+  ob_u64 fnv
+  ob_txt s_tn
+  ob_u64 tn
+  ob_txt s_nl
+end
+
+fn print_rule_summary tag view uchar * r ulong alltag view uchar * to void
+  ob_txt tag
+  ob_u64 r
+  ob_txt s_kind
+  ob_u64 ulong get h_kind r
+  ob_txt s_atoms
+  ob_u64 ulong get h_a r
+  ob_b uchar 44
+  ob_u64 ulong get h_b r
+  ob_b uchar 44
+  ob_u64 ulong get h_c r
+  ob_b uchar 44
+  ob_u64 ulong get h_d r
+  lf = ulong get h_bits r
+  ob_txt s_lform
+  ob_u64 lf
+  ob_txt s_ltot
+  ob_u64 add lf 32
+  ob_txt s_qconf
+  ob_u64 get h_tp r
+  ob_txt s_qfp
+  ob_u64 get h_fp r
+  ob_txt s_qfn
+  ob_u64 get h_fn r
+  ob_txt s_qtn
+  ob_u64 get h_tn r
+  ob_txt s_qerr
+  ob_u64 get h_err r
+  ob_txt s_nl
+  print_discover_all r alltag
+end
+
+note ---- Arm A: Omega Active Experiment Selector ----
+
+fn find_min_err to ulong
+  hc = get h_cnt 0
+  emin = ulong 999999
+  for r ulong hc bound 4500
+    e = get h_err r
+    if lt e emin
+      emin = e
+    end
+  end
+  ret emin
+end
+
+fn mark_frontier emin ulong delta ulong to ulong
+  hc = get h_cnt 0
+  lim = add emin delta
+  cnt = ulong 0
+  for r ulong hc bound 4500
+    if le get h_err r lim
+      put h_in_fr r uchar 1
+      cnt = add cnt 1
+    else
+      put h_in_fr r uchar 0
+    end
+  end
+  ret cnt
+end
+
+fn count_frontier_pos mask ulong to ulong
+  hc = get h_cnt 0
+  kp = ulong 0
+  for r ulong hc bound 4500
+    if eq get h_in_fr r uchar 1
+      if eq eval_hyp r mask 1
+        kp = add kp 1
+      end
+    end
+  end
+  ret kp
+end
+
+fn best_split_for_frontier m_tot ulong to void
+  dc = get d_cnt 0
+  best_row = ulong 0
+  best_ig = long -1
+  best_kpos = ulong 0
+  for i ulong dc bound 4096
+    if eq get q_used i uchar 0
+      kp = count_frontier_pos get d_mask i
+      ig = ty_split_ig_ub kp m_tot
+      if gt ig best_ig
+        best_ig = ig
+        best_row = i
+        best_kpos = kp
+      end
+    end
+  end
+  put g_best 0 best_row
+  put g_best 1 ulong best_ig
+  put g_best 2 best_kpos
+end
+
+fn print_active_step step ulong best_row ulong best_kp ulong mtot ulong best_ig ulong to void
+  emin_after = find_min_err
+  fr_after = mark_frontier emin_after 0
+  ob_txt s_qstep
+  ob_u64 add step 1
+  ob_txt s_idx
+  ob_u64 get d_idx best_row
+  ob_txt s_v
+  ob_u64 get d_v best_row
+  ob_txt s_k
+  ob_u64 get d_k best_row
+  ob_txt s_lam
+  ob_i64 get d_lam best_row
+  ob_txt s_expg
+  ob_u64 get d_expg best_row
+  ob_txt s_kpos
+  ob_u64 best_kp
+  ob_txt s_mtot
+  ob_u64 mtot
+  ob_txt s_ig
+  ob_u64 best_ig
+  ob_txt s_y
+  ob_u64 get d_y best_row
+  ob_txt s_emin
+  ob_u64 emin_after
+  ob_txt s_frsz
+  ob_u64 fr_after
+  ob_txt s_nl
+  ob_flush
+end
+
+fn run_arm_active to void
+  ob_txt s_arm_a
+  reset_arm_state
+  for step ulong BQ_LIMIT bound 32
+    emin = find_min_err
+    mtot = ulong 0
+    best_ig = ulong 0
+    best_row = ulong 0
+    best_kp = ulong 0
+    for delta ulong 25 bound 25
+      mtot = mark_frontier emin delta
+      if ge mtot 2
+        best_split_for_frontier mtot
+        best_row = get g_best 0
+        best_ig = get g_best 1
+        best_kp = get g_best 2
+        if gt best_ig 0
+          break
+        end
+      end
+    end
+    put q_used best_row uchar 1
+    put q_list step best_row
+    update_hyps_with_query best_row
+    print_active_step step best_row best_kp mtot best_ig
+  end
+  win = select_winner
+  print_rule_summary s_win_a win s_tr_a
+  ob_flush
+end
+
+note ---- Arm B: Random Experiment Chooser (xorshift64*) ----
+
+fn rng_next to ulong
+  x = get g_rng 0
+  x = xor x shr x 12
+  x = xor x shl x 25
+  x = xor x shr x 27
+  put g_rng 0 x
+  ret mul x ulong 0x2545f4914f6cdd1d
+end
+
+fn run_arm_random to void
+  ob_txt s_arm_b
+  reset_arm_state
+  put g_rng 0 ulong 0x5344533230323601
+  dc = get d_cnt 0
+  for step ulong BQ_LIMIT bound 32
+    pick = ulong 0
+    for tries ulong 1024 bound 1024
+      cand = rem rng_next dc
+      if eq get q_used cand uchar 0
+        pick = cand
+        break
+      end
+    end
+    put q_used pick uchar 1
+    put q_list step pick
+    update_hyps_with_query pick
+    emin_after = find_min_err
+    fr_after = mark_frontier emin_after 0
+    ob_txt s_qstep
+    ob_u64 add step 1
+    ob_txt s_idx
+    ob_u64 get d_idx pick
+    ob_txt s_v
+    ob_u64 get d_v pick
+    ob_txt s_k
+    ob_u64 get d_k pick
+    ob_txt s_lam
+    ob_i64 get d_lam pick
+    ob_txt s_expg
+    ob_u64 get d_expg pick
+    ob_txt s_y
+    ob_u64 get d_y pick
+    ob_txt s_emin
+    ob_u64 emin_after
+    ob_txt s_frsz
+    ob_u64 fr_after
+    ob_txt s_nl
+    ob_flush
+  end
+  win = select_winner
+  print_rule_summary s_win_b win s_tr_b
+  ob_flush
+end
+
+fn main to int
+  ob_txt s_hdr
+  dc = load_dataset
+  put g_maxops 0 0
+  for i ulong dc bound 4096
+    m = eval_atoms_row get d_v i get d_k i get d_lam i get d_expg i
+    put d_mask i m
+  end
+  build_hyp_pool
+  ob_txt s_loaded
+  ob_u64 dc
+  ob_txt s_maxops
+  ob_u64 get g_maxops 0
+  ob_txt s_hyps
+  ob_u64 get h_cnt 0
+  ob_txt s_nl
+  ob_flush
+  run_arm_active
+  run_arm_random
+  ob_flush
+  ret int 0
+end

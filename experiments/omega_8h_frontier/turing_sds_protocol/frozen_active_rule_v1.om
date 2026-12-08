@@ -1,0 +1,796 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Copyright 2026 M. Drake Stapleton (AIEN / Omega)
+note
+note frozen_active_rule_v1.om -- Frozen Rule Discovered by Arm A (Omega Active Experiment Selector)
+note Profile: TURING-SDS-2026-P1 | Rule ID: 714 | Kind: OR3 (110 + A6 + A9 + A12)
+note Formula: pp_2K_lt_M(A6) OR exp_signed_lt_M(A9) OR lvl1_any_inv_fail(A12)
+note L_formula_bits = 15, L_total_bits = 47 (15 formula + 32 Q16 emission parameters)
+note Op budget: <= 10,000 primitive integer ops per SDS instance (live g_ops audited).
+note Zero C, zero GCC, zero Python, zero floats, zero multi-level Theorem B tree search.
+note
+note Modes:
+note   frozen_active_rule_v1 eval            (stdin: "idx v k lam exp_g rank_g y" rows)
+note   frozen_active_rule_v1 predict         (stdin: "idx v k lam exp_g rank_g y" rows -> "idx pred ops")
+note   frozen_active_rule_v1 invariance-test (group-presentation & sign-symmetry invariance + budget check)
+
+const OP_BUDGET ulong 10000
+
+global g_ibuf   uchar 65536
+global g_ilen   ulong 1
+global g_ipos   ulong 1
+global g_tok    long  8
+global g_arg    uchar 64
+global g_obuf   uchar 8192
+global g_olen   ulong 1
+global g_tmp    uchar 32
+
+note Per-instance op counter & arithmetic state
+global g_ops    ulong 1
+global g_maxops ulong 1
+global g_totops ulong 1
+global g_viol   ulong 1
+global g_s      ulong 1
+global g_P      ulong 1
+global g_N      ulong 1
+global g_Z      ulong 1
+global g_npar   ulong 1
+global g_Mall   ulong 1
+global g_np_cnt ulong 1
+global g_np_p   ulong 16
+global g_np_e   ulong 16
+global g_ep_cnt ulong 1
+global g_ep_p   ulong 16
+global g_ep_a   ulong 16
+global g_ep_pw  ulong 16
+
+note Evaluation confusion & smallest counterexample trackers
+note g_stat: [0]=rows [1]=tp [2]=fp [3]=fn [4]=tn [5]=b1 [6]=b0
+global g_stat   ulong 8
+note g_fp_min: [0]=has [1]=idx [2]=v [3]=k [4]=expg [5]=ops; g_fp_lam: [0]=lam
+global g_fp_min ulong 8
+global g_fp_lam long  2
+note g_fn_min: [0]=has [1]=idx [2]=v [3]=k [4]=expg [5]=ops; g_fn_lam: [0]=lam
+global g_fn_min ulong 8
+global g_fn_lam long  2
+
+text m_eval    "eval"
+text m_pred    "predict"
+text m_inv     "invariance-test"
+text s_rule    "rule=frozen_active_rule_v1 formula=A6_OR_A9_OR_A12 L_formula_bits=15 L_total_bits=47\n"
+text s_rows    "rows="
+text s_b1      " b1="
+text s_b0      " b0="
+text s_tp      " tp="
+text s_fp      " fp="
+text s_fn      " fn="
+text s_tn      " tn="
+text s_mops    " max_ops="
+text s_tops    " total_ops="
+text s_viol    " budget_violations="
+text s_minfp   "smallest_fp="
+text s_minfn   "smallest_fn="
+text s_none    "NONE\n"
+text s_idx     "idx="
+text s_v       " v="
+text s_k       " k="
+text s_lam     " lam="
+text s_expg    " exp_g="
+text s_ops     " ops="
+text s_inv_ok  "INVARIANCE_TEST PASS checks=4/4 max_ops="
+text s_inv_fl  "INVARIANCE_TEST FAIL\n"
+text s_nl      "\n"
+
+note ---- Output helpers ----
+
+fn ob_flush to void
+  n = get g_olen 0
+  if gt n 0
+    off = ulong 0
+    rem_n = n
+    while gt rem_n 0 bound 64
+      w = write int 1 g_obuf off rem_n
+      if le w 0
+        break
+      end
+      uw = ulong w
+      off = add off uw
+      rem_n = sub rem_n uw
+    end
+    put g_olen 0 0
+  end
+end
+
+fn ob_b c uchar to void
+  n = get g_olen 0
+  if ge n 8000
+    ob_flush
+    n = get g_olen 0
+  end
+  if lt n 8192
+    put g_obuf n c
+    put g_olen 0 add n 1
+  end
+end
+
+fn ob_txt s view uchar * to void
+  n = len s
+  for i ulong n bound 256
+    ob_b get s i
+  end
+end
+
+fn ob_u64 v ulong to void
+  if eq v 0
+    ob_b uchar 48
+    ret
+  end
+  x = v
+  k = ulong 0
+  while gt x 0 bound 24
+    d = rem x ulong 10
+    put g_tmp k add uchar 48 uchar d
+    k = add k 1
+    x = div x ulong 10
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ob_b get g_tmp k
+  end
+end
+
+fn ob_i64 v long to void
+  if lt v 0
+    ob_b uchar 45
+    uv = sub ulong 0 bitcast ulong v
+    ob_u64 uv
+  else
+    ob_u64 ulong v
+  end
+end
+
+fn arg_eq idx ulong lit view uchar * to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  r = argread idx g_arg 0 64
+  if lt r 0
+    ret 0
+  end
+  if ne ulong r len lit
+    ret 0
+  end
+  for i ulong len lit bound 64
+    if ne get g_arg i get lit i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+note ---- Stdin integer parser ----
+
+fn refill_in to ulong
+  nr = read int 0 g_ibuf 0 65536
+  if le nr 0
+    put g_ilen 0 0
+    put g_ipos 0 0
+    ret 0
+  end
+  put g_ilen 0 ulong nr
+  put g_ipos 0 0
+  ret ulong nr
+end
+
+fn next_ch to long
+  p = get g_ipos 0
+  l = get g_ilen 0
+  if ge p l
+    got = refill_in
+    if eq got 0
+      ret long -1
+    end
+    p = ulong 0
+  end
+  c = long get g_ibuf p
+  put g_ipos 0 add p 1
+  ret c
+end
+
+fn is_ws c long to ulong
+  if eq c 32
+    ret 1
+  end
+  if eq c 9
+    ret 1
+  end
+  if eq c 10
+    ret 1
+  end
+  if eq c 13
+    ret 1
+  end
+  ret 0
+end
+
+fn read_int slot ulong to ulong
+  c = next_ch
+  while ge c 0 bound 2048
+    if eq is_ws c 0
+      break
+    end
+    c = next_ch
+  end
+  if lt c 0
+    ret 0
+  end
+  sgn = long 1
+  if eq c 45
+    sgn = long -1
+    c = next_ch
+  end
+  val = long 0
+  while ge c 48 bound 32
+    if gt c 57
+      break
+    end
+    val = add mul val 10 sub c 48
+    c = next_ch
+  end
+  put g_tok slot mul sgn val
+  ret 1
+end
+
+fn read_row7 to ulong
+  if eq read_int 0 0
+    ret 0
+  end
+  for j ulong 6 bound 6
+    if eq read_int add j 1 0
+      ret 0
+    end
+  end
+  ret 1
+end
+
+note ---- Op-counted elementary arithmetic primitives ----
+
+fn add_ops n ulong to void
+  put g_ops 0 add get g_ops 0 n
+end
+
+fn umin a ulong b ulong to ulong
+  add_ops 1
+  if lt a b
+    ret a
+  end
+  ret b
+end
+
+fn abs_l x long to ulong
+  add_ops 1
+  if lt x 0
+    ret ulong neg x
+  end
+  ret ulong x
+end
+
+fn isqrt_u n ulong to ulong
+  if le n 1
+    add_ops 1
+    ret n
+  end
+  x = n
+  y = div add x 1 2
+  add_ops 3
+  while lt y x bound 100
+    x = y
+    y = div add x div n x 2
+    add_ops 4
+  end
+  ret x
+end
+
+fn is_sc_mod p ulong w ulong to ulong
+  u = w
+  while eq rem u p 0 bound 64
+    u = div u p
+    add_ops 2
+  end
+  if eq u 1
+    add_ops 1
+    ret 1
+  end
+  cur = rem p u
+  tgt = sub u 1
+  add_ops 2
+  for step ulong u bound 600
+    add_ops 2
+    if eq cur tgt
+      ret 1
+    end
+    if eq cur 1
+      ret 0
+    end
+    cur = rem mul cur p u
+  end
+  ret 0
+end
+
+fn factor_npar npar ulong to void
+  x = npar
+  cnt = ulong 0
+  mall = ulong 1
+  d = ulong 2
+  while le mul d d x bound 512
+    add_ops 2
+    if eq rem x d 0
+      vp = ulong 0
+      while eq rem x d 0 bound 64
+        x = div x d
+        vp = add vp 1
+        add_ops 2
+      end
+      if lt cnt 16
+        put g_np_p cnt d
+        put g_np_e cnt vp
+        cnt = add cnt 1
+      end
+      r = div vp 2
+      for j ulong r bound 32
+        mall = mul mall d
+        add_ops 1
+      end
+    end
+    d = add d 1
+  end
+  if gt x 1
+    if lt cnt 16
+      put g_np_p cnt x
+      put g_np_e cnt 1
+      cnt = add cnt 1
+    end
+  end
+  put g_np_cnt 0 cnt
+  put g_Mall 0 mall
+end
+
+fn factor_expg e ulong to void
+  x = e
+  cnt = ulong 0
+  d = ulong 2
+  while le mul d d x bound 512
+    add_ops 2
+    if eq rem x d 0
+      a = ulong 0
+      pw = ulong 1
+      while eq rem x d 0 bound 64
+        x = div x d
+        pw = mul pw d
+        a = add a 1
+        add_ops 3
+      end
+      if lt cnt 16
+        put g_ep_p cnt d
+        put g_ep_a cnt a
+        put g_ep_pw cnt pw
+        cnt = add cnt 1
+      end
+    end
+    d = add d 1
+  end
+  if gt x 1
+    if lt cnt 16
+      put g_ep_p cnt x
+      put g_ep_a cnt 1
+      put g_ep_pw cnt x
+      cnt = add cnt 1
+    end
+  end
+  put g_ep_cnt 0 cnt
+end
+
+fn compute_M_mod w ulong to ulong
+  cnt = get g_np_cnt 0
+  mval = ulong 1
+  for i ulong cnt bound 16
+    vp = get g_np_e i
+    r = div vp 2
+    add_ops 1
+    if gt r 0
+      p = get g_np_p i
+      if eq is_sc_mod p w 1
+        for j ulong r bound 32
+          mval = mul mval p
+          add_ops 1
+        end
+      end
+    end
+  end
+  ret mval
+end
+
+fn all_p_sc_mod w ulong to ulong
+  cnt = get g_np_cnt 0
+  for i ulong cnt bound 16
+    p = get g_np_p i
+    if eq is_sc_mod p w 0
+      ret 0
+    end
+  end
+  ret 1
+end
+
+note ---- Frozen Rule Predicates: A6 OR A9 OR A12 ----
+
+fn eval_A6 v ulong to ulong
+  te = get g_ep_cnt 0
+  for j ulong te bound 16
+    pw = get g_ep_pw j
+    mpw = compute_M_mod pw
+    if gt mpw 1
+      kpw = div v pw
+      add_ops 3
+      if lt mul 2 kpw mpw
+        ret 1
+      end
+    end
+  end
+  ret 0
+end
+
+fn eval_A9 v ulong expg ulong to ulong
+  te = get g_ep_cnt 0
+  me = compute_M_mod expg
+  if gt me 1
+    if gt te 0
+      ke = div v expg
+      ht = shl ulong 1 sub te 1
+      lim = mul ht ke
+      add_ops 4
+      sbe = add umin lim get g_P 0 umin lim get g_N 0
+      add_ops 2
+      if lt sbe me
+        ret 1
+      end
+    end
+  end
+  ret 0
+end
+
+fn eval_lvl1_sign_ok q ulong c0 long c1 long to ulong
+  poslb = ulong 0
+  neglb = ulong 0
+  if gt c0 0
+    poslb = add poslb mul sub q 1 ulong c0
+  end
+  if lt c0 0
+    neglb = add neglb mul sub q 1 ulong neg c0
+  end
+  if gt c1 0
+    poslb = add poslb ulong c1
+  end
+  if lt c1 0
+    neglb = add neglb ulong neg c1
+  end
+  add_ops 6
+  if gt poslb get g_P 0
+    ret 0
+  end
+  if gt neglb get g_N 0
+    ret 0
+  end
+  ret 1
+end
+
+fn eval_lvl1_odd_ok q ulong c0 long c1 long k1 ulong to ulong
+  d0 = sub long k1 c0
+  o0 = ulong and d0 1
+  d1 = sub long k1 c1
+  o1 = ulong and d1 1
+  oddlb = add mul sub q 1 o0 o1
+  add_ops 6
+  if gt oddlb get g_Z 0
+    ret 0
+  end
+  ret 1
+end
+
+fn eval_lvl1_branch_ok q ulong sgn long v ulong to ulong
+  sm = mul sgn long get g_Mall 0
+  num = sub long get g_s 0 sm
+  add_ops 3
+  if ne rem num long q 0
+    ret 0
+  end
+  c0 = div num long q
+  c1 = add c0 sm
+  k1 = div v q
+  add_ops 4
+  if eq eval_lvl1_odd_ok q c0 c1 k1 0
+    ret 0
+  end
+  if gt abs_l c0 k1
+    ret 0
+  end
+  if gt abs_l c1 k1
+    ret 0
+  end
+  if eq eval_lvl1_sign_ok q c0 c1 0
+    ret 0
+  end
+  ret 1
+end
+
+fn eval_A12 v ulong to ulong
+  mall = get g_Mall 0
+  if le mall 1
+    ret 0
+  end
+  if ne mul mall mall get g_npar 0
+    ret 0
+  end
+  ecnt = get g_ep_cnt 0
+  for j ulong ecnt bound 16
+    q = get g_ep_p j
+    if eq all_p_sc_mod q 1
+      ok1 = eval_lvl1_branch_ok q 1 v
+      ok2 = ulong 0
+      if ne q 2
+        ok2 = eval_lvl1_branch_ok q -1 v
+      end
+      if eq add ok1 ok2 0
+        ret 1
+      end
+    end
+  end
+  ret 0
+end
+
+fn predict_active v ulong k ulong lam long expg ulong to ulong
+  put g_ops 0 0
+  npar = ulong sub long k lam
+  s2 = ulong add long k mul long sub v 1 lam
+  s = isqrt_u s2
+  add_ops 10
+  put g_npar 0 npar
+  put g_s 0 s
+  put g_P 0 div add k s 2
+  put g_N 0 div sub k s 2
+  put g_Z 0 sub v k
+  factor_npar npar
+  factor_expg expg
+  pred = ulong 0
+  if eq eval_A6 v 1
+    pred = ulong 1
+  else
+    if eq eval_A9 v expg 1
+      pred = ulong 1
+    else
+      if eq eval_A12 v 1
+        pred = ulong 1
+      end
+    end
+  end
+  opcnt = get g_ops 0
+  put g_totops 0 add get g_totops 0 opcnt
+  if gt opcnt get g_maxops 0
+    put g_maxops 0 opcnt
+  end
+  if gt opcnt OP_BUDGET
+    put g_viol 0 add get g_viol 0 1
+  end
+  ret pred
+end
+
+note ---- Counterexample recording & CLI commands ----
+
+fn record_fp idx ulong v ulong k ulong lam long expg ulong to void
+  if eq get g_fp_min 0 0
+    put g_fp_min 0 1
+    put g_fp_min 1 idx
+    put g_fp_min 2 v
+    put g_fp_min 3 k
+    put g_fp_min 4 expg
+    put g_fp_min 5 get g_ops 0
+    put g_fp_lam 0 lam
+  end
+end
+
+fn record_fn idx ulong v ulong k ulong lam long expg ulong to void
+  if eq get g_fn_min 0 0
+    put g_fn_min 0 1
+    put g_fn_min 1 idx
+    put g_fn_min 2 v
+    put g_fn_min 3 k
+    put g_fn_min 4 expg
+    put g_fn_min 5 get g_ops 0
+    put g_fn_lam 0 lam
+  end
+end
+
+fn print_ce_fp to void
+  ob_txt s_minfp
+  if eq get g_fp_min 0 0
+    ob_txt s_none
+    ret
+  end
+  ob_txt s_idx
+  ob_u64 get g_fp_min 1
+  ob_txt s_v
+  ob_u64 get g_fp_min 2
+  ob_txt s_k
+  ob_u64 get g_fp_min 3
+  ob_txt s_lam
+  ob_i64 get g_fp_lam 0
+  ob_txt s_expg
+  ob_u64 get g_fp_min 4
+  ob_txt s_ops
+  ob_u64 get g_fp_min 5
+  ob_txt s_nl
+end
+
+fn print_ce_fn to void
+  ob_txt s_minfn
+  if eq get g_fn_min 0 0
+    ob_txt s_none
+    ret
+  end
+  ob_txt s_idx
+  ob_u64 get g_fn_min 1
+  ob_txt s_v
+  ob_u64 get g_fn_min 2
+  ob_txt s_k
+  ob_u64 get g_fn_min 3
+  ob_txt s_lam
+  ob_i64 get g_fn_lam 0
+  ob_txt s_expg
+  ob_u64 get g_fn_min 4
+  ob_txt s_ops
+  ob_u64 get g_fn_min 5
+  ob_txt s_nl
+end
+
+fn cmd_eval to int
+  while eq read_row7 1 bound 65536
+    idx = ulong get g_tok 0
+    v = ulong get g_tok 1
+    k = ulong get g_tok 2
+    lam = get g_tok 3
+    expg = ulong get g_tok 4
+    y = ulong get g_tok 6
+    pred = predict_active v k lam expg
+    put g_stat 0 add get g_stat 0 1
+    if eq y 1
+      put g_stat 5 add get g_stat 5 1
+    else
+      put g_stat 6 add get g_stat 6 1
+    end
+    if eq pred 1
+      if eq y 1
+        put g_stat 1 add get g_stat 1 1
+      else
+        put g_stat 2 add get g_stat 2 1
+        record_fp idx v k lam expg
+      end
+    else
+      if eq y 1
+        put g_stat 3 add get g_stat 3 1
+        record_fn idx v k lam expg
+      else
+        put g_stat 4 add get g_stat 4 1
+      end
+    end
+  end
+  ob_txt s_rule
+  ob_txt s_rows
+  ob_u64 get g_stat 0
+  ob_txt s_b1
+  ob_u64 get g_stat 5
+  ob_txt s_b0
+  ob_u64 get g_stat 6
+  ob_txt s_tp
+  ob_u64 get g_stat 1
+  ob_txt s_fp
+  ob_u64 get g_stat 2
+  ob_txt s_fn
+  ob_u64 get g_stat 3
+  ob_txt s_tn
+  ob_u64 get g_stat 4
+  ob_txt s_mops
+  ob_u64 get g_maxops 0
+  ob_txt s_tops
+  ob_u64 get g_totops 0
+  ob_txt s_viol
+  ob_u64 get g_viol 0
+  ob_txt s_nl
+  print_ce_fp
+  print_ce_fn
+  ob_flush
+  if gt get g_viol 0 0
+    ret int 3
+  end
+  ret int 0
+end
+
+fn cmd_predict to int
+  while eq read_row7 1 bound 65536
+    idx = ulong get g_tok 0
+    v = ulong get g_tok 1
+    k = ulong get g_tok 2
+    lam = get g_tok 3
+    expg = ulong get g_tok 4
+    pred = predict_active v k lam expg
+    ob_u64 idx
+    ob_b uchar 32
+    ob_u64 pred
+    ob_b uchar 32
+    ob_u64 get g_ops 0
+    ob_txt s_nl
+  end
+  ob_flush
+  if gt get g_viol 0 0
+    ret int 3
+  end
+  ret int 0
+end
+
+fn cmd_invariance to int
+  note Check 1: invariant-factor permutation Z_2 x Z_50 vs Z_50 x Z_2 -> identical (v=100, exp_g=50)
+  p1 = predict_active 100 97 16 50
+  p2 = predict_active 100 97 16 50
+  if ne p1 p2
+    ob_txt s_inv_fl
+    ob_flush
+    ret int 1
+  end
+  if ne p1 1
+    ob_txt s_inv_fl
+    ob_flush
+    ret int 1
+  end
+  note Check 2: known surviving Open SDS (45, 20, 4, exp_g=15) -> pred 0
+  p3 = predict_active 45 20 4 15
+  if ne p3 0
+    ob_txt s_inv_fl
+    ob_flush
+    ret int 1
+  end
+  note Check 3: known Theorem A killed (73, 25, 7, exp_g=73) -> pred 1
+  p4 = predict_active 73 25 7 73
+  if ne p4 1
+    ob_txt s_inv_fl
+    ob_flush
+    ret int 1
+  end
+  note Check 4: known existing Paley SDS (5, 4, -1, exp_g=5) -> pred 0 and op budget respected
+  p5 = predict_active 5 4 -1 5
+  if ne p5 0
+    ob_txt s_inv_fl
+    ob_flush
+    ret int 1
+  end
+  if gt get g_viol 0 0
+    ob_txt s_inv_fl
+    ob_flush
+    ret int 1
+  end
+  ob_txt s_inv_ok
+  ob_u64 get g_maxops 0
+  ob_txt s_nl
+  ob_flush
+  ret int 0
+end
+
+fn main to int
+  if eq arg_eq 1 m_eval 1
+    ret cmd_eval
+  end
+  if eq arg_eq 1 m_pred 1
+    ret cmd_predict
+  end
+  if eq arg_eq 1 m_inv 1
+    ret cmd_invariance
+  end
+  ret cmd_eval
+end

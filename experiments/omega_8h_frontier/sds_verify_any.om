@@ -1,0 +1,1158 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/omega_8h_frontier/sds_verify_any.om
+note Pure Seeded OM-2 Standalone Exact O(v^2) Group-Ring SDS Verifier (rank <= 8, v <= 512)
+note Supports:
+note   1) General finite abelian groups G = Z_{m0} x ... x Z_{m7} reading P_ELEMS / N_ELEMS
+note   2) Cyclotomic witnesses over GF(p^m) expanding p m poly e x0 P_COSETS N_COSETS
+note   3) Checks P cap N = empty, no duplicates, bounds, |P| + |N| = k, and all d in 1..v-1 ac(d) = lam
+note   4) 1-bit tamper negative control (exits rc=61)
+note Zero C, zero GCC, zero libc, zero floats, zero Python, zero Wolfram.
+note Usage:
+note   sds_verify_any selftest
+note   sds_verify_any elems <file|-> <k> <lam> <m0> [m1 .. m7] [--tamper]
+note   sds_verify_any tamper-elems <file|-> <k> <lam> <m0> [m1 .. m7]
+note   sds_verify_any cyclo <file|-> <p> <m> <poly> <e> <k> <lam> [x0] [--tamper]
+note   sds_verify_any tamper-cyclo <file|-> <p> <m> <poly> <e> <k> <lam> [x0]
+
+const MAX_V   ulong 512
+const MAX_E   ulong 64
+const MAX_R   ulong 8
+const MAX_BUF ulong 65536
+const NOT_FND ulong 999999
+
+global g_mods    ulong 8
+global g_ctmp    ulong 8
+global g_v       ulong 1
+global g_k       ulong 1
+global g_lam     long  1
+global g_p       ulong 1
+global g_m       ulong 1
+global g_poly    ulong 1
+global g_e       ulong 1
+global g_x0      long  1
+global g_has_x0  ulong 1
+global g_tamper  ulong 1
+global g_mode    ulong 1
+
+note Verification state and diagnostics
+global full_x    long  512
+global seen_p    uchar 512
+global seen_n    uchar 512
+global g_pc      ulong 1
+global g_nc      ulong 1
+global g_overlap ulong 1
+global g_dup     ulong 1
+global g_range   ulong 1
+global g_cardb   ulong 1
+global g_acbad   ulong 1
+global g_accnt   ulong 1
+global g_firstd  ulong 1
+global g_firstac long  1
+global g_hdrbad  ulong 1
+
+note GF(p^m) expansion tables
+global mod_c     ulong 10
+global tmp_a     ulong 10
+global tmp_r     ulong 10
+global el_cos    uchar 512
+global cos_val   long  64
+global cos_sp    uchar 64
+global cos_sn    uchar 64
+
+note I/O buffers
+global rbuf      uchar 65536
+global rlen      ulong 1
+global argbuf    uchar 256
+global fpath     uchar 256
+global obuf      uchar 8192
+global opos      ulong 1
+global num_dig   ulong 32
+
+text m_selft     "selftest"
+text m_elems     "elems"
+text m_telems    "tamper-elems"
+text m_cyclo     "cyclo"
+text m_tcyclo    "tamper-cyclo"
+text f_tamper    "--tamper"
+text tok_pe      "P_ELEMS:"
+text tok_ne      "N_ELEMS:"
+text tok_pc      "P_COSETS:"
+text tok_nc      "N_COSETS:"
+text tok_x0      "x0="
+text s_nl        "\n"
+text s_pass      "SDS_VERIFY_PASS mode="
+text s_fail      "SDS_VERIFY_FAIL mode="
+text s_me        "elems"
+text s_mc        "cyclo"
+text s_v         " v="
+text s_k         " k="
+text s_p         " |P|="
+text s_n         " |N|="
+text s_lam       " lam="
+text s_acc       " ac_checked="
+text s_ov        " overlap_bad="
+text s_dp        " dup_bad="
+text s_rg        " range_bad="
+text s_cb        " card_bad="
+text s_ab        " ac_bad="
+text s_hb        " hdr_bad="
+text s_fd        " first_bad_d="
+text s_fa        " first_bad_ac="
+text s_tp        " tamper="
+text s_io        "SDS_VERIFY_IO_ERROR code="
+text s_st_ok     "SDS_VERIFY_ANY_SELFTEST: PASS cyclo_ok=1 elems_ok=1 tamper_cyclo_rc=61 tamper_elems_rc=61 overlap_rc=61 card_rc=61\n"
+text s_st_fl     "SDS_VERIFY_ANY_SELFTEST: FAIL code="
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 160
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn osdec v long to void
+  if lt v 0
+    oput uchar 45
+    odec ulong neg v
+  else
+    odec ulong v
+  end
+end
+
+fn arg_is idx ulong s view uchar * to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  nr = argread idx argbuf 0 64
+  if ne ulong nr len s
+    ret 0
+  end
+  for i ulong len s bound 64
+    if ne get argbuf i get s i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    c = ulong get argbuf i
+    if ge c 48
+      if le c 57
+        v = add mul v 10 sub c 48
+      end
+    end
+  end
+  ret v
+end
+
+fn parse_i64_arg idx ulong defv long to long
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  sgn = long 1
+  st = ulong 0
+  if eq ulong get argbuf 0 45
+    sgn = long -1
+    st = ulong 1
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    if ge i st
+      c = ulong get argbuf i
+      if ge c 48
+        if le c 57
+          v = add mul v 10 sub c 48
+        end
+      end
+    end
+  end
+  ret mul sgn long v
+end
+
+note ============================================================
+note File / Stdin Reader
+note ============================================================
+fn read_all_fd fd int to ulong
+  tot = ulong 0
+  done = ulong 0
+  while eq done 0 bound 65536
+    remb = sub 65535 tot
+    if eq remb 0
+      done = ulong 1
+    else
+      nr = read fd rbuf tot remb
+      if le nr 0
+        done = ulong 1
+      else
+        tot = add tot ulong nr
+      end
+    end
+  end
+  put rlen 0 tot
+  ret tot
+end
+
+fn load_input_arg idx ulong to int
+  if le ulong argcnt idx
+    ret 1
+  end
+  nr_p = argread idx fpath 0 250
+  if le nr_p 0
+    ret 2
+  end
+  if eq nr_p 1
+    if eq ulong get fpath 0 45
+      tot = read_all_fd int 0
+      if eq tot 0
+        ret 4
+      end
+      ret 0
+    end
+  end
+  fd = int fopen fpath 0 ulong nr_p 0 0
+  if lt fd 0
+    ret 3
+  end
+  tot = read_all_fd fd
+  rc_c = fclose fd
+  if eq tot 0
+    ret 4
+  end
+  ret 0
+end
+
+note ============================================================
+note Rank-8 Finite Abelian Group Arithmetic (v <= 512)
+note ============================================================
+fn reset_mods to void
+  for i ulong MAX_R bound 9
+    put g_mods i 1
+  end
+end
+
+fn compute_v_from_mods to ulong
+  v = ulong 1
+  for i ulong MAX_R bound 9
+    mi = get g_mods i
+    if eq mi 0
+      ret 0
+    end
+    v = mul v mi
+    if gt v MAX_V
+      ret 0
+    end
+  end
+  put g_v 0 v
+  ret v
+end
+
+fn pack_ctmp to ulong
+  r = ulong 0
+  k = MAX_R
+  while gt k 0 bound 9
+    k = sub k 1
+    r = add mul r get g_mods k get g_ctmp k
+  end
+  ret r
+end
+
+fn grp_add_el a ulong b ulong to ulong
+  ta = a
+  tb = b
+  for i ulong MAX_R bound 9
+    mi = get g_mods i
+    put g_ctmp i rem add rem ta mi rem tb mi mi
+    ta = div ta mi
+    tb = div tb mi
+  end
+  ret pack_ctmp
+end
+
+note ============================================================
+note GF(p^m) Field Arithmetic & Cyclotomic Coset Partition
+note ============================================================
+fn unpack_a x ulong to void
+  p = get g_p 0
+  m = get g_m 0
+  t = x
+  for i ulong m bound 10
+    put tmp_a i rem t p
+    t = div t p
+  end
+end
+
+fn pack_r to ulong
+  p = get g_p 0
+  m = get g_m 0
+  v = ulong 0
+  i = m
+  while gt i 0 bound 10
+    i = sub i 1
+    v = add mul v p get tmp_r i
+  end
+  ret v
+end
+
+fn gf_mul_x x ulong to ulong
+  p = get g_p 0
+  m = get g_m 0
+  if eq m 1
+    ret rem mul x get g_poly 0 p
+  end
+  unpack_a x
+  hi = get tmp_a sub m 1
+  for i ulong m bound 10
+    if eq i 0
+      put tmp_r 0 0
+    else
+      put tmp_r i get tmp_a sub i 1
+    end
+  end
+  if ne hi 0
+    for i ulong m bound 10
+      subv = rem mul hi get mod_c i p
+      cur = get tmp_r i
+      put tmp_r i rem sub add cur p subv p
+    end
+  end
+  ret pack_r
+end
+
+fn init_gf_cosets p ulong m ulong poly ulong e ulong to int
+  if or lt p 2 eq m 0
+    ret 11
+  end
+  if gt m MAX_R
+    ret 12
+  end
+  if or eq e 0 gt e MAX_E
+    ret 13
+  end
+  put g_p 0 p
+  put g_m 0 m
+  put g_poly 0 poly
+  put g_e 0 e
+  reset_mods
+  q = ulong 1
+  for i ulong m bound 9
+    put g_mods i p
+    q = mul q p
+    if gt q MAX_V
+      ret 14
+    end
+  end
+  if ne rem sub q 1 e 0
+    ret 15
+  end
+  put g_v 0 q
+  if gt m 1
+    t = poly
+    for i ulong m bound 9
+      put mod_c i rem t p
+      t = div t p
+    end
+  end
+  for i ulong q bound 513
+    put el_cos i uchar 255
+  end
+  cur = ulong 1
+  qm1 = sub q 1
+  for step ulong qm1 bound 513
+    if ne ulong get el_cos cur 255
+      ret 16
+    end
+    put el_cos cur uchar rem step e
+    cur = gf_mul_x cur
+  end
+  if ne cur 1
+    ret 17
+  end
+  ret 0
+end
+
+note ============================================================
+note Text Parsing for P_ELEMS / N_ELEMS / P_COSETS / N_COSETS / x0=
+note ============================================================
+fn is_ws ch ulong to ulong
+  if eq ch 32
+    ret 1
+  end
+  if eq ch 9
+    ret 1
+  end
+  if eq ch 10
+    ret 1
+  end
+  if eq ch 13
+    ret 1
+  end
+  ret 0
+end
+
+fn match_at pos ulong pat view uchar * to ulong
+  plen = len pat
+  rl = get rlen 0
+  if gt add pos plen rl
+    ret 0
+  end
+  if gt pos 0
+    prev = ulong get rbuf sub pos 1
+    if eq is_ws prev 0
+      ret 0
+    end
+  end
+  for j ulong plen bound 32
+    if ne get rbuf add pos j get pat j
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn find_marker pat view uchar * to ulong
+  rl = get rlen 0
+  plen = len pat
+  if lt rl plen
+    ret NOT_FND
+  end
+  lim = add sub rl plen 1
+  for i ulong lim bound 65536
+    if eq match_at i pat 1
+      ret add i plen
+    end
+  end
+  ret NOT_FND
+end
+
+fn clear_verify_state to void
+  for i ulong MAX_V bound 513
+    put full_x i 0
+    put seen_p i uchar 0
+    put seen_n i uchar 0
+  end
+  for c ulong MAX_E bound 65
+    put cos_val c 0
+    put cos_sp c uchar 0
+    put cos_sn c uchar 0
+  end
+  put g_pc 0 0
+  put g_nc 0 0
+  put g_overlap 0 0
+  put g_dup 0 0
+  put g_range 0 0
+  put g_cardb 0 0
+  put g_acbad 0 0
+  put g_accnt 0 0
+  put g_firstd 0 0
+  put g_firstac 0 0
+  put g_hdrbad 0 0
+end
+
+fn record_elem val ulong sign long to void
+  v = get g_v 0
+  if ge val v
+    put g_range 0 add get g_range 0 1
+    ret
+  end
+  if eq sign 1
+    if ne ulong get seen_p val 0
+      put g_dup 0 add get g_dup 0 1
+    else
+      put seen_p val uchar 1
+    end
+    if ne ulong get seen_n val 0
+      put g_overlap 0 add get g_overlap 0 1
+    end
+    put full_x val 1
+  else
+    if ne ulong get seen_n val 0
+      put g_dup 0 add get g_dup 0 1
+    else
+      put seen_n val uchar 1
+    end
+    if ne ulong get seen_p val 0
+      put g_overlap 0 add get g_overlap 0 1
+    end
+    put full_x val -1
+  end
+end
+
+fn record_coset val ulong sign long to void
+  e = get g_e 0
+  if ge val e
+    put g_range 0 add get g_range 0 1
+    ret
+  end
+  if eq sign 1
+    if ne ulong get cos_sp val 0
+      put g_dup 0 add get g_dup 0 1
+    else
+      put cos_sp val uchar 1
+    end
+    if ne ulong get cos_sn val 0
+      put g_overlap 0 add get g_overlap 0 1
+    end
+    put cos_val val 1
+  else
+    if ne ulong get cos_sn val 0
+      put g_dup 0 add get g_dup 0 1
+    else
+      put cos_sn val uchar 1
+    end
+    if ne ulong get cos_sp val 0
+      put g_overlap 0 add get g_overlap 0 1
+    end
+    put cos_val val -1
+  end
+end
+
+fn parse_line_list start ulong sign long is_coset ulong to void
+  rl = get rlen 0
+  i = start
+  in_num = ulong 0
+  cur = ulong 0
+  done = ulong 0
+  while eq done 0 bound 65536
+    if ge i rl
+      done = ulong 1
+    else
+      ch = ulong get rbuf i
+      if or eq ch 10 eq ch 13
+        done = ulong 1
+      else
+        if or eq ch 32 eq ch 9
+          if eq in_num 1
+            if eq is_coset 1
+              record_coset cur sign
+            else
+              record_elem cur sign
+            end
+            in_num = ulong 0
+            cur = ulong 0
+          end
+        else
+          if ge ch 48
+            if le ch 57
+              cur = add mul cur 10 sub ch 48
+              in_num = ulong 1
+            else
+              put g_range 0 add get g_range 0 1
+            end
+          else
+            put g_range 0 add get g_range 0 1
+          end
+        end
+        i = add i 1
+      end
+    end
+  end
+  if eq in_num 1
+    if eq is_coset 1
+      record_coset cur sign
+    else
+      record_elem cur sign
+    end
+  end
+end
+
+fn parse_x0_from_buf pos ulong to long
+  rl = get rlen 0
+  if ge pos rl
+    put g_hdrbad 0 add get g_hdrbad 0 1
+    ret 0
+  end
+  sgn = long 1
+  i = pos
+  ch0 = ulong get rbuf i
+  if eq ch0 45
+    sgn = long -1
+    i = add i 1
+  end
+  got = ulong 0
+  v = ulong 0
+  done = ulong 0
+  while eq done 0 bound 32
+    if ge i rl
+      done = ulong 1
+    else
+      ch = ulong get rbuf i
+      if ge ch 48
+        if le ch 57
+          v = add mul v 10 sub ch 48
+          got = ulong 1
+          i = add i 1
+        else
+          done = ulong 1
+        end
+      else
+        done = ulong 1
+      end
+    end
+  end
+  if eq got 0
+    put g_hdrbad 0 add get g_hdrbad 0 1
+    ret 0
+  end
+  ret mul sgn long v
+end
+
+fn expand_cosets_to_full to void
+  q = get g_v 0
+  x0 = get g_x0 0
+  if or lt x0 -1 gt x0 1
+    put g_range 0 add get g_range 0 1
+  else
+    if eq x0 1
+      record_elem 0 1
+    end
+    if eq x0 -1
+      record_elem 0 -1
+    end
+  end
+  for x ulong q bound 513
+    if gt x 0
+      cv = get cos_val ulong get el_cos x
+      if eq cv 1
+        record_elem x 1
+      end
+      if eq cv -1
+        record_elem x -1
+      end
+    end
+  end
+end
+
+note ============================================================
+note Core Exact O(v^2) Group-Ring Autocorrelation Verifier
+note ============================================================
+fn eval_ac_d d ulong v ulong to long
+  s = long 0
+  for g ulong v bound 513
+    xg = get full_x g
+    if ne xg 0
+      gd = grp_add_el g d
+      s = add s mul xg get full_x gd
+    end
+  end
+  ret s
+end
+
+fn run_ac_check to ulong
+  v = get g_v 0
+  lam = get g_lam 0
+  bad = ulong 0
+  cnt = ulong 0
+  put g_firstd 0 0
+  put g_firstac 0 0
+  for d ulong v bound 513
+    if gt d 0
+      cnt = add cnt 1
+      s = eval_ac_d d v
+      if ne s lam
+        if eq bad 0
+          put g_firstd 0 d
+          put g_firstac 0 s
+        end
+        bad = add bad 1
+      end
+    end
+  end
+  put g_acbad 0 bad
+  put g_accnt 0 cnt
+  ret bad
+end
+
+fn apply_one_bit_tamper to void
+  v = get g_v 0
+  note Flip 1 nonzero element sign (+1 <-> -1) preserving |P|+|N|=k and P cap N = empty
+  for g ulong v bound 513
+    if gt g 0
+      xg = get full_x g
+      if ne xg 0
+        put full_x g neg xg
+        if gt run_ac_check 0
+          ret
+        end
+        put full_x g xg
+      end
+    end
+  end
+  note Fallback if constant/skew everywhere: flip element 0 value
+  x0 = get full_x 0
+  if eq x0 0
+    put full_x 0 1
+  else
+    put full_x 0 0
+  end
+end
+
+fn verify_full_x to int
+  v = get g_v 0
+  if le v 1
+    put g_hdrbad 0 add get g_hdrbad 0 1
+    ret 61
+  end
+  if eq get g_tamper 0 1
+    apply_one_bit_tamper
+  end
+  pc = ulong 0
+  nc = ulong 0
+  for g ulong v bound 513
+    xv = get full_x g
+    if eq xv 1
+      pc = add pc 1
+    end
+    if eq xv -1
+      nc = add nc 1
+    end
+  end
+  put g_pc 0 pc
+  put g_nc 0 nc
+  if ne add pc nc get g_k 0
+    put g_cardb 0 1
+  else
+    put g_cardb 0 0
+  end
+  ab = run_ac_check
+  if gt get g_hdrbad 0 0
+    ret 61
+  end
+  if gt get g_range 0 0
+    ret 61
+  end
+  if gt get g_dup 0 0
+    ret 61
+  end
+  if gt get g_overlap 0 0
+    ret 61
+  end
+  if gt get g_cardb 0 0
+    ret 61
+  end
+  if gt ab 0
+    ret 61
+  end
+  if ne get g_accnt 0 sub v 1
+    ret 61
+  end
+  ret 0
+end
+
+fn print_verdict rc int to void
+  if eq rc 0
+    ostr s_pass
+  else
+    ostr s_fail
+  end
+  if eq get g_mode 0 1
+    ostr s_mc
+  else
+    ostr s_me
+  end
+  ostr s_v
+  odec get g_v 0
+  ostr s_k
+  odec get g_k 0
+  ostr s_p
+  odec get g_pc 0
+  ostr s_n
+  odec get g_nc 0
+  ostr s_lam
+  osdec get g_lam 0
+  ostr s_acc
+  odec get g_accnt 0
+  ostr s_ov
+  odec get g_overlap 0
+  ostr s_dp
+  odec get g_dup 0
+  ostr s_rg
+  odec get g_range 0
+  ostr s_cb
+  odec get g_cardb 0
+  ostr s_ab
+  odec get g_acbad 0
+  ostr s_hb
+  odec get g_hdrbad 0
+  ostr s_fd
+  odec get g_firstd 0
+  ostr s_fa
+  osdec get g_firstac 0
+  ostr s_tp
+  odec get g_tamper 0
+  ostr s_nl
+  oflush
+end
+
+note ============================================================
+note Built-in Selftest (Cyclo + Elems + 1-bit Tamper + Overlap + Card)
+note ============================================================
+fn st_load_sds256 to int
+  clear_verify_state
+  put g_mode 0 1
+  put g_k 0 154
+  put g_lam 0 90
+  put g_x0 0 -1
+  put g_tamper 0 0
+  rc = init_gf_cosets 2 8 29 15
+  if ne rc 0
+    ret rc
+  end
+  for c ulong 15 bound 16
+    if and ne c 0 ne c 1
+      if and ne c 3 ne c 4
+        if and ne c 10 ne c 12
+          record_coset c 1
+        end
+      end
+    end
+  end
+  expand_cosets_to_full
+  ret 0
+end
+
+fn st_load_sds9 to void
+  clear_verify_state
+  put g_mode 0 0
+  reset_mods
+  put g_mods 0 3
+  put g_mods 1 3
+  vv = compute_v_from_mods
+  put g_k 0 8
+  put g_lam 0 -1
+  put g_tamper 0 0
+  note SDS(9, 8, -1, [3, 3]): P={(1,0),(2,0),(1,1),(2,2)}={1,2,4,8}, N={(0,1),(2,1),(0,2),(1,2)}={3,5,6,7}
+  record_elem 1 1
+  record_elem 2 1
+  record_elem 4 1
+  record_elem 8 1
+  record_elem 3 -1
+  record_elem 5 -1
+  record_elem 6 -1
+  record_elem 7 -1
+end
+
+fn run_selftest to int
+  note 1. Valid cyclotomic SDS(256, 154, 90, Z_2^8)
+  rc = st_load_sds256
+  if ne rc 0
+    ostr s_st_fl
+    odec ulong rc
+    ostr s_nl
+    oflush
+    ret rc
+  end
+  if ne verify_full_x 0
+    ostr s_st_fl
+    odec 101
+    ostr s_nl
+    oflush
+    ret 101
+  end
+  note 2. 1-bit tamper on cyclotomic SDS(256, 154, 90, Z_2^8) -> must return 61 with ac_bad > 0
+  rc2 = st_load_sds256
+  put g_tamper 0 1
+  if ne verify_full_x 61
+    ostr s_st_fl
+    odec 102
+    ostr s_nl
+    oflush
+    ret 102
+  end
+  if eq get g_acbad 0 0
+    ostr s_st_fl
+    odec 103
+    ostr s_nl
+    oflush
+    ret 103
+  end
+  note 3. Valid explicit elems SDS(9, 8, -1, [3, 3])
+  st_load_sds9
+  if ne verify_full_x 0
+    ostr s_st_fl
+    odec 104
+    ostr s_nl
+    oflush
+    ret 104
+  end
+  note 4. 1-bit tamper on SDS(9, 8, -1, [3, 3]) -> must return 61 with ac_bad > 0
+  st_load_sds9
+  put g_tamper 0 1
+  if ne verify_full_x 61
+    ostr s_st_fl
+    odec 105
+    ostr s_nl
+    oflush
+    ret 105
+  end
+  if eq get g_acbad 0 0
+    ostr s_st_fl
+    odec 106
+    ostr s_nl
+    oflush
+    ret 106
+  end
+  note 5. Overlap negative control P cap N != empty -> must return 61 with overlap_bad > 0
+  st_load_sds9
+  record_elem 1 -1
+  if ne verify_full_x 61
+    ostr s_st_fl
+    odec 107
+    ostr s_nl
+    oflush
+    ret 107
+  end
+  if eq get g_overlap 0 0
+    ostr s_st_fl
+    odec 108
+    ostr s_nl
+    oflush
+    ret 108
+  end
+  note 6. Cardinality negative control |P|+|N| != k -> must return 61 with card_bad > 0
+  st_load_sds9
+  put g_k 0 7
+  if ne verify_full_x 61
+    ostr s_st_fl
+    odec 109
+    ostr s_nl
+    oflush
+    ret 109
+  end
+  if eq get g_cardb 0 0
+    ostr s_st_fl
+    odec 110
+    ostr s_nl
+    oflush
+    ret 110
+  end
+  ostr s_st_ok
+  oflush
+  ret 0
+end
+
+note ============================================================
+note CLI Entry Points: elems & cyclo
+note ============================================================
+fn run_elems_cmd force_tamper ulong to int
+  ac = ulong argcnt
+  if lt ac 6
+    ostr s_io
+    odec 1
+    ostr s_nl
+    oflush
+    ret 1
+  end
+  rc_io = load_input_arg 2
+  if ne rc_io 0
+    ostr s_io
+    odec ulong rc_io
+    ostr s_nl
+    oflush
+    ret rc_io
+  end
+  clear_verify_state
+  put g_mode 0 0
+  put g_tamper 0 force_tamper
+  put g_k 0 parse_u64_arg 3 0
+  put g_lam 0 parse_i64_arg 4 0
+  reset_mods
+  mi = ulong 0
+  for ai ulong ac bound 32
+    if ge ai 5
+      if eq arg_is ai f_tamper 1
+        put g_tamper 0 1
+      else
+        if lt mi MAX_R
+          put g_mods mi parse_u64_arg ai 1
+          mi = add mi 1
+        end
+      end
+    end
+  end
+  if eq mi 0
+    ostr s_io
+    odec 5
+    ostr s_nl
+    oflush
+    ret 5
+  end
+  vv = compute_v_from_mods
+  if le vv 1
+    ostr s_io
+    odec 6
+    ostr s_nl
+    oflush
+    ret 6
+  end
+  pos_p = find_marker tok_pe
+  pos_n = find_marker tok_ne
+  if eq pos_p NOT_FND
+    put g_hdrbad 0 add get g_hdrbad 0 1
+  else
+    parse_line_list pos_p 1 0
+  end
+  if eq pos_n NOT_FND
+    put g_hdrbad 0 add get g_hdrbad 0 1
+  else
+    parse_line_list pos_n -1 0
+  end
+  rc = verify_full_x
+  print_verdict rc
+  ret rc
+end
+
+fn run_cyclo_cmd force_tamper ulong to int
+  ac = ulong argcnt
+  if lt ac 9
+    ostr s_io
+    odec 1
+    ostr s_nl
+    oflush
+    ret 1
+  end
+  rc_io = load_input_arg 2
+  if ne rc_io 0
+    ostr s_io
+    odec ulong rc_io
+    ostr s_nl
+    oflush
+    ret rc_io
+  end
+  clear_verify_state
+  put g_mode 0 1
+  put g_tamper 0 force_tamper
+  p = parse_u64_arg 3 0
+  m = parse_u64_arg 4 0
+  poly = parse_u64_arg 5 0
+  e = parse_u64_arg 6 0
+  put g_k 0 parse_u64_arg 7 0
+  put g_lam 0 parse_i64_arg 8 0
+  put g_has_x0 0 0
+  for ai ulong ac bound 32
+    if ge ai 9
+      if eq arg_is ai f_tamper 1
+        put g_tamper 0 1
+      else
+        if eq get g_has_x0 0 0
+          put g_x0 0 parse_i64_arg ai 0
+          put g_has_x0 0 1
+        end
+      end
+    end
+  end
+  rc_gf = init_gf_cosets p m poly e
+  if ne rc_gf 0
+    ostr s_io
+    odec ulong rc_gf
+    ostr s_nl
+    oflush
+    ret rc_gf
+  end
+  pos_x0 = find_marker tok_x0
+  if ne pos_x0 NOT_FND
+    fx0 = parse_x0_from_buf pos_x0
+    if eq get g_has_x0 0 1
+      if ne fx0 get g_x0 0
+        put g_hdrbad 0 add get g_hdrbad 0 1
+      end
+    else
+      put g_x0 0 fx0
+      put g_has_x0 0 1
+    end
+  end
+  if eq get g_has_x0 0 0
+    put g_hdrbad 0 add get g_hdrbad 0 1
+  end
+  pos_pc = find_marker tok_pc
+  pos_nc = find_marker tok_nc
+  if eq pos_pc NOT_FND
+    put g_hdrbad 0 add get g_hdrbad 0 1
+  else
+    parse_line_list pos_pc 1 1
+  end
+  if eq pos_nc NOT_FND
+    put g_hdrbad 0 add get g_hdrbad 0 1
+  else
+    parse_line_list pos_nc -1 1
+  end
+  expand_cosets_to_full
+  rc = verify_full_x
+  print_verdict rc
+  ret rc
+end
+
+fn main to int
+  if le ulong argcnt 1
+    ret run_selftest
+  end
+  if eq arg_is 1 m_selft 1
+    ret run_selftest
+  end
+  if eq arg_is 1 m_elems 1
+    ret run_elems_cmd 0
+  end
+  if eq arg_is 1 m_telems 1
+    ret run_elems_cmd 1
+  end
+  if eq arg_is 1 m_cyclo 1
+    ret run_cyclo_cmd 0
+  end
+  if eq arg_is 1 m_tcyclo 1
+    ret run_cyclo_cmd 1
+  end
+  ostr s_io
+  odec 9
+  ostr s_nl
+  oflush
+  ret 9
+end

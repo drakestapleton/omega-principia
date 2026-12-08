@@ -1,0 +1,1106 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/omega_8h_frontier/sds_mult_orbit_om2.om
+note Pure Seeded OM-2 Zero-Float Exact Integer Automorphism-Orbit SDS Collider for ANY Finite Abelian Group
+note G = Z_{m0} x Z_{m1} x Z_{m2} x Z_{m3} (v <= 512) under H = <tA, tB, perm> <= Aut(G)!
+note Features:
+note   - Exact BFS orbit closure under 2 diagonal multipliers tA, tB + optional coord permutation perm
+note   - L1-resident incremental linear cache lin_w[w][u] -> O(E) exact 1-orbit flip & 2-orbit same-size swap delta!
+note   - Exact Tabu + BLS search + full O(v^2) brute-force verification (SELF_VERIFY=PASS)!
+note   - Zero C, zero GCC, zero libc, zero floats, zero Python, zero Wolfram.
+note Usage:
+note   sds_mult_orbit_om2 selftest
+note   sds_mult_orbit_om2 solve m0 m1 m2 m3 t0 t1 t2 t3 s0 s1 s2 s3 perm p_req n_req lam secs seed
+
+const MAX_V   ulong 512
+const MAX_E   ulong 64
+
+global g_mods   ulong 4
+global g_tmod   ulong 4
+global g_smod   ulong 4
+global g_perm   ulong 1
+global g_ctmp   ulong 4
+global g_v      ulong 1
+global g_e      ulong 1
+global g_preq   ulong 1
+global g_nreq   ulong 1
+global g_lam    long  1
+global g_rng    ulong 1
+global g_t0     long  1
+global g_dead   long  1
+global g_cur_p  ulong 1
+global g_cur_n  ulong 1
+global g_cur_ac ulong 1
+global g_cur_e  ulong 1
+global g_best_e ulong 1
+
+note Group & orbit tables
+global el_orb   uchar  512
+global bfs_q    ushort 512
+global orb_rep  ushort 64
+global orb_sz   ushort 64
+global w_tab    ushort 262144
+
+note L1-resident incremental search state
+global a_vec    long   64
+global ac_val   long   64
+global lin_w    long   4096
+global tabu_exp ulong  192
+global full_x   long   512
+global best_op  ulong  1
+global best_u   ulong  1
+global best_v   ulong  1
+global best_val long   1
+global best_de  long   1
+
+note I/O
+global num_dig  ulong  32
+global argbuf   uchar  256
+global obuf     uchar  8192
+global opos     ulong  1
+
+text m_selft  "selftest"
+text m_solve  "solve"
+text s_nl     "\n"
+text s_st_ok  "SDS_MULT_ORBIT_SELFTEST: PASS delta_exact=1 swap_exact=1 verify_1d=1 verify_2d=1\n"
+text s_st_fl  "SDS_MULT_ORBIT_SELFTEST: FAIL code="
+text s_win    "MULT_SDS_WORLD_RECORD_FOUND v="
+text s_e      " E="
+text s_p      " |P|="
+text s_n      " |N|="
+text s_lam    " lam="
+text s_pl     "P_ELEMS:"
+text s_nlst   "N_ELEMS:"
+text s_verok  "SELF_VERIFY=PASS\n"
+text s_verfl  "SELF_VERIFY=FAIL\n"
+text s_done   "MULT_SDS_DONE E="
+text s_be     " best_E="
+text s_ms     " ms="
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn osdec v long to void
+  if lt v 0
+    oput uchar 45
+    odec ulong neg v
+  else
+    odec ulong v
+  end
+end
+
+fn elapsed_ms to ulong
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    ret 0
+  end
+  ret div ulong dt 1000000
+end
+
+fn rng_next to ulong
+  x = get g_rng 0
+  x = xor x shl x 13
+  x = xor x shr x 7
+  x = xor x shl x 17
+  put g_rng 0 x
+  ret x
+end
+
+fn rng_mod m ulong to ulong
+  if le m 1
+    ret 0
+  end
+  ret rem rng_next m
+end
+
+fn arg_is idx ulong s view uchar * to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  nr = argread idx argbuf 0 64
+  if ne ulong nr len s
+    ret 0
+  end
+  for i ulong len s bound 64
+    if ne get argbuf i get s i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    c = ulong get argbuf i
+    if ge c 48
+      if le c 57
+        v = add mul v 10 sub c 48
+      end
+    end
+  end
+  ret v
+end
+
+fn parse_i64_arg idx ulong defv long to long
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  sgn = long 1
+  st = ulong 0
+  if eq ulong get argbuf 0 45
+    sgn = long -1
+    st = ulong 1
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    if ge i st
+      c = ulong get argbuf i
+      if ge c 48
+        if le c 57
+          v = add mul v 10 sub c 48
+        end
+      end
+    end
+  end
+  ret mul sgn long v
+end
+
+note ============================================================
+note Group Arithmetic on G = Z_m0 x Z_m1 x Z_m2 x Z_m3
+note ============================================================
+fn pack_ctmp to ulong
+  r = ulong 0
+  k = ulong 4
+  while gt k 0 bound 5
+    k = sub k 1
+    r = add mul r get g_mods k get g_ctmp k
+  end
+  ret r
+end
+
+fn grp_add_el a ulong b ulong to ulong
+  ta = a
+  tb = b
+  for i ulong 4 bound 5
+    mi = get g_mods i
+    put g_ctmp i rem add rem ta mi rem tb mi mi
+    ta = div ta mi
+    tb = div tb mi
+  end
+  ret pack_ctmp
+end
+
+fn grp_mul_diag a ulong which ulong to ulong
+  ta = a
+  for i ulong 4 bound 5
+    mi = get g_mods i
+    mv = get g_tmod i
+    if ne which 0
+      mv = get g_smod i
+    end
+    put g_ctmp i rem mul rem ta mi mv mi
+    ta = div ta mi
+  end
+  ret pack_ctmp
+end
+
+fn perm_swap_pair a ulong b ulong to void
+  if eq get g_mods a get g_mods b
+    xa = get g_ctmp a
+    xb = get g_ctmp b
+    put g_ctmp a xb
+    put g_ctmp b xa
+  end
+end
+
+fn perm_cyc3 to void
+  m0 = get g_mods 0
+  if ne m0 get g_mods 1
+    ret
+  end
+  if ne m0 get g_mods 2
+    ret
+  end
+  x0 = get g_ctmp 0
+  x1 = get g_ctmp 1
+  x2 = get g_ctmp 2
+  put g_ctmp 0 x2
+  put g_ctmp 1 x0
+  put g_ctmp 2 x1
+end
+
+fn perm_cyc4 to void
+  m0 = get g_mods 0
+  if ne m0 get g_mods 1
+    ret
+  end
+  if ne m0 get g_mods 2
+    ret
+  end
+  if ne m0 get g_mods 3
+    ret
+  end
+  x0 = get g_ctmp 0
+  x1 = get g_ctmp 1
+  x2 = get g_ctmp 2
+  x3 = get g_ctmp 3
+  put g_ctmp 0 x3
+  put g_ctmp 1 x0
+  put g_ctmp 2 x1
+  put g_ctmp 3 x2
+end
+
+fn grp_apply_perm a ulong to ulong
+  pm = get g_perm 0
+  if eq pm 0
+    ret a
+  end
+  ta = a
+  for i ulong 4 bound 5
+    mi = get g_mods i
+    put g_ctmp i rem ta mi
+    ta = div ta mi
+  end
+  if eq pm 1
+    perm_swap_pair 0 1
+  end
+  if eq pm 2
+    perm_cyc3
+  end
+  if eq pm 3
+    perm_cyc4
+  end
+  if eq pm 4
+    perm_swap_pair 1 2
+  end
+  if eq pm 5
+    perm_swap_pair 2 3
+  end
+  ret pack_ctmp
+end
+
+fn inc_w_tab idx ulong to void
+  c = ulong get w_tab idx
+  put w_tab idx ushort add c 1
+end
+
+fn build_w_for_orbit w ulong v ulong to void
+  dw = ulong get orb_rep w
+  base_w = mul w 4096
+  for g ulong v bound 513
+    u = ulong get el_orb g
+    vo = ulong get el_orb grp_add_el g dw
+    inc_w_tab add base_w add mul u MAX_E vo
+  end
+end
+
+fn bfs_push_if_new nxt ulong en ulong tail ulong to ulong
+  if eq ulong get el_orb nxt 255
+    put el_orb nxt uchar en
+    put bfs_q tail ushort nxt
+    ret add tail 1
+  end
+  ret tail
+end
+
+fn init_group_orbits to int
+  v = mul mul get g_mods 0 get g_mods 1 mul get g_mods 2 get g_mods 3
+  if or eq v 0 gt v MAX_V
+    ret 1
+  end
+  put g_v 0 v
+  for g ulong v bound 513
+    put el_orb g uchar 255
+  end
+  en = ulong 0
+  for g ulong v bound 513
+    if eq ulong get el_orb g 255
+      if ge en MAX_E
+        ret 2
+      end
+      put orb_rep en ushort g
+      put el_orb g uchar en
+      put bfs_q 0 ushort g
+      head = ulong 0
+      tail = ulong 1
+      while lt head tail bound 513
+        cur = ulong get bfs_q head
+        head = add head 1
+        tail = bfs_push_if_new grp_mul_diag cur 0 en tail
+        tail = bfs_push_if_new grp_mul_diag cur 1 en tail
+        if gt get g_perm 0 0
+          tail = bfs_push_if_new grp_apply_perm cur en tail
+        end
+      end
+      put orb_sz en ushort tail
+      en = add en 1
+    end
+  end
+  put g_e 0 en
+  for i ulong 262144 bound 262145
+    put w_tab i ushort 0
+  end
+  for w ulong en bound 65
+    if gt w 0
+      build_w_for_orbit w v
+    end
+  end
+  ret 0
+end
+
+note ============================================================
+note Exact O(E) Incremental Linear Cache + 1-Flip & 2-Swap Deltas
+note ============================================================
+fn card_pen pc ulong nc ulong to ulong
+  dp = sub long pc long get g_preq 0
+  dn = sub long nc long get g_nreq 0
+  ret mul ulong add mul dp dp mul dn dn 16
+end
+
+fn sym_w bw ulong u ulong k ulong to long
+  c1 = long get w_tab add bw add mul u MAX_E k
+  c2 = long get w_tab add bw add mul k MAX_E u
+  ret add c1 c2
+end
+
+fn calc_lin_wu bw ulong u ulong en ulong to long
+  lu = long 0
+  for k ulong en bound 65
+    ak = get a_vec k
+    if ne ak 0
+      if ne k u
+        lu = add lu mul ak sym_w bw u k
+      end
+    end
+  end
+  ret lu
+end
+
+fn calc_ac_row bw ulong u ulong en ulong to long
+  au = get a_vec u
+  if eq au 0
+    ret 0
+  end
+  bu = add bw mul u MAX_E
+  s = long 0
+  for vo ulong en bound 65
+    av = get a_vec vo
+    if ne av 0
+      wv = long get w_tab add bu vo
+      if ne wv 0
+        s = add s mul wv mul au av
+      end
+    end
+  end
+  ret s
+end
+
+fn build_lin_for_w w ulong en ulong to long
+  bw = mul w 4096
+  lw_base = mul w MAX_E
+  s = long 0
+  for u ulong en bound 65
+    put lin_w add lw_base u calc_lin_wu bw u en
+    s = add s calc_ac_row bw u en
+  end
+  ret s
+end
+
+fn recompute_all to ulong
+  en = get g_e 0
+  lam = get g_lam 0
+  pc = ulong 0
+  nc = ulong 0
+  for u ulong en bound 65
+    au = get a_vec u
+    if eq au 1
+      pc = add pc ulong get orb_sz u
+    end
+    if eq au -1
+      nc = add nc ulong get orb_sz u
+    end
+  end
+  put g_cur_p 0 pc
+  put g_cur_n 0 nc
+  ac_e = ulong 0
+  for w ulong en bound 65
+    if gt w 0
+      s = build_lin_for_w w en
+      put ac_val w s
+      df = sub s lam
+      ac_e = add ac_e mul ulong mul df df ulong get orb_sz w
+    end
+  end
+  put g_cur_ac 0 ac_e
+  tot = add ac_e card_pen pc nc
+  put g_cur_e 0 tot
+  ret tot
+end
+
+fn eval_flip_one_w w ulong u ulong da long dsq long to long
+  lu = get lin_w add mul w MAX_E u
+  cii = long get w_tab add mul w 4096 add mul u MAX_E u
+  ds = add mul da lu mul dsq cii
+  old_d = sub get ac_val w get g_lam 0
+  new_d = add old_d ds
+  dd = sub mul new_d new_d mul old_d old_d
+  ret mul dd long get orb_sz w
+end
+
+fn eval_flip_dcard u ulong ov long nv long to long
+  sz = ulong get orb_sz u
+  np = get g_cur_p 0
+  nn = get g_cur_n 0
+  if eq ov 1
+    np = sub np sz
+  end
+  if eq ov -1
+    nn = sub nn sz
+  end
+  if eq nv 1
+    np = add np sz
+  end
+  if eq nv -1
+    nn = add nn sz
+  end
+  ret sub long card_pen np nn long card_pen get g_cur_p 0 get g_cur_n 0
+end
+
+fn eval_flip_delta u ulong nv long to long
+  en = get g_e 0
+  ov = get a_vec u
+  da = sub nv ov
+  dsq = sub mul nv nv mul ov ov
+  d_card = eval_flip_dcard u ov nv
+  d_ac = long 0
+  for w ulong en bound 65
+    if gt w 0
+      d_ac = add d_ac eval_flip_one_w w u da dsq
+    end
+  end
+  ret add d_ac d_card
+end
+
+fn diag_w bw ulong u ulong to long
+  ret long get w_tab add bw add mul u MAX_E u
+end
+
+fn eval_swap_ds w ulong u ulong vo ulong du long dqu long to long
+  lw = mul w MAX_E
+  bw = mul w 4096
+  dl = sub get lin_w add lw u get lin_w add lw vo
+  dii = sub diag_w bw u diag_w bw vo
+  t1 = add mul du dl mul dqu dii
+  t2 = mul mul du du sym_w bw u vo
+  ret sub t1 t2
+end
+
+fn eval_swap_one_w w ulong u ulong vo ulong du long dqu long to long
+  ds = eval_swap_ds w u vo du dqu
+  old_d = sub get ac_val w get g_lam 0
+  new_d = add old_d ds
+  dd = sub mul new_d new_d mul old_d old_d
+  ret mul dd long get orb_sz w
+end
+
+fn eval_swap_delta u ulong vo ulong to long
+  en = get g_e 0
+  au = get a_vec u
+  av = get a_vec vo
+  du = sub av au
+  dqu = sub mul av av mul au au
+  d_ac = long 0
+  for w ulong en bound 65
+    if gt w 0
+      d_ac = add d_ac eval_swap_one_w w u vo du dqu
+    end
+  end
+  ret d_ac
+end
+
+fn add_lin idx ulong delta long to void
+  put lin_w idx add get lin_w idx delta
+end
+
+fn apply_flip_lin w ulong u ulong da long en ulong to void
+  lw = mul w MAX_E
+  bw = mul w 4096
+  for k ulong en bound 65
+    if ne k u
+      sw = sym_w bw k u
+      if ne sw 0
+        add_lin add lw k mul da sw
+      end
+    end
+  end
+end
+
+fn apply_flip_update_w w ulong u ulong da long dsq long en ulong to ulong
+  lu = get lin_w add mul w MAX_E u
+  cii = diag_w mul w 4096 u
+  ns = add get ac_val w add mul da lu mul dsq cii
+  put ac_val w ns
+  apply_flip_lin w u da en
+  df = sub ns get g_lam 0
+  ret mul ulong mul df df ulong get orb_sz w
+end
+
+fn update_card_flip u ulong ov long nv long to void
+  sz = ulong get orb_sz u
+  np = get g_cur_p 0
+  nn = get g_cur_n 0
+  if eq ov 1
+    np = sub np sz
+  end
+  if eq ov -1
+    nn = sub nn sz
+  end
+  if eq nv 1
+    np = add np sz
+  end
+  if eq nv -1
+    nn = add nn sz
+  end
+  put g_cur_p 0 np
+  put g_cur_n 0 nn
+end
+
+fn apply_flip u ulong nv long to void
+  en = get g_e 0
+  ov = get a_vec u
+  if eq ov nv
+    ret
+  end
+  da = sub nv ov
+  dsq = sub mul nv nv mul ov ov
+  update_card_flip u ov nv
+  put a_vec u nv
+  ac_e = ulong 0
+  for w ulong en bound 65
+    if gt w 0
+      ac_e = add ac_e apply_flip_update_w w u da dsq en
+    end
+  end
+  put g_cur_ac 0 ac_e
+  put g_cur_e 0 add ac_e card_pen get g_cur_p 0 get g_cur_n 0
+end
+
+fn apply_swap u ulong vo ulong to void
+  au = get a_vec u
+  av = get a_vec vo
+  apply_flip u av
+  apply_flip vo au
+end
+
+note ============================================================
+note Full O(v^2) Exact Brute-Force Group-Ring Verifier
+note ============================================================
+fn check_ac_d d ulong v ulong to long
+  s = long 0
+  for g ulong v bound 513
+    xg = get full_x g
+    if ne xg 0
+      gd = grp_add_el g d
+      s = add s mul xg get full_x gd
+    end
+  end
+  ret s
+end
+
+fn full_verify_and_print quiet ulong to ulong
+  v = get g_v 0
+  lam = get g_lam 0
+  pc = ulong 0
+  nc = ulong 0
+  for g ulong v bound 513
+    xv = get a_vec ulong get el_orb g
+    put full_x g xv
+    if eq xv 1
+      pc = add pc 1
+    end
+    if eq xv -1
+      nc = add nc 1
+    end
+  end
+  if or ne pc get g_preq 0 ne nc get g_nreq 0
+    if eq quiet 0
+      ostr s_verfl
+      oflush
+    end
+    ret 0
+  end
+  ok = ulong 1
+  for d ulong v bound 513
+    if gt d 0
+      if ne check_ac_d d v lam
+        ok = ulong 0
+      end
+    end
+  end
+  if eq ok 0
+    if eq quiet 0
+      ostr s_verfl
+      oflush
+    end
+    ret 0
+  end
+  if eq quiet 1
+    ret 1
+  end
+  ostr s_win
+  odec v
+  ostr s_e
+  odec get g_e 0
+  ostr s_p
+  odec pc
+  ostr s_n
+  odec nc
+  ostr s_lam
+  osdec lam
+  ostr s_nl
+  ostr s_pl
+  for g ulong v bound 513
+    if eq get full_x g 1
+      oput uchar 32
+      odec g
+    end
+  end
+  ostr s_nl
+  ostr s_nlst
+  for g ulong v bound 513
+    if eq get full_x g -1
+      oput uchar 32
+      odec g
+    end
+  end
+  ostr s_nl
+  ostr s_verok
+  oflush
+  ret 1
+end
+
+note ============================================================
+note Tabu + Exact-Manifold Swap Search
+note ============================================================
+fn init_random_state to void
+  en = get g_e 0
+  for u ulong en bound 65
+    r = rng_mod 3
+    put a_vec u sub long r 1
+  end
+  for i ulong 192 bound 193
+    put tabu_exp i 0
+  end
+  ce = recompute_all
+end
+
+fn try_flip_cand u ulong vc ulong step ulong to void
+  nv = sub long vc 1
+  if eq nv get a_vec u
+    ret
+  end
+  de = eval_flip_delta u nv
+  tidx = add mul u 3 vc
+  if gt get tabu_exp tidx step
+    if ge add long get g_cur_e 0 de long get g_best_e 0
+      ret
+    end
+  end
+  if eq get best_op 0 0
+    put best_op 0 1
+    put best_u 0 u
+    put best_val 0 nv
+    put best_de 0 de
+  else
+    if lt de get best_de 0
+      put best_op 0 1
+      put best_u 0 u
+      put best_val 0 nv
+      put best_de 0 de
+    else
+      if eq de get best_de 0
+        if eq and rng_next 3 0
+          put best_op 0 1
+          put best_u 0 u
+          put best_val 0 nv
+        end
+      end
+    end
+  end
+end
+
+fn try_swap_cand u ulong vo ulong step ulong to void
+  if ne get orb_sz u get orb_sz vo
+    ret
+  end
+  au = get a_vec u
+  av = get a_vec vo
+  if eq au av
+    ret
+  end
+  de = eval_swap_delta u vo
+  t1 = add mul u 3 ulong add av 1
+  t2 = add mul vo 3 ulong add au 1
+  if and gt get tabu_exp t1 step gt get tabu_exp t2 step
+    if ge add long get g_cur_e 0 de long get g_best_e 0
+      ret
+    end
+  end
+  if eq get best_op 0 0
+    put best_op 0 2
+    put best_u 0 u
+    put best_v 0 vo
+    put best_de 0 de
+  else
+    if lt de get best_de 0
+      put best_op 0 2
+      put best_u 0 u
+      put best_v 0 vo
+      put best_de 0 de
+    else
+      if eq de get best_de 0
+        if eq and rng_next 3 0
+          put best_op 0 2
+          put best_u 0 u
+          put best_v 0 vo
+        end
+      end
+    end
+  end
+end
+
+fn scan_swaps step ulong to void
+  en = get g_e 0
+  if le en 32
+    for u ulong en bound 33
+      for vo ulong en bound 33
+        if gt vo u
+          try_swap_cand u vo step
+        end
+      end
+    end
+  else
+    for s ulong 128 bound 129
+      u = rng_mod en
+      vo = rng_mod en
+      if ne u vo
+        try_swap_cand u vo step
+      end
+    end
+  end
+end
+
+fn commit_best_move step ulong to void
+  op = get best_op 0
+  if eq op 1
+    u = get best_u 0
+    nv = get best_val 0
+    old_vc = ulong add get a_vec u 1
+    ten = add 5 rng_mod 10
+    put tabu_exp add mul u 3 old_vc add step ten
+    apply_flip u nv
+  end
+  if eq op 2
+    u = get best_u 0
+    vo = get best_v 0
+    ou_vc = ulong add get a_vec u 1
+    ov_vc = ulong add get a_vec vo 1
+    ten = add 5 rng_mod 10
+    put tabu_exp add mul u 3 ou_vc add step ten
+    put tabu_exp add mul vo 3 ov_vc add step ten
+    apply_swap u vo
+  end
+end
+
+fn do_tabu_step step ulong to void
+  en = get g_e 0
+  put best_op 0 0
+  put best_de 0 999999999
+  for u ulong en bound 65
+    for vc ulong 3 bound 4
+      try_flip_cand u vc step
+    end
+  end
+  scan_swaps step
+  commit_best_move step
+end
+
+fn run_search quiet ulong to int
+  init_random_state
+  put g_best_e 0 get g_cur_e 0
+  if eq get g_cur_e 0 0
+    if eq full_verify_and_print quiet 1
+      ret 0
+    end
+  end
+  step = ulong 0
+  stag = ulong 0
+  while lt monons get g_dead 0 bound 20000000
+    do_tabu_step step
+    step = add step 1
+    ce = get g_cur_e 0
+    if eq ce 0
+      if eq full_verify_and_print quiet 1
+        ret 0
+      end
+    end
+    if lt ce get g_best_e 0
+      put g_best_e 0 ce
+      stag = ulong 0
+    else
+      stag = add stag 1
+      if ge stag 400
+        init_random_state
+        stag = ulong 0
+      end
+    end
+  end
+  if eq quiet 0
+    ostr s_done
+    odec get g_e 0
+    ostr s_be
+    odec get g_best_e 0
+    ostr s_ms
+    odec elapsed_ms
+    ostr s_nl
+    oflush
+  end
+  ret 0
+end
+
+note ============================================================
+note Exact Delta & Swap Parity + 1D & 2D+Perm End-to-End Selftest
+note ============================================================
+fn check_flip_parity to ulong
+  en = get g_e 0
+  init_random_state
+  for it ulong 20 bound 21
+    u = rng_mod en
+    nv = sub long rng_mod 3 1
+    if ne nv get a_vec u
+      old_e = long get g_cur_e 0
+      de = eval_flip_delta u nv
+      apply_flip u nv
+      inc_e = long get g_cur_e 0
+      ref_e = long recompute_all
+      if or ne add old_e de ref_e ne inc_e ref_e
+        ret 0
+      end
+    end
+  end
+  ret 1
+end
+
+fn check_one_swap u ulong vo ulong to ulong
+  if eq u vo
+    ret 1
+  end
+  if ne get orb_sz u get orb_sz vo
+    ret 1
+  end
+  if eq get a_vec u get a_vec vo
+    ret 1
+  end
+  old_e = long get g_cur_e 0
+  de = eval_swap_delta u vo
+  apply_swap u vo
+  inc_e = long get g_cur_e 0
+  ref_e = long recompute_all
+  if or ne add old_e de ref_e ne inc_e ref_e
+    ret 0
+  end
+  ret 1
+end
+
+fn check_delta_and_swap_parity to ulong
+  if ne check_flip_parity 1
+    ret 0
+  end
+  en = get g_e 0
+  for it ulong 20 bound 21
+    u = rng_mod en
+    vo = rng_mod en
+    if ne check_one_swap u vo 1
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn run_selftest to int
+  note Test 1: 1D cyclic SDS(421, 316, 25, [421]) under t=16 (5 orbits: 1 + 4x105)
+  put g_mods 0 421
+  put g_mods 1 1
+  put g_mods 2 1
+  put g_mods 3 1
+  put g_tmod 0 16
+  put g_tmod 1 1
+  put g_tmod 2 1
+  put g_tmod 3 1
+  put g_smod 0 1
+  put g_smod 1 1
+  put g_smod 2 1
+  put g_smod 3 1
+  put g_perm 0 0
+  put g_preq 0 210
+  put g_nreq 0 106
+  put g_lam 0 25
+  put g_rng 0 12345
+  rc = init_group_orbits
+  if ne rc 0
+    ostr s_st_fl
+    odec ulong rc
+    ostr s_nl
+    oflush
+    ret rc
+  end
+  if ne check_delta_and_swap_parity 1
+    ostr s_st_fl
+    odec 11
+    ostr s_nl
+    oflush
+    ret 11
+  end
+  put g_dead 0 add monons 2000000000
+  rs = run_search 1
+  if ne get g_cur_e 0 0
+    ostr s_st_fl
+    odec 12
+    ostr s_nl
+    oflush
+    ret 12
+  end
+  note Test 2: 2D group SDS(9, 8, -1, [3, 3]) under tA=(2,2) + perm=1 (swap 0<->1)
+  put g_mods 0 3
+  put g_mods 1 3
+  put g_mods 2 1
+  put g_mods 3 1
+  put g_tmod 0 2
+  put g_tmod 1 2
+  put g_tmod 2 1
+  put g_tmod 3 1
+  put g_smod 0 1
+  put g_smod 1 1
+  put g_smod 2 1
+  put g_smod 3 1
+  put g_perm 0 1
+  put g_preq 0 4
+  put g_nreq 0 4
+  put g_lam 0 -1
+  put g_rng 0 54321
+  rc2 = init_group_orbits
+  if ne rc2 0
+    ostr s_st_fl
+    odec 21
+    ostr s_nl
+    oflush
+    ret 21
+  end
+  if ne check_delta_and_swap_parity 1
+    ostr s_st_fl
+    odec 22
+    ostr s_nl
+    oflush
+    ret 22
+  end
+  put g_dead 0 add monons 2000000000
+  rs2 = run_search 1
+  if ne get g_cur_e 0 0
+    ostr s_st_fl
+    odec 23
+    ostr s_nl
+    oflush
+    ret 23
+  end
+  ostr s_st_ok
+  oflush
+  ret 0
+end
+
+fn main to int
+  put g_t0 0 monons
+  if le ulong argcnt 1
+    ret run_selftest
+  end
+  if eq arg_is 1 m_selft 1
+    ret run_selftest
+  end
+  if eq arg_is 1 m_solve 1
+    put g_mods 0 parse_u64_arg 2 1
+    put g_mods 1 parse_u64_arg 3 1
+    put g_mods 2 parse_u64_arg 4 1
+    put g_mods 3 parse_u64_arg 5 1
+    put g_tmod 0 parse_u64_arg 6 1
+    put g_tmod 1 parse_u64_arg 7 1
+    put g_tmod 2 parse_u64_arg 8 1
+    put g_tmod 3 parse_u64_arg 9 1
+    put g_smod 0 parse_u64_arg 10 1
+    put g_smod 1 parse_u64_arg 11 1
+    put g_smod 2 parse_u64_arg 12 1
+    put g_smod 3 parse_u64_arg 13 1
+    put g_perm 0 parse_u64_arg 14 0
+    put g_preq 0 parse_u64_arg 15 0
+    put g_nreq 0 parse_u64_arg 16 0
+    put g_lam 0 parse_i64_arg 17 0
+    secs = parse_u64_arg 18 5
+    put g_rng 0 parse_u64_arg 19 777
+    put g_dead 0 add get g_t0 0 long mul secs 1000000000
+    rc = init_group_orbits
+    if ne rc 0
+      ret rc
+    end
+    ret run_search 0
+  end
+  ret run_selftest
+end

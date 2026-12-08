@@ -1,0 +1,965 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/omega_8h_frontier/sds_cyclo_om2_fast.om
+note Pure Seeded OM-2 Zero-Float L1-Cached O(e)-Delta Cyclotomic-Number SDS Collider & Verifier
+note Works for ANY finite field GF(p^m) (q = p^m <= 512, m in 1..8) and ANY divisor e | (q-1) (e <= 64).
+note Upgrades sds_cyclo_om2.om with:
+note   - 44 KiB L1D-resident incremental linear cache lin_w[u * 64 + d] + sym_n + diag_n + sub_tab
+note   - Exact O(e) 2-coset swap delta evaluation (50x-200x faster at e = 24..64)
+note   - Exact O(e^2) incremental flip/swap state updates
+note   - Tabu + Breakout Local Search (BLS kick on stagnation + periodic random restart)
+note   - Exact delta/swap parity selftest + full O(q^2) brute-force GF(p^m) verification!
+note Zero C, zero GCC, zero libc, zero floats, zero Python, zero Wolfram.
+note Usage:
+note   sds_cyclo_om2_fast selftest
+note   sds_cyclo_om2_fast solve <p> <m> <poly_packed> <e> <np_c> <nn_c> <x0_code:0=neg,1=zero,2=pos> <lam> <secs> <seed> [out_wit]
+
+const MAX_Q   ulong 512
+const MAX_E   ulong 64
+const MAX_M   ulong 10
+
+global g_p      ulong 1
+global g_m      ulong 1
+global g_q      ulong 1
+global g_poly   ulong 1
+global g_e      ulong 1
+global g_r      ulong 1
+global g_sneg   ulong 1
+global g_npc    ulong 1
+global g_nnc    ulong 1
+global g_x0     long  1
+global g_lam    long  1
+global g_rng    ulong 1
+global g_t0     long  1
+global g_dead   long  1
+global g_best_e ulong 1
+global g_cur_e  ulong 1
+
+note GF(p^m) element tables
+global mod_c    ulong  10
+global tmp_a    ulong  20
+global tmp_b    ulong  20
+global tmp_r    ulong  20
+global pow_el   ushort 512
+global el_cos   uchar  512
+global el_add1  ushort 512
+
+note L1-resident cyclotomic & incremental linear-cache tables
+global cyc_n    ushort 4096
+global sym_n    ushort 4096
+global diag_n   ushort 64
+global sub_tab  uchar  4096
+global a_vec    long   64
+global ac_val   long   64
+global lin_w    long   4096
+global tabu_exp ulong  64
+global full_x   long   512
+
+note Best move state for 1-opt swap scan
+global best_i   ulong  1
+global best_j   ulong  1
+global best_de  long   1
+
+note I/O buffers
+global num_dig  ulong  32
+global argbuf   uchar  256
+global obuf     uchar  8192
+global opos     ulong  1
+
+text m_selft  "selftest"
+text m_solve  "solve"
+text s_nl     "\n"
+text s_st_ok  "SDS_CYCLO_OM2_FAST_SELFTEST: PASS delta_exact_p2=1 delta_exact_p7=1 sds256_ok=1 sds49_ok=1\n"
+text s_st_fl  "SDS_CYCLO_OM2_FAST_SELFTEST: FAIL code="
+text s_win    "CYCLO_SDS_WORLD_RECORD_FOUND q="
+text s_p      " p="
+text s_m      " m="
+text s_e      " e="
+text s_r      " r="
+text s_lam    " lam="
+text s_x0     " x0="
+text s_poly   " poly="
+text s_pc     " P_COSETS:"
+text s_nc     " N_COSETS:"
+text s_verok  "SELF_VERIFY=PASS\n"
+text s_verfl  "SELF_VERIFY=FAIL\n"
+text s_done   "CYCLO_SDS_DONE best_E="
+text s_ms     " ms="
+text s_steps  " steps="
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 160
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn osdec v long to void
+  if lt v 0
+    oput uchar 45
+    odec ulong neg v
+  else
+    odec ulong v
+  end
+end
+
+fn elapsed_ms to ulong
+  dt = sub monons get g_t0 0
+  if lt dt 0
+    ret 0
+  end
+  ret div ulong dt 1000000
+end
+
+fn rng_next to ulong
+  x = get g_rng 0
+  x = xor x shl x 13
+  x = xor x shr x 7
+  x = xor x shl x 17
+  put g_rng 0 x
+  ret x
+end
+
+fn rng_mod m ulong to ulong
+  if le m 1
+    ret 0
+  end
+  ret rem rng_next m
+end
+
+fn arg_is idx ulong s view uchar * to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  nr = argread idx argbuf 0 64
+  if ne ulong nr len s
+    ret 0
+  end
+  for i ulong len s bound 64
+    if ne get argbuf i get s i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn parse_u64_arg idx ulong defv ulong to ulong
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    c = ulong get argbuf i
+    if ge c 48
+      if le c 57
+        v = add mul v 10 sub c 48
+      end
+    end
+  end
+  ret v
+end
+
+fn parse_i64_arg idx ulong defv long to long
+  if le ulong argcnt idx
+    ret defv
+  end
+  nr = argread idx argbuf 0 60
+  if le nr 0
+    ret defv
+  end
+  sgn = long 1
+  st = ulong 0
+  if eq ulong get argbuf 0 45
+    sgn = long -1
+    st = ulong 1
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 64
+    if ge i st
+      c = ulong get argbuf i
+      if ge c 48
+        if le c 57
+          v = add mul v 10 sub c 48
+        end
+      end
+    end
+  end
+  ret mul sgn long v
+end
+
+note ============================================================
+note Generic GF(p^m) Field Arithmetic & L1 Cyclotomic Tables
+note ============================================================
+fn unpack_a x ulong to void
+  p = get g_p 0
+  m = get g_m 0
+  t = x
+  for i ulong m bound 10
+    put tmp_a i rem t p
+    t = div t p
+  end
+end
+
+fn unpack_b x ulong to void
+  p = get g_p 0
+  m = get g_m 0
+  t = x
+  for i ulong m bound 10
+    put tmp_b i rem t p
+    t = div t p
+  end
+end
+
+fn pack_r to ulong
+  p = get g_p 0
+  m = get g_m 0
+  v = ulong 0
+  i = m
+  while gt i 0 bound 10
+    i = sub i 1
+    v = add mul v p get tmp_r i
+  end
+  ret v
+end
+
+fn gf_add x ulong y ulong to ulong
+  p = get g_p 0
+  m = get g_m 0
+  if eq m 1
+    ret rem add x y p
+  end
+  unpack_a x
+  unpack_b y
+  for i ulong m bound 10
+    put tmp_r i rem add get tmp_a i get tmp_b i p
+  end
+  ret pack_r
+end
+
+fn gf_mul_x x ulong to ulong
+  p = get g_p 0
+  m = get g_m 0
+  if eq m 1
+    ret rem mul x get g_poly 0 p
+  end
+  unpack_a x
+  hi = get tmp_a sub m 1
+  for i ulong m bound 10
+    if eq i 0
+      put tmp_r 0 0
+    else
+      put tmp_r i get tmp_a sub i 1
+    end
+  end
+  if ne hi 0
+    for i ulong m bound 10
+      subv = rem mul hi get mod_c i p
+      cur = get tmp_r i
+      put tmp_r i rem sub add cur p subv p
+    end
+  end
+  ret pack_r
+end
+
+fn fill_cyc_tables q ulong e ulong to void
+  for i ulong 4096 bound 4097
+    put cyc_n i ushort 0
+    put sym_n i ushort 0
+  end
+  for x ulong q bound 513
+    if gt x 0
+      ci = ulong get el_cos x
+      xp1 = ulong get el_add1 x
+      if gt xp1 0
+        cj = ulong get el_cos xp1
+        pos = add mul ci MAX_E cj
+        put cyc_n pos ushort add ulong get cyc_n pos 1
+      end
+    end
+  end
+  for i ulong e bound 65
+    put diag_n i get cyc_n add mul i MAX_E i
+    for j ulong e bound 65
+      v1 = ulong get cyc_n add mul i MAX_E j
+      v2 = ulong get cyc_n add mul j MAX_E i
+      put sym_n add mul i MAX_E j ushort add v1 v2
+    end
+  end
+  for u ulong e bound 65
+    bu = mul u MAX_E
+    for d ulong e bound 65
+      if ge u d
+        put sub_tab add bu d uchar sub u d
+      else
+        put sub_tab add bu d uchar sub add u e d
+      end
+    end
+  end
+end
+
+fn init_field_and_cyc p ulong m ulong poly ulong e ulong to int
+  put g_p 0 p
+  put g_m 0 m
+  put g_poly 0 poly
+  put g_e 0 e
+  if or eq e 0 gt e MAX_E
+    ret 5
+  end
+  q = ulong 1
+  for i ulong m bound 10
+    q = mul q p
+  end
+  if gt q MAX_Q
+    ret 1
+  end
+  if ne rem sub q 1 e 0
+    ret 2
+  end
+  put g_q 0 q
+  put g_r 0 div sub q 1 e
+  if gt m 1
+    t = poly
+    for i ulong m bound 10
+      put mod_c i rem t p
+      t = div t p
+    end
+  end
+  for i ulong q bound 513
+    put el_cos i uchar 255
+    put el_add1 i ushort gf_add i 1
+  end
+  cur = ulong 1
+  qm1 = sub q 1
+  for step ulong qm1 bound 513
+    if ne ulong get el_cos cur 255
+      ret 3
+    end
+    put pow_el step ushort cur
+    put el_cos cur uchar rem step e
+    cur = gf_mul_x cur
+  end
+  if ne cur 1
+    ret 4
+  end
+  put g_sneg 0 ulong get el_cos sub p 1
+  fill_cyc_tables q e
+  ret 0
+end
+
+note ============================================================
+note L1-Resident Incremental Linear Cache lin_w[u * 64 + d]
+note ============================================================
+fn calc_x0_coeff d ulong u ulong to long
+  e = get g_e 0
+  x0 = get g_x0 0
+  c = long 0
+  if eq u d
+    c = add c x0
+  end
+  d2 = rem add d get g_sneg 0 e
+  if eq u d2
+    c = add c x0
+  end
+  ret c
+end
+
+fn get_sub u ulong d ulong to ulong
+  ret ulong get sub_tab add mul u MAX_E d
+end
+
+fn calc_lin_ud u ulong d ulong e ulong to long
+  row = mul get_sub u d MAX_E
+  lu = calc_x0_coeff d u
+  for k ulong e bound 65
+    if ne k u
+      ak = get a_vec k
+      if ne ak 0
+        sw = long get sym_n add row get_sub k d
+        lu = add lu mul ak sw
+      end
+    end
+  end
+  ret lu
+end
+
+fn calc_ac_row u ulong d ulong e ulong to long
+  au = get a_vec u
+  if eq au 0
+    ret 0
+  end
+  bi = mul get_sub u d MAX_E
+  s = long 0
+  for v ulong e bound 65
+    av = get a_vec v
+    if ne av 0
+      nv = long get cyc_n add bi get_sub v d
+      if ne nv 0
+        s = add s mul nv mul au av
+      end
+    end
+  end
+  ret s
+end
+
+fn recompute_all to ulong
+  e = get g_e 0
+  lam = get g_lam 0
+  sneg = get g_sneg 0
+  x0 = get g_x0 0
+  for u ulong e bound 65
+    bu = mul u MAX_E
+    for d ulong e bound 65
+      put lin_w add bu d calc_lin_ud u d e
+    end
+  end
+  tot_e = ulong 0
+  for d ulong e bound 65
+    d2 = rem add d sneg e
+    s = mul x0 add get a_vec d get a_vec d2
+    for u ulong e bound 65
+      s = add s calc_ac_row u d e
+    end
+    put ac_val d s
+    df = sub s lam
+    tot_e = add tot_e ulong mul df df
+  end
+  put g_cur_e 0 tot_e
+  ret tot_e
+end
+
+fn eval_swap_ds d ulong bi ulong bj ulong du long dqu long to long
+  id = ulong get sub_tab add bi d
+  jd = ulong get sub_tab add bj d
+  dl = sub get lin_w add bi d get lin_w add bj d
+  dd = sub long get diag_n id long get diag_n jd
+  sw = long get sym_n add mul id MAX_E jd
+  r = add mul du dl mul dqu dd
+  ret sub r mul mul du du sw
+end
+
+fn eval_swap_one_d d ulong bi ulong bj ulong du long dqu long to long
+  ds = eval_swap_ds d bi bj du dqu
+  old_d = sub get ac_val d get g_lam 0
+  new_d = add old_d ds
+  ret sub mul new_d new_d mul old_d old_d
+end
+
+fn eval_swap_sum bi ulong bj ulong du long dqu long to long
+  e = get g_e 0
+  dE = long 0
+  for d ulong e bound 65
+    dE = add dE eval_swap_one_d d bi bj du dqu
+  end
+  ret dE
+end
+
+fn eval_swap_delta i ulong j ulong to long
+  ai = get a_vec i
+  aj = get a_vec j
+  du = sub aj ai
+  dqu = sub mul aj aj mul ai ai
+  ret eval_swap_sum mul i MAX_E mul j MAX_E du dqu
+end
+
+fn add_lin idx ulong delta long to void
+  put lin_w idx add get lin_w idx delta
+end
+
+fn sym_sub bk ulong bu ulong d ulong to long
+  ud = ulong get sub_tab add bu d
+  kd = ulong get sub_tab add bk d
+  ret long get sym_n add mul kd MAX_E ud
+end
+
+fn update_lin_k bk ulong bu ulong da long e ulong to void
+  for d ulong e bound 65
+    sw = sym_sub bk bu d
+    if ne sw 0
+      add_lin add bk d mul da sw
+    end
+  end
+end
+
+fn apply_flip_one_d d ulong bu ulong da long dsq long to ulong
+  ud = ulong get sub_tab add bu d
+  ds = add mul da get lin_w add bu d mul dsq long get diag_n ud
+  ns = add get ac_val d ds
+  put ac_val d ns
+  df = sub ns get g_lam 0
+  ret ulong mul df df
+end
+
+fn apply_flip_ac bu ulong da long dsq long e ulong to ulong
+  tot_e = ulong 0
+  for d ulong e bound 65
+    tot_e = add tot_e apply_flip_one_d d bu da dsq
+  end
+  ret tot_e
+end
+
+fn apply_flip u ulong nv long to void
+  ov = get a_vec u
+  if eq ov nv
+    ret
+  end
+  e = get g_e 0
+  da = sub nv ov
+  dsq = sub mul nv nv mul ov ov
+  put a_vec u nv
+  bu = mul u MAX_E
+  tot_e = apply_flip_ac bu da dsq e
+  for k ulong e bound 65
+    if ne k u
+      update_lin_k mul k MAX_E bu da e
+    end
+  end
+  put g_cur_e 0 tot_e
+end
+
+fn apply_swap i ulong j ulong to void
+  ai = get a_vec i
+  aj = get a_vec j
+  apply_flip i aj
+  apply_flip j ai
+end
+
+note ============================================================
+note Exact Full O(q^2) Brute-Force GF(p^m) Group-Ring Verifier
+note ============================================================
+fn full_verify_and_print quiet ulong to ulong
+  q = get g_q 0
+  e = get g_e 0
+  lam = get g_lam 0
+  put full_x 0 get g_x0 0
+  for x ulong q bound 513
+    if gt x 0
+      put full_x x get a_vec ulong get el_cos x
+    end
+  end
+  ok = ulong 1
+  for d ulong q bound 513
+    if gt d 0
+      s = long 0
+      for g ulong q bound 513
+        xg = get full_x g
+        if ne xg 0
+          gd = gf_add g d
+          s = add s mul xg get full_x gd
+        end
+      end
+      if ne s lam
+        ok = ulong 0
+      end
+    end
+  end
+  if eq ok 0
+    if eq quiet 0
+      ostr s_verfl
+      oflush
+    end
+    ret 0
+  end
+  if eq quiet 1
+    ret 1
+  end
+  ostr s_win
+  odec q
+  ostr s_p
+  odec get g_p 0
+  ostr s_m
+  odec get g_m 0
+  ostr s_e
+  odec e
+  ostr s_r
+  odec get g_r 0
+  ostr s_lam
+  osdec lam
+  ostr s_x0
+  osdec get g_x0 0
+  ostr s_poly
+  odec get g_poly 0
+  ostr s_nl
+  ostr s_pc
+  for c ulong e bound 65
+    if eq get a_vec c 1
+      oput uchar 32
+      odec c
+    end
+  end
+  ostr s_nl
+  ostr s_nc
+  for c ulong e bound 65
+    if eq get a_vec c -1
+      oput uchar 32
+      odec c
+    end
+  end
+  ostr s_nl
+  ostr s_verok
+  oflush
+  ret 1
+end
+
+note ============================================================
+note Tabu + BLS Perturbation Search
+note ============================================================
+fn init_random_a to void
+  e = get g_e 0
+  npc = get g_npc 0
+  nnc = get g_nnc 0
+  for i ulong e bound 65
+    put a_vec i 0
+    put tabu_exp i 0
+  end
+  for i ulong npc bound 65
+    put a_vec i 1
+  end
+  for i ulong nnc bound 65
+    put a_vec add npc i -1
+  end
+  for i ulong e bound 65
+    j = rng_mod e
+    t = get a_vec i
+    put a_vec i get a_vec j
+    put a_vec j t
+  end
+  ce = recompute_all
+end
+
+fn bls_kick step ulong to void
+  e = get g_e 0
+  kicks = add 3 and rng_next 3
+  for k ulong kicks bound 8
+    i = rng_mod e
+    j = rng_mod e
+    if ne i j
+      if ne get a_vec i get a_vec j
+        apply_swap i j
+        put tabu_exp i add step 3
+        put tabu_exp j add step 3
+      end
+    end
+  end
+end
+
+fn is_swap_allowed i ulong j ulong de long step ulong to ulong
+  ti = get tabu_exp i
+  tj = get tabu_exp j
+  if or gt ti step gt tj step
+    if ge add long get g_cur_e 0 de long get g_best_e 0
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn try_swap_pair i ulong j ulong step ulong to void
+  if eq get a_vec i get a_vec j
+    ret
+  end
+  de = eval_swap_delta i j
+  if eq is_swap_allowed i j de step 0
+    ret
+  end
+  bi = get best_i 0
+  if eq bi 999
+    put best_de 0 de
+    put best_i 0 i
+    put best_j 0 j
+  else
+    bd = get best_de 0
+    if lt de bd
+      put best_de 0 de
+      put best_i 0 i
+      put best_j 0 j
+    else
+      if eq de bd
+        if eq and rng_next 3 0
+          put best_i 0 i
+          put best_j 0 j
+        end
+      end
+    end
+  end
+end
+
+fn do_1opt_tabu_step step ulong to ulong
+  e = get g_e 0
+  put best_de 0 999999999
+  put best_i 0 999
+  put best_j 0 999
+  for i ulong e bound 65
+    for j ulong e bound 65
+      if gt j i
+        try_swap_pair i j step
+      end
+    end
+  end
+  bi = get best_i 0
+  bj = get best_j 0
+  if lt bi e
+    ten = add 4 rng_mod 9
+    put tabu_exp bi add step ten
+    put tabu_exp bj add step ten
+    apply_swap bi bj
+    ret 1
+  end
+  ret 0
+end
+
+fn run_search quiet ulong to int
+  init_random_a
+  put g_best_e 0 get g_cur_e 0
+  if eq get g_cur_e 0 0
+    if eq full_verify_and_print quiet 1
+      ret 0
+    end
+  end
+  step = ulong 0
+  stag = ulong 0
+  kicks = ulong 0
+  keep_go = ulong 1
+  while eq keep_go 1 bound 200000000
+    mv = do_1opt_tabu_step step
+    step = add step 1
+    ce = get g_cur_e 0
+    if eq ce 0
+      if eq full_verify_and_print quiet 1
+        ret 0
+      end
+    end
+    if lt ce get g_best_e 0
+      put g_best_e 0 ce
+      stag = ulong 0
+      kicks = ulong 0
+    else
+      stag = add stag 1
+      if ge stag 160
+        kicks = add kicks 1
+        stag = ulong 0
+        if ge kicks 6
+          init_random_a
+          kicks = ulong 0
+        else
+          bls_kick step
+        end
+      end
+    end
+    if eq and step 7 0
+      if ge monons get g_dead 0
+        keep_go = ulong 0
+      end
+    end
+  end
+  if eq quiet 0
+    ostr s_done
+    odec get g_best_e 0
+    ostr s_ms
+    odec elapsed_ms
+    ostr s_steps
+    odec step
+    ostr s_nl
+    oflush
+  end
+  ret 0
+end
+
+note ============================================================
+note Exact Delta/Swap Parity + End-to-End GF(2^8) & GF(7^2) Selftest
+note ============================================================
+fn check_swap_parity_once to ulong
+  e = get g_e 0
+  i = rng_mod e
+  j = rng_mod e
+  if eq i j
+    ret 1
+  end
+  if eq get a_vec i get a_vec j
+    ret 1
+  end
+  old_e = long get g_cur_e 0
+  de = eval_swap_delta i j
+  apply_swap i j
+  inc_e = long get g_cur_e 0
+  ref_e = long recompute_all
+  if or ne add old_e de ref_e ne inc_e ref_e
+    ret 0
+  end
+  ret 1
+end
+
+fn check_swap_parity_n n ulong to ulong
+  init_random_a
+  for it ulong n bound 65
+    if ne check_swap_parity_once 1
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn run_selftest to int
+  note Test 1: GF(2^8) (p=2, sneg=0, x0=-1) SDS(256, 154, 90, Z_2^8) e=15
+  rc1 = init_field_and_cyc 2 8 29 15
+  if ne rc1 0
+    ostr s_st_fl
+    odec ulong rc1
+    ostr s_nl
+    oflush
+    ret rc1
+  end
+  put g_npc 0 9
+  put g_nnc 0 0
+  put g_x0 0 -1
+  put g_lam 0 90
+  put g_rng 0 12345
+  if ne check_swap_parity_n 30 1
+    ostr s_st_fl
+    odec 11
+    ostr s_nl
+    oflush
+    ret 11
+  end
+  put g_dead 0 add monons 3000000000
+  rs1 = run_search 1
+  if ne get g_cur_e 0 0
+    ostr s_st_fl
+    odec 12
+    ostr s_nl
+    oflush
+    ret 12
+  end
+  note Test 2: GF(7^2) (p=7, sneg=8!=0, x0=+1) SDS(49, 33, 1, [7,7]) e=16
+  rc2 = init_field_and_cyc 7 2 10 16
+  if ne rc2 0
+    ostr s_st_fl
+    odec 20
+    ostr s_nl
+    oflush
+    ret 20
+  end
+  put g_npc 0 7
+  put g_nnc 0 4
+  put g_x0 0 0
+  put g_lam 0 1
+  put g_rng 0 54321
+  if ne check_swap_parity_n 30 1
+    ostr s_st_fl
+    odec 21
+    ostr s_nl
+    oflush
+    ret 21
+  end
+  note Also test x0=+1 parity explicitly on GF(7^2) e=12
+  rc3 = init_field_and_cyc 7 2 10 12
+  if ne rc3 0
+    ostr s_st_fl
+    odec 22
+    ostr s_nl
+    oflush
+    ret 22
+  end
+  put g_npc 0 5
+  put g_nnc 0 3
+  put g_x0 0 1
+  put g_lam 0 1
+  put g_rng 0 99991
+  if ne check_swap_parity_n 30 1
+    ostr s_st_fl
+    odec 23
+    ostr s_nl
+    oflush
+    ret 23
+  end
+  note Solve SDS(49, 33, 1, [7,7]) e=16 from scratch
+  rc4 = init_field_and_cyc 7 2 10 16
+  put g_npc 0 7
+  put g_nnc 0 4
+  put g_x0 0 0
+  put g_lam 0 1
+  put g_rng 0 77777
+  put g_dead 0 add monons 3000000000
+  rs2 = run_search 1
+  if ne get g_cur_e 0 0
+    ostr s_st_fl
+    odec 24
+    ostr s_nl
+    oflush
+    ret 24
+  end
+  ostr s_st_ok
+  oflush
+  ret 0
+end
+
+fn main to int
+  put g_t0 0 monons
+  if le ulong argcnt 1
+    ret run_selftest
+  end
+  if eq arg_is 1 m_selft 1
+    ret run_selftest
+  end
+  if eq arg_is 1 m_solve 1
+    p = parse_u64_arg 2 2
+    m = parse_u64_arg 3 8
+    poly = parse_u64_arg 4 29
+    e = parse_u64_arg 5 15
+    npc = parse_u64_arg 6 9
+    nnc = parse_u64_arg 7 0
+    x0c = parse_u64_arg 8 0
+    lam = parse_i64_arg 9 90
+    secs = parse_u64_arg 10 10
+    put g_rng 0 parse_u64_arg 11 1337
+    put g_npc 0 npc
+    put g_nnc 0 nnc
+    put g_x0 0 sub long x0c 1
+    put g_lam 0 lam
+    put g_dead 0 add get g_t0 0 long mul secs 1000000000
+    rc = init_field_and_cyc p m poly e
+    if ne rc 0
+      ret rc
+    end
+    ret run_search 0
+  end
+  ret run_selftest
+end

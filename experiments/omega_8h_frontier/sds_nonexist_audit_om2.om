@@ -1,0 +1,857 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/omega_8h_frontier/sds_nonexist_audit_om2.om
+note Pure Seeded OM-2 Zero-Float Independent Verifier for:
+note   Theorem A: t-Prime Signed Turyn-Cyclotomic Coset-Difference Obstruction
+note              (w | exp(G), t = omega(w), K = v/w, M = prod p^floor(v_p(n)/2) self-conj mod w,
+note               min(2^(t-1)*K, |P|) + min(2^(t-1)*K, |N|) < M)
+note   Theorem B: q-Adic Self-Conjugate Kronecker Tower Descent (n = M^2, every p|M self-conj mod q^e,
+note              exact multiset state tree empty at level L | q^e under |c|<=K_L, pos<=P, neg<=N, odd<=Z)
+note Zero C, zero GCC, zero libc, zero floats, zero Python, zero Wolfram.
+note Usage:
+note   sds_nonexist_audit_om2 selftest
+note   sds_nonexist_audit_om2 batch   (reads lines: "v k lam exp_g mode param" on stdin, prints summary)
+
+const MAX_ST   ulong 4096
+const MAX_PAIR ulong 128
+
+global g_p      ulong 1
+global g_n      ulong 1
+global g_z      ulong 1
+global g_s      ulong 1
+global g_v      ulong 1
+global g_k      ulong 1
+global g_lam    long  1
+global g_npar   ulong 1
+global g_M      ulong 1
+global g_q      ulong 1
+global g_kl     ulong 1
+
+note Multiset state pool for Theorem B tower descent (two ping-pong banks of compact sorted (val,mult) runs)
+global cur_cnt  ulong 1
+global nxt_cnt  ulong 1
+global cur_len  ushort 4096
+global nxt_len  ushort 4096
+global cur_val  long   131072
+global cur_mul  ushort 131072
+global nxt_val  long   131072
+global nxt_mul  ushort 131072
+
+note Scratch single-state dictionary (up to 64 distinct values per profile)
+global tmp_len  ulong  1
+global tmp_val  long   128
+global tmp_mul  ulong  128
+global bas_len  ulong  1
+global bas_val  long   128
+global bas_mul  ulong  128
+
+note Stdin line parser & output buffers
+global ibuf     uchar  65536
+global ilen     ulong  1
+global ipos     ulong  1
+global ltok     long   8
+global num_dig  ulong  32
+global argbuf   uchar  256
+global obuf     uchar  8192
+global opos     ulong  1
+
+text m_selft  "selftest"
+text m_batch  "batch"
+text s_nl     "\n"
+text s_st_ok  "SDS_NONEXIST_AUDIT_SELFTEST: PASS pos_killed=8 neg_survived=6\n"
+text s_st_fl  "SDS_NONEXIST_AUDIT_SELFTEST: FAIL code="
+text s_b_out  "SDS_NONEXIST_BATCH_DONE total="
+text s_b_a    " killed_A="
+text s_b_b    " killed_B="
+text s_b_fl   " failed="
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn arg_is idx ulong s view uchar * to ulong
+  if le ulong argcnt idx
+    ret 0
+  end
+  nr = argread idx argbuf 0 64
+  if ne ulong nr len s
+    ret 0
+  end
+  for i ulong len s bound 64
+    if ne get argbuf i get s i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn isqrt_u n ulong to ulong
+  if le n 1
+    ret n
+  end
+  x = n
+  y = div add x 1 2
+  while lt y x bound 100
+    x = y
+    y = div add x div n x 2
+  end
+  ret x
+end
+
+fn min_u a ulong b ulong to ulong
+  if lt a b
+    ret a
+  end
+  ret b
+end
+
+fn abs_l x long to ulong
+  if lt x 0
+    ret ulong neg x
+  end
+  ret ulong x
+end
+
+fn is_self_conj_mod_w p ulong w ulong to ulong
+  u = w
+  while eq rem u p 0 bound 64
+    u = div u p
+  end
+  if eq u 1
+    ret 1
+  end
+  cur = rem p u
+  tgt = sub u 1
+  for step ulong u bound 600
+    if eq cur tgt
+      ret 1
+    end
+    if eq cur 1
+      ret 0
+    end
+    cur = rem mul cur p u
+  end
+  ret 0
+end
+
+fn count_distinct_primes w ulong to ulong
+  x = w
+  cnt = ulong 0
+  d = ulong 2
+  while le mul d d x bound 512
+    if eq rem x d 0
+      cnt = add cnt 1
+      while eq rem x d 0 bound 64
+        x = div x d
+      end
+    end
+    d = add d 1
+  end
+  if gt x 1
+    cnt = add cnt 1
+  end
+  ret cnt
+end
+
+fn compute_M_for_w npar ulong w ulong to ulong
+  x = npar
+  mval = ulong 1
+  d = ulong 2
+  while le mul d d x bound 1024
+    if eq rem x d 0
+      vp = ulong 0
+      while eq rem x d 0 bound 64
+        x = div x d
+        vp = add vp 1
+      end
+      r = div vp 2
+      if gt r 0
+        if eq is_self_conj_mod_w d w 1
+          for j ulong r bound 32
+            mval = mul mval d
+          end
+        end
+      end
+    end
+    d = add d 1
+  end
+  ret mval
+end
+
+fn init_sds_params v ulong k ulong lam long to ulong
+  if or eq v 0 gt k v
+    ret 0
+  end
+  npar_l = sub long k lam
+  if le npar_l 0
+    ret 0
+  end
+  s2_l = add long k mul long sub v 1 lam
+  if lt s2_l 0
+    ret 0
+  end
+  s = isqrt_u ulong s2_l
+  if ne mul s s ulong s2_l
+    ret 0
+  end
+  if ne rem add k s 2 0
+    ret 0
+  end
+  if gt s k
+    ret 0
+  end
+  put g_v 0 v
+  put g_k 0 k
+  put g_lam 0 lam
+  put g_npar 0 ulong npar_l
+  put g_s 0 s
+  put g_p 0 div add k s 2
+  put g_n 0 div sub k s 2
+  put g_z 0 sub v k
+  ret 1
+end
+
+note ============================================================
+note Theorem A: t-Prime Signed Turyn-Cyclotomic Coset-Difference Check
+note ============================================================
+fn check_theorem_A v ulong k ulong lam long exp_g ulong w ulong to ulong
+  if eq init_sds_params v k lam 0
+    ret 0
+  end
+  if or le w 1 ne rem exp_g w 0
+    ret 0
+  end
+  if ne rem v w 0
+    ret 0
+  end
+  t = count_distinct_primes w
+  if eq t 0
+    ret 0
+  end
+  mval = compute_M_for_w get g_npar 0 w
+  if le mval 1
+    ret 0
+  end
+  kv = div v w
+  ht = shl ulong 1 sub t 1
+  lim = mul ht kv
+  bnd = add min_u lim get g_p 0 min_u lim get g_n 0
+  if lt bnd mval
+    ret 1
+  end
+  ret 0
+end
+
+note ============================================================
+note Theorem B: q-Adic Self-Conjugate Kronecker Tower Descent
+note ============================================================
+fn all_primes_self_conj mval ulong w ulong to ulong
+  x = mval
+  d = ulong 2
+  while le mul d d x bound 1024
+    if eq rem x d 0
+      if eq is_self_conj_mod_w d w 0
+        ret 0
+      end
+      while eq rem x d 0 bound 64
+        x = div x d
+      end
+    end
+    d = add d 1
+  end
+  if gt x 1
+    if eq is_self_conj_mod_w x w 0
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn is_prime_u q ulong to ulong
+  if lt q 2
+    ret 0
+  end
+  d = ulong 2
+  while le mul d d q bound 512
+    if eq rem q d 0
+      ret 0
+    end
+    d = add d 1
+  end
+  ret 1
+end
+
+fn tmp_add_entry val long mult ulong to void
+  if eq mult 0
+    ret
+  end
+  tl = get tmp_len 0
+  for i ulong tl bound 129
+    if eq get tmp_val i val
+      put tmp_mul i add get tmp_mul i mult
+      ret
+    end
+  end
+  if lt tl 128
+    put tmp_val tl val
+    put tmp_mul tl mult
+    put tmp_len 0 add tl 1
+  end
+end
+
+fn tmp_sort to void
+  tl = get tmp_len 0
+  for i ulong tl bound 129
+    for j ulong tl bound 129
+      if gt j i
+        vi = get tmp_val i
+        vj = get tmp_val j
+        if lt vj vi
+          mi = get tmp_mul i
+          mj = get tmp_mul j
+          put tmp_val i vj
+          put tmp_val j vi
+          put tmp_mul i mj
+          put tmp_mul j mi
+        end
+      end
+    end
+  end
+end
+
+fn nxt_equals_tmp idx ulong to ulong
+  tl = get tmp_len 0
+  if ne ulong get nxt_len idx tl
+    ret 0
+  end
+  base = mul idx 32
+  for i ulong tl bound 33
+    if ne get nxt_val add base i get tmp_val i
+      ret 0
+    end
+    if ne ulong get nxt_mul add base i get tmp_mul i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn tmp_push_nxt to ulong
+  tl = get tmp_len 0
+  if gt tl 32
+    ret 2
+  end
+  tmp_sort
+  nc = get nxt_cnt 0
+  for i ulong nc bound 4097
+    if eq nxt_equals_tmp i 1
+      ret 0
+    end
+  end
+  if ge nc MAX_ST
+    ret 2
+  end
+  base = mul nc 32
+  put nxt_len nc ushort tl
+  for i ulong tl bound 33
+    put nxt_val add base i get tmp_val i
+    put nxt_mul add base i ushort get tmp_mul i
+  end
+  put nxt_cnt 0 add nc 1
+  ret 1
+end
+
+fn tmp_passes_invariants to ulong
+  kl = get g_kl 0
+  tl = get tmp_len 0
+  pos_lb = ulong 0
+  neg_lb = ulong 0
+  odd_lb = ulong 0
+  for i ulong tl bound 129
+    c = get tmp_val i
+    m = get tmp_mul i
+    if gt abs_l c kl
+      ret 0
+    end
+    if gt c 0
+      pos_lb = add pos_lb mul ulong c m
+    end
+    if lt c 0
+      neg_lb = add neg_lb mul ulong neg c m
+    end
+    diff_kl = sub long kl c
+    if eq and diff_kl 1 1
+      odd_lb = add odd_lb m
+    end
+  end
+  if gt pos_lb get g_p 0
+    ret 0
+  end
+  if gt neg_lb get g_n 0
+    ret 0
+  end
+  if gt odd_lb get g_z 0
+    ret 0
+  end
+  ret 1
+end
+
+fn floor_div_exact x long q long to long
+  note Exact division when x is divisible by positive q
+  ret div x q
+end
+
+fn exact_div_ok x long q long to ulong
+  r = rem x q
+  if eq r 0
+    ret 1
+  end
+  ret 0
+end
+
+fn try_branch_sgn x long sgn long to ulong
+  q = long get g_q 0
+  mval = long get g_M 0
+  kl = get g_kl 0
+  num = sub x mul sgn mval
+  if eq exact_div_ok num q 0
+    ret 0
+  end
+  q0 = floor_div_exact num q
+  q1 = add q0 mul sgn mval
+  if or gt abs_l q0 kl gt abs_l q1 kl
+    ret 0
+  end
+  bl = get bas_len 0
+  put tmp_len 0 bl
+  for i ulong bl bound 129
+    put tmp_val i get bas_val i
+    put tmp_mul i get bas_mul i
+  end
+  tmp_add_entry q0 sub ulong q 1
+  tmp_add_entry q1 1
+  if eq tmp_passes_invariants 0
+    ret 0
+  end
+  rc = tmp_push_nxt
+  if eq rc 2
+    ret 2
+  end
+  ret 0
+end
+
+fn build_base_without st_idx ulong pick_i ulong to ulong
+  q = long get g_q 0
+  kl = get g_kl 0
+  sl = ulong get cur_len st_idx
+  base = mul st_idx 32
+  put bas_len 0 0
+  for j ulong sl bound 33
+    y = get cur_val add base j
+    my = ulong get cur_mul add base j
+    cnt = my
+    if eq j pick_i
+      cnt = sub my 1
+    end
+    if gt cnt 0
+      if eq exact_div_ok y q 0
+        ret 0
+      end
+      qv = floor_div_exact y q
+      if gt abs_l qv kl
+        ret 0
+      end
+      bl = get bas_len 0
+      put bas_val bl qv
+      put bas_mul bl mul cnt ulong q
+      put bas_len 0 add bl 1
+    end
+  end
+  ret 1
+end
+
+fn expand_one_state st_idx ulong to ulong
+  q = long get g_q 0
+  sl = ulong get cur_len st_idx
+  base = mul st_idx 32
+  bad_m = ulong 0
+  for j ulong sl bound 33
+    y = get cur_val add base j
+    if eq exact_div_ok y q 0
+      bad_m = add bad_m ulong get cur_mul add base j
+    end
+  end
+  if gt bad_m 1
+    ret 0
+  end
+  for idx ulong sl bound 33
+    x = get cur_val add base idx
+    skip = ulong 0
+    if and eq bad_m 1 eq exact_div_ok x q 1
+      skip = ulong 1
+    end
+    if eq skip 0
+      if eq build_base_without st_idx idx 1
+        r1 = try_branch_sgn x 1
+        if eq r1 2
+          ret 2
+        end
+        if ne ulong q 2
+          r2 = try_branch_sgn x -1
+          if eq r2 2
+            ret 2
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn copy_nxt_to_cur to void
+  nc = get nxt_cnt 0
+  put cur_cnt 0 nc
+  for i ulong nc bound 4097
+    sl = ulong get nxt_len i
+    put cur_len i ushort sl
+    base = mul i 32
+    for j ulong sl bound 33
+      put cur_val add base j get nxt_val add base j
+      put cur_mul add base j get nxt_mul add base j
+    end
+  end
+end
+
+fn check_theorem_B v ulong k ulong lam long exp_g ulong q ulong to ulong
+  if eq init_sds_params v k lam 0
+    ret 0
+  end
+  if eq is_prime_u q 0
+    ret 0
+  end
+  npar = get g_npar 0
+  mval = isqrt_u npar
+  if ne mul mval mval npar
+    ret 0
+  end
+  if le mval 1
+    ret 0
+  end
+  note Find maximal q^e dividing exp_g such that every p | M is self-conjugate mod q^e
+  qe = ulong 1
+  cur = q
+  while eq rem exp_g cur 0 bound 32
+    if eq all_primes_self_conj mval cur 1
+      qe = cur
+    end
+    cur = mul cur q
+  end
+  if le qe 1
+    ret 0
+  end
+  put g_M 0 mval
+  put g_q 0 q
+  put cur_cnt 0 1
+  put cur_len 0 ushort 1
+  put cur_val 0 long get g_s 0
+  put cur_mul 0 ushort 1
+  lev = ulong 1
+  while lt lev qe bound 32
+    lev = mul lev q
+    put g_kl 0 div v lev
+    put nxt_cnt 0 0
+    cc = get cur_cnt 0
+    for si ulong cc bound 4097
+      rc = expand_one_state si
+      if eq rc 2
+        note State cap hit -> conservatively report NOT killed!
+        ret 0
+      end
+    end
+    if eq get nxt_cnt 0 0
+      ret 1
+    end
+    copy_nxt_to_cur
+  end
+  ret 0
+end
+
+note ============================================================
+note Selftest (8 Positive Nonexistence Controls + 6 Negative Controls)
+note ============================================================
+fn run_selftest to int
+  note Positive controls (MUST be killed = 1):
+  if ne check_theorem_A 73 25 7 73 73 1
+    ostr s_st_fl
+    odec 1
+    ostr s_nl
+    oflush
+    ret 1
+  end
+  if ne check_theorem_A 104 82 18 104 104 1
+    ostr s_st_fl
+    odec 2
+    ostr s_nl
+    oflush
+    ret 2
+  end
+  if ne check_theorem_A 64 46 30 32 32 1
+    ostr s_st_fl
+    odec 3
+    ostr s_nl
+    oflush
+    ret 3
+  end
+  if ne check_theorem_B 104 59 10 26 13 1
+    ostr s_st_fl
+    odec 4
+    ostr s_nl
+    oflush
+    ret 4
+  end
+  if ne check_theorem_B 100 27 2 100 5 1
+    ostr s_st_fl
+    odec 5
+    ostr s_nl
+    oflush
+    ret 5
+  end
+  if ne check_theorem_B 147 145 96 21 7 1
+    ostr s_st_fl
+    odec 6
+    ostr s_nl
+    oflush
+    ret 6
+  end
+  if ne check_theorem_B 64 58 42 32 2 1
+    ostr s_st_fl
+    odec 7
+    ostr s_nl
+    oflush
+    ret 7
+  end
+  if ne check_theorem_B 128 124 60 32 2 1
+    ostr s_st_fl
+    odec 8
+    ostr s_nl
+    oflush
+    ret 8
+  end
+  note Negative controls: known EXISTING SDS MUST NOT be killed (= 0)!
+  if ne check_theorem_A 5 4 -1 5 5 0
+    ostr s_st_fl
+    odec 11
+    ostr s_nl
+    oflush
+    ret 11
+  end
+  if ne check_theorem_A 49 33 1 7 7 0
+    ostr s_st_fl
+    odec 12
+    ostr s_nl
+    oflush
+    ret 12
+  end
+  if ne check_theorem_A 45 37 1 15 15 0
+    ostr s_st_fl
+    odec 13
+    ostr s_nl
+    oflush
+    ret 13
+  end
+  if ne check_theorem_B 64 22 6 8 2 0
+    ostr s_st_fl
+    odec 14
+    ostr s_nl
+    oflush
+    ret 14
+  end
+  if ne check_theorem_B 256 154 90 2 2 0
+    ostr s_st_fl
+    odec 15
+    ostr s_nl
+    oflush
+    ret 15
+  end
+  if ne check_theorem_B 125 97 72 5 5 0
+    ostr s_st_fl
+    odec 16
+    ostr s_nl
+    oflush
+    ret 16
+  end
+  ostr s_st_ok
+  oflush
+  ret 0
+end
+
+note ============================================================
+note Stdin Batch Verifier ("v k lam exp_g mode param" per line)
+note mode=1 -> Theorem A (param=w), mode=2 -> Theorem B (param=q)
+note ============================================================
+fn read_all_stdin_chunk to ulong
+  nr = read 0 ibuf 0 65536
+  if le nr 0
+    put ilen 0 0
+    put ipos 0 0
+    ret 0
+  end
+  put ilen 0 ulong nr
+  put ipos 0 0
+  ret ulong nr
+end
+
+fn next_byte to long
+  p = get ipos 0
+  l = get ilen 0
+  if ge p l
+    got = read_all_stdin_chunk
+    if eq got 0
+      ret -1
+    end
+    p = ulong 0
+  end
+  c = long get ibuf p
+  put ipos 0 add p 1
+  ret c
+end
+
+fn read_int_slot slot ulong to ulong
+  c = next_byte
+  while and ge c 0 or eq c 32 or eq c 9 or eq c 10 eq c 13 bound 1024
+    c = next_byte
+  end
+  if lt c 0
+    ret 0
+  end
+  sgn = long 1
+  if eq c 45
+    sgn = long -1
+    c = next_byte
+  end
+  val = long 0
+  while and ge c 48 le c 57 bound 32
+    val = add mul val 10 sub c 48
+    c = next_byte
+  end
+  put ltok slot mul sgn val
+  ret 1
+end
+
+fn read_batch_row to ulong
+  if eq read_int_slot 0 0
+    ret 0
+  end
+  for i ulong 5 bound 6
+    if eq read_int_slot add i 1 0
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn eval_batch_row to ulong
+  v = ulong get ltok 0
+  k = ulong get ltok 1
+  lam = get ltok 2
+  expg = ulong get ltok 3
+  mode = ulong get ltok 4
+  prm = ulong get ltok 5
+  if eq mode 1
+    if eq check_theorem_A v k lam expg prm 1
+      ret 1
+    end
+    ret 0
+  end
+  if eq check_theorem_B v k lam expg prm 1
+    ret 2
+  end
+  ret 0
+end
+
+fn run_batch to int
+  tot = ulong 0
+  ka = ulong 0
+  kb = ulong 0
+  fl = ulong 0
+  put ilen 0 0
+  put ipos 0 0
+  while eq read_batch_row 1 bound 200000
+    tot = add tot 1
+    res = eval_batch_row
+    if eq res 1
+      ka = add ka 1
+    else
+      if eq res 2
+        kb = add kb 1
+      else
+        fl = add fl 1
+      end
+    end
+  end
+  ostr s_b_out
+  odec tot
+  ostr s_b_a
+  odec ka
+  ostr s_b_b
+  odec kb
+  ostr s_b_fl
+  odec fl
+  ostr s_nl
+  oflush
+  if gt fl 0
+    ret 1
+  end
+  ret 0
+end
+
+fn main to int
+  if le ulong argcnt 1
+    ret run_selftest
+  end
+  if eq arg_is 1 m_selft 1
+    ret run_selftest
+  end
+  if eq arg_is 1 m_batch 1
+    ret run_batch
+  end
+  ret run_selftest
+end

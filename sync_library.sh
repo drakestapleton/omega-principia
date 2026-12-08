@@ -602,7 +602,8 @@ $ROOT/paper/number_theory_mobius_partitions.omp
 $ROOT/paper/ode_lyapunov_routh_hurwitz.omp
 $ROOT/paper/logic_lawvere_khrapchenko_circuits.omp
 $ROOT/paper/network_tellegen_rayleigh_reciprocity.omp
-$ROOT/paper/su3_sub18_clique24_cb4_uv.omp"
+$ROOT/paper/su3_sub18_clique24_cb4_uv.omp
+$ROOT/paper/su3_centered_schur_ir_opnorm.omp"
 
 ensure_library_gen
 

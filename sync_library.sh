@@ -562,7 +562,8 @@ $ROOT/paper/nt_phase9_erdos302_h2_h5.omp
 $ROOT/paper/spectral_ramanujan_expanders.omp
 $ROOT/paper/elliptic_congruent_mordell_weil.omp
 $ROOT/paper/fmm_flip_winograd_rank.omp
-$ROOT/paper/su3_temporal_plaq_cube_knabe_opnorm.omp"
+$ROOT/paper/su3_temporal_plaq_cube_knabe_opnorm.omp
+$ROOT/paper/su3_balaban_sub18_fp_closure.omp"
 
 ensure_library_gen
 

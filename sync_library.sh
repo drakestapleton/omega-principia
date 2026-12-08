@@ -569,7 +569,8 @@ $ROOT/paper/ramsey_schur_extremal_cert.omp
 $ROOT/paper/celestial_symplectic_3body.omp
 $ROOT/paper/combinatorial_game_sprague_grundy.omp
 $ROOT/paper/general_relativity_blackholes.omp
-$ROOT/paper/classical_coding_macwilliams.omp"
+$ROOT/paper/classical_coding_macwilliams.omp
+$ROOT/paper/su3_continuum_os_mass_gap_bridge.omp"
 
 ensure_library_gen
 

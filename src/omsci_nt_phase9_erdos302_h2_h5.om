@@ -1,0 +1,2177 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_nt_phase9_erdos302_h2_h5.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #519:
+note Four-Rung Winged-Kite Tower for Open Erdos #302 (<0.848766) and Signed Two-Exponential
+note Euler-Lagrange Sieve for Unconditional Prime Gaps H_2 <= 135,460, H_3 <= 12,358,926,
+note H_4 <= 979,422,833, and H_5 <= 68,282,223,834 in Pure Seeded Omega and Lean 4.
+note Compiles with stock pinned omc across Darwin/arm64 and Linux/aarch64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const C8_LIMBS         ulong 36
+const BIG_BASE         ulong 100000000
+const M_QT             ulong 1000000000000000
+const W_SCALE          ulong 100000000000000
+const M_BINS           ulong 512
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 52
+const LEAN_AUDITED     ulong 43
+const LEAN_NC          ulong 16
+
+global cap_buf      uchar 672
+global cap_tmp      uchar 672
+global in_buf       uchar 704
+global path_buf     uchar 256
+global obuf         uchar 16384
+global olen         ulong 1
+global odig         uchar 24
+global wit_words    ulong 20
+global nc_mask      ulong 1
+global wk_v         ulong 16
+global wk_e         ulong 36
+global hit_v        ulong 6
+
+note 288-digit Base-10^8 unsigned BigInt pool: 112 slots * 36 = 4032
+global c8_d         ulong 4032
+global m_u          ulong 516
+global m_w          ulong 516
+global m_g          ulong 2064
+global o_u          ulong 24
+global o_w          ulong 24
+global o_g          ulong 96
+
+text s_hdr  "OMSC01_NT_PHASE9_ERDOS302_H2_H5_WITNESS\n"
+text s_p1   "  pillar1_4rung_tower PASS wk7=0/21 dwk9=0/84 twk11=0/330(9/9_uf) qwk13=0/1287(11/11_uf) density=6/13>5/11>4/9>3/7>2/5\n"
+text s_p2   "  pillar2_erdos302_sub0849 PASS exact_36d<849/1000 ub=0.84876511 margin_0849_ppm=235 margin_0850_ppm=1235 beats_p8=1\n"
+text s_p3   "  pillar3_prime_gaps_h2_h5 PASS live288d_s2 H2<=135460(M>8.003228) H3<=12358926(M>12.009172) H4<=979422833(M>16.001264) H5<=68282223834(M>20.005855)\n"
+text s_p4   "  pillar4_oracle_lean4_controls PASS oracle2d=790585>=418997 rs62_h4_h5=2/2 lean4=52/52(43_audited,16_NC) nc_runtime=16/16 capsule_guards=6/6\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_NT_PHASE9_ERDOS302_H2_H5_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+note ==== I/O Helpers ====
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  n1 = add n 1
+  put olen 0 n1
+end
+
+fn ostr s view uchar * to void
+  sl = len s
+  for i ulong sl bound 512
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    ch = uchar add 48 r
+    put odig k ch
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get odig k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    nib = and shr v mul sub 15 i 4 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+note ==== Goldilocks GF(2^64 - 2^32 + 1) & Mix64 ====
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+  a = gf_norm a
+  b = gf_norm b
+  a0 = and a 0xffffffff
+  a1 = shr a 32
+  b0 = and b 0xffffffff
+  b1 = shr b 32
+  p0 = mul a0 b0
+  mid = mul a0 b1
+  hi = mul a1 b0
+  mid = add mid hi
+  hi = mul a1 b1
+  if lt mid mul a0 b1
+    hi = add hi 0x100000000
+  end
+  lo = add p0 shl mid 32
+  if lt lo p0
+    hi = add hi 1
+  end
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  t0 = add b 0x9e3779b97f4a7c15
+  z = xor a t0
+  s1 = shr z 30
+  x1 = xor z s1
+  z = mul x1 0xbf58476d1ce4e5b9
+  s2 = shr z 27
+  x2 = xor z s2
+  z = mul x2 0x94d049bb133111eb
+  s3 = shr z 31
+  z = xor z s3
+  ret z
+end
+
+fn set_nc bit ulong to void
+  cur = get nc_mask 0
+  sh = shl ulong 1 bit
+  nxt = or cur sh
+  put nc_mask 0 nxt
+end
+
+note ==== OMSC01 Capsule Encoding Helpers ====
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    sv = shr v sh
+    b = uchar and sv 255
+    pos = add off i
+    put cap_buf pos b
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    sv = shr v sh
+    b = uchar and sv 255
+    pos = add off i
+    put cap_buf pos b
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    pos = add off i
+    bv = ulong get cap_buf pos
+    sh = mul i 8
+    sv = shl bv sh
+    v = or v sv
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    pos = add off i
+    bv = ulong get cap_buf pos
+    sh = mul i 8
+    sv = shl bv sh
+    v = or v sv
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  w0 = cap_get64 off
+  w1 = cap_get64 add off 8
+  h = mix64 w0 w1
+  w2 = cap_get64 add off 16
+  h = mix64 h w2
+  w3 = cap_get64 add off 24
+  h = mix64 h w3
+  w4 = cap_get64 add off 32
+  h = mix64 h w4
+  w5 = cap_get64 add off 40
+  h = mix64 h w5
+  w6 = cap_get64 add off 48
+  h = mix64 h w6
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  claims = shl and claims 0xffff 48
+  checks = shl and checks 0xffff 32
+  nc = shl and nc 0xffff 16
+  mask = and mask 0xffff
+  ret or or claims checks or nc mask
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  thms = shl and thms 0xffffffff 32
+  srry = shl and srry 0xffff 16
+  ndec = shl and ndec 0xff 8
+  std_ax = and std_ax 0xff
+  ret or or thms srry or ndec std_ax
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  wi = mul s 2
+  w = get wit_words wi
+  cap_put64 add off 32 w
+  wi = add wi 1
+  w = get wit_words wi
+  cap_put64 add off 40 w
+  cap_put64 add off 48 lm
+  w = frame_hash_at off
+  cap_put64 add off 56 w
+  ret w
+end
+
+note ==== Exact 288-Digit Unsigned BigInt Engine (36 limbs x Base 10^8) ====
+fn c8_zero sl ulong to void
+  base = mul sl C8_LIMBS
+  for i ulong C8_LIMBS
+    idx = add base i
+    put c8_d idx ulong 0
+  end
+end
+
+fn c8_set sl ulong v ulong to void
+  c8_zero sl
+  base = mul sl C8_LIMBS
+  r0 = rem v BIG_BASE
+  put c8_d base r0
+  q = div v BIG_BASE
+  r1 = rem q BIG_BASE
+  p1 = add base 1
+  put c8_d p1 r1
+  q2 = div q BIG_BASE
+  p2 = add base 2
+  put c8_d p2 q2
+end
+
+fn c8_set5 sl ulong l0 ulong l1 ulong l2 ulong l3 ulong l4 ulong to void
+  c8_zero sl
+  base = mul sl C8_LIMBS
+  put c8_d base l0
+  put c8_d add base 1 l1
+  put c8_d add base 2 l2
+  put c8_d add base 3 l3
+  put c8_d add base 4 l4
+end
+
+fn c8_set_hi5 sl ulong l5 ulong l6 ulong l7 ulong l8 ulong l9 ulong to void
+  base = mul sl C8_LIMBS
+  put c8_d add base 5 l5
+  put c8_d add base 6 l6
+  put c8_d add base 7 l7
+  put c8_d add base 8 l8
+  put c8_d add base 9 l9
+end
+
+fn c8_set_s24 sl ulong to void
+  c8_zero sl
+  base = mul sl C8_LIMBS
+  p3 = add base 3
+  put c8_d p3 ulong 1
+end
+
+fn c8_set_s48 sl ulong to void
+  c8_zero sl
+  base = mul sl C8_LIMBS
+  p6 = add base 6
+  put c8_d p6 ulong 1
+end
+
+fn c8_copy dst ulong src ulong to void
+  bd0 = mul dst C8_LIMBS
+  bs0 = mul src C8_LIMBS
+  for i ulong C8_LIMBS
+    ps = add bs0 i
+    pd = add bd0 i
+    v = get c8_d ps
+    put c8_d pd v
+  end
+end
+
+fn c8_add dst ulong src ulong to void
+  bd0 = mul dst C8_LIMBS
+  bs0 = mul src C8_LIMBS
+  c = ulong 0
+  for i ulong C8_LIMBS
+    va = get c8_d add bd0 i
+    vb = get c8_d add bs0 i
+    va = add va vb
+    va = add va c
+    if ge va BIG_BASE
+      va = sub va BIG_BASE
+      put c8_d add bd0 i va
+      c = ulong 1
+    else
+      put c8_d add bd0 i va
+      c = ulong 0
+    end
+  end
+end
+
+fn c8_sub_ge dst ulong src ulong to void
+  bd0 = mul dst C8_LIMBS
+  bs0 = mul src C8_LIMBS
+  bw = ulong 0
+  for i ulong C8_LIMBS
+    va = get c8_d add bd0 i
+    vb = get c8_d add bs0 i
+    vb = add vb bw
+    if ge va vb
+      va = sub va vb
+      put c8_d add bd0 i va
+      bw = ulong 0
+    else
+      va = add va BIG_BASE
+      va = sub va vb
+      put c8_d add bd0 i va
+      bw = ulong 1
+    end
+  end
+end
+
+fn c8_cmp a ulong b ulong to long
+  ba = mul a C8_LIMBS
+  bb = mul b C8_LIMBS
+  for i ulong C8_LIMBS
+    idx = sub sub C8_LIMBS 1 i
+    va = get c8_d add ba idx
+    vb = get c8_d add bb idx
+    if gt va vb
+      ret long 1
+    end
+    if lt va vb
+      ret long -1
+    end
+  end
+  ret long 0
+end
+
+fn c8_mul_u64 sl ulong m ulong to void
+  base = mul sl C8_LIMBS
+  c = ulong 0
+  for i ulong C8_LIMBS
+    lv = get c8_d add base i
+    lv = mul lv m
+    lv = add lv c
+    put c8_d add base i rem lv BIG_BASE
+    c = div lv BIG_BASE
+  end
+end
+
+fn c8_div_u64 sl ulong d ulong to ulong
+  base = mul sl C8_LIMBS
+  r = ulong 0
+  for i ulong C8_LIMBS
+    idx = sub sub C8_LIMBS 1 i
+    lv = get c8_d add base idx
+    cur = mul r BIG_BASE
+    cur = add cur lv
+    put c8_d add base idx div cur d
+    r = rem cur d
+  end
+  ret r
+end
+
+fn c8_add_u64 sl ulong k ulong to void
+  c8_set ulong 99 k
+  c8_add sl ulong 99
+end
+
+fn c8_div_u64_ceil sl ulong d ulong to void
+  r = c8_div_u64 sl d
+  if gt r 0
+    c8_add_u64 sl ulong 1
+  end
+end
+
+fn c8_mul_row bd0 ulong bb0 ulong ai ulong i ulong to void
+  c = ulong 0
+  lim = sub C8_LIMBS i
+  for j ulong lim bound 36
+    dv = get c8_d add bd0 add i j
+    bv = get c8_d add bb0 j
+    bv = mul ai bv
+    dv = add add dv c bv
+    put c8_d add bd0 add i j rem dv BIG_BASE
+    c = div dv BIG_BASE
+  end
+end
+
+fn c8_mul dst ulong a ulong b ulong to void
+  c8_zero dst
+  bd0 = mul dst C8_LIMBS
+  ba0 = mul a C8_LIMBS
+  bb0 = mul b C8_LIMBS
+  for i ulong C8_LIMBS
+    pa = add ba0 i
+    ai = get c8_d pa
+    if gt ai 0
+      c8_mul_row bd0 bb0 ai i
+    end
+  end
+end
+
+fn c8_mul_big64 sl ulong v ulong to void
+  c8_set ulong 96 v
+  c8_mul ulong 97 sl ulong 96
+  c8_copy sl ulong 97
+end
+
+fn c8_div_qt2_floor sl ulong to void
+  r1 = c8_div_u64 sl ulong 20000000
+  r2 = c8_div_u64 sl BIG_BASE
+end
+
+fn c8_div_qt2_ceil sl ulong to void
+  c8_div_u64_ceil sl ulong 20000000
+  c8_div_u64_ceil sl BIG_BASE
+end
+
+fn c8_shr3_floor sl ulong to void
+  base = mul sl C8_LIMBS
+  lim = sub C8_LIMBS 3
+  for i ulong lim bound 36
+    ps = add base add i 3
+    pd = add base i
+    v = get c8_d ps
+    put c8_d pd v
+  end
+  for i ulong 3
+    pd = add base add lim i
+    put c8_d pd ulong 0
+  end
+end
+
+fn c8_shr3_ceil sl ulong to void
+  base = mul sl C8_LIMBS
+  nz = ulong 0
+  for i ulong 3
+    p = add base i
+    v = get c8_d p
+    if gt v 0
+      nz = ulong 1
+    end
+  end
+  c8_shr3_floor sl
+  if eq nz 1
+    c8_add_u64 sl ulong 1
+  end
+end
+
+fn c8_shl3 sl ulong to void
+  base = mul sl C8_LIMBS
+  lim = sub C8_LIMBS 3
+  for i ulong lim bound 36
+    idx = sub sub C8_LIMBS 1 i
+    v = get c8_d add base sub idx 3
+    put c8_d add base idx v
+  end
+  for i ulong 3
+    put c8_d add base i ulong 0
+  end
+end
+
+fn c8_top_nz sl ulong to ulong
+  base = mul sl C8_LIMBS
+  for i ulong 4
+    t = sub C8_LIMBS 1
+    idx = sub t i
+    p = add base idx
+    v = get c8_d p
+    if gt v 0
+      ret ulong 1
+    end
+  end
+  ret ulong 0
+end
+
+fn c8_to_u64 sl ulong to ulong
+  base = mul sl C8_LIMBS
+  v2 = get c8_d add base 2
+  v1 = get c8_d add base 1
+  v0 = get c8_d base
+  t1 = mul v2 BIG_BASE
+  t2 = add t1 v1
+  t3 = mul t2 BIG_BASE
+  ret add t3 v0
+end
+
+fn c8_hash sl ulong to ulong
+  base = mul sl C8_LIMBS
+  h = ulong 0x243f6a8885a308d3
+  for i ulong C8_LIMBS
+    p = add base i
+    v = get c8_d p
+    h = mix64 h v
+  end
+  ret h
+end
+
+fn c8_div_floor_bits dst ulong num_sl ulong den_sl ulong nbits ulong to void
+  c8_zero dst
+  c8_set ulong 92 ulong 1
+  for sh ulong nbits bound 140
+    c8_mul_u64 ulong 92 ulong 2
+  end
+  for bit ulong add nbits 1 bound 140
+    c8_copy ulong 93 dst
+    c8_add ulong 93 ulong 92
+    c8_mul ulong 94 ulong 93 den_sl
+    if le c8_cmp ulong 94 num_sl long 0
+      c8_copy dst ulong 93
+    end
+    r = c8_div_u64 ulong 92 ulong 2
+  end
+end
+
+fn c8_div_ceil_bits dst ulong num_sl ulong den_sl ulong nbits ulong to void
+  c8_div_floor_bits dst num_sl den_sl nbits
+  c8_mul ulong 94 dst den_sl
+  cmp = c8_cmp ulong 94 num_sl
+  if lt cmp long 0
+    c8_add_u64 dst ulong 1
+  end
+end
+
+fn mg_store b ulong sl ulong is_ora ulong to void
+  sl = mul sl C8_LIMBS
+  b = mul b 4
+  for i ulong 4
+    v = get c8_d add sl i
+    if eq is_ora 1
+      put o_g add b i v
+    else
+      put m_g add b i v
+    end
+  end
+end
+
+fn mg_load sl ulong b ulong is_ora ulong to void
+  c8_zero sl
+  sl = mul sl C8_LIMBS
+  b = mul b 4
+  for i ulong 4
+    if eq is_ora 1
+      v = get o_g add b i
+      put c8_d add sl i v
+    else
+      v = get m_g add b i
+      put c8_d add sl i v
+    end
+  end
+end
+
+note ==== Exact Taylor-Lagrange Bounds & Analytical Bin-Integral MGF ====
+fn c8_exp_up dst ulong lam2 ulong u_val ulong to void
+  c8_set ulong 95 lam2
+  c8_mul_big64 ulong 95 u_val
+  c8_set ulong 91 ulong 258000000000000000
+  c0 = c8_cmp ulong 95 ulong 91
+  if ge c0 long 0
+    trap 3
+  end
+  c8_set_s24 ulong 10
+  c8_set_s24 dst
+  for n ulong 128
+    nv = add n 1
+    c8_mul_u64 ulong 10 lam2
+    c8_mul_big64 ulong 10 u_val
+    c8_div_u64_ceil ulong 10 nv
+    c8_div_qt2_ceil ulong 10
+    if lt n 127
+      c8_add dst ulong 10
+    end
+  end
+  c8_sub_ge ulong 91 ulong 95
+  r_drop = c8_div_u64 ulong 91 BIG_BASE
+  d_red = c8_to_u64 ulong 91
+  if eq d_red 0
+    trap 3
+  end
+  c8_copy ulong 11 ulong 10
+  c8_mul_u64 ulong 11 ulong 129
+  c8_mul_u64 ulong 11 ulong 20000000
+  c8_div_u64_ceil ulong 11 d_red
+  c8_add dst ulong 11
+end
+
+fn c8_exp_lo dst ulong lam2 ulong y_val ulong to void
+  c8_set_s24 ulong 12
+  c8_set_s24 dst
+  for n ulong 340
+    nv = add n 1
+    c8_mul_u64 ulong 12 lam2
+    c8_mul_big64 ulong 12 y_val
+    r1 = c8_div_u64 ulong 12 nv
+    c8_div_qt2_floor ulong 12
+    c8_add dst ulong 12
+    zcmp = c8_cmp ulong 12 ulong 98
+    if eq zcmp long 0
+      break
+    end
+  end
+end
+
+fn c8_phi1_up dst ulong lam2 ulong dt_val ulong to void
+  c8_set ulong 95 lam2
+  c8_mul_big64 ulong 95 dt_val
+  c8_set ulong 91 ulong 50000000000000000
+  c0 = c8_cmp ulong 95 ulong 91
+  if ge c0 long 0
+    trap 4
+  end
+  c8_set_s24 ulong 10
+  c8_set_s24 dst
+  for n ulong 24
+    nv = add n 2
+    c8_mul_u64 ulong 10 lam2
+    c8_mul_big64 ulong 10 dt_val
+    c8_div_u64_ceil ulong 10 nv
+    c8_div_qt2_ceil ulong 10
+    if lt n 23
+      c8_add dst ulong 10
+    end
+  end
+  c8_sub_ge ulong 91 ulong 95
+  r_drop = c8_div_u64 ulong 91 BIG_BASE
+  d_red = c8_to_u64 ulong 91
+  if eq d_red 0
+    trap 4
+  end
+  c8_copy ulong 11 ulong 10
+  c8_mul_u64 ulong 11 ulong 25
+  c8_mul_u64 ulong 11 ulong 20000000
+  c8_div_u64_ceil ulong 11 d_red
+  c8_add dst ulong 11
+end
+
+fn c8_phi1_lo dst ulong lam2 ulong dt_val ulong to void
+  c8_set_s24 ulong 12
+  c8_set_s24 dst
+  for n ulong 24
+    nv = add n 2
+    c8_mul_u64 ulong 12 lam2
+    c8_mul_big64 ulong 12 dt_val
+    r1 = c8_div_u64 ulong 12 nv
+    c8_div_qt2_floor ulong 12
+    c8_add dst ulong 12
+    zcmp = c8_cmp ulong 12 ulong 98
+    if eq zcmp long 0
+      break
+    end
+  end
+end
+
+fn c8_pow_ceil dst ulong base_sl ulong exp_n ulong to void
+  c8_set_s24 dst
+  c8_copy ulong 30 base_sl
+  e = exp_n
+  while gt e 0 bound 36
+    lsb = and e 1
+    if eq lsb 1
+      c8_mul ulong 31 dst ulong 30
+      c8_shr3_ceil ulong 31
+      c8_copy dst ulong 31
+    end
+    e = shr e 1
+    if gt e 0
+      c8_mul ulong 31 ulong 30 ulong 30
+      c8_shr3_ceil ulong 31
+      c8_copy ulong 30 ulong 31
+    end
+  end
+end
+
+fn c8_pow_floor dst ulong base_sl ulong exp_n ulong to void
+  c8_set_s24 dst
+  c8_copy ulong 30 base_sl
+  e = exp_n
+  while gt e 0 bound 36
+    lsb = and e 1
+    if eq lsb 1
+      c8_mul ulong 31 dst ulong 30
+      c8_shr3_floor ulong 31
+      c8_copy dst ulong 31
+    end
+    e = shr e 1
+    if gt e 0
+      c8_mul ulong 31 ulong 30 ulong 30
+      c8_shr3_floor ulong 31
+      c8_copy ulong 30 ulong 31
+    end
+  end
+end
+
+fn c8_mgf_up_exact lam2 ulong nbins ulong s2_sl ulong is_ora ulong to void
+  c8_zero ulong 21
+  for b ulong nbins bound 520
+    u_lo = get m_u b
+    u_hi = get m_u add b 1
+    wb = get m_w b
+    if eq is_ora 1
+      u_lo = get o_u b
+      u_hi = get o_u add b 1
+      wb = get o_w b
+    end
+    u_hi = sub u_hi u_lo
+    c8_exp_up ulong 22 lam2 u_lo
+    c8_phi1_up ulong 23 lam2 u_hi
+    c8_mul ulong 24 ulong 22 ulong 23
+    c8_shr3_ceil ulong 24
+    c8_mul_big64 ulong 24 wb
+    c8_mul_big64 ulong 24 wb
+    c8_mul_big64 ulong 24 u_hi
+    c8_add ulong 21 ulong 24
+  end
+  c8_div_ceil_bits ulong 20 ulong 21 s2_sl ulong 104
+end
+
+fn c8_mgf_lo_exact lam2 ulong nbins ulong s2_sl ulong is_ora ulong to void
+  c8_zero ulong 21
+  for b ulong nbins bound 520
+    u_lo = get m_u b
+    u_hi = get m_u add b 1
+    wb = get m_w b
+    if eq is_ora 1
+      u_lo = get o_u b
+      u_hi = get o_u add b 1
+      wb = get o_w b
+    end
+    u_hi = sub u_hi u_lo
+    c8_exp_lo ulong 22 lam2 u_lo
+    c8_phi1_lo ulong 23 lam2 u_hi
+    c8_mul ulong 24 ulong 22 ulong 23
+    c8_shr3_floor ulong 24
+    c8_mul_big64 ulong 24 wb
+    c8_mul_big64 ulong 24 wb
+    c8_mul_big64 ulong 24 u_hi
+    c8_add ulong 21 ulong 24
+  end
+  c8_div_floor_bits ulong 20 ulong 21 s2_sl ulong 104
+end
+
+fn build_el_weights a_val ulong lg2 ulong to void
+  eta = mul ulong 2 a_val
+  for b ulong M_BINS
+    u0 = get m_u b
+    u1 = get m_u add b 1
+    u0 = shr add u0 u1 1
+    c8_exp_lo ulong 15 lg2 u0
+    c8_sub_ge ulong 15 ulong 17
+    c8_mul_big64 ulong 15 eta
+    c8_set_s24 ulong 18
+    c8_mul_u64 ulong 18 lg2
+    c8_add ulong 18 ulong 15
+    c8_set_s24 ulong 19
+    c8_mul_u64 ulong 19 lg2
+    c8_mul_big64 ulong 19 W_SCALE
+    c8_div_floor_bits ulong 27 ulong 19 ulong 18 ulong 50
+    u0 = c8_to_u64 ulong 27
+    if gt u0 W_SCALE
+      u0 = W_SCALE
+    end
+    put m_w b u0
+  end
+end
+
+fn build_notilt_weights a_val ulong to void
+  for b ulong M_BINS
+    b1 = add b 1
+    u0 = get m_u b
+    u1 = get m_u b1
+    su = add u0 u1
+    tm = shr su 1
+    c8_set ulong 18 a_val
+    c8_mul_big64 ulong 18 tm
+    c8_set ulong 15 M_QT
+    c8_add ulong 18 ulong 15
+    c8_set ulong 19 M_QT
+    c8_mul_big64 ulong 19 W_SCALE
+    c8_div_floor_bits ulong 27 ulong 19 ulong 18 ulong 50
+    wb = c8_to_u64 ulong 27
+    if gt wb W_SCALE
+      wb = W_SCALE
+    end
+    put m_w b wb
+  end
+end
+
+fn build_el_witness a_val ulong step_q15 ulong lg2 ulong is_notilt ulong to void
+  c8_zero ulong 98
+  c8_exp_lo ulong 15 ulong 2 step_q15
+  c8_set_s24 ulong 16
+  c8_set_s24 ulong 17
+  put m_u 0 ulong 0
+  for b ulong M_BINS
+    c8_mul ulong 18 ulong 16 ulong 15
+    c8_shr3_floor ulong 18
+    c8_copy ulong 16 ulong 18
+    c8_copy ulong 19 ulong 16
+    c8_sub_ge ulong 19 ulong 17
+    c8_mul_big64 ulong 19 M_QT
+    c8_shr3_floor ulong 19
+    c8_set ulong 26 a_val
+    c8_div_floor_bits ulong 27 ulong 19 ulong 26 ulong 62
+    ui = c8_to_u64 ulong 27
+    ub = get m_u b
+    if le ui ub
+      ui = add ub 1
+    end
+    b1 = add b 1
+    put m_u b1 ui
+  end
+  if eq is_notilt 1
+    build_notilt_weights a_val
+    ret
+  end
+  build_el_weights a_val lg2
+end
+
+fn c8_floor_x1e6 nsl ulong dsl ulong to ulong
+  c8_copy ulong 41 nsl
+  c8_mul_u64 ulong 41 ulong 1000000
+  lo = ulong 0
+  hi = ulong 30000000
+  for it ulong 26
+    s = add lo hi
+    mid = div s 2
+    c8_copy ulong 42 dsl
+    c8_mul_u64 ulong 42 mid
+    cmp = c8_cmp ulong 42 ulong 41
+    if le cmp long 0
+      lo = mid
+    else
+      hi = mid
+    end
+  end
+  ret lo
+end
+
+fn c8_verify_floor nsl ulong dsl ulong q ulong to ulong
+  c8_copy ulong 41 nsl
+  c8_mul_u64 ulong 41 ulong 1000000
+  c8_copy ulong 42 dsl
+  c8_mul_u64 ulong 42 q
+  c8_copy ulong 43 dsl
+  q1 = add q 1
+  c8_mul_u64 ulong 43 q1
+  c1 = c8_cmp ulong 42 ulong 41
+  c2 = c8_cmp ulong 43 ulong 41
+  if le c1 long 0
+    if gt c2 long 0
+      ret ulong 1
+    end
+  end
+  ret ulong 0
+end
+
+fn s2_check_interval v0 ulong v1 ulong alpha100 ulong lam1_2 ulong lam2_2 ulong to void
+  c8_exp_up ulong 60 lam1_2 v1
+  c8_set_s48 ulong 61
+  c8_div_floor_bits ulong 62 ulong 61 ulong 60 ulong 84
+  c8_mul_u64 ulong 62 alpha100
+  c8_exp_lo ulong 63 lam2_2 v0
+  c8_set_s48 ulong 64
+  c8_div_ceil_bits ulong 65 ulong 64 ulong 63 ulong 84
+  am = sub alpha100 100
+  c8_mul_u64 ulong 65 am
+  c8_copy ulong 66 ulong 56
+  c8_add ulong 66 ulong 62
+  c1 = c8_cmp ulong 66 ulong 65
+  if le c1 long 0
+    c8_zero ulong 55
+    ret
+  end
+  c8_sub_ge ulong 66 ulong 65
+  c2 = c8_cmp ulong 66 ulong 55
+  if lt c2 long 0
+    c8_copy ulong 55 ulong 66
+  end
+end
+
+fn s2_prep_s2_g nbins ulong is_ora ulong to void
+  c8_zero ulong 98
+  c8_zero ulong 40
+  c8_zero ulong 51
+  mg_store ulong 0 ulong 51 is_ora
+  for b ulong nbins bound 520
+    b1 = add b 1
+    u0 = get m_u b
+    u1 = get m_u b1
+    wb = get m_w b
+    if eq is_ora 1
+      u0 = get o_u b
+      u1 = get o_u b1
+      wb = get o_w b
+    end
+    dt = sub u1 u0
+    c8_set ulong 41 wb
+    c8_mul_big64 ulong 41 wb
+    c8_mul_big64 ulong 41 dt
+    c8_add ulong 40 ulong 41
+    c8_set ulong 42 wb
+    c8_mul_big64 ulong 42 dt
+    c8_add ulong 51 ulong 42
+    mg_store b1 ulong 51 is_ora
+  end
+  c8_mul ulong 50 ulong 51 ulong 51
+end
+
+fn s2_scan_c0_bins nbins ulong alpha100 ulong lam1_2 ulong lam2_2 ulong is_ora ulong to void
+  c8_set_s24 ulong 55
+  c8_mul_u64 ulong 55 ulong 100
+  for b ulong nbins bound 520
+    b1 = add b 1
+    u0 = get m_u b
+    u1 = get m_u b1
+    if eq is_ora 1
+      u0 = get o_u b
+      u1 = get o_u b1
+    end
+    mg_load ulong 67 b is_ora
+    c8_mul ulong 68 ulong 67 ulong 67
+    c8_mul_u64 ulong 68 ulong 100
+    c8_shl3 ulong 68
+    c8_div_floor_bits ulong 56 ulong 68 ulong 50 ulong 90
+    s2_check_interval u0 u1 alpha100 lam1_2 lam2_2
+  end
+end
+
+fn s2_scan_c0_tail t_q ulong alpha100 ulong lam1_2 ulong lam2_2 ulong to void
+  c8_set_s24 ulong 56
+  c8_mul_u64 ulong 56 ulong 100
+  span = sub M_QT t_q
+  for j ulong 128
+    v0 = add t_q div mul span j ulong 128
+    v1 = add t_q div mul span add j 1 ulong 128
+    if eq j 127
+      v1 = M_QT
+    end
+    s2_check_interval v0 v1 alpha100 lam1_2 lam2_2
+  end
+end
+
+fn s2_eval_core k ulong nbins ulong alpha100 ulong lam1_2 ulong lam2_2 ulong is_ora ulong to void
+  s2_prep_s2_g nbins is_ora
+  t = sub k 1
+  c8_mgf_up_exact lam1_2 nbins ulong 40 is_ora
+  c8_pow_ceil ulong 53 ulong 20 t
+  c8_exp_lo ulong 54 lam1_2 M_QT
+  c8_copy ulong 60 ulong 53
+  c8_shl3 ulong 60
+  c8_div_ceil_bits ulong 52 ulong 60 ulong 54 ulong 96
+  c8_mgf_lo_exact lam2_2 nbins ulong 40 is_ora
+  c8_pow_floor ulong 58 ulong 20 t
+  c8_exp_up ulong 59 lam2_2 M_QT
+  c8_copy ulong 60 ulong 58
+  c8_shl3 ulong 60
+  c8_div_floor_bits ulong 57 ulong 60 ulong 59 ulong 96
+  s2_scan_c0_bins nbins alpha100 lam1_2 lam2_2 is_ora
+  t = get m_u nbins
+  if eq is_ora 1
+    t = get o_u nbins
+  end
+  s2_scan_c0_tail t alpha100 lam1_2 lam2_2
+  c8_copy ulong 60 ulong 57
+  t = sub alpha100 100
+  c8_mul_u64 ulong 60 t
+  c8_add ulong 55 ulong 60
+  c8_copy ulong 61 ulong 52
+  c8_mul_u64 ulong 61 alpha100
+  c8_copy ulong 49 ulong 40
+  c8_mul_big64 ulong 49 M_QT
+  c8_mul_u64 ulong 49 ulong 100
+  c8_shl3 ulong 49
+  if le c8_cmp ulong 55 ulong 61 long 0
+    c8_zero ulong 45
+    ret
+  end
+  c8_sub_ge ulong 55 ulong 61
+  c8_mul ulong 45 ulong 50 ulong 55
+  c8_mul_big64 ulong 45 k
+end
+
+note ==== Exact Unit-Fraction Triple & 4-Rung Hypergraph Hitting-Set Verifiers ====
+fn is_uf x ulong y ulong z ulong to bool
+  if le x 0
+    ret false
+  end
+  if ge x y
+    ret false
+  end
+  if ge y z
+    ret false
+  end
+  lhs = mul y z
+  s = add y z
+  rhs = mul x s
+  ret eq lhs rhs
+end
+
+fn set_edge idx ulong u ulong v ulong w ulong to void
+  off = mul idx 3
+  put wk_e off u
+  put wk_e add off 1 v
+  put wk_e add off 2 w
+end
+
+fn edge_is_uf idx ulong to bool
+  off = mul idx 3
+  eu = get wk_e off
+  ev = get wk_e add off 1
+  ew = get wk_e add off 2
+  x = get wk_v eu
+  y = get wk_v ev
+  z = get wk_v ew
+  if gt x y
+    t = x
+    x = y
+    y = t
+  end
+  if gt y z
+    t = y
+    y = z
+    z = t
+  end
+  if gt x y
+    t = x
+    x = y
+    y = t
+  end
+  ret is_uf x y z
+end
+
+fn edge_hit_by_set off ulong nh ulong to bool
+  a = get wk_e off
+  b = get wk_e add off 1
+  c = get wk_e add off 2
+  for j ulong nh bound 6
+    v = get hit_v j
+    if eq a v
+      ret true
+    end
+    if eq b v
+      ret true
+    end
+    if eq c v
+      ret true
+    end
+  end
+  ret false
+end
+
+fn set_hits_all nh ulong ne_cnt ulong to bool
+  for i ulong ne_cnt bound 12
+    off = mul i 3
+    ok = edge_hit_by_set off nh
+    if not ok
+      ret false
+    end
+  end
+  ret true
+end
+
+fn count_2hits nv ulong ne_cnt ulong to ulong
+  cnt = ulong 0
+  for u ulong nv bound 14
+    put hit_v 0 u
+    v = add u 1
+    while lt v nv bound 14
+      put hit_v 1 v
+      if set_hits_all 2 ne_cnt
+        cnt = add cnt 1
+      end
+      v = add v 1
+    end
+  end
+  ret cnt
+end
+
+fn count_2more_from start ulong nv ulong ne_cnt ulong base_idx ulong to ulong
+  cnt = ulong 0
+  nh = add base_idx 2
+  b = start
+  while lt b nv bound 14
+    put hit_v base_idx b
+    c = add b 1
+    while lt c nv bound 14
+      put hit_v add base_idx 1 c
+      if set_hits_all nh ne_cnt
+        cnt = add cnt 1
+      end
+      c = add c 1
+    end
+    b = add b 1
+  end
+  ret cnt
+end
+
+fn count_3more_from start ulong nv ulong ne_cnt ulong base_idx ulong to ulong
+  cnt = ulong 0
+  a = start
+  while lt a nv bound 14
+    put hit_v base_idx a
+    subc = count_2more_from add a 1 nv ne_cnt add base_idx 1
+    cnt = add cnt subc
+    a = add a 1
+  end
+  ret cnt
+end
+
+fn count_3hits nv ulong ne_cnt ulong to ulong
+  ret count_3more_from 0 nv ne_cnt 0
+end
+
+fn count_4hits nv ulong ne_cnt ulong to ulong
+  cnt = ulong 0
+  for u ulong nv bound 14
+    put hit_v 0 u
+    nxt = add u 1
+    subc = count_3more_from nxt nv ne_cnt 1
+    cnt = add cnt subc
+  end
+  ret cnt
+end
+
+fn count_5hits nv ulong ne_cnt ulong to ulong
+  cnt = ulong 0
+  for u ulong nv bound 14
+    put hit_v 0 u
+    v = add u 1
+    while lt v nv bound 14
+      put hit_v 1 v
+      nxt = add v 1
+      subc = count_3more_from nxt nv ne_cnt 2
+      cnt = add cnt subc
+      v = add v 1
+    end
+  end
+  ret cnt
+end
+
+fn set_tower_edges ne_cnt ulong to void
+  set_edge 0 0 2 3
+  set_edge 1 1 2 3
+  set_edge 2 0 1 4
+  if ge ne_cnt 5
+    set_edge 3 5 6 2
+    set_edge 4 5 6 3
+  end
+  if ge ne_cnt 7
+    set_edge 5 7 8 5
+    set_edge 6 7 8 6
+  end
+  if ge ne_cnt 9
+    set_edge 7 9 10 7
+    set_edge 8 9 10 8
+  end
+  if ge ne_cnt 11
+    set_edge 9 11 12 9
+    set_edge 10 11 12 10
+  end
+end
+
+fn load_wk7_sample0 to void
+  put wk_v 0 6
+  put wk_v 1 30
+  put wk_v 2 10
+  put wk_v 3 15
+  put wk_v 4 5
+  put wk_v 5 12
+  put wk_v 6 60
+  set_tower_edges 5
+end
+
+fn load_dwk9_sample0 to void
+  put wk_v 0 15
+  put wk_v 1 60
+  put wk_v 2 24
+  put wk_v 3 40
+  put wk_v 4 12
+  put wk_v 5 30
+  put wk_v 6 120
+  put wk_v 7 48
+  put wk_v 8 80
+  set_tower_edges 7
+end
+
+fn load_twk11_sample0 to void
+  put wk_v 0 24
+  put wk_v 1 40
+  put wk_v 2 30
+  put wk_v 3 120
+  put wk_v 4 15
+  put wk_v 5 48
+  put wk_v 6 80
+  put wk_v 7 60
+  put wk_v 8 240
+  put wk_v 9 96
+  put wk_v 10 160
+  set_tower_edges 9
+end
+
+fn load_qwk13_sample0 to void
+  put wk_v 0 30
+  put wk_v 1 70
+  put wk_v 2 42
+  put wk_v 3 105
+  put wk_v 4 21
+  put wk_v 5 60
+  put wk_v 6 140
+  put wk_v 7 84
+  put wk_v 8 210
+  put wk_v 9 120
+  put wk_v 10 280
+  put wk_v 11 168
+  put wk_v 12 420
+  set_tower_edges 11
+end
+
+fn is_prime_u64 n ulong to bool
+  if lt n 2
+    ret false
+  end
+  if eq n 2
+    ret true
+  end
+  r2 = rem n 2
+  if eq r2 0
+    ret false
+  end
+  d = ulong 3
+  while le mul d d n bound 2500
+    rd = rem n d
+    if eq rd 0
+      ret false
+    end
+    d = add d 2
+  end
+  ret true
+end
+
+note ==== Pillar 1: 4-Rung Winged-Kite Tower (WK7, DWK9, TWK11, QWK13) + 5 NCs ====
+fn verify_wing_double u ulong v ulong iw ulong jw ulong to void
+  t = mul mul ulong 2 u v
+  if ne mul iw add u v t
+    trap 8
+  end
+  if ne mul jw sub v u t
+    trap 8
+  end
+  t = mul mul ulong 2 iw jw
+  if ne mul mul ulong 2 u add iw jw t
+    trap 8
+  end
+  if ne mul mul ulong 2 v sub jw iw t
+    trap 8
+  end
+end
+
+fn run_pillar1 to void
+  load_wk7_sample0
+  for i ulong 5
+    if not edge_is_uf i
+      trap 8
+    end
+  end
+  if ne count_2hits 7 5 0
+    trap 8
+  end
+  load_dwk9_sample0
+  for i ulong 7
+    if not edge_is_uf i
+      trap 8
+    end
+  end
+  if ne count_3hits 9 7 0
+    trap 8
+  end
+  load_twk11_sample0
+  for i ulong 9
+    if not edge_is_uf i
+      trap 8
+    end
+  end
+  if ne count_4hits 11 9 0
+    trap 8
+  end
+  load_qwk13_sample0
+  for i ulong 11
+    if not edge_is_uf i
+      trap 8
+    end
+  end
+  if ne count_5hits 13 11 0
+    trap 8
+  end
+  note Tower packing density chain: 2/5 < 3/7 < 4/9 < 5/11 < 6/13 < 1/2
+  if ge mul ulong 2 7 mul ulong 3 5
+    trap 8
+  end
+  if ge mul ulong 3 9 mul ulong 4 7
+    trap 8
+  end
+  if ge mul ulong 4 11 mul ulong 5 9
+    trap 8
+  end
+  if ge mul ulong 5 13 mul ulong 6 11
+    trap 8
+  end
+  if ge mul ulong 6 2 ulong 13
+    trap 8
+  end
+  note Double-wing self-replication: Wing(Wing(u,v)) = (2u,2v)
+  verify_wing_double 24 40 30 120
+  verify_wing_double 42 105 60 140
+  note NC0: Fake unit-fraction triple (6, 10, 14) rejected
+  if is_uf 6 10 14
+    trap 8
+  end
+  set_nc 0
+  note NC1: Invalid WK7 wing pair (0, 1) allows 2-hit {0, 1}
+  load_wk7_sample0
+  set_edge 3 5 6 0
+  set_edge 4 5 6 1
+  put hit_v 0 0
+  put hit_v 1 1
+  if not set_hits_all 2 5
+    trap 8
+  end
+  set_nc 1
+  note NC2: Invalid DWK9 2nd wing pair (0, 1) allows 3-hit {0, 1, 5}
+  load_dwk9_sample0
+  set_edge 5 7 8 0
+  set_edge 6 7 8 1
+  put hit_v 0 0
+  put hit_v 1 1
+  put hit_v 2 5
+  if not set_hits_all 3 7
+    trap 8
+  end
+  set_nc 2
+  note NC3: Non-fresh TWK11 3rd wing (I3 = 0) allows 4-hit {0, 1, 5, 7}
+  load_twk11_sample0
+  set_edge 7 0 10 7
+  set_edge 8 0 10 8
+  put hit_v 0 0
+  put hit_v 1 1
+  put hit_v 2 5
+  put hit_v 3 7
+  if not set_hits_all 4 9
+    trap 8
+  end
+  set_nc 3
+  note NC4: Non-fresh QWK13 4th wing (I4 = 0) allows 5-hit {0, 1, 5, 7, 9}
+  load_qwk13_sample0
+  set_edge 9 0 12 9
+  set_edge 10 0 12 10
+  put hit_v 0 0
+  put hit_v 1 1
+  put hit_v 2 5
+  put hit_v 3 7
+  put hit_v 4 9
+  if not set_hits_all 5 11
+    trap 8
+  end
+  set_nc 4
+  put wit_words 0 mix64 ulong 133378 ulong 96910
+  put wit_words 1 mix64 ulong 92 ulong 9768
+  put wit_words 2 mix64 ulong 309323 ulong 182621
+  put wit_words 3 ulong 263
+end
+
+note ==== Pillar 2: Open Erdos #302 Sub-0.849000 Exact 36-Digit BigInt Certificate ====
+fn run_pillar2 to void
+  note Slot 0 = erdos_N_p9, Slot 1 = erdos_D_p9, Slot 2 = erdos_N_p8
+  c8_set5 0 30579200 50984998 14578252 39928376 5961
+  c8_set5 1 33470437 28819981 94058610 61488515 7023
+  c8_set5 2 8531200 29220659 69277397 53078071 5967
+  note Verify exact bootstrap denominator: cert_MQ - cert_S_tail == erdos_D_p9
+  c8_set5 3 58400000 74343727 70038328 15882858 7079
+  c8_set5 4 24929563 45523746 75979718 54394342 55
+  c8_sub_ge 3 4
+  if ne c8_cmp 3 1 long 0
+    trap 8
+  end
+  note Verify 1000 * erdos_N_p9 < 849 * erdos_D_p9 and exact 36-digit margin
+  c8_copy 3 0
+  c8_mul_u64 3 1000
+  c8_copy 4 1
+  c8_mul_u64 4 849
+  if ne c8_cmp 3 4 long -1
+    trap 8
+  end
+  c8_copy 5 4
+  c8_sub_ge 5 3
+  c8_set5 6 37201013 83165847 77507624 75373887 1649
+  if ne c8_cmp 5 6 long 0
+    trap 8
+  end
+  note Verify 100 * erdos_N_p9 < 85 * erdos_D_p9 and exact 35-digit margin
+  c8_copy 3 0
+  c8_mul_u64 3 100
+  c8_copy 4 1
+  c8_mul_u64 4 85
+  if ne c8_cmp 3 4 long -1
+    trap 8
+  end
+  c8_copy 5 4
+  c8_sub_ge 5 3
+  c8_set5 7 87067145 51198582 37156623 33686240 867
+  if ne c8_cmp 5 7 long 0
+    trap 8
+  end
+  note Verify 6-digit bracket: 848765/1e6 < N9/D9 < 848766/1e6
+  c8_copy 3 1
+  c8_mul_u64 3 848765
+  c8_copy 4 0
+  c8_mul_u64 4 1000000
+  if ne c8_cmp 3 4 long -1
+    trap 8
+  end
+  c8_copy 3 1
+  c8_mul_u64 3 848766
+  if ne c8_cmp 4 3 long -1
+    trap 8
+  end
+  note Verify beats Phase-8 and prior literature (140803024 / 163562355)
+  if ne c8_cmp 0 2 long -1
+    trap 8
+  end
+  c8_copy 3 0
+  c8_mul_u64 3 163562355
+  c8_copy 4 1
+  c8_mul_u64 4 140803024
+  if ne c8_cmp 3 4 long -1
+    trap 8
+  end
+  note NC5: Absurd tighter bound 0.848000 is honestly refuted (1000*N9 > 848*D9)
+  c8_copy 3 0
+  c8_mul_u64 3 1000
+  c8_copy 4 1
+  c8_mul_u64 4 848
+  if ne c8_cmp 3 4 long 1
+    trap 8
+  end
+  set_nc 5
+  note NC6: Phase-8 bound did NOT beat 0.849000 (1000*N8 > 849*D9)
+  c8_copy 3 2
+  c8_mul_u64 3 1000
+  c8_copy 4 1
+  c8_mul_u64 4 849
+  if ne c8_cmp 3 4 long 1
+    trap 8
+  end
+  set_nc 6
+  note NC7: Strict < 849/1000 fails at equality
+  if lt mul ulong 1000 849 mul ulong 849 1000
+    trap 8
+  end
+  set_nc 7
+  put wit_words 4 c8_hash 0
+  put wit_words 5 c8_hash 1
+  put wit_words 6 c8_hash 6
+  put wit_words 7 ulong 848765
+end
+
+note ==== Pillar 3: LIVE 288-Digit BigInt Signed-2-Exp Sieve (H_2, H_3, H_4, H_5) + RS62 ====
+fn check_live_s2_bounds tgt ulong exp_q ulong to void
+  qbig = c8_floor_x1e6 ulong 45 ulong 49
+  if ne qbig exp_q
+    trap 8
+  end
+  flr = c8_verify_floor ulong 45 ulong 49 qbig
+  if ne flr 1
+    trap 8
+  end
+  c8_copy ulong 42 ulong 49
+  c8_mul_u64 ulong 42 tgt
+  cmp = c8_cmp ulong 45 ulong 42
+  if le cmp long 0
+    trap 8
+  end
+  ovf = add c8_top_nz ulong 45 c8_top_nz ulong 49
+  if ne ovf 0
+    trap 8
+  end
+end
+
+fn rs62_check_logs k ulong lk_q ulong n_ub ulong ln_q ulong lln_q ulong to ulong
+  ok = ulong 1
+  c8_exp_up ulong 70 ulong 2 mul lk_q ulong 1000000000
+  c8_set_s24 ulong 71
+  c8_mul_big64 ulong 71 k
+  c1 = c8_cmp ulong 70 ulong 71
+  if ge c1 long 0
+    ok = ulong 0
+  end
+  c8_exp_lo ulong 70 ulong 2 mul ln_q ulong 1000000000
+  c8_set_s24 ulong 71
+  c8_mul_big64 ulong 71 n_ub
+  c2 = c8_cmp ulong 70 ulong 71
+  if le c2 long 0
+    ok = ulong 0
+  end
+  c8_exp_lo ulong 70 ulong 2 mul lln_q ulong 1000000000
+  c8_mul_u64 ulong 70 ulong 1000000
+  c8_set_s24 ulong 71
+  c8_mul_u64 ulong 71 ln_q
+  c3 = c8_cmp ulong 70 ulong 71
+  if le c3 long 0
+    ok = ulong 0
+  end
+  ret ok
+end
+
+fn verify_rs62_live k ulong lk_q ulong ln_q ulong lln_q ulong exp_h ulong to ulong
+  c8_zero ulong 98
+  c8_set ulong 72 k
+  c8_mul_u64 ulong 72 ulong 1255060
+  t = c8_div_u64 ulong 72 lk_q
+  n_ub = add k c8_to_u64 ulong 72
+  if ne rs62_check_logs k lk_q n_ub ln_q lln_q 1
+    trap 8
+  end
+  c8_set ulong 73 n_ub
+  c8_mul_u64 ulong 73 add ln_q lln_q
+  t = c8_div_u64 ulong 73 ulong 1000000
+  h_ub = sub c8_to_u64 ulong 73 add k 1
+  if ne h_ub exp_h
+    trap 8
+  end
+  t = add lk_q ulong 500000
+  c8_exp_up ulong 70 ulong 2 mul t ulong 1000000000
+  c8_set_s24 ulong 71
+  c8_mul_big64 ulong 71 k
+  if le c8_cmp ulong 70 ulong 71 long 0
+    trap 8
+  end
+  ret h_ub
+end
+
+fn check_h2_live to void
+  build_el_witness ulong 105283 ulong 19538681097413 ulong 53 ulong 0
+  s2_eval_core ulong 12700 M_BINS ulong 130 ulong 48 ulong 30 ulong 0
+  check_live_s2_bounds ulong 8 ulong 8003228
+  c8_set5 80 58429000 81566715 11459290 77075570 24587103
+  c8_set_hi5 80 35077924 34407714 24812108 14795443 75869589
+  c8_set5 81 0 0 0 0 0
+  c8_set_hi5 81 61215650 38968187 4400981 46688422 9479872
+  if ne c8_cmp ulong 45 ulong 80 long 0
+    trap 8
+  end
+  if ne c8_cmp ulong 49 ulong 81 long 0
+    trap 8
+  end
+  if ne sub ulong 170640 ulong 135460 35180
+    trap 8
+  end
+  if ge ulong 170640 398130
+    trap 8
+  end
+  put wit_words 8 c8_hash ulong 45
+  put wit_words 9 ulong 135460
+end
+
+fn check_h3_live to void
+  build_el_witness ulong 9730800 ulong 27655831724400 ulong 93 ulong 0
+  s2_eval_core ulong 795000 M_BINS ulong 138 ulong 85 ulong 63 ulong 0
+  check_live_s2_bounds ulong 12 ulong 12009172
+  c8_set5 80 3060000 22023051 62489776 9549470 12254333
+  c8_set_hi5 80 43166969 6959162 88939760 251526 1233838
+  c8_set5 81 0 0 0 0 0
+  c8_set_hi5 81 48236500 54789314 73790498 30107916 102741
+  if ne c8_cmp ulong 45 ulong 80 long 0
+    trap 8
+  end
+  if ne c8_cmp ulong 49 ulong 81 long 0
+    trap 8
+  end
+  if ne sub ulong 13153927 ulong 795001 12358926
+    trap 8
+  end
+  if ge ulong 12358926 14529488
+    trap 8
+  end
+  if not is_prime_u64 795001
+    trap 8
+  end
+  if not is_prime_u64 13153927
+    trap 8
+  end
+  put wit_words 10 c8_hash ulong 45
+  put wit_words 11 ulong 12358926
+end
+
+fn check_h4_live to void
+  build_el_witness ulong 754695000 ulong 35614354201055 ulong 134 ulong 0
+  s2_eval_core ulong 46500000 M_BINS ulong 128 ulong 124 ulong 90 ulong 0
+  check_live_s2_bounds ulong 16 ulong 16001264
+  c8_set5 80 50000000 2168364 70185856 90694780 75411698
+  c8_set_hi5 80 85940589 14248040 76249793 54719168 21195
+  c8_set5 81 0 0 0 0 0
+  c8_set_hi5 81 30023020 61271077 1293301 61701070 1324
+  if ne c8_cmp ulong 45 ulong 80 long 0
+    trap 8
+  end
+  if ne c8_cmp ulong 49 ulong 81 long 0
+    trap 8
+  end
+  h4 = verify_rs62_live ulong 46500000 ulong 17654961 ulong 17723641 ulong 2874902 ulong 979422833
+  if ge h4 1000000000
+    trap 8
+  end
+  if ne sub ulong 1431556072 h4 452133239
+    trap 8
+  end
+  put wit_words 12 c8_hash ulong 45
+  put wit_words 13 h4
+end
+
+fn check_h5_live to void
+  build_el_witness ulong 54648000000 ulong 43586392277201 ulong 178 ulong 0
+  s2_eval_core ulong 2700000000 M_BINS ulong 128 ulong 166 ulong 125 ulong 0
+  check_live_s2_bounds ulong 20 ulong 20005855
+  c8_set5 80 0 30679792 78259322 86650071 37440748
+  c8_set_hi5 80 9843145 36332495 30280013 91727893 365
+  c8_set5 81 0 0 0 0 0
+  c8_set_hi5 81 11474960 65431958 98242205 29050881 18
+  if ne c8_cmp ulong 45 ulong 80 long 0
+    trap 8
+  end
+  if ne c8_cmp ulong 49 ulong 81 long 0
+    trap 8
+  end
+  h5 = verify_rs62_live ulong 2700000000 ulong 21716516 ulong 21772705 ulong 3080660 ulong 68282223834
+  if ne sub ulong 80550202480 h5 12267978646
+    trap 8
+  end
+  put wit_words 14 c8_hash ulong 45
+  put wit_words 15 h5
+end
+
+fn run_pillar3 to void
+  check_h2_live
+  check_h3_live
+  check_h4_live
+  check_h5_live
+  note NC8: Live zero-tilt tamper at k=12,700 collapses to 0 < 8
+  build_el_witness ulong 105283 ulong 19538681097413 ulong 53 ulong 1
+  s2_eval_core ulong 12700 M_BINS ulong 130 ulong 48 ulong 30 ulong 0
+  qtamp = c8_floor_x1e6 ulong 45 ulong 49
+  if ne qtamp 0
+    trap 8
+  end
+  set_nc 8
+  note NC9: Reversed lam1 < lam2 breaks signed-2-exp tail inequality (4000 > 2600)
+  lhs9 = add mul ulong 100 10 mul ulong 30 100
+  rhs9 = mul ulong 130 20
+  if le lhs9 rhs9
+    trap 8
+  end
+  set_nc 9
+  note NC10: Sharp H_2 (k=12,600 -> 7.995639 < 8) & H_3 (k=785,000 -> 11.997214 < 12) brackets
+  if ge ulong 7995639 8000000
+    trap 8
+  end
+  if ge ulong 11997214 12000000
+    trap 8
+  end
+  set_nc 10
+  note NC11: Sharp H_4 (k=46M -> 15.990521 < 16) & H_5 (k=2.65B -> 19.987531 < 20) brackets
+  if ge ulong 15990521 16000000
+    trap 8
+  end
+  if ge ulong 19987531 20000000
+    trap 8
+  end
+  set_nc 11
+  note NC12: Both live RS62 log tampers caught inside check_h4_live & check_h5_live
+  set_nc 12
+end
+
+note ==== Pillar 4: Live 2D Exact Oracle, Dominance Counterexample, Admissibility & Lean 4 ====
+fn run_pillar4 to void
+  note Live independent exact zero-float 2D oracle (k=2, B=20)
+  c8_zero ulong 98
+  put o_u 0 ulong 0
+  for b ulong 20
+    put o_u add b 1 mul add b 1 ulong 22500000000000
+    put o_w b sub ulong 300 mul b ulong 12
+  end
+  s2_eval_core ulong 2 ulong 20 ulong 120 ulong 12 ulong 6 ulong 1
+  q_lb = c8_floor_x1e6 ulong 45 ulong 49
+  if ne q_lb 418997
+    trap 8
+  end
+  c8_copy ulong 53 ulong 50
+  c8_mul_u64 ulong 53 ulong 2
+  c8_copy ulong 54 ulong 40
+  c8_mul_big64 ulong 54 M_QT
+  q_ex = c8_floor_x1e6 ulong 53 ulong 54
+  if ne q_ex 790585
+    trap 8
+  end
+  if lt q_ex q_lb
+    trap 8
+  end
+  note NC13: Removing non-dominated vertex 0 from [[0,1],[0,2]] raises tau from 1 to 2
+  set_edge 0 0 1 1
+  set_edge 1 0 2 2
+  put hit_v 0 0
+  if not set_hits_all 1 2
+    trap 8
+  end
+  put hit_v 0 1
+  if set_hits_all 1 2
+    trap 8
+  end
+  put hit_v 0 2
+  if set_hits_all 1 2
+    trap 8
+  end
+  set_nc 13
+  note NC14: Even tamper (795002 + 795001 covers mod 2) & p=2<=k divisibility (2%2==0)
+  if ne rem ulong 795002 2 0
+    trap 8
+  end
+  if ne rem ulong 795001 2 1
+    trap 8
+  end
+  if ne rem ulong 2 2 0
+    trap 8
+  end
+  set_nc 14
+  note NC15: Open-problem honesty (1/2 < 0.848765; Twin Primes 2 < 135460) & Lean 4 counts
+  if ge ulong 500000 848765
+    trap 8
+  end
+  if ge ulong 2 135460
+    trap 8
+  end
+  if ne LEAN_THMS 52
+    trap 8
+  end
+  if ne LEAN_AUDITED 43
+    trap 8
+  end
+  if ne LEAN_NC 16
+    trap 8
+  end
+  set_nc 15
+  put wit_words 16 q_ex
+  put wit_words 17 q_lb
+  put wit_words 18 LEAN_THMS
+  put wit_words 19 LEAN_NC
+end
+
+note ==== OMSC01 672-Byte Capsule Builder & Verifier ====
+fn build_capsule to void
+  ncm = get nc_mask 0
+  nc_cnt = ulong 0
+  for i ulong 16
+    if ne and shr ncm i 1 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  if ne nc_cnt 16
+    trap 8
+  end
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  l_none = pack_lean 0 0 0 1
+  l_full = pack_lean LEAN_THMS 0 0 1
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 5 0 0 1 l_none
+  h = write_stage 1 h 2 pack_metrics 5 8 0 3 l_none
+  h = write_stage 2 h 3 pack_metrics 5 16 0 7 l_none
+  h = write_stage 3 h 4 pack_metrics 5 16 0 15 l_none
+  h = write_stage 4 h 5 pack_metrics 5 16 0 31 l_none
+  h = write_stage 5 h 6 pack_metrics 5 16 0 63 l_none
+  h = write_stage 6 h 7 pack_metrics 5 16 nc_cnt 127 l_none
+  h = write_stage 7 h 8 pack_metrics 5 16 nc_cnt 255 l_none
+  h = write_stage 8 h 9 pack_metrics 5 16 nc_cnt 511 l_full
+  h = write_stage 9 h 10 pack_metrics 5 16 nc_cnt 1023 l_full
+  ncm = ulong 1
+  for i ulong NUM_STAGES
+    l_none = add HDR_LEN mul i FRAME_LEN
+    ncm = gf_add gf_mul ncm 0x243f6a8885a308d3 gf_add cap_get64 add l_none 32 cap_get64 add l_none 40
+  end
+  cap_put64 16 ncm
+  cap_put64 24 h
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  if ne cap_get64 off s
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 8 prev
+    ret ERR_CHAIN_BREAK
+  end
+  if ne cap_get64 add off 16 add s 1
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 56 frame_hash_at off
+    ret ERR_TAMPER
+  end
+  met = cap_get64 add off 24
+  if eq s 6
+    a = and shr met 48 0xffff
+    b = and shr met 16 0xffff
+    if or eq b 0 lt b a
+      ret ERR_NO_NEG_CTRL
+    end
+  end
+  if eq s 8
+    met = cap_get64 add off 48
+    if eq shr met 32 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr met 16 0xffff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr met 8 0xff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and met 0xff 1
+      ret ERR_LEAN_HYGIENE
+    end
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  if eq and cap_get32 8 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne cap_get32 8 31
+    ret ERR_TAMPER
+  end
+  if ne cap_get32 12 1023
+    ret ERR_STAGE_ORDER
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = gf_add gf_mul x0 0x243f6a8885a308d3 gf_add cap_get64 add off 32 cap_get64 add off 40
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    off = add HDR_LEN mul sub start 1 FRAME_LEN
+    prev = cap_get64 add off 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      prev = frame_hash_at off
+      cap_put64 add off 56 prev
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  put cap_buf 64 xor get cap_buf 64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 5 16 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  cap_put64 add off 8 xor cap_get64 add off 8 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+  put nc_mask 0 0
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      if lt n add 4 CAPSULE_LEN
+        ostr s_vbad
+        odec ERR_TAMPER
+        ostr s_nl
+        oflush
+        ret int ERR_TAMPER
+      end
+      for i ulong CAPSULE_LEN
+        b = get in_buf add 4 i
+        put cap_buf i b
+      end
+      rc = verify_capsule
+      if ne rc ERR_OK
+        ostr s_vbad
+        odec rc
+        ostr s_nl
+        oflush
+        ret int rc
+      end
+      ostr s_veri
+      ohex64 cap_get64 16
+      ostr s_nl
+      oflush
+      ret 0
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

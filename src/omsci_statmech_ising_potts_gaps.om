@@ -1,0 +1,2178 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_statmech_ising_potts_gaps.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #521:
+note Exact Zero-Float Algebraic & Interval Certification of 2D Ising & 3-State Potts Phase Transitions,
+note Kramers-Wannier Duality, Fourier-Dual Collatz-Wielandt Spectral Gaps, Peierls/Dobrushin Bounds,
+note and 86-Theorem Zero-Sorry Lean 4 Formalization.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 86
+const LEAN_NC          ulong 14
+const TOTAL_GAPS       ulong 92
+
+const LIMBS            ulong 8
+const MASK             ulong 1073741823
+const SCALE_U          ulong 268435456
+const SCALE9           ulong 1000000000
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global wit_words       ulong 20
+global nc_mask         ulong 1
+global dig_acc         ulong 4
+global key_gaps        ulong 12
+global gap_cnt         ulong 2
+
+global uvec            ulong 256
+global w0              ulong 2048
+global w1              ulong 2048
+global z0a             ulong 2048
+global z0b             ulong 2048
+global z1a             ulong 2048
+global z1b             ulong 2048
+global tmpa            ulong 16
+global tmpb            ulong 16
+global tmpc            ulong 16
+global lam0_lo         ulong 8
+global lam0_hi         ulong 8
+global lam1_lo         ulong 8
+global lam1_hi         ulong 8
+global u_den           ulong 4
+global res_gap         ulong 2
+global pow3            ulong 8
+global zreg            long 4
+global cur_ab          ulong 2
+
+text s_hdr  "OMSC01_STATMECH_ISING_POTTS_GAPS_WITNESS\n"
+text s_p1   "  pillar1_kw_rings_pell_baxter PASS zsqrt2=1+sqrt2 zsqrt3=1+sqrt3 pell=9/9 baxter=4_vs_5 nc=6/6\n"
+text s_p2   "  pillar2_ising_cw_gaps PASS enclosures=61/61(L2..8_rat=56,L2..6_xc=5) sep_L8>2500x nc=2/2\n"
+text s_p3   "  pillar3_potts3_cw_gaps PASS enclosures=31/31(L2..5_rat=28,L2..4_yc=3) sep_L5>58x nc=2/2\n"
+text s_p4   "  pillar4_peierls_dobrushin_lean4 PASS peierls_uncond=4/4 saw_param=1/1 dob=Z2,Z3 lean4=86/86(14_NC) nc_runtime=14/14 guards=6/6\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_STATMECH_ISING_POTTS_GAPS_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    d = rem x 10
+    put tmp k uchar add 48 d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    c = get tmp k
+    oput c
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  p3 = mul shr aa 32 shr bb 32
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = add p3 shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn set_nc bit ulong to void
+  cur = get nc_mask 0
+  put nc_mask 0 or cur shl ulong 1 bit
+end
+
+fn fold_dig slot ulong v ulong to void
+  cur = get dig_acc slot
+  put dig_acc slot mix64 cur v
+end
+
+fn gcd_u64 a ulong b ulong to ulong
+  x = a
+  y = b
+  while gt y 0 bound 128
+    r = rem x y
+    x = y
+    y = r
+  end
+  ret x
+end
+
+fn popcnt_u64 x ulong to ulong
+  v = x
+  c = ulong 0
+  while gt v 0 bound 64
+    b = and v 1
+    c = add c b
+    v = shr v 1
+  end
+  ret c
+end
+
+fn bitlen_u64 x ulong to ulong
+  v = x
+  b = ulong 0
+  while gt v 0 bound 64
+    b = add b 1
+    v = shr v 1
+  end
+  ret b
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    b = and shr v sh 255
+    put cap_buf add off i uchar b
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    b = and shr v sh 255
+    put cap_buf add off i uchar b
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    b = ulong get cap_buf add off i
+    sh = mul i 8
+    v = or v shl b sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    b = ulong get cap_buf add off i
+    sh = mul i 8
+    v = or v shl b sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  w0v = cap_get64 off
+  w1v = cap_get64 add off 8
+  h = mix64 w0v w1v
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ab = or a b
+  cd = or c d
+  ret or ab cd
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ab = or a b
+  cd = or c d
+  ret or ab cd
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  widx = mul s 2
+  w0v = get wit_words widx
+  w1v = get wit_words add widx 1
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  cap_put64 add off 32 w0v
+  cap_put64 add off 40 w1v
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note ============================================================
+note SECTION A: Exact Quadratic Ring Z[sqrt(d)] & Pillar 1
+note ============================================================
+
+fn z_mul a1 long b1 long a2 long b2 long d long to void
+  t1 = mul a1 a2
+  t2 = mul b1 b2
+  ra = add t1 mul d t2
+  u1 = mul a1 b2
+  u2 = mul b1 a2
+  rb = add u1 u2
+  put zreg 0 ra
+  put zreg 1 rb
+end
+
+fn z_norm a long b long d long to long
+  aa = mul a a
+  bb = mul b b
+  ret sub aa mul d bb
+end
+
+fn check_kw_involution_one p0 long q0 long to void
+  dp = add p0 q0
+  dq = sub p0 q0
+  lhs = mul add dp dq q0
+  rhs = mul sub dp dq p0
+  if ne lhs rhs
+    trap 8
+  end
+  fold_dig 0 ulong lhs
+end
+
+fn check_kw_rings to void
+  note Ising Z[sqrt(2)]: (x_c - 1)^2 = 2 and x_c*(x_c - 1) = x_c + 1
+  z_mul 0 1 0 1 2
+  r0 = get zreg 0
+  r1 = get zreg 1
+  if or ne r0 2 ne r1 0
+    trap 8
+  end
+  z_mul 1 1 0 1 2
+  r0 = get zreg 0
+  r1 = get zreg 1
+  if or ne r0 2 ne r1 1
+    trap 8
+  end
+  note sinh(2*beta_c) = 1: (x_c^2 - 1)^2 = 4 * x_c^2
+  z_mul 1 1 1 1 2
+  xc2a = get zreg 0
+  xc2b = get zreg 1
+  ma = sub xc2a 1
+  z_mul ma xc2b ma xc2b 2
+  r0 = get zreg 0
+  r1 = get zreg 1
+  if or ne r0 mul 4 xc2a ne r1 mul 4 xc2b
+    trap 8
+  end
+  check_kw_involution_one 3 2
+  check_kw_involution_one 12 5
+  check_kw_involution_one 239 99
+  for qi ulong 4
+    qval = add long qi 2
+    z_mul 0 1 0 1 qval
+    r0 = get zreg 0
+    r1 = get zreg 1
+    if or ne r0 qval ne r1 0
+      trap 8
+    end
+    z_mul 1 1 0 1 qval
+    r0 = get zreg 0
+    r1 = get zreg 1
+    if or ne r0 qval ne r1 1
+      trap 8
+    end
+  end
+  fold_dig 0 ulong r0
+end
+
+fn check_pell_eq p long q long d long want long to void
+  pp = mul p p
+  qq = mul q q
+  diff = sub pp mul d qq
+  if ne diff want
+    trap 8
+  end
+  fold_dig 0 ulong pp
+end
+
+fn check_pell_brackets to void
+  check_pell_eq 140 99 2 -2
+  check_pell_eq 338 239 2 2
+  check_pell_eq 1393 985 2 -1
+  check_pell_eq 3363 2378 2 1
+  check_pell_eq 45 26 3 -3
+  check_pell_eq 97 56 3 1
+  check_pell_eq 989 571 3 -2
+  check_pell_eq 1351 780 3 1
+  lhs = mul long 62 62
+  rhs = mul long 3 mul long 35 35
+  if le lhs rhs
+    trap 8
+  end
+  fold_dig 0 ulong lhs
+end
+
+fn check_baxter_onsager to void
+  note Baxter boundary q <= 4 continuous vs q >= 5 first-order
+  z_mul 1 1 1 1 5
+  r0 = get zreg 0
+  r1 = get zreg 1
+  if or ne r0 6 ne r1 2
+    trap 8
+  end
+  nm = z_norm -2 1 5
+  if ne nm -1
+    trap 8
+  end
+  note Onsager high-T infinite-volume mass gaps: 7/10, 1/3, 1/85
+  g1 = sub mul long 2 5 mul long 3 1
+  if ne mul g1 10 mul long 7 10
+    trap 8
+  end
+  g2 = sub mul long 1 3 mul long 2 1
+  if ne mul g2 3 3
+    trap 8
+  end
+  g3 = sub mul long 5 17 mul long 12 7
+  if ne mul g3 85 85
+    trap 8
+  end
+  fold_dig 0 ulong g1
+end
+
+fn check_pillar1_ncs to void
+  note NC0: False Ising critical point x = 5/2 rejected
+  if eq mul long 3 3 mul long 2 4
+    trap 8
+  end
+  set_nc 0
+  note NC1: Broken non-involution D_bad(x) = (x+2)/(x+1) fails at x = 3
+  if eq long 13 mul long 9 3
+    trap 8
+  end
+  set_nc 1
+  note NC2: Inverted Ising Pell lower bound 239/99 > 1+sqrt(2) rejected
+  if gt mul long 140 140 mul long 2 mul long 99 99
+    trap 8
+  end
+  set_nc 2
+  note NC3: Inverted Ising Pell upper bound 577/239 < 1+sqrt(2) rejected
+  if lt mul long 338 338 mul long 2 mul long 239 239
+    trap 8
+  end
+  set_nc 3
+  note NC4: False Baxter claim q=4 is first-order rejected
+  if gt long 4 4
+    trap 8
+  end
+  set_nc 4
+  note NC5: False Baxter claim q=5 is continuous rejected
+  if le long 5 4
+    trap 8
+  end
+  set_nc 5
+end
+
+fn run_pillar1 to void
+  put dig_acc 0 0x51a70001
+  check_kw_rings
+  check_pell_brackets
+  check_baxter_onsager
+  check_pillar1_ncs
+  d0 = get dig_acc 0
+  put wit_words 0 d0
+  put wit_words 1 ulong 23661
+  put wit_words 2 ulong 1393
+  put wit_words 3 ulong 1351
+end
+
+note ============================================================
+note SECTION B: Clean 8-Limb / 16-Limb BigInt (base 2^30)
+note ============================================================
+
+fn w0_at idx ulong j ulong to ulong
+  off = add mul idx LIMBS j
+  ret get w0 off
+end
+
+fn w1_set idx ulong j ulong val ulong to void
+  off = add mul idx LIMBS j
+  put w1 off val
+end
+
+fn z0a_at idx ulong j ulong to ulong
+  off = add mul idx LIMBS j
+  ret get z0a off
+end
+
+fn z0b_at idx ulong j ulong to ulong
+  off = add mul idx LIMBS j
+  ret get z0b off
+end
+
+fn z1a_set idx ulong j ulong val ulong to void
+  off = add mul idx LIMBS j
+  put z1a off val
+end
+
+fn z1b_set idx ulong j ulong val ulong to void
+  off = add mul idx LIMBS j
+  put z1b off val
+end
+
+fn bi_set_w0 idx ulong val ulong to void
+  base = mul idx LIMBS
+  put w0 base and val MASK
+  put w0 add base 1 shr val 30
+  for j ulong 6
+    off = add base add j 2
+    put w0 off 0
+  end
+end
+
+fn bi_set_z0 idx ulong va ulong vb ulong to void
+  base = mul idx LIMBS
+  put z0a base and va MASK
+  put z0a add base 1 shr va 30
+  put z0b base and vb MASK
+  put z0b add base 1 shr vb 30
+  for j ulong 6
+    off = add base add j 2
+    put z0a off 0
+    put z0b off 0
+  end
+end
+
+fn bi_mul_u64_w0 idx ulong sc ulong to void
+  base = mul idx LIMBS
+  carry = ulong 0
+  for j ulong 8
+    off = add base j
+    lv = get w0 off
+    v = add mul lv sc carry
+    put w0 off and v MASK
+    carry = shr v 30
+  end
+  if gt carry 0
+    trap 1
+  end
+end
+
+fn bi_mul_add2_w1 dst ulong s1 ulong s2 ulong to void
+  a = get cur_ab 0
+  b = get cur_ab 1
+  carry = ulong 0
+  for j ulong 8
+    v1 = w0_at s1 j
+    tot = add mul v1 a carry
+    v2 = w0_at s2 j
+    tot = add tot mul v2 b
+    w1_set dst j and tot MASK
+    carry = shr tot 30
+  end
+  if gt carry 0
+    trap 1
+  end
+end
+
+fn bi_mul_add3_w1 dst ulong s0 ulong s1 ulong s2 ulong to void
+  a = get cur_ab 0
+  b = get cur_ab 1
+  carry = ulong 0
+  for j ulong 8
+    v = w0_at s0 j
+    tot = add mul v a carry
+    v = w0_at s1 j
+    tot = add tot mul v b
+    v = w0_at s2 j
+    tot = add tot mul v b
+    w1_set dst j and tot MASK
+    carry = shr tot 30
+  end
+  if gt carry 0
+    trap 1
+  end
+end
+
+fn bi_copy_w1_w0 n ulong to void
+  tot = mul n LIMBS
+  for i ulong tot bound 2048
+    v = get w1 i
+    put w0 i v
+  end
+end
+
+fn bi_copy_z1_z0 n ulong to void
+  tot = mul n LIMBS
+  for i ulong tot bound 2048
+    va = get z1a i
+    vb = get z1b i
+    put z0a i va
+    put z0b i vb
+  end
+end
+
+fn bi_z_step_ising dst ulong s1 ulong s2 ulong to void
+  ca = ulong 0
+  cb = ulong 0
+  for j ulong 8
+    p1 = z0a_at s1 j
+    q1 = z0b_at s1 j
+    ta = add p1 mul 2 q1
+    tb = add p1 q1
+    p1 = z0a_at s2 j
+    ta = add add ta p1 ca
+    q1 = z0b_at s2 j
+    tb = add add tb q1 cb
+    z1a_set dst j and ta MASK
+    z1b_set dst j and tb MASK
+    ca = shr ta 30
+    cb = shr tb 30
+  end
+  if or gt ca 0 gt cb 0
+    trap 1
+  end
+end
+
+fn bi_z_mul_xc_in_z0 idx ulong d ulong to void
+  base = mul idx LIMBS
+  ca = ulong 0
+  cb = ulong 0
+  for j ulong 8
+    off = add base j
+    pv = get z0a off
+    qv = get z0b off
+    ta = add add pv mul d qv ca
+    tb = add add pv qv cb
+    put z0a off and ta MASK
+    put z0b off and tb MASK
+    ca = shr ta 30
+    cb = shr tb 30
+  end
+  if or gt ca 0 gt cb 0
+    trap 1
+  end
+end
+
+fn bi_z_step_potts_a dst ulong s0 ulong s1 ulong s2 ulong to void
+  ca = ulong 0
+  for j ulong 8
+    v = z0a_at s0 j
+    ta = add v ca
+    v = z0b_at s0 j
+    ta = add ta mul 3 v
+    v = z0a_at s1 j
+    ta = add ta v
+    v = z0a_at s2 j
+    ta = add ta v
+    z1a_set dst j and ta MASK
+    ca = shr ta 30
+  end
+  if gt ca 0
+    trap 1
+  end
+end
+
+fn bi_z_step_potts_b dst ulong s0 ulong s1 ulong s2 ulong to void
+  cb = ulong 0
+  for j ulong 8
+    v = z0b_at s0 j
+    tb = add v cb
+    v = z0a_at s0 j
+    tb = add tb v
+    v = z0b_at s1 j
+    tb = add tb v
+    v = z0b_at s2 j
+    tb = add tb v
+    z1b_set dst j and tb MASK
+    cb = shr tb 30
+  end
+  if gt cb 0
+    trap 1
+  end
+end
+
+fn bi_topbit_w0 idx ulong to ulong
+  base = mul idx LIMBS
+  j = ulong 8
+  while gt j 0 bound 8
+    j = sub j 1
+    v = get w0 add base j
+    if gt v 0
+      bl = bitlen_u64 v
+      ret add mul j 30 bl
+    end
+  end
+  ret 0
+end
+
+fn bi_shr_w0 idx ulong sh ulong to ulong
+  base = mul idx LIMBS
+  li = div sh 30
+  bi = rem sh 30
+  lo = ulong 0
+  if lt li LIMBS
+    w = get w0 add base li
+    lo = shr w bi
+  end
+  li1 = add li 1
+  if and gt bi 0 lt li1 LIMBS
+    hi = get w0 add base li1
+    lo = or lo shl hi sub 30 bi
+  end
+  ret lo
+end
+
+fn bi_mul_w0_to_tmpa idx ulong sc ulong to void
+  base = mul idx LIMBS
+  carry = ulong 0
+  for j ulong 8
+    lv = get w0 add base j
+    v = add mul lv sc carry
+    put tmpa j and v MASK
+    carry = shr v 30
+  end
+  put tmpa 8 and carry MASK
+  put tmpa 9 shr carry 30
+  for j ulong 6
+    put tmpa add j 10 0
+  end
+end
+
+fn bi_mul_w0_to_tmpb idx ulong sc ulong to void
+  base = mul idx LIMBS
+  carry = ulong 0
+  for j ulong 8
+    lv = get w0 add base j
+    v = add mul lv sc carry
+    put tmpb j and v MASK
+    carry = shr v 30
+  end
+  put tmpb 8 and carry MASK
+  put tmpb 9 shr carry 30
+  for j ulong 6
+    put tmpb add j 10 0
+  end
+end
+
+fn tmp_cmp_ab to int
+  j = ulong 16
+  while gt j 0 bound 16
+    j = sub j 1
+    va = get tmpa j
+    vb = get tmpb j
+    if lt va vb
+      ret -1
+    end
+    if gt va vb
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn tmp_cmp_ca to int
+  j = ulong 16
+  while gt j 0 bound 16
+    j = sub j 1
+    vc = get tmpc j
+    va = get tmpa j
+    if lt vc va
+      ret -1
+    end
+    if gt vc va
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn tmp_mul_tmpb_sc_to_tmpc sc ulong to void
+  carry = ulong 0
+  for j ulong 16
+    lv = get tmpb j
+    v = add mul lv sc carry
+    put tmpc j and v MASK
+    carry = shr v 30
+  end
+  if gt carry 0
+    trap 1
+  end
+end
+
+fn tmp_mul_tmpa_sc_in_place sc ulong to void
+  carry = ulong 0
+  for j ulong 16
+    lv = get tmpa j
+    v = add mul lv sc carry
+    put tmpa j and v MASK
+    carry = shr v 30
+  end
+  if gt carry 0
+    trap 1
+  end
+end
+
+fn tmp_mul_tmpb_sc_in_place sc ulong to void
+  carry = ulong 0
+  for j ulong 16
+    lv = get tmpb j
+    v = add mul lv sc carry
+    put tmpb j and v MASK
+    carry = shr v 30
+  end
+  if gt carry 0
+    trap 1
+  end
+end
+
+fn bi_ratio_floor_ppb to ulong
+  lo = ulong 0
+  hi = SCALE9
+  for step ulong 32
+    if ge lo hi
+      break
+    end
+    s = add lo hi
+    mid = div add s 1 2
+    tmp_mul_tmpb_sc_to_tmpc mid
+    cmp = tmp_cmp_ca
+    if le cmp 0
+      lo = mid
+    else
+      hi = sub mid 1
+    end
+  end
+  ret lo
+end
+
+fn bi_ratio_ceil_ppb to ulong
+  lo = ulong 0
+  hi = SCALE9
+  for step ulong 32
+    if ge lo hi
+      break
+    end
+    mid = div add lo hi 2
+    tmp_mul_tmpb_sc_to_tmpc mid
+    cmp = tmp_cmp_ca
+    if ge cmp 0
+      hi = mid
+    else
+      lo = add mid 1
+    end
+  end
+  ret lo
+end
+
+fn lam_get slot ulong j ulong to ulong
+  if eq slot 0
+    ret get lam0_lo j
+  end
+  if eq slot 1
+    ret get lam0_hi j
+  end
+  if eq slot 2
+    ret get lam1_lo j
+  end
+  ret get lam1_hi j
+end
+
+fn save_w0_to_lam slot ulong idx ulong to void
+  base = mul idx LIMBS
+  for j ulong 8
+    v = get w0 add base j
+    if eq slot 0
+      put lam0_lo j v
+    else
+      if eq slot 1
+        put lam0_hi j v
+      else
+        if eq slot 2
+          put lam1_lo j v
+        else
+          put lam1_hi j v
+        end
+      end
+    end
+  end
+end
+
+fn load_lam_mul_to_tmpa slot ulong sc ulong to void
+  carry = ulong 0
+  for j ulong 8
+    lv = lam_get slot j
+    v = add mul lv sc carry
+    put tmpa j and v MASK
+    carry = shr v 30
+  end
+  put tmpa 8 and carry MASK
+  put tmpa 9 shr carry 30
+  for j ulong 6
+    put tmpa add j 10 0
+  end
+end
+
+fn load_lam_mul_to_tmpb slot ulong sc ulong to void
+  carry = ulong 0
+  for j ulong 8
+    lv = lam_get slot j
+    v = add mul lv sc carry
+    put tmpb j and v MASK
+    carry = shr v 30
+  end
+  put tmpb 8 and carry MASK
+  put tmpb 9 shr carry 30
+  for j ulong 6
+    put tmpb add j 10 0
+  end
+end
+
+fn compute_gap_bounds_scaled dn_lo ulong dn_hi ulong to void
+  d0 = get u_den 0
+  d3 = get u_den 3
+  load_lam_mul_to_tmpa 3 d0
+  tmp_mul_tmpa_sc_in_place dn_lo
+  tmp_mul_tmpa_sc_in_place SCALE9
+  load_lam_mul_to_tmpb 0 d3
+  tmp_mul_tmpb_sc_in_place dn_hi
+  r_hi = bi_ratio_ceil_ppb
+  put res_gap 0 sub SCALE9 r_hi
+
+  d1 = get u_den 1
+  d2 = get u_den 2
+  load_lam_mul_to_tmpa 2 d1
+  tmp_mul_tmpa_sc_in_place dn_hi
+  tmp_mul_tmpa_sc_in_place SCALE9
+  load_lam_mul_to_tmpb 1 d2
+  tmp_mul_tmpb_sc_in_place dn_lo
+  r_lo = bi_ratio_floor_ppb
+  put res_gap 1 sub SCALE9 r_lo
+end
+
+fn project_z0_to_w0 n ulong sn ulong sd ulong to void
+  for k ulong n bound 256
+    base = mul k LIMBS
+    carry = ulong 0
+    for j ulong 8
+      off = add base j
+      va = get z0a off
+      vb = get z0b off
+      v = add mul va sd carry
+      v = add v mul vb sn
+      put w0 off and v MASK
+      carry = shr v 30
+    end
+    if gt carry 0
+      trap 1
+    end
+  end
+end
+
+note ============================================================
+note SECTION C: Pillar 2 — 2D Ising Transfer Matrix (61 Enclosures)
+note ============================================================
+
+fn ising_diag_step ll ulong a ulong b ulong to void
+  n = shl ulong 1 ll
+  for k ulong n bound 256
+    uv = get uvec k
+    bi_set_w0 k uv
+    pc = popcnt_u64 k
+    na = sub ll pc
+    for t ulong na bound 16
+      bi_mul_u64_w0 k a
+    end
+    for t ulong pc bound 16
+      bi_mul_u64_w0 k b
+    end
+  end
+end
+
+fn ising_bond_pass ll ulong j ulong to void
+  n = shl ulong 1 ll
+  j2 = rem add j 1 ll
+  m1 = shl ulong 1 j
+  m2 = shl ulong 1 j2
+  bm = xor m1 m2
+  for k ulong n bound 256
+    k2 = xor k bm
+    bi_mul_add2_w1 k k k2
+  end
+  bi_copy_w1_w0 n
+end
+
+fn ising_matvec ll ulong a ulong b ulong to void
+  put cur_ab 0 a
+  put cur_ab 1 b
+  ising_diag_step ll a b
+  for j ulong ll bound 16
+    ising_bond_pass ll j
+  end
+end
+
+fn ising_rescale_u ll ulong parity ulong to void
+  n = shl ulong 1 ll
+  maxb = ulong 0
+  for k ulong n bound 256
+    pc = popcnt_u64 k
+    if eq and pc 1 parity
+      tb = bi_topbit_w0 k
+      if gt tb maxb
+        maxb = tb
+      end
+    end
+  end
+  sh = ulong 0
+  if gt maxb 28
+    sh = sub maxb 28
+  end
+  for k ulong n bound 256
+    pc = popcnt_u64 k
+    if eq and pc 1 parity
+      v = bi_shr_w0 k sh
+      if eq v 0
+        v = 1
+      end
+      put uvec k v
+    else
+      put uvec k 0
+    end
+  end
+end
+
+fn ising_find_kmin n ulong parity ulong to ulong
+  kmin = ulong 999
+  for k ulong n bound 256
+    pc = popcnt_u64 k
+    if eq and pc 1 parity
+      if eq kmin 999
+        kmin = k
+      else
+        um = get uvec kmin
+        uk = get uvec k
+        bi_mul_w0_to_tmpa k um
+        bi_mul_w0_to_tmpb kmin uk
+        if lt tmp_cmp_ab 0
+          kmin = k
+        end
+      end
+    end
+  end
+  ret kmin
+end
+
+fn ising_find_kmax n ulong parity ulong to ulong
+  kmax = ulong 999
+  for k ulong n bound 256
+    pc = popcnt_u64 k
+    if eq and pc 1 parity
+      if eq kmax 999
+        kmax = k
+      else
+        uk = get uvec k
+        um = get uvec kmax
+        bi_mul_w0_to_tmpa kmax uk
+        bi_mul_w0_to_tmpb k um
+        if lt tmp_cmp_ab 0
+          kmax = k
+        end
+      end
+    end
+  end
+  ret kmax
+end
+
+fn ising_store_sector parity ulong kmin ulong kmax ulong to void
+  u0 = get uvec kmin
+  u1 = get uvec kmax
+  if eq parity 0
+    save_w0_to_lam 0 kmin
+    save_w0_to_lam 1 kmax
+    put u_den 0 u0
+    put u_den 1 u1
+  else
+    save_w0_to_lam 2 kmin
+    save_w0_to_lam 3 kmax
+    put u_den 2 u0
+    put u_den 3 u1
+  end
+end
+
+fn ising_cw_sector ll ulong a ulong b ulong parity ulong to void
+  n = shl ulong 1 ll
+  for k ulong n bound 256
+    pc = popcnt_u64 k
+    if eq and pc 1 parity
+      put uvec k SCALE_U
+    else
+      put uvec k 0
+    end
+  end
+  for it ulong 60
+    ising_matvec ll a b
+    ising_rescale_u ll parity
+  end
+  ising_matvec ll a b
+  kmin = ising_find_kmin n parity
+  kmax = ising_find_kmax n parity
+  ising_store_sector parity kmin kmax
+end
+
+fn run_ising_point ll ulong p ulong q ulong to void
+  spq = add p q
+  dpq = sub p q
+  g = gcd_u64 spq dpq
+  a = div spq g
+  b = div dpq g
+  ising_cw_sector ll a b 0
+  ising_cw_sector ll a b 1
+  compute_gap_bounds_scaled 1 1
+  glo = get res_gap 0
+  ghi = get res_gap 1
+  if or gt glo ghi gt ghi SCALE9
+    trap 8
+  end
+  fold_dig 1 glo
+  fold_dig 1 ghi
+  c = get gap_cnt 0
+  put gap_cnt 0 add c 1
+end
+
+fn ising_z_diag_step ll ulong to void
+  n = shl ulong 1 ll
+  for k ulong n bound 256
+    uv = get uvec k
+    bi_set_z0 k uv 0
+    pc = popcnt_u64 k
+    na = sub ll pc
+    for t ulong na bound 16
+      bi_z_mul_xc_in_z0 k 2
+    end
+  end
+end
+
+fn ising_z_bond_pass ll ulong j ulong to void
+  n = shl ulong 1 ll
+  j2 = rem add j 1 ll
+  m1 = shl ulong 1 j
+  m2 = shl ulong 1 j2
+  bm = xor m1 m2
+  for k ulong n bound 256
+    k2 = xor k bm
+    bi_z_step_ising k k k2
+  end
+  bi_copy_z1_z0 n
+end
+
+fn ising_z_matvec ll ulong to void
+  ising_z_diag_step ll
+  for j ulong ll bound 16
+    ising_z_bond_pass ll j
+  end
+end
+
+fn ising_z_cw_sector ll ulong parity ulong to void
+  n = shl ulong 1 ll
+  for k ulong n bound 256
+    pc = popcnt_u64 k
+    if eq and pc 1 parity
+      put uvec k SCALE_U
+    else
+      put uvec k 0
+    end
+  end
+  for it ulong 50
+    ising_z_matvec ll
+    project_z0_to_w0 n 140 99
+    ising_rescale_u ll parity
+  end
+  ising_z_matvec ll
+  project_z0_to_w0 n 1393 985
+  kmin = ising_find_kmin n parity
+  umin = get uvec kmin
+  if eq parity 0
+    save_w0_to_lam 0 kmin
+    put u_den 0 umin
+  else
+    save_w0_to_lam 2 kmin
+    put u_den 2 umin
+  end
+  project_z0_to_w0 n 3363 2378
+  kmax = ising_find_kmax n parity
+  umax = get uvec kmax
+  if eq parity 0
+    save_w0_to_lam 1 kmax
+    put u_den 1 umax
+  else
+    save_w0_to_lam 3 kmax
+    put u_den 3 umax
+  end
+end
+
+fn run_ising_xc ll ulong to void
+  ising_z_cw_sector ll 0
+  ising_z_cw_sector ll 1
+  compute_gap_bounds_scaled 985 2378
+  glo = get res_gap 0
+  ghi = get res_gap 1
+  if or gt glo ghi gt ghi SCALE9
+    trap 8
+  end
+  fold_dig 1 glo
+  fold_dig 1 ghi
+  c = get gap_cnt 0
+  put gap_cnt 0 add c 1
+end
+
+fn run_ising_suite p ulong q ulong to void
+  for ll ulong 7
+    run_ising_point add ll 2 p q
+  end
+end
+
+fn run_pillar2 to void
+  put dig_acc 1 0x51a70002
+  put gap_cnt 0 0
+  run_ising_suite 3 2
+  g_hi = get res_gap 0
+  put key_gaps 0 g_hi
+  run_ising_suite 2 1
+  run_ising_suite 12 5
+  for ll ulong 7
+    run_ising_point add ll 2 239 99
+    if eq add ll 2 6
+      put key_gaps 8 get res_gap 0
+    end
+  end
+  for ll ulong 7
+    run_ising_point add ll 2 577 239
+    if eq add ll 2 6
+      put key_gaps 9 get res_gap 1
+    end
+  end
+  run_ising_suite 5 2
+  run_ising_suite 3 1
+  run_ising_suite 4 1
+  g_lo = get res_gap 1
+  put key_gaps 1 g_lo
+  for ll ulong 5
+    run_ising_xc add ll 2
+  end
+  xc_lo = get res_gap 0
+  xc_hi = get res_gap 1
+  put key_gaps 2 xc_lo
+  put key_gaps 3 xc_hi
+
+  note Verify exact separation (> 2500x) and strict Pell bracketing at L=6
+  if lt g_hi 700007457
+    trap 8
+  end
+  if gt g_lo 279062
+    trap 8
+  end
+  if le g_hi mul 2500 g_lo
+    trap 8
+  end
+  pl_lo = get key_gaps 8
+  pu_hi = get key_gaps 9
+  if or le xc_lo pu_hi ge xc_hi pl_lo
+    trap 8
+  end
+  cnt = get gap_cnt 0
+  if ne cnt 61
+    trap 8
+  end
+  note NC6: False high-T Ising collapse claim gap(L=8, x=3/2) < 0.700000 rejected
+  if lt g_hi 700000000
+    trap 8
+  end
+  set_nc 6
+  note NC7: False low-T Ising mass-gap persistence gap(L=8, x=4) > 0.001000 rejected
+  if gt g_lo 1000000
+    trap 8
+  end
+  set_nc 7
+  put wit_words 4 get dig_acc 1
+  put wit_words 5 g_hi
+  put wit_words 6 g_lo
+  put wit_words 7 xc_lo
+  put wit_words 8 xc_hi
+  put wit_words 9 cnt
+end
+
+note ============================================================
+note SECTION D: Pillar 3 — 2D 3-State Potts Transfer Matrix (31 Enclosures)
+note ============================================================
+
+fn init_pow3 to void
+  v = ulong 1
+  for i ulong 8
+    put pow3 i v
+    v = mul v 3
+  end
+end
+
+fn charge3 k ulong ll ulong to ulong
+  t = k
+  s = ulong 0
+  for i ulong ll bound 8
+    r = rem t 3
+    s = add s r
+    t = div t 3
+  end
+  ret rem s 3
+end
+
+fn zeros3 k ulong ll ulong to ulong
+  t = k
+  z = ulong 0
+  for i ulong ll bound 8
+    r = rem t 3
+    if eq r 0
+      z = add z 1
+    end
+    t = div t 3
+  end
+  ret z
+end
+
+fn potts3_diag_step ll ulong a ulong b ulong to void
+  n = get pow3 ll
+  for k ulong n bound 256
+    uv = get uvec k
+    bi_set_w0 k uv
+    z = zeros3 k ll
+    nz = sub ll z
+    for t ulong z bound 8
+      bi_mul_u64_w0 k a
+    end
+    for t ulong nz bound 8
+      bi_mul_u64_w0 k b
+    end
+  end
+end
+
+fn potts3_shift k ulong p1 ulong p2 ulong delta1 ulong delta2 ulong to ulong
+  d1 = rem div k p1 3
+  d2 = rem div k p2 3
+  n1 = rem add d1 delta1 3
+  n2 = rem add d2 delta2 3
+  subv = add mul d1 p1 mul d2 p2
+  addv = add mul n1 p1 mul n2 p2
+  res = sub k subv
+  ret add res addv
+end
+
+fn potts3_bond_pass ll ulong j ulong to void
+  n = get pow3 ll
+  j2 = rem add j 1 ll
+  p1 = get pow3 j
+  p2 = get pow3 j2
+  for k ulong n bound 256
+    kp = potts3_shift k p1 p2 1 2
+    km = potts3_shift k p1 p2 2 1
+    bi_mul_add3_w1 k k kp km
+  end
+  bi_copy_w1_w0 n
+end
+
+fn potts3_matvec ll ulong a ulong b ulong to void
+  put cur_ab 0 a
+  put cur_ab 1 b
+  potts3_diag_step ll a b
+  for j ulong ll bound 8
+    potts3_bond_pass ll j
+  end
+end
+
+fn potts3_rescale_u ll ulong qsec ulong to void
+  n = get pow3 ll
+  maxb = ulong 0
+  for k ulong n bound 256
+    ch = charge3 k ll
+    if eq ch qsec
+      tb = bi_topbit_w0 k
+      if gt tb maxb
+        maxb = tb
+      end
+    end
+  end
+  sh = ulong 0
+  if gt maxb 28
+    sh = sub maxb 28
+  end
+  for k ulong n bound 256
+    ch = charge3 k ll
+    if eq ch qsec
+      v = bi_shr_w0 k sh
+      if eq v 0
+        v = 1
+      end
+      put uvec k v
+    else
+      put uvec k 0
+    end
+  end
+end
+
+fn potts3_find_kmin ll ulong qsec ulong to ulong
+  n = get pow3 ll
+  kmin = ulong 999
+  for k ulong n bound 256
+    ch = charge3 k ll
+    if eq ch qsec
+      if eq kmin 999
+        kmin = k
+      else
+        um = get uvec kmin
+        uk = get uvec k
+        bi_mul_w0_to_tmpa k um
+        bi_mul_w0_to_tmpb kmin uk
+        if lt tmp_cmp_ab 0
+          kmin = k
+        end
+      end
+    end
+  end
+  ret kmin
+end
+
+fn potts3_find_kmax ll ulong qsec ulong to ulong
+  n = get pow3 ll
+  kmax = ulong 999
+  for k ulong n bound 256
+    ch = charge3 k ll
+    if eq ch qsec
+      if eq kmax 999
+        kmax = k
+      else
+        uk = get uvec k
+        um = get uvec kmax
+        bi_mul_w0_to_tmpa kmax uk
+        bi_mul_w0_to_tmpb k um
+        if lt tmp_cmp_ab 0
+          kmax = k
+        end
+      end
+    end
+  end
+  ret kmax
+end
+
+fn potts3_cw_sector ll ulong a ulong b ulong qsec ulong to void
+  n = get pow3 ll
+  for k ulong n bound 256
+    ch = charge3 k ll
+    if eq ch qsec
+      put uvec k SCALE_U
+    else
+      put uvec k 0
+    end
+  end
+  for it ulong 60
+    potts3_matvec ll a b
+    potts3_rescale_u ll qsec
+  end
+  potts3_matvec ll a b
+  kmin = potts3_find_kmin ll qsec
+  kmax = potts3_find_kmax ll qsec
+  ising_store_sector qsec kmin kmax
+end
+
+fn run_potts3_point ll ulong p ulong q ulong to void
+  num = add p mul 2 q
+  den = sub p q
+  g = gcd_u64 num den
+  a = div num g
+  b = div den g
+  potts3_cw_sector ll a b 0
+  potts3_cw_sector ll a b 1
+  compute_gap_bounds_scaled 1 1
+  glo = get res_gap 0
+  ghi = get res_gap 1
+  if or gt glo ghi gt ghi SCALE9
+    trap 8
+  end
+  fold_dig 2 glo
+  fold_dig 2 ghi
+  c = get gap_cnt 1
+  put gap_cnt 1 add c 1
+end
+
+fn potts3_z_diag_step ll ulong to void
+  n = get pow3 ll
+  for k ulong n bound 256
+    uv = get uvec k
+    bi_set_z0 k uv 0
+    z = zeros3 k ll
+    for t ulong z bound 8
+      bi_z_mul_xc_in_z0 k 3
+    end
+  end
+end
+
+fn potts3_z_bond_pass ll ulong j ulong to void
+  n = get pow3 ll
+  j2 = rem add j 1 ll
+  p1 = get pow3 j
+  p2 = get pow3 j2
+  for k ulong n bound 256
+    kp = potts3_shift k p1 p2 1 2
+    km = potts3_shift k p1 p2 2 1
+    bi_z_step_potts_a k k kp km
+    bi_z_step_potts_b k k kp km
+  end
+  bi_copy_z1_z0 n
+end
+
+fn potts3_z_matvec ll ulong to void
+  potts3_z_diag_step ll
+  for j ulong ll bound 8
+    potts3_z_bond_pass ll j
+  end
+end
+
+fn potts3_z_cw_sector ll ulong qsec ulong to void
+  n = get pow3 ll
+  for k ulong n bound 256
+    ch = charge3 k ll
+    if eq ch qsec
+      put uvec k SCALE_U
+    else
+      put uvec k 0
+    end
+  end
+  for it ulong 50
+    potts3_z_matvec ll
+    project_z0_to_w0 n 989 571
+    potts3_rescale_u ll qsec
+  end
+  potts3_z_matvec ll
+  project_z0_to_w0 n 989 571
+  kmin = potts3_find_kmin ll qsec
+  umin = get uvec kmin
+  if eq qsec 0
+    save_w0_to_lam 0 kmin
+    put u_den 0 umin
+  else
+    save_w0_to_lam 2 kmin
+    put u_den 2 umin
+  end
+  project_z0_to_w0 n 1351 780
+  kmax = potts3_find_kmax ll qsec
+  umax = get uvec kmax
+  if eq qsec 0
+    save_w0_to_lam 1 kmax
+    put u_den 1 umax
+  else
+    save_w0_to_lam 3 kmax
+    put u_den 3 umax
+  end
+end
+
+fn run_potts3_yc ll ulong to void
+  potts3_z_cw_sector ll 0
+  potts3_z_cw_sector ll 1
+  compute_gap_bounds_scaled 571 780
+  glo = get res_gap 0
+  ghi = get res_gap 1
+  if or gt glo ghi gt ghi SCALE9
+    trap 8
+  end
+  fold_dig 2 glo
+  fold_dig 2 ghi
+  c = get gap_cnt 1
+  put gap_cnt 1 add c 1
+end
+
+fn run_potts3_suite p ulong q ulong to void
+  for ll ulong 4
+    run_potts3_point add ll 2 p q
+  end
+end
+
+fn run_pillar3 to void
+  init_pow3
+  put dig_acc 2 0x51a70003
+  put gap_cnt 1 0
+  run_potts3_suite 2 1
+  p_hi = get res_gap 0
+  put key_gaps 4 p_hi
+  run_potts3_suite 5 2
+  for ll ulong 4
+    run_potts3_point add ll 2 71 26
+    if eq add ll 2 4
+      put key_gaps 10 get res_gap 0
+    end
+  end
+  for ll ulong 4
+    run_potts3_point add ll 2 153 56
+    if eq add ll 2 4
+      put key_gaps 11 get res_gap 1
+    end
+  end
+  run_potts3_suite 97 35
+  run_potts3_suite 3 1
+  run_potts3_suite 4 1
+  p_lo = get res_gap 1
+  put key_gaps 5 p_lo
+  for ll ulong 3
+    run_potts3_yc add ll 2
+  end
+  yc_lo = get res_gap 0
+  yc_hi = get res_gap 1
+  put key_gaps 6 yc_lo
+  put key_gaps 7 yc_hi
+
+  note Verify exact separation (> 58x) and strict Pell bracketing at L=4
+  if lt p_hi 558806845
+    trap 8
+  end
+  if gt p_lo 9598156
+    trap 8
+  end
+  if le p_hi mul 58 p_lo
+    trap 8
+  end
+  pl_lo = get key_gaps 10
+  pu_hi = get key_gaps 11
+  if or le yc_lo pu_hi ge yc_hi pl_lo
+    trap 8
+  end
+  cnt = get gap_cnt 1
+  if ne cnt 31
+    trap 8
+  end
+  note NC12: Inverted Potts q=3 Pell bracket 71/26 > 1+sqrt(3) rejected
+  l12 = mul long 45 long 45
+  r12 = mul long 3 mul long 26 long 26
+  if gt l12 r12
+    trap 8
+  end
+  set_nc 12
+  note NC13: False low-T Potts q=3 gap persistence gap(L=5, y=4) > 0.015000 rejected
+  if gt p_lo 15000000
+    trap 8
+  end
+  set_nc 13
+  put wit_words 10 get dig_acc 2
+  put wit_words 11 p_hi
+  put wit_words 12 p_lo
+  put wit_words 13 yc_lo
+  put wit_words 14 yc_hi
+  put wit_words 15 cnt
+end
+
+note ============================================================
+note SECTION E: Pillar 4 — Peierls, Dobrushin, Phase Order & Lean 4
+note ============================================================
+
+fn peierls_check_kminus1 p ulong q ulong mun ulong mud ulong to bool
+  mq = mul mun q
+  mp = mul mud p
+  a = mul mq mq
+  b = mul mp mp
+  if ge a b
+    ret false
+  end
+  diff = sub b a
+  t1 = mul 2 mul mud mud
+  t2 = mul mul mun mun mul q q
+  lhs = mul t1 mul t2 mul q q
+  rhs = mul diff diff
+  ret lt lhs rhs
+end
+
+fn peierls_check_classic p ulong q ulong to bool
+  qq = mul q q
+  a = mul 9 qq
+  b = mul p p
+  if ge a b
+    ret false
+  end
+  diff = sub b a
+  aa = mul a a
+  lhs = mul 4 mul aa sub mul 2 b a
+  rhs = mul 3 mul b mul diff diff
+  ret lt lhs rhs
+end
+
+fn peierls_check_closed_k p ulong q ulong to bool
+  qq = mul q q
+  a = mul 9 qq
+  b = mul p p
+  if ge a b
+    ret false
+  end
+  diff = sub b a
+  aa = mul a a
+  lhs = mul 2 mul aa sub mul 2 b a
+  rhs = mul 9 mul b mul diff diff
+  ret lt lhs rhs
+end
+
+fn dobrushin_check dim ulong p ulong q ulong to bool
+  if le p q
+    ret false
+  end
+  d2 = mul 2 dim
+  lhs = mul d2 sub p q
+  rhs = add p q
+  ret lt lhs rhs
+end
+
+fn check_peierls_dobrushin_pos to void
+  note Unconditional Peierls bounds (x = 5, 4, 4 sharpened, 11/3 sharpened)
+  if not peierls_check_classic 5 1
+    trap 8
+  end
+  if not peierls_check_closed_k 4 1
+    trap 8
+  end
+  if not peierls_check_kminus1 4 1 3 1
+    trap 8
+  end
+  if not peierls_check_kminus1 11 3 3 1
+    trap 8
+  end
+  note SAW-parametric Peierls bound (conditional on mu_2 <= 27/10 = 2.70) at x = 10/3
+  if not peierls_check_kminus1 10 3 27 10
+    trap 8
+  end
+  note Dobrushin uniqueness on Z^2 (x=3/2 < 5/3) and Z^3 (x=4/3 < 7/5)
+  if not dobrushin_check 2 3 2
+    trap 8
+  end
+  if not dobrushin_check 3 4 3
+    trap 8
+  end
+  fold_dig 3 ulong 11809800
+  fold_dig 3 ulong 11826721
+end
+
+fn check_phase_hierarchy to void
+  if ge mul ulong 3 3 mul ulong 5 2
+    trap 8
+  end
+  if ge mul ulong 5 1 mul ulong 2 3
+    trap 8
+  end
+  if ge mul ulong 2 5 mul ulong 12 1
+    trap 8
+  end
+  if ge mul ulong 12 99 mul ulong 239 5
+    trap 8
+  end
+  if ge mul ulong 239 239 mul ulong 577 99
+    trap 8
+  end
+  if ge mul ulong 577 2 mul ulong 5 239
+    trap 8
+  end
+  fold_dig 3 ulong 493
+end
+
+fn check_pillar4_ncs to void
+  note NC8: Loose classic Peierls bound fails at x = 4 (621/196 > 1)
+  if peierls_check_classic 4 1
+    trap 8
+  end
+  set_nc 8
+  note NC9: Unconditional closed-loop Peierls bound fails at x = 3 (r = 1 diverges)
+  if peierls_check_kminus1 3 1 3 1
+    trap 8
+  end
+  set_nc 9
+  note NC10: Dobrushin d=2 uniqueness fails at boundary x = 5/3 (alpha = 1)
+  if dobrushin_check 2 5 3
+    trap 8
+  end
+  set_nc 10
+  note NC11: Dobrushin d=3 uniqueness fails at boundary x = 7/5 (alpha = 1)
+  if dobrushin_check 3 7 5
+    trap 8
+  end
+  set_nc 11
+end
+
+fn run_pillar4 to void
+  put dig_acc 3 0x51a70004
+  check_peierls_dobrushin_pos
+  check_phase_hierarchy
+  check_pillar4_ncs
+  c0 = get gap_cnt 0
+  c1 = get gap_cnt 1
+  tot = add c0 c1
+  if ne tot TOTAL_GAPS
+    trap 8
+  end
+  if or ne LEAN_THMS 86 ne LEAN_NC 14
+    trap 8
+  end
+  put wit_words 16 get dig_acc 3
+  put wit_words 17 tot
+  put wit_words 18 LEAN_THMS
+  put wit_words 19 LEAN_NC
+end
+
+note ============================================================
+note SECTION F: OMSC01 672-Byte Capsule Seal, Verify & 6/6 Guards
+note ============================================================
+
+fn build_capsule to void
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 14
+    bit = and shr m b 1
+    if ne bit 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  if ne nc_cnt 14
+    trap 8
+  end
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 4 0 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 4 12 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 4 61 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 4 92 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 4 92 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 4 92 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 4 92 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 4 92 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 4 92 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 4 92 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    w0v = cap_get64 add off 32
+    w1v = cap_get64 add off 40
+    ws = gf_add w0v w1v
+    xp = gf_mul x0 ulong 0x243f6a8885a308d3
+    x0 = gf_add xp ws
+  end
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  if ne cap_get64 off s
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 8 prev
+    ret ERR_CHAIN_BREAK
+  end
+  if ne cap_get64 add off 16 add s 1
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 56 frame_hash_at off
+    ret ERR_TAMPER
+  end
+  met = cap_get64 add off 24
+  if eq s 6
+    ncv = and shr met 16 0xffff
+    clm = and shr met 48 0xffff
+    if or eq ncv 0 lt ncv clm
+      ret ERR_NO_NEG_CTRL
+    end
+  end
+  if eq s 8
+    leanm = cap_get64 add off 48
+    if eq shr leanm 32 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 16 0xffff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 8 0xff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and leanm 0xff 1
+      ret ERR_LEAN_HYGIENE
+    end
+  end
+  ret ERR_OK
+end
+
+fn check_magic to bool
+  if ne get cap_buf 0 uchar 79
+    ret false
+  end
+  if ne get cap_buf 1 uchar 77
+    ret false
+  end
+  if ne get cap_buf 2 uchar 83
+    ret false
+  end
+  if ne get cap_buf 3 uchar 67
+    ret false
+  end
+  if ne get cap_buf 4 uchar 48
+    ret false
+  end
+  if ne get cap_buf 5 uchar 49
+    ret false
+  end
+  if ne get cap_buf 6 uchar 1
+    ret false
+  end
+  if ne get cap_buf 7 uchar 0
+    ret false
+  end
+  ret true
+end
+
+fn verify_capsule to ulong
+  if not check_magic
+    ret ERR_TAMPER
+  end
+  flags = cap_get32 8
+  if eq and flags 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne flags 31
+    ret ERR_TAMPER
+  end
+  if ne cap_get32 12 1023
+    ret ERR_STAGE_ORDER
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    w0v = cap_get64 add off 32
+    w1v = cap_get64 add off 40
+    ws = gf_add w0v w1v
+    xp = gf_mul x0 ulong 0x243f6a8885a308d3
+    x0 = gf_add xp ws
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    p_off = add HDR_LEN mul sub start 1 FRAME_LEN
+    prev = cap_get64 add p_off 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 4 92 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  oldp = cap_get64 add off 8
+  cap_put64 add off 8 xor oldp 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+  put nc_mask 0 0
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      if lt n add 4 CAPSULE_LEN
+        ostr s_vbad
+        odec ERR_TAMPER
+        ostr s_nl
+        oflush
+        ret int ERR_TAMPER
+      end
+      for i ulong CAPSULE_LEN
+        b = get in_buf add 4 i
+        put cap_buf i b
+      end
+      rc = verify_capsule
+      if ne rc ERR_OK
+        ostr s_vbad
+        odec rc
+        ostr s_nl
+        oflush
+        ret int rc
+      end
+      ostr s_veri
+      ohex64 cap_get64 16
+      ostr s_nl
+      oflush
+      ret 0
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

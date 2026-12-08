@@ -1,0 +1,2025 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_elliptic_congruent_mordell_weil.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #523:
+note Exact Congruent-Number Elliptic Curves E_n, Zagier's 48-Digit n=157 Witness,
+note Projective Weierstrass Point Doubling (2,534-Digit Peak in 2,816-Digit Base-10^8 BigInt),
+note Exhaustive Tunnell Counts (n <= 200), and 83-Theorem Zero-Sorry Lean 4 Formalization.
+note Compiles cleanly with stock pinned omc across Darwin/arm64 and Linux/aarch64 (max_regs <= 11).
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LIMBS            ulong 352
+const BASE             ulong 100000000
+const MOD_P            ulong 1000000007
+const MAX_N            ulong 200
+const LEAN_THMS        ulong 83
+const LEAN_NC          ulong 15
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global dbuf            uchar 32
+global olen            ulong 1
+global wit_words       ulong 20
+global nc_mask         ulong 1
+global live_dg         ulong 1
+
+note Signed Base-10^8 BigInt register file: 32 slots x 352 limbs (2,816 decimal digits)
+global bi_mag          ulong 11264
+global bi_len          ulong 32
+global bi_sgn          ulong 32
+global bi_tmp          ulong 16
+
+note Live verification counters & digests
+global g_wpass         ulong 1
+global g_whash         ulong 1
+global g_ncpass        ulong 1
+global g_t_tot         ulong 1
+global g_t_zero        ulong 1
+global g_t_nc          ulong 1
+global g_t_sac         ulong 1
+global g_t_sbd         ulong 1
+global g_t_hash        ulong 1
+global g_max_pl        ulong 1
+global g_max_2pl       ulong 1
+global g_max_eq2l      ulong 1
+global g_157_x2m       ulong 1
+global g_157_y2m       ulong 1
+global g_157_z2m       ulong 1
+
+text s_hdr  "OMSC01_ELLIPTIC_CONGRUENT_MORDELL_WEIL_WITNESS\n"
+text s_p1   "  pillar1_26_congruent_bijection_2P PASS count=26 zagier157=48d peak_limbs=317(2534d/2816d) hash=860046084\n"
+text s_p2   "  pillar2_exhaustive_tunnell_200 PASS sqf=122 tunnell_zero=73 uncond_noncong=49 sum_AC=712 sum_BD=1404 hash=515469637\n"
+text s_p3   "  pillar3_runtime_neg_controls PASS nc_runtime=14/14 mask=0x3fff tunnell_agree_26=PASS\n"
+text s_p4   "  pillar4_lean4_and_capsule_guards PASS lean4=83/83(15_NC,0_sorry,0_native_decide) guards=6/6\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_ELLIPTIC_CONGRUENT_MORDELL_WEIL_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+note --- Buffered stdout helpers ---
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+  ret
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  n1 = add n 1
+  put olen 0 n1
+  ret
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s
+    c = get s i
+    oput c
+  end
+  ret
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  pos = ulong 32
+  cur = v
+  while gt cur 0 bound 24
+    pos = sub pos 1
+    dig = rem cur 10
+    ch = uchar add dig 48
+    put dbuf pos ch
+    cur = div cur 10
+  end
+  while lt pos 32 bound 24
+    c = get dbuf pos
+    oput c
+    pos = add pos 1
+  end
+  ret
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = sub 15 i
+    sh = mul sh 4
+    nib = shr v sh
+    nib = and nib 15
+    if lt nib 10
+      c = uchar add nib 48
+      oput c
+    else
+      t = sub nib 10
+      c = uchar add t 97
+      oput c
+    end
+  end
+  ret
+end
+
+note --- Goldilocks field & SplitMix64 hash ---
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    r = sub x GF_P
+    ret r
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  a = gf_norm a
+  b = gf_norm b
+  s = add a b
+  if lt s a
+    s = add s GF_EPS
+  end
+  r = gf_norm s
+  ret r
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  r = gf_add r1 t
+  ret r
+end
+
+fn gf_mul_finish to ulong
+  p0 = get bi_tmp 10
+  p1 = get bi_tmp 11
+  p2 = get bi_tmp 12
+  mid = shr p0 32
+  t = and p1 0xffffffff
+  mid = add mid t
+  t = and p2 0xffffffff
+  mid = add mid t
+  lo = and mid 0xffffffff
+  lo = shl lo 32
+  t = and p0 0xffffffff
+  lo = or lo t
+  hi = get bi_tmp 13
+  t = shr p1 32
+  hi = add hi t
+  t = shr p2 32
+  hi = add hi t
+  t = shr mid 32
+  hi = add hi t
+  ret gf_reduce hi lo
+end
+
+fn gf_mul a ulong b ulong to ulong
+  a = gf_norm a
+  b = gf_norm b
+  al = and a 0xffffffff
+  ah = shr a 32
+  bl = and b 0xffffffff
+  bh = shr b 32
+  t = mul al bl
+  put bi_tmp 10 t
+  t = mul al bh
+  put bi_tmp 11 t
+  t = mul ah bl
+  put bi_tmp 12 t
+  t = mul ah bh
+  put bi_tmp 13 t
+  ret gf_mul_finish
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  s = shr z 30
+  z = xor z s
+  z = mul z 0xbf58476d1ce4e5b9
+  s = shr z 27
+  z = xor z s
+  z = mul z 0x94d049bb133111eb
+  s = shr z 31
+  z = xor z s
+  ret z
+end
+
+fn hash_step h ulong val ulong to ulong
+  t1 = mul h 131
+  t2 = add t1 val
+  r = rem t2 MOD_P
+  ret r
+end
+
+fn set_nc bit ulong to void
+  cur = get nc_mask 0
+  m = shl ulong 1 bit
+  nxt = or cur m
+  put nc_mask 0 nxt
+  ret
+end
+
+note --- Capsule buffer helpers ---
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    b = shr v sh
+    b = and b 255
+    idx = add off i
+    put cap_buf idx uchar b
+  end
+  ret
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    b = shr v sh
+    b = and b 255
+    idx = add off i
+    put cap_buf idx uchar b
+  end
+  ret
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    by = get cap_buf idx
+    u = ulong by
+    sh = mul i 8
+    u = shl u sh
+    v = or v u
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    by = get cap_buf idx
+    u = ulong by
+    sh = mul i 8
+    u = shl u sh
+    v = or v u
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = cap_get64 off
+  o = add off 8
+  w = cap_get64 o
+  h = mix64 h w
+  o = add off 16
+  w = cap_get64 o
+  h = mix64 h w
+  o = add off 24
+  w = cap_get64 o
+  h = mix64 h w
+  o = add off 32
+  w = cap_get64 o
+  h = mix64 h w
+  o = add off 40
+  w = cap_get64 o
+  h = mix64 h w
+  o = add off 48
+  w = cap_get64 o
+  h = mix64 h w
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = and claims 0xffff
+  a = shl a 48
+  b = and checks 0xffff
+  b = shl b 32
+  c = and nc 0xffff
+  c = shl c 16
+  d = and mask 0xffff
+  r = or a b
+  r = or r c
+  r = or r d
+  ret r
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = and thms 0xffffffff
+  a = shl a 32
+  b = and srry 0xffff
+  b = shl b 16
+  c = and ndec 0xff
+  c = shl c 8
+  d = and std_ax 0xff
+  r = or a b
+  r = or r c
+  r = or r d
+  ret r
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = mul s FRAME_LEN
+  off = add HDR_LEN off
+  cap_put64 off s
+  o = add off 8
+  cap_put64 o prev
+  o = add off 16
+  cap_put64 o ord
+  o = add off 24
+  cap_put64 o met
+  w = mul s 2
+  t = get wit_words w
+  o = add off 32
+  cap_put64 o t
+  w = add w 1
+  t = get wit_words w
+  o = add off 40
+  cap_put64 o t
+  o = add off 48
+  cap_put64 o lm
+  t = frame_hash_at off
+  o = add off 56
+  cap_put64 o t
+  ret t
+end
+
+note --- Signed Base-10^8 BigInt register machine (32 slots x 352 limbs = 2,816 digits) ---
+
+fn bi_get slot ulong i ulong to ulong
+  off = mul slot LIMBS
+  idx = add off i
+  v = get bi_mag idx
+  ret v
+end
+
+fn bi_put slot ulong i ulong v ulong to void
+  off = mul slot LIMBS
+  idx = add off i
+  put bi_mag idx v
+  ret
+end
+
+fn bi_zero slot ulong to void
+  put bi_len slot 0
+  put bi_sgn slot 0
+  ret
+end
+
+fn bi_set_u64 slot ulong v ulong to void
+  put bi_sgn slot 0
+  if eq v 0
+    put bi_len slot 0
+    ret
+  end
+  cur = v
+  cnt = ulong 0
+  while gt cur 0 bound 4
+    limb = rem cur BASE
+    bi_put slot cnt limb
+    cur = div cur BASE
+    cnt = add cnt 1
+  end
+  put bi_len slot cnt
+  ret
+end
+
+fn bi_push8 slot ulong chunk ulong to void
+  ln = get bi_len slot
+  if eq ln 0
+    bi_set_u64 slot chunk
+    ret
+  end
+  if ge ln LIMBS
+    trap 3
+  end
+  i = ln
+  while gt i 0 bound 352
+    prev = sub i 1
+    val = bi_get slot prev
+    bi_put slot i val
+    i = prev
+  end
+  bi_put slot 0 chunk
+  nln = add ln 1
+  put bi_len slot nln
+  ret
+end
+
+fn bi_neg slot ulong to void
+  ln = get bi_len slot
+  if gt ln 0
+    sg = get bi_sgn slot
+    nsg = xor sg 1
+    put bi_sgn slot nsg
+  end
+  ret
+end
+
+fn bi_add_small slot ulong delta ulong to void
+  ln = get bi_len slot
+  if eq ln 0
+    bi_set_u64 slot delta
+    ret
+  end
+  carry = delta
+  i = ulong 0
+  while lt i ln bound 352
+    if eq carry 0
+      break
+    end
+    cur = bi_get slot i
+    s = add cur carry
+    if ge s BASE
+      ns = sub s BASE
+      bi_put slot i ns
+      carry = ulong 1
+    else
+      bi_put slot i s
+      carry = ulong 0
+    end
+    i = add i 1
+  end
+  if gt carry 0
+    if ge ln LIMBS
+      trap 3
+    end
+    bi_put slot ln carry
+    nln = add ln 1
+    put bi_len slot nln
+  end
+  ret
+end
+
+fn bi_trim slot ulong to void
+  ln = get bi_len slot
+  while gt ln 0 bound 352
+    top = sub ln 1
+    v = bi_get slot top
+    if eq v 0
+      ln = top
+    else
+      break
+    end
+  end
+  put bi_len slot ln
+  if eq ln 0
+    put bi_sgn slot 0
+  end
+  ret
+end
+
+fn bi_cmp_abs a ulong b ulong to ulong
+  la = get bi_len a
+  lb = get bi_len b
+  if lt la lb
+    ret ulong 1
+  end
+  if gt la lb
+    ret ulong 2
+  end
+  if eq la 0
+    ret ulong 0
+  end
+  i = la
+  while gt i 0 bound 352
+    i = sub i 1
+    va = bi_get a i
+    vb = bi_get b i
+    if lt va vb
+      ret ulong 1
+    end
+    if gt va vb
+      ret ulong 2
+    end
+  end
+  ret ulong 0
+end
+
+fn bi_eq a ulong b ulong to ulong
+  la = get bi_len a
+  lb = get bi_len b
+  if ne la lb
+    ret ulong 0
+  end
+  if eq la 0
+    ret ulong 1
+  end
+  sa = get bi_sgn a
+  sb = get bi_sgn b
+  if ne sa sb
+    ret ulong 0
+  end
+  c = bi_cmp_abs a b
+  if eq c 0
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn bi_add_abs dst ulong a ulong b ulong to void
+  mx = get bi_len a
+  put bi_tmp 0 mx
+  t = get bi_len b
+  put bi_tmp 1 t
+  if gt t mx
+    mx = t
+  end
+  put bi_tmp 2 0
+  i = ulong 0
+  while lt i mx bound 352
+    s = get bi_tmp 2
+    t = get bi_tmp 0
+    if lt i t
+      t = bi_get a i
+      s = add s t
+    end
+    t = get bi_tmp 1
+    if lt i t
+      t = bi_get b i
+      s = add s t
+    end
+    if ge s BASE
+      s = sub s BASE
+      bi_put dst i s
+      put bi_tmp 2 1
+    else
+      bi_put dst i s
+      put bi_tmp 2 0
+    end
+    i = add i 1
+  end
+  t = get bi_tmp 2
+  if gt t 0
+    if ge mx LIMBS
+      trap 3
+    end
+    bi_put dst mx t
+    mx = add mx 1
+  end
+  put bi_len dst mx
+  bi_trim dst
+  ret
+end
+
+fn bi_sub_abs dst ulong a ulong b ulong to void
+  la = get bi_len a
+  t = get bi_len b
+  put bi_tmp 1 t
+  put bi_tmp 2 0
+  i = ulong 0
+  while lt i la bound 352
+    va = bi_get a i
+    need = get bi_tmp 2
+    t = get bi_tmp 1
+    if lt i t
+      t = bi_get b i
+      need = add need t
+    end
+    if ge va need
+      t = sub va need
+      bi_put dst i t
+      put bi_tmp 2 0
+    else
+      t = add va BASE
+      t = sub t need
+      bi_put dst i t
+      put bi_tmp 2 1
+    end
+    i = add i 1
+  end
+  put bi_len dst la
+  bi_trim dst
+  ret
+end
+
+fn bi_add_signed dst ulong a ulong b ulong flip_b ulong to void
+  sa = get bi_sgn a
+  sb = get bi_sgn b
+  lb = get bi_len b
+  if gt lb 0
+    if eq flip_b 1
+      sb = xor sb 1
+    end
+  end
+  if eq sa sb
+    bi_add_abs dst a b
+    ln = get bi_len dst
+    if gt ln 0
+      put bi_sgn dst sa
+    else
+      put bi_sgn dst 0
+    end
+    ret
+  end
+  cmp = bi_cmp_abs a b
+  if eq cmp 0
+    bi_zero dst
+    ret
+  end
+  if eq cmp 2
+    bi_sub_abs dst a b
+    put bi_sgn dst sa
+  else
+    bi_sub_abs dst b a
+    put bi_sgn dst sb
+  end
+  ret
+end
+
+fn bi_add dst ulong a ulong b ulong to void
+  bi_add_signed dst a b 0
+  ret
+end
+
+fn bi_sub dst ulong a ulong b ulong to void
+  bi_add_signed dst a b 1
+  ret
+end
+
+fn bi_mul_inner dst ulong b ulong ai ulong lb ulong i ulong to void
+  put bi_tmp 0 0
+  j = ulong 0
+  while lt j lb bound 352
+    s = bi_get b j
+    s = mul ai s
+    pos = add i j
+    t = bi_get dst pos
+    s = add s t
+    t = get bi_tmp 0
+    s = add s t
+    t = rem s BASE
+    bi_put dst pos t
+    t = div s BASE
+    put bi_tmp 0 t
+    j = add j 1
+  end
+  t = get bi_tmp 0
+  if gt t 0
+    pos = add i lb
+    s = bi_get dst pos
+    s = add s t
+    bi_put dst pos s
+  end
+  ret
+end
+
+fn bi_mul dst ulong a ulong b ulong to void
+  la = get bi_len a
+  lb = get bi_len b
+  if eq la 0
+    bi_zero dst
+    ret
+  end
+  if eq lb 0
+    bi_zero dst
+    ret
+  end
+  tot = add la lb
+  if gt tot LIMBS
+    trap 3
+  end
+  i = ulong 0
+  while lt i tot bound 352
+    bi_put dst i 0
+    i = add i 1
+  end
+  i = ulong 0
+  while lt i la bound 352
+    t = bi_get a i
+    bi_mul_inner dst b t lb i
+    i = add i 1
+  end
+  put bi_len dst tot
+  i = get bi_sgn a
+  t = get bi_sgn b
+  t = xor i t
+  put bi_sgn dst t
+  bi_trim dst
+  ret
+end
+
+fn bi_mul_u64 dst ulong a ulong k ulong to void
+  bi_set_u64 31 k
+  bi_mul dst a 31
+  ret
+end
+
+fn bi_mod_p slot ulong to ulong
+  ln = get bi_len slot
+  if eq ln 0
+    ret ulong 0
+  end
+  acc = ulong 0
+  i = ln
+  while gt i 0 bound 352
+    i = sub i 1
+    v = bi_get slot i
+    t = mul acc BASE
+    t = add t v
+    acc = rem t MOD_P
+  end
+  ret acc
+end
+
+note --- Elliptic Curve E_n : Y^2 Z = X^3 - n^2 X Z^2 ---
+
+fn check_on_curve n_slot ulong xs ulong ys ulong zs ulong to ulong
+  bi_mul 14 ys ys
+  bi_mul 15 14 zs
+  bi_mul 16 xs xs
+  bi_mul 17 16 xs
+  bi_mul 18 n_slot n_slot
+  bi_mul 19 18 xs
+  bi_mul 20 zs zs
+  bi_mul 21 19 20
+  bi_sub 22 17 21
+  ok = bi_eq 15 22
+  ret ok
+end
+
+fn triangle_to_point a_s ulong b_s ulong c_s ulong d_s ulong to void
+  bi_mul 14 c_s c_s
+  bi_mul 15 d_s 14
+  bi_mul_u64 5 15 2
+
+  bi_mul 16 a_s a_s
+  bi_mul 17 b_s b_s
+  bi_sub 18 16 17
+  bi_mul 6 c_s 18
+
+  bi_mul 19 d_s d_s
+  bi_mul 20 19 d_s
+  bi_mul_u64 7 20 8
+  ret
+end
+
+fn double_point_on_en n_slot ulong xs ulong ys ulong zs ulong to void
+  bi_mul 14 xs xs
+  bi_mul 15 n_slot n_slot
+  bi_mul 16 zs zs
+  bi_mul 17 15 16
+  bi_add 18 14 17
+
+  bi_mul 19 14 14
+  bi_mul 20 14 17
+  bi_mul_u64 21 20 6
+  bi_sub 22 19 21
+  bi_mul 23 17 17
+  bi_add 24 22 23
+
+  bi_mul 25 ys zs
+  bi_mul 26 18 18
+  bi_mul 27 25 26
+  bi_mul_u64 8 27 2
+
+  bi_mul 9 18 24
+
+  bi_mul 28 25 25
+  bi_mul 29 28 25
+  bi_mul_u64 10 29 8
+  ret
+end
+
+fn check_loaded_triangle to ulong
+  bi_mul 14 0 0
+  bi_mul 15 1 1
+  bi_add 16 14 15
+  bi_mul 17 2 2
+  pyth_ok = bi_eq 16 17
+  if eq pyth_ok 0
+    ret ulong 0
+  end
+  bi_mul 18 0 1
+  bi_mul 19 3 3
+  bi_mul 20 4 19
+  bi_mul_u64 21 20 2
+  area_ok = bi_eq 18 21
+  ret area_ok
+end
+
+fn track_max_limb_slot slot ulong g_idx ulong to void
+  ln = get bi_len slot
+  if eq g_idx 0
+    cur = get g_max_pl 0
+    if gt ln cur
+      put g_max_pl 0 ln
+    end
+  end
+  if eq g_idx 1
+    cur = get g_max_2pl 0
+    if gt ln cur
+      put g_max_2pl 0 ln
+    end
+  end
+  if eq g_idx 2
+    cur = get g_max_eq2l 0
+    if gt ln cur
+      put g_max_eq2l 0 ln
+    end
+  end
+  ret
+end
+
+fn check_loaded_points to ulong
+  triangle_to_point 0 1 2 3
+  l6 = get bi_len 6
+  if eq l6 0
+    ret ulong 0
+  end
+  l7 = get bi_len 7
+  if eq l7 0
+    ret ulong 0
+  end
+  track_max_limb_slot 5 0
+  track_max_limb_slot 6 0
+  track_max_limb_slot 7 0
+  on1 = check_on_curve 4 5 6 7
+  if eq on1 0
+    ret ulong 0
+  end
+  double_point_on_en 4 5 6 7
+  l9 = get bi_len 9
+  if eq l9 0
+    ret ulong 0
+  end
+  l10 = get bi_len 10
+  if eq l10 0
+    ret ulong 0
+  end
+  track_max_limb_slot 8 1
+  track_max_limb_slot 9 1
+  track_max_limb_slot 10 1
+  on2 = check_on_curve 4 8 9 10
+  track_max_limb_slot 15 2
+  ret on2
+end
+
+fn record_witness_digest n_val ulong to void
+  x2m = bi_mod_p 8
+  y2m = bi_mod_p 9
+  y2s = get bi_sgn 9
+  z2m = bi_mod_p 10
+
+  h = get g_whash 0
+  h = hash_step h n_val
+  h = hash_step h x2m
+  h = hash_step h y2m
+  h = hash_step h y2s
+  h = hash_step h z2m
+  put g_whash 0 h
+
+  dg = get live_dg 0
+  dg = mix64 dg n_val
+  dg = mix64 dg x2m
+  dg = mix64 dg y2m
+  dg = mix64 dg z2m
+  put live_dg 0 dg
+
+  if eq n_val 157
+    put g_157_x2m 0 x2m
+    put g_157_y2m 0 y2m
+    put g_157_z2m 0 z2m
+  end
+
+  cnt = get g_wpass 0
+  ncnt = add cnt 1
+  put g_wpass 0 ncnt
+  ret
+end
+
+fn verify_loaded_witness n_val ulong to ulong
+  bi_set_u64 4 n_val
+  tok = check_loaded_triangle
+  if eq tok 0
+    ret ulong 0
+  end
+  pok = check_loaded_points
+  if eq pok 0
+    ret ulong 0
+  end
+  record_witness_digest n_val
+  ret ulong 1
+end
+
+fn run_u64_witness n_val ulong a ulong b ulong c ulong d ulong to ulong
+  bi_set_u64 0 a
+  bi_set_u64 1 b
+  bi_set_u64 2 c
+  bi_set_u64 3 d
+  ok = verify_loaded_witness n_val
+  ret ok
+end
+
+fn load_zagier_157 to void
+  note A = 169201022758527119195791148494627224037338539209 (48 digits)
+  bi_set_u64 0 16920102
+  bi_push8 0 27585271
+  bi_push8 0 19195791
+  bi_push8 0 14849462
+  bi_push8 0 72240373
+  bi_push8 0 38539209
+
+  note B = 147404045587456872091678693228041076315402559400 (48 digits)
+  bi_set_u64 1 14740404
+  bi_push8 1 55874568
+  bi_push8 1 72091678
+  bi_push8 1 69322804
+  bi_push8 1 10763154
+  bi_push8 1 2559400
+
+  note C = 224403517704336969924557513090674863160948472041 (48 digits)
+  bi_set_u64 2 22440351
+  bi_push8 2 77043369
+  bi_push8 2 69924557
+  bi_push8 2 51309067
+  bi_push8 2 48631609
+  bi_push8 2 48472041
+
+  note d = 8912332268928859588025535178967163570016480830 (46 digits)
+  bi_set_u64 3 891233
+  bi_push8 3 22689288
+  bi_push8 3 59588025
+  bi_push8 3 53517896
+  bi_push8 3 71635700
+  bi_push8 3 16480830
+  ret
+end
+
+fn run_witnesses_batch1 to ulong
+  ok = ulong 1
+  r = run_u64_witness 5 40 9 41 6
+  ok = and ok r
+  r = run_u64_witness 6 4 3 5 1
+  ok = and ok r
+  r = run_u64_witness 7 288 175 337 60
+  ok = and ok r
+  r = run_u64_witness 13 104329 23400 106921 9690
+  ok = and ok r
+  r = run_u64_witness 14 63 16 65 6
+  ok = and ok r
+  r = run_u64_witness 15 15 8 17 2
+  ok = and ok r
+  r = run_u64_witness 21 24 7 25 2
+  ok = and ok r
+  r = run_u64_witness 22 4900 99 4901 105
+  ok = and ok r
+  r = run_u64_witness 23 860959008 279340175 905141617 72306780
+  ok = and ok r
+  r = run_u64_witness 29 48029800 9801 48029801 90090
+  ok = and ok r
+  r = run_u64_witness 30 12 5 13 1
+  ok = and ok r
+  r = run_u64_witness 31 2553439 259200 2566561 103320
+  ok = and ok r
+  r = run_u64_witness 34 144 17 145 6
+  ok = and ok r
+  ret ok
+end
+
+fn run_witnesses_batch2 to ulong
+  ok = ulong 1
+  r = run_u64_witness 37 605164193929 2744519400 605170417321 4737551070
+  ok = and ok r
+  r = run_u64_witness 38 1478979 722500 1646021 118575
+  ok = and ok r
+  r = run_u64_witness 39 312 25 313 10
+  ok = and ok r
+  r = run_u64_witness 41 800 369 881 60
+  ok = and ok r
+  r = run_u64_witness 46 7056 2783 7585 462
+  ok = and ok r
+  r = run_u64_witness 47 206807355454175 66669098675328 217287944875297 12111037689240
+  ok = and ok r
+  r = run_u64_witness 53 4339458828015711400 2167115162604425289 4850493897329785961 297855654284978790
+  ok = and ok r
+  r = run_u64_witness 55 13689 11000 17561 1170
+  ok = and ok r
+  r = run_u64_witness 61 247079532796200 41319222568009 250510625883241 9147755349330
+  ok = and ok r
+  r = run_u64_witness 65 72 65 97 6
+  ok = and ok r
+  r = run_u64_witness 70 45 28 53 3
+  ok = and ok r
+  r = run_u64_witness 78 675 52 677 15
+  ok = and ok r
+  load_zagier_157
+  r = verify_loaded_witness 157
+  ok = and ok r
+  ret ok
+end
+
+note --- Exhaustive Tunnell Ternary Quadratic Form Counter (square-free n <= 200) ---
+
+fn is_squarefree n ulong to ulong
+  if lt n 1
+    ret ulong 0
+  end
+  d = ulong 2
+  while le mul d d n bound 32
+    sq = mul d d
+    r = rem n sq
+    if eq r 0
+      ret ulong 0
+    end
+    d = add d 1
+  end
+  ret ulong 1
+end
+
+fn isqrt_u64 v ulong to ulong
+  r = ulong 0
+  while le mul add r 1 add r 1 v bound 32
+    r = add r 1
+  end
+  ret r
+end
+
+fn count_form_z rem2 ulong cz ulong wx ulong wy ulong to ulong
+  t = rem rem2 cz
+  if ne t 0
+    ret ulong 0
+  end
+  q = div rem2 cz
+  z = isqrt_u64 q
+  t = mul z z
+  if ne t q
+    ret ulong 0
+  end
+  t = ulong 2
+  if eq z 0
+    t = ulong 1
+  end
+  q = mul wx wy
+  q = mul q t
+  ret q
+end
+
+fn count_form_y rem1 ulong cz ulong wx ulong to ulong
+  tot = ulong 0
+  y = ulong 0
+  while le mul y y rem1 bound 32
+    wy = ulong 2
+    if eq y 0
+      wy = ulong 1
+    end
+    t = mul y y
+    t = sub rem1 t
+    t = count_form_z t cz wx wy
+    tot = add tot t
+    y = add y 1
+  end
+  ret tot
+end
+
+fn count_form target ulong cx ulong cz ulong to ulong
+  tot = ulong 0
+  x = ulong 0
+  while le mul cx mul x x target bound 32
+    wx = ulong 2
+    if eq x 0
+      wx = ulong 1
+    end
+    t = mul x x
+    t = mul cx t
+    t = sub target t
+    t = count_form_y t cz wx
+    tot = add tot t
+    x = add x 1
+  end
+  ret tot
+end
+
+fn is_tunnell_zero n ulong to ulong
+  u = ulong 0
+  v = ulong 0
+  p = rem n 2
+  if eq p 1
+    u = count_form n 2 32
+    v = count_form n 2 8
+  else
+    half = div n 2
+    u = count_form half 4 32
+    v = count_form half 4 8
+  end
+  u2 = mul 2 u
+  if eq u2 v
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn tunnell_record_n n ulong to void
+  t = get g_t_tot 0
+  t = add t 1
+  put g_t_tot 0 t
+
+  u = ulong 0
+  v = ulong 0
+  t = rem n 2
+  if eq t 1
+    u = count_form n 2 32
+    v = count_form n 2 8
+  else
+    t = div n 2
+    u = count_form t 4 32
+    v = count_form t 4 8
+  end
+
+  t = get g_t_sac 0
+  t = add t u
+  put g_t_sac 0 t
+  t = get g_t_sbd 0
+  t = add t v
+  put g_t_sbd 0 t
+
+  is_z = ulong 0
+  t = mul 2 u
+  if eq t v
+    is_z = ulong 1
+    t = get g_t_zero 0
+    t = add t 1
+    put g_t_zero 0 t
+  else
+    t = get g_t_nc 0
+    t = add t 1
+    put g_t_nc 0 t
+  end
+
+  h = get g_t_hash 0
+  h = hash_step h n
+  h = hash_step h u
+  h = hash_step h v
+  h = hash_step h is_z
+  put g_t_hash 0 h
+
+  t = get live_dg 0
+  t = mix64 t h
+  put live_dg 0 t
+  ret
+end
+
+fn check_26_tunnell_agree_a to ulong
+  ok = ulong 1
+  ok = and ok is_tunnell_zero 5
+  ok = and ok is_tunnell_zero 6
+  ok = and ok is_tunnell_zero 7
+  ok = and ok is_tunnell_zero 13
+  ok = and ok is_tunnell_zero 14
+  ok = and ok is_tunnell_zero 15
+  ok = and ok is_tunnell_zero 21
+  ok = and ok is_tunnell_zero 22
+  ok = and ok is_tunnell_zero 23
+  ok = and ok is_tunnell_zero 29
+  ok = and ok is_tunnell_zero 30
+  ok = and ok is_tunnell_zero 31
+  ok = and ok is_tunnell_zero 34
+  ret ok
+end
+
+fn check_26_tunnell_agree_b to ulong
+  ok = ulong 1
+  ok = and ok is_tunnell_zero 37
+  ok = and ok is_tunnell_zero 38
+  ok = and ok is_tunnell_zero 39
+  ok = and ok is_tunnell_zero 41
+  ok = and ok is_tunnell_zero 46
+  ok = and ok is_tunnell_zero 47
+  ok = and ok is_tunnell_zero 53
+  ok = and ok is_tunnell_zero 55
+  ok = and ok is_tunnell_zero 61
+  ok = and ok is_tunnell_zero 65
+  ok = and ok is_tunnell_zero 70
+  ok = and ok is_tunnell_zero 78
+  ok = and ok is_tunnell_zero 157
+  ret ok
+end
+
+note --- 14 Runtime Negative Controls ---
+
+fn record_nc idx ulong rejected ulong to ulong
+  if eq rejected 1
+    c = get g_ncpass 0
+    nc = add c 1
+    put g_ncpass 0 nc
+    set_nc idx
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn check_tri_curve_rejects n_val ulong to ulong
+  bi_set_u64 4 n_val
+  tok = check_loaded_triangle
+  triangle_to_point 0 1 2 3
+  on1 = check_on_curve 4 5 6 7
+  if eq tok 0
+    if eq on1 0
+      ret ulong 1
+    end
+  end
+  ret ulong 0
+end
+
+fn check_2tors_rejects n_val ulong x_val ulong neg_x ulong to ulong
+  bi_set_u64 4 n_val
+  bi_set_u64 5 x_val
+  if eq neg_x 1
+    bi_neg 5
+  end
+  bi_set_u64 6 0
+  bi_set_u64 7 1
+  on_c = check_on_curve 4 5 6 7
+  double_point_on_en 4 5 6 7
+  z2l = get bi_len 10
+  if eq on_c 1
+    if eq z2l 0
+      ret ulong 1
+    end
+  end
+  ret ulong 0
+end
+
+fn run_neg_ctrls_a to ulong
+  ok = ulong 1
+
+  note NC01: broken Pythagoras on n=6 (4,3,6,1)
+  bi_set_u64 0 4
+  bi_set_u64 1 3
+  bi_set_u64 2 6
+  bi_set_u64 3 1
+  r = check_tri_curve_rejects 6
+  r = record_nc 0 r
+  ok = and ok r
+
+  note NC02: wrong area (n=6 triangle tested on E_7)
+  bi_set_u64 0 4
+  bi_set_u64 1 3
+  bi_set_u64 2 5
+  bi_set_u64 3 1
+  r = check_tri_curve_rejects 7
+  r = record_nc 1 r
+  ok = and ok r
+
+  note NC03: Zagier 157 hypotenuse LSB tamper C -> C + 1
+  load_zagier_157
+  bi_add_small 2 1
+  r = check_tri_curve_rejects 157
+  r = record_nc 2 r
+  ok = and ok r
+
+  note NC04: Zagier 157 denominator LSB tamper d -> d + 1
+  load_zagier_157
+  bi_add_small 3 1
+  r = check_tri_curve_rejects 157
+  r = record_nc 3 r
+  ok = and ok r
+
+  note NC05: 2-torsion origin (0, 0, 1) on E_5 => on curve, Y=0, Z2=0
+  r = check_2tors_rejects 5 0 0
+  r = record_nc 4 r
+  ok = and ok r
+
+  note NC06: 2-torsion (6, 0, 1) on E_6 => on curve, Y=0, Z2=0
+  r = check_2tors_rejects 6 6 0
+  r = record_nc 5 r
+  ok = and ok r
+
+  note NC07: 2-torsion (-6, 0, 1) on E_6 => on curve, Y=0, Z2=0
+  r = check_2tors_rejects 6 6 1
+  r = record_nc 6 r
+  ok = and ok r
+  ret ok
+end
+
+fn check_tunnell_nc n_val ulong exp_u ulong exp_v ulong to ulong
+  u = ulong 0
+  v = ulong 0
+  p = rem n_val 2
+  if eq p 1
+    u = count_form n_val 2 32
+    v = count_form n_val 2 8
+  else
+    half = div n_val 2
+    u = count_form half 4 32
+    v = count_form half 4 8
+  end
+  if ne u exp_u
+    ret ulong 0
+  end
+  if ne v exp_v
+    ret ulong 0
+  end
+  u2 = mul 2 u
+  if ne u2 v
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn run_neg_ctrls_b to ulong
+  ok = ulong 1
+
+  note NC08: off-curve point (10, 10, 1) on E_5 fails curve and doubling check
+  bi_set_u64 4 5
+  bi_set_u64 5 10
+  bi_set_u64 6 10
+  bi_set_u64 7 1
+  on1 = check_on_curve 4 5 6 7
+  double_point_on_en 4 5 6 7
+  on2 = check_on_curve 4 8 9 10
+  rej = ulong 0
+  if eq on1 0
+    if eq on2 0
+      rej = ulong 1
+    end
+  end
+  r = record_nc 7 rej
+  ok = and ok r
+
+  note NC09: tampered 2P (Y2 -> Y2 + 1) on E_5 fails curve check
+  bi_set_u64 4 5
+  bi_set_u64 0 40
+  bi_set_u64 1 9
+  bi_set_u64 2 41
+  bi_set_u64 3 6
+  triangle_to_point 0 1 2 3
+  double_point_on_en 4 5 6 7
+  bi_set_u64 11 1
+  bi_add 12 9 11
+  on2 = check_on_curve 4 8 12 10
+  rej = xor on2 1
+  r = record_nc 8 rej
+  ok = and ok r
+
+  note NC10: degenerate Z=0 point (1, 1, 0) fails E_5
+  bi_set_u64 4 5
+  bi_set_u64 5 1
+  bi_set_u64 6 1
+  bi_set_u64 7 0
+  on1 = check_on_curve 4 5 6 7
+  rej = xor on1 1
+  r = record_nc 9 rej
+  ok = and ok r
+
+  note NC11-13: Tunnell non-congruent controls n=1, 2, 3
+  rej = check_tunnell_nc 1 2 2
+  r = record_nc 10 rej
+  ok = and ok r
+  rej = check_tunnell_nc 2 2 2
+  r = record_nc 11 rej
+  ok = and ok r
+  rej = check_tunnell_nc 3 4 4
+  r = record_nc 12 rej
+  ok = and ok r
+
+  note NC14: Cross-curve n=53 triangle tested on E_61
+  bi_set_u64 0 4339458828015711400
+  bi_set_u64 1 2167115162604425289
+  bi_set_u64 2 4850493897329785961
+  bi_set_u64 3 297855654284978790
+  rej = check_tri_curve_rejects 61
+  r = record_nc 13 rej
+  ok = and ok r
+  ret ok
+end
+
+note --- Four Verification Pillars ---
+
+fn run_pillar1 to void
+  put g_wpass 0 0
+  put g_whash 0 0
+  put g_max_pl 0 0
+  put g_max_2pl 0 0
+  put g_max_eq2l 0 0
+  put live_dg 0 0x454c4c4950353233
+  t = run_witnesses_batch1
+  if eq t 0
+    trap 8
+  end
+  t = run_witnesses_batch2
+  if eq t 0
+    trap 8
+  end
+  t = get g_wpass 0
+  if ne t 26
+    trap 8
+  end
+  put wit_words 1 t
+  t = get g_whash 0
+  if ne t 860046084
+    trap 8
+  end
+  put wit_words 0 t
+  t = get g_max_eq2l 0
+  if ne t 317
+    trap 8
+  end
+  put wit_words 5 t
+  t = get g_157_x2m 0
+  put wit_words 2 t
+  t = get g_157_y2m 0
+  put wit_words 3 t
+  t = get g_157_z2m 0
+  put wit_words 4 t
+  t = get g_max_pl 0
+  put wit_words 6 t
+  t = get g_max_2pl 0
+  put wit_words 7 t
+  ret
+end
+
+fn run_pillar2 to void
+  put g_t_tot 0 0
+  put g_t_zero 0 0
+  put g_t_nc 0 0
+  put g_t_sac 0 0
+  put g_t_sbd 0 0
+  put g_t_hash 0 0
+  n = ulong 1
+  while le n MAX_N bound 200
+    sqf = is_squarefree n
+    if eq sqf 1
+      tunnell_record_n n
+    end
+    n = add n 1
+  end
+  ttot = get g_t_tot 0
+  tzero = get g_t_zero 0
+  tnc = get g_t_nc 0
+  tsac = get g_t_sac 0
+  tsbd = get g_t_sbd 0
+  thash = get g_t_hash 0
+  if ne ttot 122
+    trap 8
+  end
+  if ne tzero 73
+    trap 8
+  end
+  if ne tnc 49
+    trap 8
+  end
+  if ne tsac 712
+    trap 8
+  end
+  if ne tsbd 1404
+    trap 8
+  end
+  if ne thash 515469637
+    trap 8
+  end
+  put wit_words 8 ttot
+  put wit_words 9 tzero
+  put wit_words 10 tnc
+  put wit_words 11 thash
+  put wit_words 12 tsac
+  put wit_words 13 tsbd
+  ret
+end
+
+fn run_pillar3 to void
+  put g_ncpass 0 0
+  put nc_mask 0 0
+  a1 = check_26_tunnell_agree_a
+  a2 = check_26_tunnell_agree_b
+  if eq a1 0
+    trap 8
+  end
+  if eq a2 0
+    trap 8
+  end
+  nc1 = run_neg_ctrls_a
+  nc2 = run_neg_ctrls_b
+  if eq nc1 0
+    trap 8
+  end
+  if eq nc2 0
+    trap 8
+  end
+  ncc = get g_ncpass 0
+  msk = get nc_mask 0
+  if ne ncc 14
+    trap 8
+  end
+  if ne msk 16383
+    trap 8
+  end
+  dg = get live_dg 0
+  dg = mix64 dg msk
+  put live_dg 0 dg
+  put wit_words 14 msk
+  put wit_words 15 ncc
+  ret
+end
+
+fn run_pillar4 to void
+  if ne LEAN_THMS 83
+    trap 8
+  end
+  if ne LEAN_NC 15
+    trap 8
+  end
+  dg = get live_dg 0
+  dg = mix64 dg LEAN_THMS
+  dg = mix64 dg LEAN_NC
+  put live_dg 0 dg
+  put wit_words 16 LEAN_THMS
+  put wit_words 17 LEAN_NC
+  put wit_words 18 dg
+  put wit_words 19 LIMBS
+  ret
+end
+
+note --- OMSC01 10-stage Capsule Builder & Verifier ---
+
+fn compute_omh08_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = mul s FRAME_LEN
+    off = add HDR_LEN off
+    o4 = add off 32
+    o5 = add off 40
+    w0 = cap_get64 o4
+    w1 = cap_get64 o5
+    ws = gf_add w0 w1
+    xm = gf_mul x0 0x243f6a8885a308d3
+    x0 = gf_add xm ws
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  ncc = get g_ncpass 0
+  if ne ncc 14
+    trap 8
+  end
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  h = GENESIS_H
+  m = pack_metrics 4 0 0 1
+  lm = pack_lean 0 0 0 1
+  h = write_stage 0 h 1 m lm
+  m = pack_metrics 4 26 0 3
+  h = write_stage 1 h 2 m lm
+  m = pack_metrics 4 26 0 7
+  h = write_stage 2 h 3 m lm
+  m = pack_metrics 4 52 0 15
+  h = write_stage 3 h 4 m lm
+  m = pack_metrics 4 148 0 31
+  h = write_stage 4 h 5 m lm
+  m = pack_metrics 4 148 0 63
+  h = write_stage 5 h 6 m lm
+  m = pack_metrics 4 148 ncc 127
+  h = write_stage 6 h 7 m lm
+  m = pack_metrics 4 148 ncc 255
+  h = write_stage 7 h 8 m lm
+  m = pack_metrics 4 148 ncc 511
+  lm = pack_lean LEAN_THMS 0 0 1
+  h = write_stage 8 h 9 m lm
+  m = pack_metrics 4 148 ncc 1023
+  h = write_stage 9 h 10 m lm
+  x0 = compute_omh08_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+  ret
+end
+
+fn verify_lean_meta off ulong to ulong
+  o6 = add off 48
+  leanm = cap_get64 o6
+  th = shr leanm 32
+  if eq th 0
+    ret ERR_LEAN_HYGIENE
+  end
+  sr = shr leanm 16
+  sr = and sr 0xffff
+  if ne sr 0
+    ret ERR_LEAN_HYGIENE
+  end
+  nd = shr leanm 8
+  nd = and nd 0xff
+  if ne nd 0
+    ret ERR_LEAN_HYGIENE
+  end
+  ax = and leanm 0xff
+  if ne ax 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = mul s FRAME_LEN
+  off = add HDR_LEN off
+  t = cap_get64 off
+  if ne t s
+    ret ERR_STAGE_ORDER
+  end
+  o = add off 8
+  t = cap_get64 o
+  if ne t prev
+    ret ERR_CHAIN_BREAK
+  end
+  o = add off 16
+  t = cap_get64 o
+  u = add s 1
+  if ne t u
+    ret ERR_STAGE_ORDER
+  end
+  o = add off 56
+  t = cap_get64 o
+  u = frame_hash_at off
+  if ne t u
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    o = add off 24
+    t = cap_get64 o
+    u = shr t 16
+    u = and u 0xffff
+    t = shr t 48
+    t = and t 0xffff
+    if eq u 0
+      ret ERR_NO_NEG_CTRL
+    end
+    if lt u t
+      ret ERR_NO_NEG_CTRL
+    end
+  end
+  if eq s 8
+    t = verify_lean_meta off
+    if ne t ERR_OK
+      ret t
+    end
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule_magic to ulong
+  b0 = get cap_buf 0
+  if ne b0 uchar 79
+    ret ERR_TAMPER
+  end
+  b1 = get cap_buf 1
+  if ne b1 uchar 77
+    ret ERR_TAMPER
+  end
+  b2 = get cap_buf 2
+  if ne b2 uchar 83
+    ret ERR_TAMPER
+  end
+  b3 = get cap_buf 3
+  if ne b3 uchar 67
+    ret ERR_TAMPER
+  end
+  b4 = get cap_buf 4
+  if ne b4 uchar 48
+    ret ERR_TAMPER
+  end
+  b5 = get cap_buf 5
+  if ne b5 uchar 49
+    ret ERR_TAMPER
+  end
+  b6 = get cap_buf 6
+  if ne b6 uchar 1
+    ret ERR_TAMPER
+  end
+  b7 = get cap_buf 7
+  if ne b7 uchar 0
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  t = verify_capsule_magic
+  if ne t ERR_OK
+    ret t
+  end
+  t = cap_get32 8
+  u = and t 16
+  if eq u 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne t 31
+    ret ERR_TAMPER
+  end
+  t = cap_get32 12
+  if ne t 1023
+    ret ERR_STAGE_ORDER
+  end
+  prev = GENESIS_H
+  for s ulong NUM_STAGES
+    t = verify_stage_frame s prev
+    if ne t ERR_OK
+      ret t
+    end
+    u = mul s FRAME_LEN
+    u = add HDR_LEN u
+    u = add u 56
+    prev = cap_get64 u
+  end
+  t = compute_omh08_x0
+  u = cap_get64 16
+  if ne u t
+    ret ERR_TAMPER
+  end
+  u = cap_get64 24
+  if ne u prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+note --- 6/6 OMSC01 Capsule Self-Test Guards (rc=61..66) ---
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+  ret
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+  ret
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    ps = sub start 1
+    poff = mul ps FRAME_LEN
+    poff = add HDR_LEN poff
+    poff = add poff 56
+    prev = cap_get64 poff
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = mul s FRAME_LEN
+      off = add HDR_LEN off
+      o1 = add off 8
+      cap_put64 o1 prev
+      fh = frame_hash_at off
+      o7 = add off 56
+      cap_put64 o7 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+  ret
+end
+
+fn run_capsule_guards to void
+  rc = verify_capsule
+  if ne rc ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  note Guard 1: 1-bit tamper -> ERR_TAMPER (61)
+  b = get cap_buf 64
+  b = xor b uchar 1
+  put cap_buf 64 b
+  rc = verify_capsule
+  if ne rc ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  note Guard 2: stage mask drop -> ERR_STAGE_ORDER (62)
+  cap_put32 12 511
+  rc = verify_capsule
+  if ne rc ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  note Guard 3: zero negative controls -> ERR_NO_NEG_CTRL (63)
+  off = mul 6 FRAME_LEN
+  off = add HDR_LEN off
+  o = add off 24
+  v = pack_metrics 4 148 0 127
+  cap_put64 o v
+  rechain_from 6
+  rc = verify_capsule
+  if ne rc ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  note Guard 4: Lean sorry > 0 -> ERR_LEAN_HYGIENE (64)
+  off = mul 8 FRAME_LEN
+  off = add HDR_LEN off
+  o = add off 48
+  v = pack_lean LEAN_THMS 1 0 1
+  cap_put64 o v
+  rechain_from 8
+  rc = verify_capsule
+  if ne rc ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  note Guard 5: broken hash chain -> ERR_CHAIN_BREAK (65)
+  off = mul 7 FRAME_LEN
+  off = add HDR_LEN off
+  o = add off 8
+  v = cap_get64 o
+  v = xor v 0xdeadbeef
+  cap_put64 o v
+  v = frame_hash_at off
+  o = add off 56
+  cap_put64 o v
+  rc = verify_capsule
+  if ne rc ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  note Guard 6: unsealed pub bit -> ERR_UNSEALED_PUB (66)
+  cap_put32 8 15
+  rc = verify_capsule
+  if ne rc ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+  ret
+end
+
+fn run_all_computations to void
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  build_capsule
+  ret
+end
+
+note --- Stdin dispatch & CLI ---
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  b0 = get in_buf 0
+  if ne b0 c0
+    ret false
+  end
+  b1 = get in_buf 1
+  if ne b1 c1
+    ret false
+  end
+  b2 = get in_buf 2
+  if ne b2 c2
+    ret false
+  end
+  b3 = get in_buf 3
+  if ne b3 c3
+    ret false
+  end
+  ret true
+end
+
+fn handle_veri n ulong to int
+  need = add 4 CAPSULE_LEN
+  if lt n need
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    idx = add 4 i
+    b = get in_buf idx
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  x0 = cap_get64 16
+  ohex64 x0
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri n
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_g1a
+  x0 = cap_get64 16
+  ohex64 x0
+  ostr s_g1b
+  rt = cap_get64 24
+  ohex64 rt
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

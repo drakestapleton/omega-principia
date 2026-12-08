@@ -555,7 +555,13 @@ $ROOT/paper/quantum_spin_knabe_gm_gaps.omp
 $ROOT/paper/qecc_new_bb_qldpc_7codes.omp
 $ROOT/paper/riemann_jensen_hermite_d2_d8.omp
 $ROOT/paper/navier_stokes_dyadic_3phase.omp
-$ROOT/paper/quantum_bell_tsirelson_sos.omp"
+$ROOT/paper/quantum_bell_tsirelson_sos.omp
+$ROOT/paper/statmech_ising_potts_gaps.omp
+$ROOT/paper/holographic_happy_qec_rt.omp
+$ROOT/paper/nt_phase9_erdos302_h2_h5.omp
+$ROOT/paper/spectral_ramanujan_expanders.omp
+$ROOT/paper/elliptic_congruent_mordell_weil.omp
+$ROOT/paper/fmm_flip_winograd_rank.omp"
 
 ensure_library_gen
 

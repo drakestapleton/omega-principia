@@ -1,0 +1,1166 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_scalar_probe_analyze.om: Pure Seeded OM-2 Multi-Chain 4D SU(3) Scalar Glueball
+note Time-Separation Analyzer, Independent-Pair Control, Fresh-Seed Repeatability & Periodic-Cosh Fitter.
+note
+note Reads verbatim raw CFG time-slice logs from K independent Markov chains (K <= 16, M <= 4096, L <= 16)
+note directly via fopen/read (zero Python, zero C, zero hardcoded literals) and computes:
+note   1. Ensemble plaquette P3_spatial +/- SE across independent chains + Hot vs Cold start parity
+note   2. Same-configuration connected correlator C(tau) = <O(t)O(t+tau)> - <O>^2 with K-chain jackknife SE
+note   3. Independent-pair control C_indep(tau) pairing chain r with independent chain (r+1) mod K
+note   4. Pairwise log-ratio m_log(tau->tau+1) and periodic-time cosh m_cosh(tau->tau+1) with jackknife SE
+note   5. Multi-point periodic-time cosh fit C(tau) = A * cosh(m * (tau - L/2)) on resolved tau in [1..tau_max]
+note   6. Fresh-seed repeatability check: Split A (first K/2 chains) vs Split B (second K/2 chains)
+note   7. Honest verdict gate: DECAY_RATE_UNRESOLVED if no tau >= 2 resolves at SNR >= 2.0
+
+const MAX_K    ulong 16
+const MAX_M    ulong 4096
+const MAX_L    ulong 16
+const MAX_HALF ulong 9
+
+note Time-slice storage gO[(r * 4096 + c) * 16 + t] -> 1,048,576 f64 (8 MiB)
+global gO        f64 1048576
+global gP3       f64 65536
+global gCfgCnt   ulong 16
+global gStartH   ulong 16
+
+note Per-chain summary stats: mean O_r, mean P3_r, prod P_r(tau) [16 * 9 = 144]
+global gMeanO    f64 16
+global gMeanP3   f64 16
+global gProd     f64 144
+
+note Full correlator & jackknife buffers (tau = 0..8)
+global gCFull    f64 9
+global gCErr     f64 9
+global gCSnr     f64 9
+global gCJk      f64 144
+
+note Independent-pair U-statistic buffers: symmetric KxK matrix per tau (16*16 = 256)
+global gIndMat   f64 256
+global gIndMean  f64 9
+global gIndErr   f64 9
+global gIndZ     f64 9
+
+note Jackknife temporary vector & fit scratch
+global gTmpJk    f64 16
+global gFitC     f64 9
+global gFitW     f64 9
+global gSplitRes f64 8
+
+note File I/O & output buffers
+global fbuf      uchar 65536
+global lbuf      uchar 2048
+global fpath     uchar 512
+global obuf      uchar 8192
+global olen      ulong 1
+global gLineLen  ulong 1
+global gParsePos ulong 1
+global gParseVal f64 1
+global gParams   ulong 8
+
+text tHdr      "=== 4D SU(3) SCALAR GLUEBALL MULTI-CHAIN ANALYZER (PURE SEEDED OM-2) ===\n"
+text tUsage    "Usage: su3_scalar_probe_analyze <L> <K> <chain_0.txt> ... <chain_{K-1}.txt>\n"
+text tEns      "ENSEMBLE L="
+text tChains   " K_chains="
+text tTotCfg   " total_cfgs="
+text tP3       " P3_spatial="
+text tPm       " +/- "
+text tHC       "HOT_VS_COLD P3_hot="
+text tCold     " P3_cold="
+text tZ        " z="
+text tSecSame  "\n--- SAME-CONFIGURATION CONNECTED CORRELATOR C(tau) = <O(t)O(t+tau)> - <O>^2 ---\n"
+text tColSame  "tau\tC(tau)\tC_err\tSNR\tm_log(t->t+1)\tm_log_err\tm_cosh(t->t+1)\tm_cosh_err\n"
+text tSecInd   "\n--- INDEPENDENT-PAIR CONTROL C_indep(tau) = <O^(r)(t) O^(r')(t+tau)> - <O^(r)><O^(r')> ---\n"
+text tColInd   "tau\tC_indep\tSE_indep\tz_indep\n"
+text tIndSum   "INDEP_CONTROL_SUMMARY max_abs_z="
+text tChi2Dof  " chi2_dof="
+text tSecFit   "\n--- PERIODIC-TIME COSH FIT & FRESH-SEED REPEATABILITY ---\n"
+text tFitLine  "COSH_FIT window=[1.."
+text tFitEnd   "] a*m_cosh="
+text tSplitA   "SPLIT_A (first K/2 seeds) a*m_cosh="
+text tSplitB   "SPLIT_B (second K/2 seeds) a*m_cosh="
+text tSplitZ   "REPEATABILITY z_AB="
+text tTauMax   "RESOLVED_TAU_MAX="
+text tVUnres   "VERDICT=DECAY_RATE_UNRESOLVED\n"
+text tVIndBad  "VERDICT=INDEP_CONTROL_FAILED\n"
+text tVRepBad  "VERDICT=REPEATABILITY_TENSION\n"
+text tVPass    "VERDICT=REPEATABLE_DECAY_RESOLVED\n"
+text tNa       "NA"
+text tTab      "\t"
+text tNl       "\n"
+text tMinus    "-"
+text tDot      "."
+text tInf      "INF"
+text tErrOpen  "ERROR: cannot open file\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 8184
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn pStr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn pU64 x ulong to void
+b = new uchar 24 0
+pos = ulong 24
+v = x
+while true bound 24
+pos = sub pos 1
+put b pos uchar add 48 rem v 10
+v = div v 10
+if eq v 0
+break
+end
+end
+while lt pos 24 bound 24
+oput get b pos
+pos = add pos 1
+end
+end
+
+fn fAbs x f64 to f64
+if lt x 0.0f64
+ret sub 0.0f64 x
+end
+ret x
+end
+
+fn fSqrt x f64 to f64
+if le x 0.0f64
+ret 0.0f64
+end
+ret fsqrt x
+end
+
+fn cLn2 to f64
+ret bitcast f64 ulong 0x3fe62e42fefa39ef
+end
+
+fn cInvLn2 to f64
+ret bitcast f64 ulong 0x3ff71547652b82fe
+end
+
+fn fExp v f64 to f64
+if gt v 700.0f64
+ret bitcast f64 ulong 0x7e37e43c8800759c
+end
+if lt v neg 700.0f64
+ret 0.0f64
+end
+kf = mul v cInvLn2
+ki = long 0
+if ge kf 0.0f64
+ki = long add kf 0.5f64
+else
+ki = long sub kf 0.5f64
+end
+r = sub v mul f64 ki cLn2
+p = f64 1.0f64
+p = add 1.0f64 mul r div p 12.0f64
+p = add 1.0f64 mul r div p 11.0f64
+p = add 1.0f64 mul r div p 10.0f64
+p = add 1.0f64 mul r div p 9.0f64
+p = add 1.0f64 mul r div p 8.0f64
+p = add 1.0f64 mul r div p 7.0f64
+p = add 1.0f64 mul r div p 6.0f64
+p = add 1.0f64 mul r div p 5.0f64
+p = add 1.0f64 mul r div p 4.0f64
+p = add 1.0f64 mul r div p 3.0f64
+p = add 1.0f64 mul r div p 2.0f64
+p = add 1.0f64 mul r p
+eb = shl ulong add ki 1023 52
+ret mul p bitcast f64 eb
+end
+
+fn fLog x f64 to f64
+if le x 0.0f64
+ret neg 700.0f64
+end
+bits = bitcast ulong x
+e = sub long and shr bits 52 2047 1023
+mbits = or and bits 0x000fffffffffffff 0x3ff0000000000000
+m = bitcast f64 mbits
+if gt m 1.4142135623730951f64
+m = mul m 0.5f64
+e = add e 1
+end
+t = div sub m 1.0f64 add m 1.0f64
+t2 = mul t t
+s = div 1.0f64 15.0f64
+s = add div 1.0f64 13.0f64 mul t2 s
+s = add div 1.0f64 11.0f64 mul t2 s
+s = add div 1.0f64 9.0f64 mul t2 s
+s = add div 1.0f64 7.0f64 mul t2 s
+s = add div 1.0f64 5.0f64 mul t2 s
+s = add div 1.0f64 3.0f64 mul t2 s
+s = add 1.0f64 mul t2 s
+ret add mul f64 e cLn2 mul 2.0f64 mul t s
+end
+
+fn fCosh x f64 to f64
+ax = fAbs x
+if gt ax 50.0f64
+ret mul 0.5f64 fExp 50.0f64
+end
+ret mul 0.5f64 add fExp ax fExp neg ax
+end
+
+fn pF64_6 v f64 to void
+buf = new uchar 6 48
+x = v
+if lt x 0.0f64
+pStr tMinus
+x = sub 0.0f64 x
+end
+if gt x 1000000000000.0f64
+pStr tInf
+ret
+end
+sc = ulong add mul x 1000000.0f64 0.5f64
+pU64 div sc 1000000
+pStr tDot
+p = ulong 6
+f = rem sc 1000000
+while gt p 0 bound 8
+p = sub p 1
+put buf p uchar add 48 rem f 10
+f = div f 10
+end
+for i ulong 6
+oput get buf i
+end
+end
+
+fn pF64_9 v f64 to void
+buf = new uchar 9 48
+x = v
+if lt x 0.0f64
+pStr tMinus
+x = sub 0.0f64 x
+end
+if gt x 1000000000.0f64
+pStr tInf
+ret
+end
+sc = ulong add mul x 1000000000.0f64 0.5f64
+pU64 div sc 1000000000
+pStr tDot
+p = ulong 9
+f = rem sc 1000000000
+while gt p 0 bound 10
+p = sub p 1
+put buf p uchar add 48 rem f 10
+f = div f 10
+end
+for i ulong 9
+oput get buf i
+end
+end
+
+note =========================================================================
+note Line Parsing for CFG\t<m>\t<P3>\t<O(0)>\t...\t<O(L-1)> and META start=HOT/COLD
+note =========================================================================
+
+fn skipSpacesTabs n ulong to void
+pos = get gParsePos 0
+while lt pos n bound 2048
+c = get lbuf pos
+if or eq c uchar 32 eq c uchar 9
+pos = add pos 1
+else
+break
+end
+end
+put gParsePos 0 pos
+end
+
+fn parseNextF64 n ulong to ulong
+skipSpacesTabs n
+pos = get gParsePos 0
+if ge pos n
+ret 0
+end
+negf = ulong 0
+c0 = get lbuf pos
+if eq c0 uchar 45
+negf = ulong 1
+pos = add pos 1
+end
+ip = f64 0.0f64
+got = ulong 0
+while lt pos n bound 64
+c = get lbuf pos
+if and ge c uchar 48 le c uchar 57
+ip = add mul ip 10.0f64 f64 sub c uchar 48
+got = ulong 1
+pos = add pos 1
+else
+break
+end
+end
+fp = f64 0.0f64
+scale = f64 1.0f64
+if lt pos n
+if eq get lbuf pos uchar 46
+pos = add pos 1
+while lt pos n bound 64
+c2 = get lbuf pos
+if and ge c2 uchar 48 le c2 uchar 57
+fp = add mul fp 10.0f64 f64 sub c2 uchar 48
+scale = mul scale 10.0f64
+got = ulong 1
+pos = add pos 1
+else
+break
+end
+end
+end
+end
+val = add ip div fp scale
+if eq negf 1
+val = neg val
+end
+put gParsePos 0 pos
+put gParseVal 0 val
+ret got
+end
+
+fn parseNextTokenSkip n ulong to void
+skipSpacesTabs n
+pos = get gParsePos 0
+while lt pos n bound 128
+c = get lbuf pos
+if or eq c uchar 32 eq c uchar 9
+break
+end
+pos = add pos 1
+end
+put gParsePos 0 pos
+end
+
+fn checkMetaStart r ulong n ulong to void
+note Search for "start=HOT" vs "start=COLD" in META line
+if lt n 12
+ret
+end
+lim = sub n 9
+for i ulong lim bound 2048
+if eq get lbuf i uchar 115
+if eq get lbuf add i 1 uchar 116
+if eq get lbuf add i 5 uchar 61
+if eq get lbuf add i 6 uchar 72
+put gStartH r 1
+ret
+end
+if eq get lbuf add i 6 uchar 67
+put gStartH r 0
+ret
+end
+end
+end
+end
+end
+end
+
+fn processLine r ulong L ulong to void
+n = get gLineLen 0
+if lt n 4
+ret
+end
+note Check META line
+if eq get lbuf 0 uchar 77
+if eq get lbuf 1 uchar 69
+if eq get lbuf 2 uchar 84
+if eq get lbuf 3 uchar 65
+checkMetaStart r n
+ret
+end
+end
+end
+end
+note Check CFG\t line
+if ne get lbuf 0 uchar 67
+ret
+end
+if ne get lbuf 1 uchar 70
+ret
+end
+if ne get lbuf 2 uchar 71
+ret
+end
+c = get gCfgCnt r
+if ge c MAX_M
+ret
+end
+put gParsePos 0 3
+note Skip cfg index <m>
+parseNextTokenSkip n
+if eq parseNextF64 n 0
+ret
+end
+put gP3 add mul r MAX_M c get gParseVal 0
+base = mul add mul r MAX_M c MAX_L
+ok = ulong 1
+for t ulong L bound 16
+if eq parseNextF64 n 0
+ok = ulong 0
+else
+put gO add base t get gParseVal 0
+end
+end
+if eq ok 1
+put gCfgCnt r add c 1
+end
+end
+
+fn loadChainFile r ulong argIdx ulong L ulong to ulong
+plen = argread argIdx fpath 0 510
+if le plen 0
+ret 1
+end
+put fpath ulong plen uchar 0
+fd = fopen fpath 0 ulong plen 0 0
+if lt fd 0
+pStr tErrOpen
+oflush
+ret 2
+end
+put gCfgCnt r 0
+put gStartH r 2
+put gLineLen 0 0
+while true bound 200000
+nr = read int fd fbuf 0 65536
+if le nr 0
+break
+end
+for i ulong ulong nr bound 65536
+ch = get fbuf i
+if eq ch uchar 10
+processLine r L
+put gLineLen 0 0
+else
+if ne ch uchar 13
+ll = get gLineLen 0
+if lt ll 2040
+put lbuf ll ch
+put gLineLen 0 add ll 1
+end
+end
+end
+end
+end
+if gt get gLineLen 0 0
+processLine r L
+put gLineLen 0 0
+end
+rc = fclose int fd
+ret 0
+end
+
+note =========================================================================
+note Correlators, Jackknife, Independent-Pair Control & Periodic-Cosh Solver
+note =========================================================================
+
+fn computeChainMeans r ulong L ulong to void
+M = get gCfgCnt r
+if eq M 0
+ret
+end
+sumO = f64 0.0f64
+sumP3 = f64 0.0f64
+for c ulong M bound 4096
+sumP3 = add sumP3 get gP3 add mul r MAX_M c
+base = mul add mul r MAX_M c MAX_L
+for t ulong L bound 16
+sumO = add sumO get gO add base t
+end
+end
+put gMeanP3 r div sumP3 f64 M
+put gMeanO r div sumO f64 mul M L
+end
+
+fn computeChainProdTau r ulong L ulong tau ulong to void
+M = get gCfgCnt r
+if eq M 0
+ret
+end
+acc = f64 0.0f64
+for c2 ulong M bound 4096
+base2 = mul add mul r MAX_M c2 MAX_L
+for t2 ulong L bound 16
+tNext = rem add t2 tau L
+acc = add acc mul get gO add base2 t2 get gO add base2 tNext
+end
+end
+put gProd add mul r MAX_HALF tau div acc f64 mul M L
+end
+
+fn computeChainStats r ulong L ulong to void
+computeChainMeans r L
+halfL = div L 2
+for tau ulong add halfL 1 bound 9
+computeChainProdTau r L tau
+end
+end
+
+fn computeSameTau K ulong tau ulong totO f64 meanO f64 to void
+totP = f64 0.0f64
+for r2 ulong K bound 16
+totP = add totP get gProd add mul r2 MAX_HALF tau
+end
+put gCFull tau sub div totP f64 K mul meanO meanO
+jkMean = f64 0.0f64
+invKm1 = div 1.0f64 f64 sub K 1
+for j ulong K bound 16
+mJ = mul sub totO get gMeanO j invKm1
+pJ = mul sub totP get gProd add mul j MAX_HALF tau invKm1
+cJ = sub pJ mul mJ mJ
+put gCJk add mul j MAX_HALF tau cJ
+jkMean = add jkMean cJ
+end
+jkMean = div jkMean f64 K
+ss = f64 0.0f64
+for j2 ulong K bound 16
+d = sub get gCJk add mul j2 MAX_HALF tau jkMean
+ss = add ss mul d d
+end
+se = fSqrt mul div f64 sub K 1 f64 K ss
+put gCErr tau se
+if gt se 0.0f64
+put gCSnr tau div get gCFull tau se
+else
+put gCSnr tau 0.0f64
+end
+end
+
+fn computeSameCorrAndJk K ulong L ulong to void
+halfL = div L 2
+totO = f64 0.0f64
+for r ulong K bound 16
+totO = add totO get gMeanO r
+end
+meanO = div totO f64 K
+for tau ulong add halfL 1 bound 9
+computeSameTau K tau totO meanO
+end
+end
+
+fn indepCfgDot b1 ulong b2 ulong L ulong tau ulong to f64
+s = f64 0.0f64
+for t ulong L bound 16
+tNext = rem add t tau L
+s = add s mul get gO add b1 t get gO add b2 tNext
+end
+ret s
+end
+
+fn indepPairVal r ulong r2 ulong L ulong tau ulong to f64
+M = get gCfgCnt r
+if lt get gCfgCnt r2 M
+M = get gCfgCnt r2
+end
+acc = f64 0.0f64
+for c ulong M bound 4096
+b1 = mul add mul r MAX_M c MAX_L
+b2 = mul add mul r2 MAX_M c MAX_L
+acc = add acc indepCfgDot b1 b2 L tau
+end
+ret sub div acc f64 mul M L mul get gMeanO r get gMeanO r2
+end
+
+fn fillIndepMatrixTau K ulong L ulong tau ulong to f64
+tot = f64 0.0f64
+for r ulong K bound 16
+put gIndMat add mul r MAX_K r 0.0f64
+r2 = add r 1
+while lt r2 K bound 16
+v = indepPairVal r r2 L tau
+put gIndMat add mul r MAX_K r2 v
+put gIndMat add mul r2 MAX_K r v
+tot = add tot v
+r2 = add r2 1
+end
+end
+ret tot
+end
+
+fn rowSumIndep K ulong skip ulong to f64
+s = f64 0.0f64
+for r ulong K bound 16
+if ne r skip
+s = add s get gIndMat add mul skip MAX_K r
+end
+end
+ret s
+end
+
+note Exact Arvesen U-statistic leave-one-chain-out jackknife across all K*(K-1)/2 distinct pairs (r < r')
+fn computeIndepTauUstat K ulong L ulong tau ulong to void
+tot = fillIndepMatrixTau K L tau
+nPairs = div mul K sub K 1 2
+nSub = div mul sub K 1 sub K 2 2
+full = div tot f64 nPairs
+for skip ulong K bound 16
+subSum = sub tot rowSumIndep K skip
+put gTmpJk skip div subSum f64 nSub
+end
+se = jkErrFromTmp K
+put gIndMean tau full
+put gIndErr tau se
+if gt se 0.0f64
+put gIndZ tau div full se
+else
+put gIndZ tau 0.0f64
+end
+end
+
+fn computeIndepControl K ulong L ulong to void
+halfL = div L 2
+for tau ulong add halfL 1 bound 9
+computeIndepTauUstat K L tau
+end
+end
+
+note Exact bisection solver for periodic-time cosh effective mass:
+note   cosh(m * (tau - L/2)) / cosh(m * (tau + 1 - L/2)) = ratio
+fn solveCoshMass ratio f64 tau ulong L ulong to f64
+if le ratio 1.0f64
+ret 0.0f64
+end
+hL = mul 0.5f64 f64 L
+d1 = sub hL f64 tau
+d2 = sub hL f64 add tau 1
+lo = f64 0.0f64
+hi = f64 8.0f64
+for it ulong 60
+mid = mul 0.5f64 add lo hi
+rMid = div fCosh mul mid d1 fCosh mul mid d2
+if lt rMid ratio
+lo = mid
+else
+hi = mid
+end
+end
+ret mul 0.5f64 add lo hi
+end
+
+fn jkErrFromTmp K ulong to f64
+mu = f64 0.0f64
+for j ulong K bound 16
+mu = add mu get gTmpJk j
+end
+mu = div mu f64 K
+ss = f64 0.0f64
+for j2 ulong K bound 16
+d = sub get gTmpJk j2 mu
+ss = add ss mul d d
+end
+ret fSqrt mul div f64 sub K 1 f64 K ss
+end
+
+fn coshFitAmp m f64 tMin ulong tMax ulong L ulong to f64
+hL = mul 0.5f64 f64 L
+num = f64 0.0f64
+den = f64 0.0f64
+tau = tMin
+while le tau tMax bound 9
+f = fCosh mul m sub hL f64 tau
+w = get gFitW tau
+num = add num mul w mul get gFitC tau f
+den = add den mul w mul f f
+tau = add tau 1
+end
+if le den 0.0f64
+ret neg 1.0f64
+end
+ret div num den
+end
+
+note Weighted periodic-time cosh fit chi^2(m) on tau in [tMin..tMax] with optimal closed-form amplitude A(m)
+fn coshFitChi2 m f64 tMin ulong tMax ulong L ulong to f64
+A = coshFitAmp m tMin tMax L
+if lt A 0.0f64
+ret 1000000000.0f64
+end
+hL = mul 0.5f64 f64 L
+chi2 = f64 0.0f64
+tau2 = tMin
+while le tau2 tMax bound 9
+f2 = fCosh mul m sub hL f64 tau2
+res = sub get gFitC tau2 mul A f2
+chi2 = add chi2 mul get gFitW tau2 mul res res
+tau2 = add tau2 1
+end
+ret chi2
+end
+
+note Find best m in [0.02, 4.0] minimizing coshFitChi2 via coarse grid + golden-section refinement
+fn fitCoshGrid tMin ulong tMax ulong L ulong to f64
+bestM = f64 0.5f64
+bestChi = coshFitChi2 0.5f64 tMin tMax L
+for i ulong 200
+m = add 0.02f64 mul 0.02f64 f64 i
+c = coshFitChi2 m tMin tMax L
+if lt c bestChi
+bestChi = c
+bestM = m
+end
+end
+ret bestM
+end
+
+fn fitCoshMass tMin ulong tMax ulong L ulong to f64
+bestM = fitCoshGrid tMin tMax L
+lo = sub bestM 0.03f64
+if lt lo 0.01f64
+lo = f64 0.01f64
+end
+hi = add bestM 0.03f64
+for it ulong 48
+m1 = add lo mul 0.38196601125f64 sub hi lo
+m2 = add lo mul 0.61803398875f64 sub hi lo
+if lt coshFitChi2 m1 tMin tMax L coshFitChi2 m2 tMin tMax L
+hi = m2
+else
+lo = m1
+end
+end
+ret mul 0.5f64 add lo hi
+end
+
+fn sumProdSkip rStart ulong rEnd ulong rSkip ulong tau ulong to f64
+totP2 = f64 0.0f64
+r3 = rStart
+while lt r3 rEnd bound 16
+if ne r3 rSkip
+totP2 = add totP2 get gProd add mul r3 MAX_HALF tau
+end
+r3 = add r3 1
+end
+ret totP2
+end
+
+fn loadFitVecSplit rStart ulong rEnd ulong rSkip ulong totO f64 to void
+Ks = sub rEnd rStart
+sumO = totO
+if lt rSkip rEnd
+Ks = sub Ks 1
+sumO = sub totO get gMeanO rSkip
+end
+mJ = div sumO f64 Ks
+mSq = mul mJ mJ
+invK = div 1.0f64 f64 Ks
+tau2 = get gParams 0
+while le tau2 get gParams 1 bound 9
+pAvg = mul sumProdSkip rStart rEnd rSkip tau2 invK
+put gFitC tau2 sub pAvg mSq
+tau2 = add tau2 1
+end
+end
+
+fn initFitWeights to void
+tMin = get gParams 0
+tMax = get gParams 1
+tau = tMin
+while le tau tMax bound 9
+se = get gCErr tau
+if gt se 0.0f64
+put gFitW tau div 1.0f64 mul se se
+else
+put gFitW tau 1.0f64
+end
+tau = add tau 1
+end
+end
+
+fn runSplitFit rStart ulong rEnd ulong outSlot ulong to void
+tMin = get gParams 0
+tMax = get gParams 1
+L = get gParams 2
+Ks = sub rEnd rStart
+totO = f64 0.0f64
+r = rStart
+while lt r rEnd bound 16
+totO = add totO get gMeanO r
+r = add r 1
+end
+initFitWeights
+loadFitVecSplit rStart rEnd 999 totO
+mCentral = fitCoshMass tMin tMax L
+jIdx = ulong 0
+rSkip = rStart
+while lt rSkip rEnd bound 16
+loadFitVecSplit rStart rEnd rSkip totO
+put gTmpJk jIdx fitCoshMass tMin tMax L
+jIdx = add jIdx 1
+rSkip = add rSkip 1
+end
+put gSplitRes outSlot mCentral
+put gSplitRes add outSlot 1 jkErrFromTmp Ks
+end
+
+fn parseU64Arg idx ulong to ulong
+buf = new uchar 32 0
+n = argread idx buf 0 32
+if le n 0
+ret ulong 0
+end
+acc = ulong 0
+for i ulong ulong n bound 32
+c = get buf i
+if ge c uchar 48
+if le c uchar 57
+acc = add mul acc 10 ulong sub c uchar 48
+end
+end
+end
+ret acc
+end
+
+fn countStartKind K ulong kind ulong to ulong
+n = ulong 0
+for r ulong K bound 16
+if eq get gStartH r kind
+n = add n 1
+end
+end
+ret n
+end
+
+fn meanStartKind K ulong kind ulong to f64
+n = countStartKind K kind
+if eq n 0
+ret 0.0f64
+end
+s = f64 0.0f64
+for r ulong K bound 16
+if eq get gStartH r kind
+s = add s get gMeanP3 r
+end
+end
+ret div s f64 n
+end
+
+fn seSqStartKind K ulong kind ulong mu f64 to f64
+n = countStartKind K kind
+if lt n 2
+ret 0.0f64
+end
+v = f64 0.0f64
+for r ulong K bound 16
+if eq get gStartH r kind
+d = sub get gMeanP3 r mu
+v = add v mul d d
+end
+end
+ret div v f64 mul n sub n 1
+end
+
+fn printHotColdParity K ulong to void
+if lt countStartKind K 1 2
+ret
+end
+if lt countStartKind K 0 2
+ret
+end
+mH = meanStartKind K 1
+mC = meanStartKind K 0
+seDiff = fSqrt add seSqStartKind K 1 mH seSqStartKind K 0 mC
+zHC = f64 0.0f64
+if gt seDiff 0.0f64
+zHC = div fAbs sub mH mC seDiff
+end
+pStr tHC
+pF64_6 mH
+pStr tCold
+pF64_6 mC
+pStr tZ
+pF64_6 zHC
+pStr tNl
+end
+
+fn printEnsembleSummary K ulong L ulong to void
+totCfg = ulong 0
+muP3 = f64 0.0f64
+for r ulong K bound 16
+totCfg = add totCfg get gCfgCnt r
+muP3 = add muP3 get gMeanP3 r
+end
+muP3 = div muP3 f64 K
+ss = f64 0.0f64
+for r2 ulong K bound 16
+d = sub get gMeanP3 r2 muP3
+ss = add ss mul d d
+end
+seP3 = fSqrt div ss f64 mul K sub K 1
+pStr tEns
+pU64 L
+pStr tChains
+pU64 K
+pStr tTotCfg
+pU64 totCfg
+pStr tP3
+pF64_6 muP3
+pStr tPm
+pF64_6 seP3
+pStr tNl
+printHotColdParity K
+end
+
+fn checkEffMassPos K ulong tau ulong to ulong
+if le get gCFull tau 0.0f64
+ret 0
+end
+if le get gCFull add tau 1 0.0f64
+ret 0
+end
+for j ulong K bound 16
+if le get gCJk add mul j MAX_HALF tau 0.0f64
+ret 0
+end
+if le get gCJk add mul j MAX_HALF add tau 1 0.0f64
+ret 0
+end
+end
+ret 1
+end
+
+fn jkRatioAt j ulong tau ulong to f64
+idx0 = add mul j MAX_HALF tau
+idx1 = add idx0 1
+ret div get gCJk idx0 get gCJk idx1
+end
+
+fn printSameEffMass K ulong L ulong tau ulong to void
+if eq checkEffMassPos K tau 0
+pStr tNa
+pStr tTab
+pStr tNa
+pStr tTab
+pStr tNa
+pStr tTab
+pStr tNa
+ret
+end
+rat = div get gCFull tau get gCFull add tau 1
+for j2 ulong K bound 16
+rJ = jkRatioAt j2 tau
+put gTmpJk j2 fLog rJ
+end
+pF64_6 fLog rat
+pStr tTab
+pF64_6 jkErrFromTmp K
+pStr tTab
+for j3 ulong K bound 16
+rJ2 = jkRatioAt j3 tau
+put gTmpJk j3 solveCoshMass rJ2 tau L
+end
+pF64_6 solveCoshMass rat tau L
+pStr tTab
+pF64_6 jkErrFromTmp K
+end
+
+fn printSameTable K ulong L ulong to void
+halfL = div L 2
+pStr tSecSame
+pStr tColSame
+for tau ulong add halfL 1 bound 9
+pU64 tau
+pStr tTab
+pF64_9 get gCFull tau
+pStr tTab
+pF64_9 get gCErr tau
+pStr tTab
+pF64_6 get gCSnr tau
+pStr tTab
+if lt tau halfL
+printSameEffMass K L tau
+else
+pStr tNa
+pStr tTab
+pStr tNa
+pStr tTab
+pStr tNa
+pStr tTab
+pStr tNa
+end
+pStr tNl
+end
+end
+
+fn printIndepTable L ulong to f64
+halfL = div L 2
+pStr tSecInd
+pStr tColInd
+maxZ = f64 0.0f64
+chi2 = f64 0.0f64
+for tau ulong add halfL 1 bound 9
+z = get gIndZ tau
+az = fAbs z
+if gt az maxZ
+maxZ = az
+end
+chi2 = add chi2 mul z z
+pU64 tau
+pStr tTab
+pF64_9 get gIndMean tau
+pStr tTab
+pF64_9 get gIndErr tau
+pStr tTab
+pF64_6 z
+pStr tNl
+end
+pStr tIndSum
+pF64_6 maxZ
+pStr tChi2Dof
+pF64_6 div chi2 f64 add halfL 1
+pStr tNl
+ret maxZ
+end
+
+fn printFullFit K ulong L ulong tauMax ulong to void
+halfL = div L 2
+put gParams 0 1
+put gParams 1 tauMax
+put gParams 2 L
+runSplitFit 0 K 0
+mAll = get gSplitRes 0
+eAll = get gSplitRes 1
+for t2 ulong add halfL 1 bound 9
+put gFitC t2 get gCFull t2
+end
+initFitWeights
+chi2All = coshFitChi2 mAll 1 tauMax L
+dof = sub tauMax 1
+chi2Dof = f64 0.0f64
+if gt dof 1
+chi2Dof = div chi2All f64 sub dof 1
+end
+pStr tFitLine
+pU64 tauMax
+pStr tFitEnd
+pF64_6 mAll
+pStr tPm
+pF64_6 eAll
+pStr tChi2Dof
+pF64_6 chi2Dof
+pStr tNl
+end
+
+fn runSplitRepeatability K ulong to f64
+halfK = div K 2
+runSplitFit 0 halfK 2
+runSplitFit halfK K 4
+pStr tSplitA
+pF64_6 get gSplitRes 2
+pStr tPm
+pF64_6 get gSplitRes 3
+pStr tNl
+pStr tSplitB
+pF64_6 get gSplitRes 4
+pStr tPm
+pF64_6 get gSplitRes 5
+pStr tNl
+eA = get gSplitRes 3
+eB = get gSplitRes 5
+seAB = fSqrt add mul eA eA mul eB eB
+zAB = f64 0.0f64
+if gt seAB 0.0f64
+zAB = div fAbs sub get gSplitRes 2 get gSplitRes 4 seAB
+end
+pStr tSplitZ
+pF64_6 zAB
+pStr tNl
+ret zAB
+end
+
+fn runFitAndVerdict K ulong L ulong maxIndZ f64 to void
+halfL = div L 2
+pStr tSecFit
+tauMax = ulong 0
+tau = ulong 1
+while le tau halfL bound 9
+if and gt get gCFull tau 0.0f64 ge get gCSnr tau 2.0f64
+tauMax = tau
+else
+break
+end
+tau = add tau 1
+end
+pStr tTauMax
+pU64 tauMax
+pStr tNl
+if lt tauMax 2
+pStr tVUnres
+ret
+end
+printFullFit K L tauMax
+zAB = runSplitRepeatability K
+if gt maxIndZ 3.0f64
+pStr tVIndBad
+ret
+end
+if gt zAB 2.5f64
+pStr tVRepBad
+ret
+end
+pStr tVPass
+end
+
+fn main to int
+if lt argcnt 5
+pStr tUsage
+oflush
+ret 64
+end
+L = parseU64Arg 1
+K = parseU64Arg 2
+if or lt L 4 gt L MAX_L
+pStr tUsage
+oflush
+ret 65
+end
+if or lt K 4 gt K MAX_K
+pStr tUsage
+oflush
+ret 66
+end
+if ne ulong argcnt add K 3
+pStr tUsage
+oflush
+ret 67
+end
+pStr tHdr
+for r ulong K bound 16
+rc = loadChainFile r add r 3 L
+if ne rc 0
+ret int rc
+end
+computeChainStats r L
+end
+computeSameCorrAndJk K L
+computeIndepControl K L
+printEnsembleSummary K L
+printSameTable K L
+maxIndZ = printIndepTable L
+runFitAndVerdict K L maxIndZ
+oflush
+ret 0
+end

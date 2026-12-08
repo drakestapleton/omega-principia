@@ -77,17 +77,17 @@ find_or_fetch_omc() {
     exit 61
   fi
   if [ "$OS" = "Linux" ] && { [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; }; then
-    TAR="omega-compiler-bb1f6ccb-linux-x86_64.tar.gz"
-    SUM="omega-bb1f6ccb-linux-x86_64.sha256"
-    PIN_BIN="omc-bb1f6ccb-linux-x86_64"
+    TAR="omega-compiler-dbc6fed8c-linux-x86_64.tar.gz"
+    SUM="omega-dbc6fed8c-linux-x86_64.sha256"
+    PIN_BIN="omc-dbc6fed8c-linux-x86_64"
   elif [ "$OS" = "Linux" ] && { [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; }; then
-    TAR="omega-compiler-3086ed3ca106-linux-aarch64.tar.gz"
-    SUM="omega-3086ed3ca106.sha256"
-    PIN_BIN="omc-3086ed3ca106-linux-aarch64"
+    TAR="omega-compiler-dbc6fed8c-linux-aarch64.tar.gz"
+    SUM="omega-dbc6fed8c.sha256"
+    PIN_BIN="omc-dbc6fed8c-linux-aarch64"
   elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-    TAR="omega-compiler-1ad353af8-macos-arm64.tar.gz"
-    SUM="omega-1ad353af8-macos-arm64.sha256"
-    PIN_BIN="omc-1ad353af8-macos-arm64"
+    TAR="omega-compiler-dbc6fed8c-macos-arm64.tar.gz"
+    SUM="omega-dbc6fed8c-macos-arm64.sha256"
+    PIN_BIN="omc-dbc6fed8c-macos-arm64"
   else
     echo "FAIL: unsupported host $OS/$ARCH and no OMC set" >&2
     exit 2

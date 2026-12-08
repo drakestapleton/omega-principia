@@ -31,12 +31,14 @@ shasum -a 256 -c SHA256SUMS.txt
 
 ## 3. Pinned Toolchains
 
-### Seeded Omega Compiler (`omc`)
-- **macOS Apple Silicon (`Darwin/arm64`):** `omega-compiler-1ad353af8-macos-arm64.tar.gz`  
-  Pinned binary SHA-256: `68a590c37dfb1ec37a183f0032e02db1570db299266f574f65556edfc70feb9c`
-- **Linux AArch64 (DGX Spark / Raspberry Pi 5):** `omega-compiler-3086ed3ca106-linux-aarch64.tar.gz`
-- **Linux x86_64 (native & WSL 2):** `omega-compiler-bb1f6ccb-linux-x86_64.tar.gz`
-- Verified downloads & `.sha256` manifests: `https://interplane.io/omega/downloads/` (or run `sh verify_node.sh` from the repository).
+### Seeded Omega Compiler (`omc`) — Synchronized Canonical `omega-mv` `dbc6fed8c`
+- **macOS Apple Silicon (`Darwin/arm64`):** `omega-compiler-dbc6fed8c-macos-arm64.tar.gz`  
+  Pinned binary SHA-256: `abff506006ed4b6f92312f9bcfbac644f2ba6ef9da1053ec012693a7f440377c`
+- **Linux AArch64 (DGX Spark / Raspberry Pi 5):** `omega-compiler-dbc6fed8c-linux-aarch64.tar.gz`  
+  Pinned binary SHA-256: `6ac2b1e7bd9b37f8800a0199960f9cb8170707d9fc58f51f3f00125a2d070173`
+- **Linux x86_64 (native & WSL 2):** `omega-compiler-dbc6fed8c-linux-x86_64.tar.gz`  
+  Pinned binary SHA-256: `3b145ba1d8a82453fec5b542d2ae6ed8faf744eeb1d82cf19b41186249f73fcc`
+- Verified downloads & `.sha256` manifests: https://interplane.io/omega/#downloads (in-repo pins in `TOOLCHAIN_PIN.sha256`; run `sh verify_node.sh` from the repository).
 
 ### Lean 4 Kernel
 - **Official Lean 4.36.0** (`leanprover/lean4` commit `611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9`, zero Mathlib required for standalone `proofs/*.lean` files).

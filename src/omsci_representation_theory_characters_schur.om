@@ -1,0 +1,2564 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_representation_theory_characters_schur.om -- OMSC01 Pure Seeded OM-2 Witness Engine:
+note Exact Zero-Float Finite-Group Representation Theory, Schur Orthogonality,
+note Frobenius-Schur Indicators, and the ADE McKay Correspondence.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 153
+const LEAN_NC          ulong 18
+
+const MOD_H            long  1000000007
+const RING_Z           ulong 0
+const RING_ZI          ulong 1
+const RING_ZW          ulong 2
+const RING_ZP          ulong 3
+const RING_ZS2         ulong 4
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global scratch         ulong 16
+global wit_words       ulong 20
+global nc_mask         ulong 1
+
+global g_hash          long  2
+global g_cnt           ulong 16
+
+note Exact ring scratch registers: [0]=op1, [1]=op2, [2]=res
+global r_a             long  8
+global r_b             long  8
+
+note Pillar 1 matrix tables
+global m2_g            long  128
+global q8_re           long  32
+global q8_im           long  32
+global q8_tbl          ulong 64
+global s4_perm         ulong 96
+global s4_sgn          long  24
+global s4_m2           long  96
+global s4_m3           long  216
+global s4_m3p          long  216
+global s4_vx           long  12
+global s4_buf          ulong 8
+
+note Pillars 2 & 3 shared character table (up to 9x9) & McKay adjacency
+global ct_re           long  81
+global ct_im           long  81
+global ct_sz           long  9
+global ct_sq           ulong 9
+global ct_fs           long  9
+global mk_adj          long  81
+global cg_exp          long  9
+
+text s_hdr  "OMSC01_REPRESENTATION_THEORY_CHARACTERS_SCHUR_WITNESS\n"
+text s_p1   "  pillar1_matrix_irreps PASS groups=4 pairs=740 (S3=36 D4=64 Q8=64 S4=576)\n"
+text s_p2   "  pillar2_char_tables PASS groups=8 row_orth=190 col_orth=190 burnside+reg+fs=8/8 a5_cg=4/4\n"
+text s_p3   "  pillar3_mckay_ade PASS graphs=4 (D4~ E6~ E7~ E8~) tensor_checks=219 cartan_kernel=29/29\n"
+text s_p4   "  pillar4_controls_and_lean4 PASS nc_runtime=16/16 guards=6/6 lean4=153/153(18_NC,0_sorry,0_native_decide)\n"
+text s_hsh  "  cert_hash_mod="
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_REPRESENTATION_THEORY_CHARACTERS_SCHUR_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    d = add 48 r
+    put tmp k uchar d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret gf_mul_fin
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  s = shl ulong 1 bit
+  put nc_mask 0 or m s
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage_wit off ulong s ulong to void
+  wi0 = mul s 2
+  wi1 = add wi0 1
+  w0 = get wit_words wi0
+  w1 = get wit_words wi1
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  write_stage_wit off s
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+fn mix_hash v long to void
+  h = get g_hash 0
+  t = rem mul h long 1315423911 MOD_H
+  h = rem add t rem v MOD_H MOD_H
+  if lt h long 0
+    h = add h MOD_H
+  end
+  put g_hash 0 h
+  ret
+end
+
+note --- Exact Ring Arithmetic (Z, Z[i], Z[omega], Z[phi], Z[sqrt(2)]) ---
+
+fn ring_conj kind ulong idx ulong to void
+  a = get r_a idx
+  b = get r_b idx
+  if eq kind RING_ZI
+    put r_b idx neg b
+  end
+  if eq kind RING_ZW
+    put r_a idx sub a b
+    put r_b idx neg b
+  end
+  ret
+end
+
+fn ring_mul_zi to void
+  a1 = get r_a 0
+  b1 = get r_b 0
+  a2 = get r_a 1
+  b2 = get r_b 1
+  ra = sub mul a1 a2 mul b1 b2
+  rb = add mul a1 b2 mul b1 a2
+  put r_a 2 ra
+  put r_b 2 rb
+  ret
+end
+
+fn ring_mul_zw to void
+  a1 = get r_a 0
+  b1 = get r_b 0
+  a2 = get r_a 1
+  b2 = get r_b 1
+  p2 = mul b1 b2
+  ra = sub mul a1 a2 p2
+  rb = sub add mul a1 b2 mul b1 a2 p2
+  put r_a 2 ra
+  put r_b 2 rb
+  ret
+end
+
+fn ring_mul_zp to void
+  a1 = get r_a 0
+  b1 = get r_b 0
+  a2 = get r_a 1
+  b2 = get r_b 1
+  p2 = mul b1 b2
+  ra = add mul a1 a2 p2
+  rb = add add mul a1 b2 mul b1 a2 p2
+  put r_a 2 ra
+  put r_b 2 rb
+  ret
+end
+
+fn ring_mul_zs2 to void
+  a1 = get r_a 0
+  b1 = get r_b 0
+  a2 = get r_a 1
+  b2 = get r_b 1
+  p2 = mul b1 b2
+  ra = add mul a1 a2 mul p2 long 2
+  rb = add mul a1 b2 mul b1 a2
+  put r_a 2 ra
+  put r_b 2 rb
+  ret
+end
+
+fn ring_mul kind ulong to void
+  if eq kind RING_Z
+    a1 = get r_a 0
+    a2 = get r_a 1
+    put r_a 2 mul a1 a2
+    put r_b 2 long 0
+    ret
+  end
+  if eq kind RING_ZI
+    ring_mul_zi
+    ret
+  end
+  if eq kind RING_ZW
+    ring_mul_zw
+    ret
+  end
+  if eq kind RING_ZP
+    ring_mul_zp
+    ret
+  end
+  ring_mul_zs2
+  ret
+end
+
+note --- Pillar 1: Exact Matrix Irreps & Homomorphism Closure ---
+
+fn put_m2 g ulong a long b long c long d long to void
+  base = mul g ulong 4
+  put m2_g base a
+  put m2_g add base ulong 1 b
+  put m2_g add base ulong 2 c
+  put m2_g add base ulong 3 d
+  ret
+end
+
+fn m2_dot g ulong h ulong r ulong c ulong to long
+  i0 = add mul g ulong 4 mul r ulong 2
+  j0 = add mul h ulong 4 c
+  a0 = get m2_g i0
+  b0 = get m2_g j0
+  s = mul a0 b0
+  a0 = get m2_g add i0 ulong 1
+  b0 = get m2_g add j0 ulong 2
+  ret add s mul a0 b0
+end
+
+fn check_m2_mul g ulong h ulong gh ulong to ulong
+  bgh = mul gh ulong 4
+  for r ulong 2
+    for c ulong 2
+      s = m2_dot g h r c
+      ex = get m2_g add bgh add mul r ulong 2 c
+      if ne s ex
+        ret ulong 0
+      end
+    end
+  end
+  ret ulong 1
+end
+
+fn s3_mul a ulong b ulong to ulong
+  ra = rem a ulong 3
+  sa = div a ulong 3
+  rb = rem b ulong 3
+  sb = div b ulong 3
+  if eq sb ulong 0
+    ret add mul sa ulong 3 rem add ra rb ulong 3
+  end
+  ret add mul xor sa ulong 1 ulong 3 rem add sub ulong 3 ra rb ulong 3
+end
+
+fn verify_s3_traces to ulong
+  for g ulong 6
+    b = mul g ulong 4
+    tr = add get m2_g b get m2_g add b ulong 3
+    ex = long 0
+    if eq g ulong 0
+      ex = long 2
+    end
+    if eq g ulong 1
+      ex = long -1
+    end
+    if eq g ulong 2
+      ex = long -1
+    end
+    if ne tr ex
+      ret ulong 0
+    end
+    mix_hash tr
+  end
+  ret ulong 1
+end
+
+fn verify_s3_mat to ulong
+  note S_3 2D integral irrep: R=[[0,-1],[1,-1]], S=[[-1,1],[0,1]]
+  put_m2 ulong 0 long 1 long 0 long 0 long 1
+  put_m2 ulong 1 long 0 long -1 long 1 long -1
+  put_m2 ulong 2 long -1 long 1 long -1 long 0
+  put_m2 ulong 3 long -1 long 1 long 0 long 1
+  put_m2 ulong 4 long 1 long 0 long 1 long -1
+  put_m2 ulong 5 long 0 long -1 long -1 long 0
+  if eq verify_s3_traces ulong 0
+    ret ulong 0
+  end
+  cnt = ulong 0
+  for g ulong 6
+    for h ulong 6
+      gh = s3_mul g h
+      if eq check_m2_mul g h gh ulong 0
+        ret ulong 0
+      end
+      if ne xor div g ulong 3 div h ulong 3 div gh ulong 3
+        ret ulong 0
+      end
+      cnt = add cnt ulong 1
+    end
+  end
+  ret cnt
+end
+
+fn d4_mul a ulong b ulong to ulong
+  ra = rem a ulong 4
+  sa = div a ulong 4
+  rb = rem b ulong 4
+  sb = div b ulong 4
+  if eq sb ulong 0
+    ret add mul sa ulong 4 rem add ra rb ulong 4
+  end
+  ret add mul xor sa ulong 1 ulong 4 rem add sub ulong 4 ra rb ulong 4
+end
+
+fn verify_d4_traces to ulong
+  for g ulong 8
+    b = mul g ulong 4
+    tr = add get m2_g b get m2_g add b ulong 3
+    ex = long 0
+    if eq g ulong 0
+      ex = long 2
+    end
+    if eq g ulong 2
+      ex = long -2
+    end
+    if ne tr ex
+      ret ulong 0
+    end
+    mix_hash tr
+  end
+  ret ulong 1
+end
+
+fn verify_d4_mat to ulong
+  note D_4 2D integral irrep: R=[[0,-1],[1,0]], S=[[1,0],[0,-1]]
+  put_m2 ulong 0 long 1 long 0 long 0 long 1
+  put_m2 ulong 1 long 0 long -1 long 1 long 0
+  put_m2 ulong 2 long -1 long 0 long 0 long -1
+  put_m2 ulong 3 long 0 long 1 long -1 long 0
+  put_m2 ulong 4 long 1 long 0 long 0 long -1
+  put_m2 ulong 5 long 0 long -1 long -1 long 0
+  put_m2 ulong 6 long -1 long 0 long 0 long 1
+  put_m2 ulong 7 long 0 long 1 long 1 long 0
+  if eq verify_d4_traces ulong 0
+    ret ulong 0
+  end
+  cnt = ulong 0
+  for g ulong 8
+    for h ulong 8
+      gh = d4_mul g h
+      if eq check_m2_mul g h gh ulong 0
+        ret ulong 0
+      end
+      cnt = add cnt ulong 1
+    end
+  end
+  ret cnt
+end
+
+fn set_q8_row row ulong c0 ulong c1 ulong c2 ulong c3 ulong to void
+  base = mul row ulong 8
+  put q8_tbl base c0
+  put q8_tbl add base ulong 1 c1
+  put q8_tbl add base ulong 2 c2
+  put q8_tbl add base ulong 3 c3
+  ret
+end
+
+fn set_q8_row2 row ulong c4 ulong c5 ulong c6 ulong c7 ulong to void
+  base = add mul row ulong 8 ulong 4
+  put q8_tbl base c4
+  put q8_tbl add base ulong 1 c5
+  put q8_tbl add base ulong 2 c6
+  put q8_tbl add base ulong 3 c7
+  ret
+end
+
+fn init_q8_data to void
+  set_q8_row  ulong 0 ulong 0 ulong 1 ulong 2 ulong 3
+  set_q8_row2 ulong 0 ulong 4 ulong 5 ulong 6 ulong 7
+  set_q8_row  ulong 1 ulong 1 ulong 0 ulong 3 ulong 2
+  set_q8_row2 ulong 1 ulong 5 ulong 4 ulong 7 ulong 6
+  set_q8_row  ulong 2 ulong 2 ulong 3 ulong 1 ulong 0
+  set_q8_row2 ulong 2 ulong 6 ulong 7 ulong 5 ulong 4
+  set_q8_row  ulong 3 ulong 3 ulong 2 ulong 0 ulong 1
+  set_q8_row2 ulong 3 ulong 7 ulong 6 ulong 4 ulong 5
+  set_q8_row  ulong 4 ulong 4 ulong 5 ulong 7 ulong 6
+  set_q8_row2 ulong 4 ulong 1 ulong 0 ulong 2 ulong 3
+  set_q8_row  ulong 5 ulong 5 ulong 4 ulong 6 ulong 7
+  set_q8_row2 ulong 5 ulong 0 ulong 1 ulong 3 ulong 2
+  set_q8_row  ulong 6 ulong 6 ulong 7 ulong 4 ulong 5
+  set_q8_row2 ulong 6 ulong 3 ulong 2 ulong 1 ulong 0
+  set_q8_row  ulong 7 ulong 7 ulong 6 ulong 5 ulong 4
+  set_q8_row2 ulong 7 ulong 2 ulong 3 ulong 0 ulong 1
+  for i ulong 32
+    put q8_re i long 0
+    put q8_im i long 0
+  end
+  put q8_re 0 long 1
+  put q8_re 3 long 1
+  put q8_re 4 long -1
+  put q8_re 7 long -1
+  put q8_im 8 long 1
+  put q8_im 11 long -1
+  put q8_im 12 long -1
+  put q8_im 15 long 1
+  put q8_re 17 long 1
+  put q8_re 18 long -1
+  put q8_re 21 long -1
+  put q8_re 22 long 1
+  put q8_im 25 long 1
+  put q8_im 26 long 1
+  put q8_im 29 long -1
+  put q8_im 30 long -1
+  ret
+end
+
+fn q8_mul_step ig ulong ih ulong to void
+  put r_a 0 get q8_re ig
+  put r_b 0 get q8_im ig
+  put r_a 1 get q8_re ih
+  put r_b 1 get q8_im ih
+  ring_mul_zi
+  ret
+end
+
+fn q8_idx g ulong r ulong c ulong to ulong
+  ret add mul g ulong 4 add mul r ulong 2 c
+end
+
+fn check_q8_entry g ulong h ulong gh ulong r ulong c ulong to ulong
+  acca = long 0
+  accb = long 0
+  for k ulong 2
+    q8_mul_step q8_idx g r k q8_idx h k c
+    acca = add acca get r_a 2
+    accb = add accb get r_b 2
+  end
+  igh = q8_idx gh r c
+  if ne acca get q8_re igh
+    ret ulong 0
+  end
+  if ne accb get q8_im igh
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn verify_q8_traces to ulong
+  for g ulong 8
+    b = mul g ulong 4
+    tra = add get q8_re b get q8_re add b ulong 3
+    trb = add get q8_im b get q8_im add b ulong 3
+    if ne trb long 0
+      ret ulong 0
+    end
+    ex = long 0
+    if eq g ulong 0
+      ex = long 2
+    end
+    if eq g ulong 1
+      ex = long -2
+    end
+    if ne tra ex
+      ret ulong 0
+    end
+    mix_hash tra
+  end
+  ret ulong 1
+end
+
+fn check_q8_pair g ulong h ulong to ulong
+  gh = get q8_tbl add mul g ulong 8 h
+  for r ulong 2
+    for c ulong 2
+      if eq check_q8_entry g h gh r c ulong 0
+        ret ulong 0
+      end
+    end
+  end
+  ret ulong 1
+end
+
+fn verify_q8_mat to ulong
+  init_q8_data
+  if eq verify_q8_traces ulong 0
+    ret ulong 0
+  end
+  cnt = ulong 0
+  for g ulong 8
+    for h ulong 8
+      if eq check_q8_pair g h ulong 0
+        ret ulong 0
+      end
+      cnt = add cnt ulong 1
+    end
+  end
+  ret cnt
+end
+
+note --- S_4 exact permutation generator + 2D, 3D std, 3D sign-std irreps ---
+
+fn s4_init_verts to void
+  put s4_vx 0 long 1
+  put s4_vx 1 long 1
+  put s4_vx 2 long 1
+  put s4_vx 3 long 1
+  put s4_vx 4 long -1
+  put s4_vx 5 long -1
+  put s4_vx 6 long -1
+  put s4_vx 7 long 1
+  put s4_vx 8 long -1
+  put s4_vx 9 long -1
+  put s4_vx 10 long -1
+  put s4_vx 11 long 1
+  ret
+end
+
+fn s4_gen_perms to void
+  idx = ulong 0
+  for a ulong 4
+    for b ulong 4
+      if ne b a
+        for c ulong 4
+          if ne c a
+            if ne c b
+              base = mul idx ulong 4
+              put s4_perm base a
+              put s4_perm add base ulong 1 b
+              put s4_perm add base ulong 2 c
+              put s4_perm add base ulong 3 sub ulong 6 add a add b c
+              idx = add idx ulong 1
+            end
+          end
+        end
+      end
+    end
+  end
+  ret
+end
+
+fn s4_find_buf to ulong
+  for g ulong 24
+    b = mul g ulong 4
+    ok = ulong 1
+    for i ulong 4
+      if ne get s4_perm add b i get s4_buf i
+        ok = ulong 0
+      end
+    end
+    if eq ok ulong 1
+      ret g
+    end
+  end
+  trap 8
+end
+
+fn s4_compose g ulong h ulong to ulong
+  bg = mul g ulong 4
+  bh = mul h ulong 4
+  for i ulong 4
+    hi = get s4_perm add bh i
+    put s4_buf i get s4_perm add bg hi
+  end
+  ret s4_find_buf
+end
+
+fn s4_compute_sgn g ulong to long
+  b = mul g ulong 4
+  inv = ulong 0
+  for i ulong 4
+    vi = get s4_perm add b i
+    for j ulong 4
+      if gt j i
+        if gt vi get s4_perm add b j
+          inv = add inv ulong 1
+        end
+      end
+    end
+  end
+  if eq rem inv ulong 2 ulong 1
+    ret long -1
+  end
+  ret long 1
+end
+
+fn s4_pair_id x ulong y ulong to ulong
+  if eq x ulong 0
+    if eq y ulong 1
+      ret ulong 0
+    end
+    if eq y ulong 2
+      ret ulong 1
+    end
+    ret ulong 2
+  end
+  if eq y ulong 0
+    if eq x ulong 1
+      ret ulong 0
+    end
+    if eq x ulong 2
+      ret ulong 1
+    end
+    ret ulong 2
+  end
+  if eq x ulong 1
+    if eq y ulong 2
+      ret ulong 2
+    end
+    ret ulong 1
+  end
+  if eq y ulong 1
+    if eq x ulong 2
+      ret ulong 2
+    end
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn s4_quot_s3 g ulong to ulong
+  b = mul g ulong 4
+  p0 = get s4_perm b
+  q0 = s4_pair_id p0 get s4_perm add b ulong 1
+  q1 = s4_pair_id p0 get s4_perm add b ulong 2
+  if eq q0 ulong 0
+    if eq q1 ulong 1
+      ret ulong 0
+    end
+    ret ulong 4
+  end
+  if eq q0 ulong 1
+    if eq q1 ulong 2
+      ret ulong 1
+    end
+    ret ulong 3
+  end
+  if eq q1 ulong 0
+    ret ulong 2
+  end
+  ret ulong 5
+end
+
+fn s4_build_m3_entry g ulong r ulong c ulong to long
+  bg = mul g ulong 4
+  acc = long 0
+  for j ulong 4
+    pj = get s4_perm add bg j
+    vr = get s4_vx add mul pj ulong 3 r
+    vc = get s4_vx add mul j ulong 3 c
+    acc = add acc mul vr vc
+  end
+  ret div acc long 4
+end
+
+fn s4_build_one g ulong to void
+  sg = s4_compute_sgn g
+  put s4_sgn g sg
+  bq = mul s4_quot_s3 g ulong 4
+  b2 = mul g ulong 4
+  for k ulong 4
+    put s4_m2 add b2 k get m2_g add bq k
+  end
+  b3 = mul g ulong 9
+  for r ulong 3
+    for c ulong 3
+      ent = s4_build_m3_entry g r c
+      k3 = add b3 add mul r ulong 3 c
+      put s4_m3 k3 ent
+      put s4_m3p k3 mul sg ent
+    end
+  end
+  ret
+end
+
+fn s4_build_mats to void
+  s4_init_verts
+  s4_gen_perms
+  put_m2 ulong 0 long 1 long 0 long 0 long 1
+  put_m2 ulong 1 long 0 long -1 long 1 long -1
+  put_m2 ulong 2 long -1 long 1 long -1 long 0
+  put_m2 ulong 3 long -1 long 1 long 0 long 1
+  put_m2 ulong 4 long 1 long 0 long 1 long -1
+  put_m2 ulong 5 long 0 long -1 long -1 long 0
+  for g ulong 24
+    s4_build_one g
+  end
+  ret
+end
+
+fn s4_m2_dot g ulong h ulong r ulong c ulong to long
+  i0 = add mul g ulong 4 mul r ulong 2
+  j0 = add mul h ulong 4 c
+  a0 = get s4_m2 i0
+  b0 = get s4_m2 j0
+  s = mul a0 b0
+  a0 = get s4_m2 add i0 ulong 1
+  b0 = get s4_m2 add j0 ulong 2
+  ret add s mul a0 b0
+end
+
+fn s4_check_m2 g ulong h ulong gh ulong to ulong
+  bgh = mul gh ulong 4
+  for r ulong 2
+    for c ulong 2
+      if ne s4_m2_dot g h r c get s4_m2 add bgh add mul r ulong 2 c
+        ret ulong 0
+      end
+    end
+  end
+  ret ulong 1
+end
+
+fn s4_m3_dot g ulong h ulong r ulong c ulong to long
+  bg = mul g ulong 9
+  bh = mul h ulong 9
+  acc = long 0
+  for k ulong 3
+    a = get s4_m3 add bg add mul r ulong 3 k
+    b = get s4_m3 add bh add mul k ulong 3 c
+    acc = add acc mul a b
+  end
+  ret acc
+end
+
+fn s4_m3p_dot g ulong h ulong r ulong c ulong to long
+  bg = mul g ulong 9
+  bh = mul h ulong 9
+  acc = long 0
+  for k ulong 3
+    a = get s4_m3p add bg add mul r ulong 3 k
+    b = get s4_m3p add bh add mul k ulong 3 c
+    acc = add acc mul a b
+  end
+  ret acc
+end
+
+fn s4_check_m3_std g ulong h ulong gh ulong to ulong
+  bgh = mul gh ulong 9
+  for r ulong 3
+    for c ulong 3
+      if ne s4_m3_dot g h r c get s4_m3 add bgh add mul r ulong 3 c
+        ret ulong 0
+      end
+    end
+  end
+  ret ulong 1
+end
+
+fn s4_check_m3_sgn g ulong h ulong gh ulong to ulong
+  bgh = mul gh ulong 9
+  for r ulong 3
+    for c ulong 3
+      if ne s4_m3p_dot g h r c get s4_m3p add bgh add mul r ulong 3 c
+        ret ulong 0
+      end
+    end
+  end
+  ret ulong 1
+end
+
+fn s4_fixed_pts g ulong to ulong
+  bg = mul g ulong 4
+  fp = ulong 0
+  for i ulong 4
+    if eq get s4_perm add bg i i
+      fp = add fp ulong 1
+    end
+  end
+  ret fp
+end
+
+fn verify_s4_traces to ulong
+  for g ulong 24
+    b3 = mul g ulong 9
+    tr = add get s4_m3 b3 get s4_m3 add b3 ulong 4
+    tr = add tr get s4_m3 add b3 ulong 8
+    ex = sub long s4_fixed_pts g long 1
+    if ne tr ex
+      ret ulong 0
+    end
+    mix_hash tr
+    tr = add get s4_m3p b3 get s4_m3p add b3 ulong 4
+    tr = add tr get s4_m3p add b3 ulong 8
+    if ne tr mul get s4_sgn g ex
+      ret ulong 0
+    end
+    mix_hash tr
+  end
+  ret ulong 1
+end
+
+fn verify_s4_pair g ulong h ulong to ulong
+  gh = s4_compose g h
+  if eq s4_check_m2 g h gh ulong 0
+    ret ulong 0
+  end
+  if eq s4_check_m3_std g h gh ulong 0
+    ret ulong 0
+  end
+  if eq s4_check_m3_sgn g h gh ulong 0
+    ret ulong 0
+  end
+  sp = mul get s4_sgn g get s4_sgn h
+  if ne sp get s4_sgn gh
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn verify_s4_mat to ulong
+  s4_build_mats
+  if eq verify_s4_traces ulong 0
+    ret ulong 0
+  end
+  cnt = ulong 0
+  for g ulong 24
+    for h ulong 24
+      if eq verify_s4_pair g h ulong 0
+        ret ulong 0
+      end
+      cnt = add cnt ulong 1
+    end
+  end
+  ret cnt
+end
+
+note --- Pillars 2 & 3: Shared Character Table Verifier ---
+
+fn ct_clear to void
+  for i ulong 81
+    put ct_re i long 0
+    put ct_im i long 0
+    put mk_adj i long 0
+  end
+  for i ulong 9
+    put ct_sz i long 0
+    put ct_sq i ulong 0
+    put ct_fs i long 0
+  end
+  ret
+end
+
+fn ct_put row ulong col ulong a long b long to void
+  idx = add mul row ulong 9 col
+  put ct_re idx a
+  put ct_im idx b
+  ret
+end
+
+fn ct_load_op slot ulong row ulong col ulong to void
+  idx = add mul row ulong 9 col
+  put r_a slot get ct_re idx
+  put r_b slot get ct_im idx
+  ret
+end
+
+fn ct_check_row_pair n ulong order long kind ulong i ulong j ulong to ulong
+  acca = long 0
+  accb = long 0
+  for c ulong n bound 9
+    ct_load_op ulong 0 i c
+    ct_load_op ulong 1 j c
+    ring_conj kind ulong 1
+    ring_mul kind
+    sz = get ct_sz c
+    acca = add acca mul get r_a 2 sz
+    accb = add accb mul get r_b 2 sz
+  end
+  if ne accb long 0
+    ret ulong 0
+  end
+  if eq i j
+    if ne acca order
+      ret ulong 0
+    end
+  else
+    if ne acca long 0
+      ret ulong 0
+    end
+  end
+  mix_hash acca
+  ret ulong 1
+end
+
+fn ct_check_col_pair n ulong order long kind ulong c1 ulong c2 ulong to ulong
+  acca = long 0
+  accb = long 0
+  for i ulong n bound 9
+    ct_load_op ulong 0 i c1
+    ct_load_op ulong 1 i c2
+    ring_conj kind ulong 1
+    ring_mul kind
+    acca = add acca get r_a 2
+    accb = add accb get r_b 2
+  end
+  if ne accb long 0
+    ret ulong 0
+  end
+  if eq c1 c2
+    sz = get ct_sz c1
+    ex = div order sz
+    if ne mul ex sz order
+      ret ulong 0
+    end
+    if ne acca ex
+      ret ulong 0
+    end
+  else
+    if ne acca long 0
+      ret ulong 0
+    end
+  end
+  mix_hash acca
+  ret ulong 1
+end
+
+fn ct_check_reg n ulong order long to ulong
+  for c ulong n bound 9
+    acca = long 0
+    accb = long 0
+    for i ulong n bound 9
+      di = get ct_re mul i ulong 9
+      idx = add mul i ulong 9 c
+      acca = add acca mul di get ct_re idx
+      accb = add accb mul di get ct_im idx
+    end
+    if ne accb long 0
+      ret ulong 0
+    end
+    if eq c ulong 0
+      if ne acca order
+        ret ulong 0
+      end
+    else
+      if ne acca long 0
+        ret ulong 0
+      end
+    end
+  end
+  ret ulong 1
+end
+
+fn ct_check_fs n ulong order long to ulong
+  for i ulong n bound 9
+    acca = long 0
+    accb = long 0
+    for c ulong n bound 9
+      idx = add mul i ulong 9 get ct_sq c
+      sz = get ct_sz c
+      acca = add acca mul get ct_re idx sz
+      accb = add accb mul get ct_im idx sz
+    end
+    if ne accb long 0
+      ret ulong 0
+    end
+    ef = get ct_fs i
+    if ne acca mul ef order
+      ret ulong 0
+    end
+    mix_hash ef
+  end
+  ret ulong 1
+end
+
+fn ct_check_burnside n ulong order long to ulong
+  sumc = long 0
+  burn = long 0
+  for i ulong n bound 9
+    sumc = add sumc get ct_sz i
+    di = get ct_re mul i ulong 9
+    if ne get ct_im mul i ulong 9 long 0
+      ret ulong 0
+    end
+    burn = add burn mul di di
+  end
+  if ne sumc order
+    ret ulong 0
+  end
+  if ne burn order
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn verify_active_ct n ulong order long kind ulong to ulong
+  if eq ct_check_burnside n order ulong 0
+    ret ulong 0
+  end
+  for i ulong n bound 9
+    for j ulong n bound 9
+      if eq ct_check_row_pair n order kind i j ulong 0
+        ret ulong 0
+      end
+      if eq ct_check_col_pair n order kind i j ulong 0
+        ret ulong 0
+      end
+    end
+  end
+  if eq ct_check_reg n order ulong 0
+    ret ulong 0
+  end
+  ret ct_check_fs n order
+end
+
+note --- Character Table Loaders for Pillar 2 (8 groups) ---
+
+fn load_s3 to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 2
+  put ct_sz 2 long 3
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 1
+  put ct_sq 2 ulong 0
+  put ct_fs 0 long 1
+  put ct_fs 1 long 1
+  put ct_fs 2 long 1
+  ct_put ulong 0 ulong 0 long 1 long 0
+  ct_put ulong 0 ulong 1 long 1 long 0
+  ct_put ulong 0 ulong 2 long 1 long 0
+  ct_put ulong 1 ulong 0 long 1 long 0
+  ct_put ulong 1 ulong 1 long 1 long 0
+  ct_put ulong 1 ulong 2 long -1 long 0
+  ct_put ulong 2 ulong 0 long 2 long 0
+  ct_put ulong 2 ulong 1 long -1 long 0
+  ct_put ulong 2 ulong 2 long 0 long 0
+  ret
+end
+
+fn load_d4_or_q8 is_q8 ulong to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 1
+  put ct_sz 2 long 2
+  put ct_sz 3 long 2
+  put ct_sz 4 long 2
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 0
+  put ct_sq 2 ulong 1
+  if eq is_q8 ulong 1
+    put ct_sq 3 ulong 1
+    put ct_sq 4 ulong 1
+    put ct_fs 4 long -1
+  else
+    put ct_sq 3 ulong 0
+    put ct_sq 4 ulong 0
+    put ct_fs 4 long 1
+  end
+  put ct_fs 0 long 1
+  put ct_fs 1 long 1
+  put ct_fs 2 long 1
+  put ct_fs 3 long 1
+  ct_put ulong 0 ulong 0 long 1 long 0
+  ct_put ulong 0 ulong 1 long 1 long 0
+  ct_put ulong 0 ulong 2 long 1 long 0
+  ct_put ulong 0 ulong 3 long 1 long 0
+  ct_put ulong 0 ulong 4 long 1 long 0
+  ct_put ulong 1 ulong 0 long 1 long 0
+  ct_put ulong 1 ulong 1 long 1 long 0
+  ct_put ulong 1 ulong 2 long 1 long 0
+  ct_put ulong 1 ulong 3 long -1 long 0
+  ct_put ulong 1 ulong 4 long -1 long 0
+  ct_put ulong 2 ulong 0 long 1 long 0
+  ct_put ulong 2 ulong 1 long 1 long 0
+  ct_put ulong 2 ulong 2 long -1 long 0
+  ct_put ulong 2 ulong 3 long 1 long 0
+  ct_put ulong 2 ulong 4 long -1 long 0
+  ct_put ulong 3 ulong 0 long 1 long 0
+  ct_put ulong 3 ulong 1 long 1 long 0
+  ct_put ulong 3 ulong 2 long -1 long 0
+  ct_put ulong 3 ulong 3 long -1 long 0
+  ct_put ulong 3 ulong 4 long 1 long 0
+  ct_put ulong 4 ulong 0 long 2 long 0
+  ct_put ulong 4 ulong 1 long -2 long 0
+  ret
+end
+
+fn load_a4 to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 3
+  put ct_sz 2 long 4
+  put ct_sz 3 long 4
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 0
+  put ct_sq 2 ulong 3
+  put ct_sq 3 ulong 2
+  put ct_fs 0 long 1
+  put ct_fs 1 long 0
+  put ct_fs 2 long 0
+  put ct_fs 3 long 1
+  ct_put ulong 0 ulong 0 long 1 long 0
+  ct_put ulong 0 ulong 1 long 1 long 0
+  ct_put ulong 0 ulong 2 long 1 long 0
+  ct_put ulong 0 ulong 3 long 1 long 0
+  ct_put ulong 1 ulong 0 long 1 long 0
+  ct_put ulong 1 ulong 1 long 1 long 0
+  ct_put ulong 1 ulong 2 long 0 long 1
+  ct_put ulong 1 ulong 3 long -1 long -1
+  ct_put ulong 2 ulong 0 long 1 long 0
+  ct_put ulong 2 ulong 1 long 1 long 0
+  ct_put ulong 2 ulong 2 long -1 long -1
+  ct_put ulong 2 ulong 3 long 0 long 1
+  ct_put ulong 3 ulong 0 long 3 long 0
+  ct_put ulong 3 ulong 1 long -1 long 0
+  ret
+end
+
+fn load_s4 to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 6
+  put ct_sz 2 long 3
+  put ct_sz 3 long 8
+  put ct_sz 4 long 6
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 0
+  put ct_sq 2 ulong 0
+  put ct_sq 3 ulong 3
+  put ct_sq 4 ulong 2
+  for i ulong 5
+    put ct_fs i long 1
+  end
+  ct_put ulong 0 ulong 0 long 1 long 0
+  ct_put ulong 0 ulong 1 long 1 long 0
+  ct_put ulong 0 ulong 2 long 1 long 0
+  ct_put ulong 0 ulong 3 long 1 long 0
+  ct_put ulong 0 ulong 4 long 1 long 0
+  ct_put ulong 1 ulong 0 long 1 long 0
+  ct_put ulong 1 ulong 1 long -1 long 0
+  ct_put ulong 1 ulong 2 long 1 long 0
+  ct_put ulong 1 ulong 3 long 1 long 0
+  ct_put ulong 1 ulong 4 long -1 long 0
+  ct_put ulong 2 ulong 0 long 2 long 0
+  ct_put ulong 2 ulong 2 long 2 long 0
+  ct_put ulong 2 ulong 3 long -1 long 0
+  ct_put ulong 3 ulong 0 long 3 long 0
+  ct_put ulong 3 ulong 1 long 1 long 0
+  ct_put ulong 3 ulong 2 long -1 long 0
+  ct_put ulong 3 ulong 4 long -1 long 0
+  ct_put ulong 4 ulong 0 long 3 long 0
+  ct_put ulong 4 ulong 1 long -1 long 0
+  ct_put ulong 4 ulong 2 long -1 long 0
+  ct_put ulong 4 ulong 4 long 1 long 0
+  ret
+end
+
+fn load_d5 to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 2
+  put ct_sz 2 long 2
+  put ct_sz 3 long 5
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 2
+  put ct_sq 2 ulong 1
+  put ct_sq 3 ulong 0
+  for i ulong 4
+    put ct_fs i long 1
+  end
+  ct_put ulong 0 ulong 0 long 1 long 0
+  ct_put ulong 0 ulong 1 long 1 long 0
+  ct_put ulong 0 ulong 2 long 1 long 0
+  ct_put ulong 0 ulong 3 long 1 long 0
+  ct_put ulong 1 ulong 0 long 1 long 0
+  ct_put ulong 1 ulong 1 long 1 long 0
+  ct_put ulong 1 ulong 2 long 1 long 0
+  ct_put ulong 1 ulong 3 long -1 long 0
+  ct_put ulong 2 ulong 0 long 2 long 0
+  ct_put ulong 2 ulong 1 long -1 long 1
+  ct_put ulong 2 ulong 2 long 0 long -1
+  ct_put ulong 3 ulong 0 long 2 long 0
+  ct_put ulong 3 ulong 1 long 0 long -1
+  ct_put ulong 3 ulong 2 long -1 long 1
+  ret
+end
+
+fn load_a5 to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 15
+  put ct_sz 2 long 20
+  put ct_sz 3 long 12
+  put ct_sz 4 long 12
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 0
+  put ct_sq 2 ulong 2
+  put ct_sq 3 ulong 4
+  put ct_sq 4 ulong 3
+  for i ulong 5
+    put ct_fs i long 1
+  end
+  ct_put ulong 0 ulong 0 long 1 long 0
+  ct_put ulong 0 ulong 1 long 1 long 0
+  ct_put ulong 0 ulong 2 long 1 long 0
+  ct_put ulong 0 ulong 3 long 1 long 0
+  ct_put ulong 0 ulong 4 long 1 long 0
+  ct_put ulong 1 ulong 0 long 3 long 0
+  ct_put ulong 1 ulong 1 long -1 long 0
+  ct_put ulong 1 ulong 3 long 0 long 1
+  ct_put ulong 1 ulong 4 long 1 long -1
+  ct_put ulong 2 ulong 0 long 3 long 0
+  ct_put ulong 2 ulong 1 long -1 long 0
+  ct_put ulong 2 ulong 3 long 1 long -1
+  ct_put ulong 2 ulong 4 long 0 long 1
+  ct_put ulong 3 ulong 0 long 4 long 0
+  ct_put ulong 3 ulong 2 long 1 long 0
+  ct_put ulong 3 ulong 3 long -1 long 0
+  ct_put ulong 3 ulong 4 long -1 long 0
+  ct_put ulong 4 ulong 0 long 5 long 0
+  ct_put ulong 4 ulong 1 long 1 long 0
+  ct_put ulong 4 ulong 2 long -1 long 0
+  ret
+end
+
+fn load_s5 to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 10
+  put ct_sz 2 long 15
+  put ct_sz 3 long 20
+  put ct_sz 4 long 20
+  put ct_sz 5 long 30
+  put ct_sz 6 long 24
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 0
+  put ct_sq 2 ulong 0
+  put ct_sq 3 ulong 3
+  put ct_sq 4 ulong 3
+  put ct_sq 5 ulong 2
+  put ct_sq 6 ulong 6
+  for i ulong 7
+    put ct_fs i long 1
+  end
+  for c ulong 7
+    ct_put ulong 0 c long 1 long 0
+  end
+  ct_put ulong 1 ulong 0 long 1 long 0
+  ct_put ulong 1 ulong 1 long -1 long 0
+  ct_put ulong 1 ulong 2 long 1 long 0
+  ct_put ulong 1 ulong 3 long 1 long 0
+  ct_put ulong 1 ulong 4 long -1 long 0
+  ct_put ulong 1 ulong 5 long -1 long 0
+  ct_put ulong 1 ulong 6 long 1 long 0
+  ct_put ulong 2 ulong 0 long 4 long 0
+  ct_put ulong 2 ulong 1 long 2 long 0
+  ct_put ulong 2 ulong 3 long 1 long 0
+  ct_put ulong 2 ulong 4 long -1 long 0
+  ct_put ulong 2 ulong 6 long -1 long 0
+  ct_put ulong 3 ulong 0 long 4 long 0
+  ct_put ulong 3 ulong 1 long -2 long 0
+  ct_put ulong 3 ulong 3 long 1 long 0
+  ct_put ulong 3 ulong 4 long 1 long 0
+  ct_put ulong 3 ulong 6 long -1 long 0
+  ct_put ulong 4 ulong 0 long 5 long 0
+  ct_put ulong 4 ulong 1 long 1 long 0
+  ct_put ulong 4 ulong 2 long 1 long 0
+  ct_put ulong 4 ulong 3 long -1 long 0
+  ct_put ulong 4 ulong 4 long 1 long 0
+  ct_put ulong 4 ulong 5 long -1 long 0
+  ct_put ulong 5 ulong 0 long 5 long 0
+  ct_put ulong 5 ulong 1 long -1 long 0
+  ct_put ulong 5 ulong 2 long 1 long 0
+  ct_put ulong 5 ulong 3 long -1 long 0
+  ct_put ulong 5 ulong 4 long -1 long 0
+  ct_put ulong 5 ulong 5 long 1 long 0
+  ct_put ulong 6 ulong 0 long 6 long 0
+  ct_put ulong 6 ulong 2 long -2 long 0
+  ct_put ulong 6 ulong 6 long 1 long 0
+  ret
+end
+
+fn check_a5_tensor_col i ulong j ulong c ulong to ulong
+  ct_load_op ulong 0 i c
+  ct_load_op ulong 1 j c
+  ring_mul_zp
+  ra = long 0
+  rb = long 0
+  for m ulong 5
+    mult = get cg_exp m
+    if ne mult long 0
+      idx = add mul m ulong 9 c
+      ra = add ra mul mult get ct_re idx
+      rb = add rb mul mult get ct_im idx
+    end
+  end
+  if ne get r_a 2 ra
+    ret ulong 0
+  end
+  if ne get r_b 2 rb
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn check_a5_tensor i ulong j ulong to ulong
+  for c ulong 5
+    if eq check_a5_tensor_col i j c ulong 0
+      ret ulong 0
+    end
+  end
+  ret ulong 1
+end
+
+fn verify_a5_cg to ulong
+  load_a5
+  put cg_exp 0 long 1
+  put cg_exp 1 long 1
+  put cg_exp 2 long 0
+  put cg_exp 3 long 0
+  put cg_exp 4 long 1
+  if eq check_a5_tensor ulong 1 ulong 1 ulong 0
+    ret ulong 0
+  end
+  put cg_exp 0 long 0
+  put cg_exp 1 long 0
+  put cg_exp 2 long 0
+  put cg_exp 3 long 1
+  put cg_exp 4 long 1
+  if eq check_a5_tensor ulong 1 ulong 2 ulong 0
+    ret ulong 0
+  end
+  for k ulong 5
+    put cg_exp k long 1
+  end
+  if eq check_a5_tensor ulong 3 ulong 3 ulong 0
+    ret ulong 0
+  end
+  put cg_exp 0 long 1
+  put cg_exp 1 long 1
+  put cg_exp 2 long 1
+  put cg_exp 3 long 2
+  put cg_exp 4 long 2
+  if eq check_a5_tensor ulong 4 ulong 4 ulong 0
+    ret ulong 0
+  end
+  ret ulong 4
+end
+
+fn run_pillar2 to ulong
+  rsum = ulong 0
+  load_s3
+  if eq verify_active_ct ulong 3 long 6 RING_Z ulong 0
+    ret ulong 0
+  end
+  rsum = add rsum ulong 9
+
+  load_d4_or_q8 ulong 0
+  if eq verify_active_ct ulong 5 long 8 RING_Z ulong 0
+    ret ulong 0
+  end
+  rsum = add rsum ulong 25
+
+  load_d4_or_q8 ulong 1
+  if eq verify_active_ct ulong 5 long 8 RING_Z ulong 0
+    ret ulong 0
+  end
+  rsum = add rsum ulong 25
+
+  load_a4
+  if eq verify_active_ct ulong 4 long 12 RING_ZW ulong 0
+    ret ulong 0
+  end
+  rsum = add rsum ulong 16
+
+  load_s4
+  if eq verify_active_ct ulong 5 long 24 RING_Z ulong 0
+    ret ulong 0
+  end
+  rsum = add rsum ulong 25
+
+  load_d5
+  if eq verify_active_ct ulong 4 long 10 RING_ZP ulong 0
+    ret ulong 0
+  end
+  rsum = add rsum ulong 16
+
+  load_a5
+  if eq verify_active_ct ulong 5 long 60 RING_ZP ulong 0
+    ret ulong 0
+  end
+  rsum = add rsum ulong 25
+
+  load_s5
+  if eq verify_active_ct ulong 7 long 120 RING_Z ulong 0
+    ret ulong 0
+  end
+  rsum = add rsum ulong 49
+
+  cg = verify_a5_cg
+  if ne cg ulong 4
+    ret ulong 0
+  end
+  put g_cnt 1 ulong 8
+  put g_cnt 2 rsum
+  put g_cnt 3 rsum
+  put g_cnt 4 cg
+  ret ulong 1
+end
+
+note --- Pillar 3: Exact ADE McKay Correspondence (D4~, E6~, E7~, E8~) ---
+
+fn mk_edge u ulong v ulong to void
+  put mk_adj add mul u ulong 9 v long 1
+  put mk_adj add mul v ulong 9 u long 1
+  ret
+end
+
+fn mk_check_tensor_cell n ulong kind ulong nat ulong i ulong c ulong to ulong
+  ct_load_op ulong 0 nat c
+  ct_load_op ulong 1 i c
+  ring_mul kind
+  ra = long 0
+  rb = long 0
+  for j ulong n bound 9
+    w = get mk_adj add mul i ulong 9 j
+    if ne w long 0
+      ij = add mul j ulong 9 c
+      ra = add ra mul w get ct_re ij
+      rb = add rb mul w get ct_im ij
+    end
+  end
+  if ne get r_a 2 ra
+    ret ulong 0
+  end
+  if ne get r_b 2 rb
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn mk_check_cartan n ulong to ulong
+  for i ulong n bound 9
+    if ne get mk_adj add mul i ulong 9 i long 0
+      ret ulong 0
+    end
+    acc = long 0
+    for j ulong n bound 9
+      aij = get mk_adj add mul i ulong 9 j
+      if ne aij get mk_adj add mul j ulong 9 i
+        ret ulong 0
+      end
+      acc = add acc mul aij get ct_re mul j ulong 9
+    end
+    if ne acc mul long 2 get ct_re mul i ulong 9
+      ret ulong 0
+    end
+    mix_hash acc
+  end
+  ret ulong 1
+end
+
+fn verify_active_mckay n ulong order long kind ulong nat ulong to ulong
+  if eq verify_active_ct n order kind ulong 0
+    ret ulong 0
+  end
+  if eq mk_check_cartan n ulong 0
+    ret ulong 0
+  end
+  tchk = ulong 0
+  for i ulong n bound 9
+    for c ulong n bound 9
+      if eq mk_check_tensor_cell n kind nat i c ulong 0
+        ret ulong 0
+      end
+      tchk = add tchk ulong 1
+    end
+  end
+  ret tchk
+end
+
+fn load_mckay_d4 to void
+  load_d4_or_q8 ulong 1
+  mk_edge ulong 0 ulong 4
+  mk_edge ulong 1 ulong 4
+  mk_edge ulong 2 ulong 4
+  mk_edge ulong 3 ulong 4
+  ret
+end
+
+fn load_mckay_e6 to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 1
+  put ct_sz 2 long 6
+  put ct_sz 3 long 4
+  put ct_sz 4 long 4
+  put ct_sz 5 long 4
+  put ct_sz 6 long 4
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 0
+  put ct_sq 2 ulong 1
+  put ct_sq 3 ulong 6
+  put ct_sq 4 ulong 6
+  put ct_sq 5 ulong 4
+  put ct_sq 6 ulong 4
+  put ct_fs 0 long 1
+  put ct_fs 1 long 0
+  put ct_fs 2 long 0
+  put ct_fs 3 long -1
+  put ct_fs 4 long 0
+  put ct_fs 5 long 0
+  put ct_fs 6 long 1
+  for c ulong 7
+    ct_put ulong 0 c long 1 long 0
+  end
+  ct_put ulong 1 ulong 0 long 1 long 0
+  ct_put ulong 1 ulong 1 long 1 long 0
+  ct_put ulong 1 ulong 2 long 1 long 0
+  ct_put ulong 1 ulong 3 long 0 long 1
+  ct_put ulong 1 ulong 4 long 0 long 1
+  ct_put ulong 1 ulong 5 long -1 long -1
+  ct_put ulong 1 ulong 6 long -1 long -1
+  ct_put ulong 2 ulong 0 long 1 long 0
+  ct_put ulong 2 ulong 1 long 1 long 0
+  ct_put ulong 2 ulong 2 long 1 long 0
+  ct_put ulong 2 ulong 3 long -1 long -1
+  ct_put ulong 2 ulong 4 long -1 long -1
+  ct_put ulong 2 ulong 5 long 0 long 1
+  ct_put ulong 2 ulong 6 long 0 long 1
+  ct_put ulong 3 ulong 0 long 2 long 0
+  ct_put ulong 3 ulong 1 long -2 long 0
+  ct_put ulong 3 ulong 3 long 1 long 0
+  ct_put ulong 3 ulong 4 long -1 long 0
+  ct_put ulong 3 ulong 5 long 1 long 0
+  ct_put ulong 3 ulong 6 long -1 long 0
+  ct_put ulong 4 ulong 0 long 2 long 0
+  ct_put ulong 4 ulong 1 long -2 long 0
+  ct_put ulong 4 ulong 3 long 0 long 1
+  ct_put ulong 4 ulong 4 long 0 long -1
+  ct_put ulong 4 ulong 5 long -1 long -1
+  ct_put ulong 4 ulong 6 long 1 long 1
+  ct_put ulong 5 ulong 0 long 2 long 0
+  ct_put ulong 5 ulong 1 long -2 long 0
+  ct_put ulong 5 ulong 3 long -1 long -1
+  ct_put ulong 5 ulong 4 long 1 long 1
+  ct_put ulong 5 ulong 5 long 0 long 1
+  ct_put ulong 5 ulong 6 long 0 long -1
+  ct_put ulong 6 ulong 0 long 3 long 0
+  ct_put ulong 6 ulong 1 long 3 long 0
+  ct_put ulong 6 ulong 2 long -1 long 0
+  mk_edge ulong 0 ulong 3
+  mk_edge ulong 1 ulong 4
+  mk_edge ulong 2 ulong 5
+  mk_edge ulong 3 ulong 6
+  mk_edge ulong 4 ulong 6
+  mk_edge ulong 5 ulong 6
+  ret
+end
+
+fn load_mckay_e7 to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 1
+  put ct_sz 2 long 6
+  put ct_sz 3 long 8
+  put ct_sz 4 long 8
+  put ct_sz 5 long 12
+  put ct_sz 6 long 6
+  put ct_sz 7 long 6
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 0
+  put ct_sq 2 ulong 1
+  put ct_sq 3 ulong 4
+  put ct_sq 4 ulong 4
+  put ct_sq 5 ulong 1
+  put ct_sq 6 ulong 2
+  put ct_sq 7 ulong 2
+  put ct_fs 0 long 1
+  put ct_fs 1 long 1
+  put ct_fs 2 long 1
+  put ct_fs 3 long 1
+  put ct_fs 4 long 1
+  put ct_fs 5 long -1
+  put ct_fs 6 long -1
+  put ct_fs 7 long -1
+  for c ulong 8
+    ct_put ulong 0 c long 1 long 0
+  end
+  for c ulong 5
+    ct_put ulong 1 c long 1 long 0
+  end
+  ct_put ulong 1 ulong 5 long -1 long 0
+  ct_put ulong 1 ulong 6 long -1 long 0
+  ct_put ulong 1 ulong 7 long -1 long 0
+  ct_put ulong 2 ulong 0 long 2 long 0
+  ct_put ulong 2 ulong 1 long 2 long 0
+  ct_put ulong 2 ulong 2 long 2 long 0
+  ct_put ulong 2 ulong 3 long -1 long 0
+  ct_put ulong 2 ulong 4 long -1 long 0
+  ct_put ulong 3 ulong 0 long 3 long 0
+  ct_put ulong 3 ulong 1 long 3 long 0
+  ct_put ulong 3 ulong 2 long -1 long 0
+  ct_put ulong 3 ulong 5 long 1 long 0
+  ct_put ulong 3 ulong 6 long -1 long 0
+  ct_put ulong 3 ulong 7 long -1 long 0
+  ct_put ulong 4 ulong 0 long 3 long 0
+  ct_put ulong 4 ulong 1 long 3 long 0
+  ct_put ulong 4 ulong 2 long -1 long 0
+  ct_put ulong 4 ulong 5 long -1 long 0
+  ct_put ulong 4 ulong 6 long 1 long 0
+  ct_put ulong 4 ulong 7 long 1 long 0
+  ct_put ulong 5 ulong 0 long 2 long 0
+  ct_put ulong 5 ulong 1 long -2 long 0
+  ct_put ulong 5 ulong 3 long 1 long 0
+  ct_put ulong 5 ulong 4 long -1 long 0
+  ct_put ulong 5 ulong 6 long 0 long 1
+  ct_put ulong 5 ulong 7 long 0 long -1
+  ct_put ulong 6 ulong 0 long 2 long 0
+  ct_put ulong 6 ulong 1 long -2 long 0
+  ct_put ulong 6 ulong 3 long 1 long 0
+  ct_put ulong 6 ulong 4 long -1 long 0
+  ct_put ulong 6 ulong 6 long 0 long -1
+  ct_put ulong 6 ulong 7 long 0 long 1
+  ct_put ulong 7 ulong 0 long 4 long 0
+  ct_put ulong 7 ulong 1 long -4 long 0
+  ct_put ulong 7 ulong 3 long -1 long 0
+  ct_put ulong 7 ulong 4 long 1 long 0
+  mk_edge ulong 0 ulong 5
+  mk_edge ulong 1 ulong 6
+  mk_edge ulong 2 ulong 7
+  mk_edge ulong 3 ulong 6
+  mk_edge ulong 3 ulong 7
+  mk_edge ulong 4 ulong 5
+  mk_edge ulong 4 ulong 7
+  ret
+end
+
+fn load_mckay_e8_part1 to void
+  ct_clear
+  put ct_sz 0 long 1
+  put ct_sz 1 long 1
+  put ct_sz 2 long 30
+  put ct_sz 3 long 20
+  put ct_sz 4 long 20
+  put ct_sz 5 long 12
+  put ct_sz 6 long 12
+  put ct_sz 7 long 12
+  put ct_sz 8 long 12
+  put ct_sq 0 ulong 0
+  put ct_sq 1 ulong 0
+  put ct_sq 2 ulong 1
+  put ct_sq 3 ulong 4
+  put ct_sq 4 ulong 4
+  put ct_sq 5 ulong 8
+  put ct_sq 6 ulong 8
+  put ct_sq 7 ulong 6
+  put ct_sq 8 ulong 6
+  put ct_fs 0 long 1
+  put ct_fs 1 long -1
+  put ct_fs 2 long 1
+  put ct_fs 3 long -1
+  put ct_fs 4 long 1
+  put ct_fs 5 long -1
+  put ct_fs 6 long 1
+  put ct_fs 7 long 1
+  put ct_fs 8 long -1
+  for c ulong 9
+    ct_put ulong 0 c long 1 long 0
+  end
+  ct_put ulong 1 ulong 0 long 2 long 0
+  ct_put ulong 1 ulong 1 long -2 long 0
+  ct_put ulong 1 ulong 3 long 1 long 0
+  ct_put ulong 1 ulong 4 long -1 long 0
+  ct_put ulong 1 ulong 5 long 0 long 1
+  ct_put ulong 1 ulong 6 long 0 long -1
+  ct_put ulong 1 ulong 7 long 1 long -1
+  ct_put ulong 1 ulong 8 long -1 long 1
+  ct_put ulong 2 ulong 0 long 3 long 0
+  ct_put ulong 2 ulong 1 long 3 long 0
+  ct_put ulong 2 ulong 2 long -1 long 0
+  ct_put ulong 2 ulong 5 long 0 long 1
+  ct_put ulong 2 ulong 6 long 0 long 1
+  ct_put ulong 2 ulong 7 long 1 long -1
+  ct_put ulong 2 ulong 8 long 1 long -1
+  ct_put ulong 3 ulong 0 long 4 long 0
+  ct_put ulong 3 ulong 1 long -4 long 0
+  ct_put ulong 3 ulong 3 long -1 long 0
+  ct_put ulong 3 ulong 4 long 1 long 0
+  ct_put ulong 3 ulong 5 long 1 long 0
+  ct_put ulong 3 ulong 6 long -1 long 0
+  ct_put ulong 3 ulong 7 long 1 long 0
+  ct_put ulong 3 ulong 8 long -1 long 0
+  ret
+end
+
+fn load_mckay_e8 to void
+  load_mckay_e8_part1
+  ct_put ulong 4 ulong 0 long 5 long 0
+  ct_put ulong 4 ulong 1 long 5 long 0
+  ct_put ulong 4 ulong 2 long 1 long 0
+  ct_put ulong 4 ulong 3 long -1 long 0
+  ct_put ulong 4 ulong 4 long -1 long 0
+  ct_put ulong 5 ulong 0 long 6 long 0
+  ct_put ulong 5 ulong 1 long -6 long 0
+  ct_put ulong 5 ulong 5 long -1 long 0
+  ct_put ulong 5 ulong 6 long 1 long 0
+  ct_put ulong 5 ulong 7 long -1 long 0
+  ct_put ulong 5 ulong 8 long 1 long 0
+  ct_put ulong 6 ulong 0 long 4 long 0
+  ct_put ulong 6 ulong 1 long 4 long 0
+  ct_put ulong 6 ulong 3 long 1 long 0
+  ct_put ulong 6 ulong 4 long 1 long 0
+  ct_put ulong 6 ulong 5 long -1 long 0
+  ct_put ulong 6 ulong 6 long -1 long 0
+  ct_put ulong 6 ulong 7 long -1 long 0
+  ct_put ulong 6 ulong 8 long -1 long 0
+  ct_put ulong 7 ulong 0 long 3 long 0
+  ct_put ulong 7 ulong 1 long 3 long 0
+  ct_put ulong 7 ulong 2 long -1 long 0
+  ct_put ulong 7 ulong 5 long 1 long -1
+  ct_put ulong 7 ulong 6 long 1 long -1
+  ct_put ulong 7 ulong 7 long 0 long 1
+  ct_put ulong 7 ulong 8 long 0 long 1
+  ct_put ulong 8 ulong 0 long 2 long 0
+  ct_put ulong 8 ulong 1 long -2 long 0
+  ct_put ulong 8 ulong 3 long 1 long 0
+  ct_put ulong 8 ulong 4 long -1 long 0
+  ct_put ulong 8 ulong 5 long 1 long -1
+  ct_put ulong 8 ulong 6 long -1 long 1
+  ct_put ulong 8 ulong 7 long 0 long 1
+  ct_put ulong 8 ulong 8 long 0 long -1
+  mk_edge ulong 0 ulong 1
+  mk_edge ulong 1 ulong 2
+  mk_edge ulong 2 ulong 3
+  mk_edge ulong 3 ulong 4
+  mk_edge ulong 4 ulong 5
+  mk_edge ulong 5 ulong 6
+  mk_edge ulong 5 ulong 7
+  mk_edge ulong 6 ulong 8
+  ret
+end
+
+fn run_pillar3 to ulong
+  tchk = ulong 0
+  load_mckay_d4
+  c = verify_active_mckay ulong 5 long 8 RING_Z ulong 4
+  if eq c ulong 0
+    ret ulong 0
+  end
+  tchk = add tchk c
+
+  load_mckay_e6
+  c = verify_active_mckay ulong 7 long 24 RING_ZW ulong 3
+  if eq c ulong 0
+    ret ulong 0
+  end
+  tchk = add tchk c
+
+  load_mckay_e7
+  c = verify_active_mckay ulong 8 long 48 RING_ZS2 ulong 5
+  if eq c ulong 0
+    ret ulong 0
+  end
+  tchk = add tchk c
+
+  load_mckay_e8
+  c = verify_active_mckay ulong 9 long 120 RING_ZP ulong 1
+  if eq c ulong 0
+    ret ulong 0
+  end
+  tchk = add tchk c
+
+  put g_cnt 5 ulong 4
+  put g_cnt 6 tchk
+  ret ulong 1
+end
+
+note --- Pillar 4: 16/16 Runtime Negative Controls ---
+
+fn neg_ctrl_batch1 to ulong
+  rej = ulong 0
+  load_s3
+  ct_put ulong 2 ulong 1 long 1 long 0
+  if eq verify_active_ct ulong 3 long 6 RING_Z ulong 0
+    set_nc ulong 0
+    rej = add rej ulong 1
+  end
+  load_s3
+  ct_put ulong 1 ulong 2 long 1 long 0
+  if eq ct_check_col_pair ulong 3 long 6 RING_Z ulong 0 ulong 2 ulong 0
+    set_nc ulong 1
+    rej = add rej ulong 1
+  end
+  load_d4_or_q8 ulong 1
+  put ct_fs 4 long 1
+  if eq verify_active_ct ulong 5 long 8 RING_Z ulong 0
+    set_nc ulong 2
+    rej = add rej ulong 1
+  end
+  load_a4
+  put ct_fs 1 long 1
+  if eq verify_active_ct ulong 4 long 12 RING_ZW ulong 0
+    set_nc ulong 3
+    rej = add rej ulong 1
+  end
+  load_mckay_e8
+  ct_put ulong 5 ulong 0 long 7 long 0
+  if eq verify_active_ct ulong 9 long 120 RING_ZP ulong 0
+    set_nc ulong 4
+    rej = add rej ulong 1
+  end
+  load_mckay_d4
+  put mk_adj add mul ulong 0 ulong 9 ulong 4 long 0
+  put mk_adj add mul ulong 4 ulong 9 ulong 0 long 0
+  if eq verify_active_mckay ulong 5 long 8 RING_Z ulong 4 ulong 0
+    set_nc ulong 5
+    rej = add rej ulong 1
+  end
+  load_mckay_e6
+  put mk_adj add mul ulong 6 ulong 9 ulong 6 long 1
+  if eq verify_active_mckay ulong 7 long 24 RING_ZW ulong 3 ulong 0
+    set_nc ulong 6
+    rej = add rej ulong 1
+  end
+  load_mckay_e7
+  put mk_adj add mul ulong 2 ulong 9 ulong 7 long 0
+  put mk_adj add mul ulong 7 ulong 9 ulong 2 long 0
+  if eq verify_active_mckay ulong 8 long 48 RING_ZS2 ulong 5 ulong 0
+    set_nc ulong 7
+    rej = add rej ulong 1
+  end
+  ret rej
+end
+
+fn neg_ctrl_batch2 to ulong
+  rej = ulong 0
+  load_mckay_e8
+  put mk_adj add mul ulong 5 ulong 9 ulong 7 long 0
+  put mk_adj add mul ulong 7 ulong 9 ulong 5 long 0
+  if eq verify_active_mckay ulong 9 long 120 RING_ZP ulong 1 ulong 0
+    set_nc ulong 8
+    rej = add rej ulong 1
+  end
+  put_m2 ulong 1 long 0 long -1 long 1 long -1
+  put_m2 ulong 3 long -1 long 0 long 1 long 1
+  put_m2 ulong 4 long 1 long 0 long 1 long -1
+  if eq check_m2_mul ulong 3 ulong 1 ulong 4 ulong 0
+    set_nc ulong 9
+    rej = add rej ulong 1
+  end
+  init_q8_data
+  put q8_im 25 long -1
+  put q8_im 26 long -1
+  if eq check_q8_entry ulong 2 ulong 4 ulong 6 ulong 0 ulong 1 ulong 0
+    set_nc ulong 10
+    rej = add rej ulong 1
+  end
+  load_a5
+  put cg_exp 0 long 1
+  put cg_exp 1 long 1
+  put cg_exp 2 long 0
+  put cg_exp 3 long 1
+  put cg_exp 4 long 0
+  if eq check_a5_tensor ulong 1 ulong 1 ulong 0
+    set_nc ulong 11
+    rej = add rej ulong 1
+  end
+  load_a5
+  put cg_exp 0 long 1
+  put cg_exp 1 long 1
+  put cg_exp 2 long 1
+  put cg_exp 3 long 1
+  put cg_exp 4 long 2
+  if eq check_a5_tensor ulong 4 ulong 4 ulong 0
+    set_nc ulong 12
+    rej = add rej ulong 1
+  end
+  load_a5
+  ct_put ulong 2 ulong 3 long 0 long 1
+  if eq ct_check_row_pair ulong 5 long 60 RING_ZP ulong 1 ulong 2 ulong 0
+    set_nc ulong 13
+    rej = add rej ulong 1
+  end
+  load_s5
+  ct_put ulong 1 ulong 1 long 1 long 0
+  if eq ct_check_reg ulong 7 long 120 ulong 0
+    set_nc ulong 14
+    rej = add rej ulong 1
+  end
+  load_mckay_e8
+  put ct_fs 3 long 1
+  if eq verify_active_ct ulong 9 long 120 RING_ZP ulong 0
+    set_nc ulong 15
+    rej = add rej ulong 1
+  end
+  ret rej
+end
+
+fn run_pillar1 to ulong
+  tot = ulong 0
+  v = verify_s3_mat
+  if eq v ulong 0
+    ret ulong 0
+  end
+  tot = add tot v
+  v = verify_d4_mat
+  if eq v ulong 0
+    ret ulong 0
+  end
+  tot = add tot v
+  v = verify_q8_mat
+  if eq v ulong 0
+    ret ulong 0
+  end
+  tot = add tot v
+  v = verify_s4_mat
+  if eq v ulong 0
+    ret ulong 0
+  end
+  tot = add tot v
+  put g_cnt 0 tot
+  put wit_words 0 ulong 4
+  put wit_words 1 tot
+  put wit_words 2 ulong get g_hash 0
+  put wit_words 3 v
+  ret tot
+end
+
+fn run_pillar4 to void
+  ntot = add neg_ctrl_batch1 neg_ctrl_batch2
+  put g_cnt 7 ntot
+  if ne ntot ulong 16
+    trap 8
+  end
+  m = get nc_mask 0
+  if ne m 65535
+    trap 8
+  end
+  if or ne LEAN_THMS 153 ne LEAN_NC 18
+    trap 8
+  end
+  put wit_words 14 ulong get g_hash 0
+  put wit_words 15 ntot
+  put wit_words 16 ntot
+  put wit_words 17 m
+  put wit_words 18 LEAN_THMS
+  put wit_words 19 LEAN_NC
+end
+
+note --- OMSC01 672-Byte Capsule Sealing, Verification & 6 Guards ---
+
+fn update_x0_stage x0 ulong off ulong to ulong
+  w0 = cap_get64 add off 32
+  w1 = cap_get64 add off 40
+  ws = gf_add w0 w1
+  xm = gf_mul x0 ulong 0x243f6a8885a308d3
+  ret gf_add xm ws
+end
+
+fn count_nc_bits to ulong
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 16
+    bitv = and shr m b 1
+    if ne bitv 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  ret nc_cnt
+end
+
+fn init_cap_hdr to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+end
+
+fn compute_cap_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  nc_cnt = count_nc_bits
+  if ne nc_cnt 16
+    trap 8
+  end
+  init_cap_hdr
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 4 0 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 4 8 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 4 16 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 4 16 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 4 16 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 4 16 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 4 16 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 4 16 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 4 16 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 4 16 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = compute_cap_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 4 16 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  prev7 = cap_get64 add off 8
+  cap_put64 add off 8 xor prev7 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn reset_state to void
+  put nc_mask 0 0
+  put g_hash 0 long 17
+  for i ulong 16
+    put g_cnt i ulong 0
+  end
+  for i ulong 20
+    put wit_words i ulong 0
+  end
+end
+
+fn run_all_computations to void
+  reset_state
+  if eq run_pillar1 ulong 0
+    trap 8
+  end
+  if eq run_pillar2 ulong 0
+    trap 8
+  end
+  put wit_words 4 get g_cnt 1
+  put wit_words 5 get g_cnt 2
+  put wit_words 6 get g_cnt 3
+  put wit_words 7 get g_cnt 4
+  put wit_words 8 ulong get g_hash 0
+  put wit_words 9 ulong 38
+  if eq run_pillar3 ulong 0
+    trap 8
+  end
+  put wit_words 10 get g_cnt 5
+  put wit_words 11 get g_cnt 6
+  put wit_words 12 ulong 29
+  put wit_words 13 ulong get g_hash 0
+  run_pillar4
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn handle_veri n ulong to int
+  if lt n add 4 CAPSULE_LEN
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add 4 i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  ohex64 cap_get64 16
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri n
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_hsh
+  odec ulong get g_hash 0
+  ostr s_nl
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

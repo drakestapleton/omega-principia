@@ -588,7 +588,12 @@ $ROOT/paper/thermodynamics_carnot_clausius.omp
 $ROOT/paper/fourier_ntt_goldilocks_parseval.omp
 $ROOT/paper/algebraic_geometry_resultant_hasse.omp
 $ROOT/paper/linear_algebra_cayley_perron.omp
-$ROOT/paper/classical_mechanics_noether_euler.omp"
+$ROOT/paper/classical_mechanics_noether_euler.omp
+$ROOT/paper/representation_theory_characters_schur.omp
+$ROOT/paper/group_theory_burnside_sylow.omp
+$ROOT/paper/quadratic_reciprocity_four_squares.omp
+$ROOT/paper/quantum_optics_jaynes_cummings_hom.omp
+$ROOT/paper/combinatorics_catalan_ballot_derangements.omp"
 
 ensure_library_gen
 

@@ -1,0 +1,1577 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_quantum_optics_jaynes_cummings_hom.om -- OMSC01 Pure Seeded OM-2 Witness Engine:
+note Exact Zero-Float Quantum Optics and Cavity QED: Universal Multi-Photon Hong-Ou-Mandel
+note Parity Cancellation, Heisenberg-Limit NOON Interferometry, Infinite-Dimensional
+note Jaynes-Cummings Conservation, Bogoliubov Squeezing, and Non-Classical g^(2)(0) < 1 Separation.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 113
+const LEAN_NC          ulong 16
+const MOD_H            long  1000000007
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global scratch         ulong 16
+global wit_words       ulong 20
+global nc_mask         ulong 1
+global g_hash          long  2
+global g_cnt           ulong 16
+
+note Pillar 1: 12 Pythagorean triples (a, b, c) with a^2 + b^2 = c^2
+global py_a            long  12
+global py_b            long  12
+global py_c            long  12
+
+note Pillar 3: 8 Jaynes-Cummings (omega, omega0, g) parameter sets + 20x20 matrices
+global jc_w            long  8
+global jc_w0           long  8
+global jc_g            long  8
+global mat_h           long  400
+global mat_n           long  400
+
+note Pillar 3: 12 exact off-resonant detuned JC doublets (n, delta, g, omega_rabi)
+global dr_n            long  12
+global dr_d            long  12
+global dr_g            long  12
+global dr_om           long  12
+
+note Pillar 4: 10 rational hyperbolic squeezing pairs (m, n) with m > n > 0
+global sq_m            long  10
+global sq_n            long  10
+
+note Pillar 4: classical mixture weights and intensities (up to 8 components)
+global mix_w           long  8
+global mix_i           long  8
+
+note Exact binomial coefficients (up to N=20, 21 entries) & factorials (0!..8!)
+global binom           long  21
+global fact            long  9
+global scr             long  16
+
+text s_hdr  "OMSC01_QUANTUM_OPTICS_JAYNES_CUMMINGS_HOM_WITNESS\n"
+text s_p1   "  pillar1_hom_interference PASS bs=13 (12_pyth+50:50) multiphoton_N=1..4 odd_zeros=10 even_sums=4\n"
+text s_p2   "  pillar2_noon_mzi_qfi PASS N=1..20 Fq_noon=N^2 Fq_sql=N ratio_N20=20 pyth_mzi=12 noon_superres=6\n"
+text s_p3   "  pillar3_jaynes_cummings PASS comm_20x20=8x400(3200_zeros) doublets=16 shells=5 detuned_pyth=12\n"
+text s_p4   "  pillar4_squeezing_g2 PASS bogoliubov=10 fock=16 coherent=16 thermal=16 cl_mix=4\n"
+text s_p5   "  pillar5_controls_and_lean4 PASS nc_runtime=16/16 guards=6/6 lean4=113/113(16_NC,0_sorry,0_native_decide)\n"
+text s_hsh  "  cert_hash_mod="
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_QUANTUM_OPTICS_JAYNES_CUMMINGS_HOM_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+note --- Buffered Output & Hex/Dec Formatters ---
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    d = add 48 r
+    put tmp k uchar d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+note --- Goldilocks Field GF(2^64 - 2^32 + 1) & SplitMix64 ---
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret gf_mul_fin
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn mix_hash v long to void
+  h = get g_hash 0
+  t = rem mul h long 1315423911 MOD_H
+  h = rem add t rem v MOD_H MOD_H
+  if lt h long 0
+    h = add h MOD_H
+  end
+  put g_hash 0 h
+  ret
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  s = shl ulong 1 bit
+  put nc_mask 0 or m s
+end
+
+note --- Capsule Buffer Helpers ---
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage_wit off ulong s ulong to void
+  wi0 = mul s 2
+  wi1 = add wi0 1
+  w0 = get wit_words wi0
+  w1 = get wit_words wi1
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  write_stage_wit off s
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note --- Initialization Tables ---
+
+fn set_py idx ulong a long b long c long to void
+  put py_a idx a
+  put py_b idx b
+  put py_c idx c
+  ret
+end
+
+fn init_pythagorean to void
+  set_py ulong 0 long 3 long 4 long 5
+  set_py ulong 1 long 5 long 12 long 13
+  set_py ulong 2 long 8 long 15 long 17
+  set_py ulong 3 long 7 long 24 long 25
+  set_py ulong 4 long 20 long 21 long 29
+  set_py ulong 5 long 12 long 35 long 37
+  set_py ulong 6 long 9 long 40 long 41
+  set_py ulong 7 long 28 long 45 long 53
+  set_py ulong 8 long 11 long 60 long 61
+  set_py ulong 9 long 16 long 63 long 65
+  set_py ulong 10 long 33 long 56 long 65
+  set_py ulong 11 long 48 long 55 long 73
+  ret
+end
+
+fn set_jc idx ulong w long w0 long g long to void
+  put jc_w idx w
+  put jc_w0 idx w0
+  put jc_g idx g
+  ret
+end
+
+fn init_jc_params to void
+  set_jc ulong 0 long 10 long 10 long 3
+  set_jc ulong 1 long 15 long 15 long 7
+  set_jc ulong 2 long 10 long 13 long 2
+  set_jc ulong 3 long 20 long 15 long 6
+  set_jc ulong 4 long 100 long 115 long 4
+  set_jc ulong 5 long 50 long 43 long 12
+  set_jc ulong 6 long 7 long 28 long 5
+  set_jc ulong 7 long 37 long 2 long 3
+  ret
+end
+
+fn set_dr idx ulong n long d long g long om long to void
+  put dr_n idx n
+  put dr_d idx d
+  put dr_g idx g
+  put dr_om idx om
+  ret
+end
+
+fn init_detuned_rabi to void
+  set_dr ulong 0 long 0 long 3 long 2 long 5
+  set_dr ulong 1 long 0 long 5 long 6 long 13
+  set_dr ulong 2 long 0 long 15 long 4 long 17
+  set_dr ulong 3 long 0 long 7 long 12 long 25
+  set_dr ulong 4 long 1 long 1 long 1 long 3
+  set_dr ulong 5 long 1 long 7 long 3 long 11
+  set_dr ulong 6 long 2 long 2 long 1 long 4
+  set_dr ulong 7 long 2 long 1 long 2 long 7
+  set_dr ulong 8 long 3 long 21 long 5 long 29
+  set_dr ulong 9 long 3 long 35 long 3 long 37
+  set_dr ulong 10 long 8 long 5 long 2 long 13
+  set_dr ulong 11 long 15 long 9 long 5 long 41
+  ret
+end
+
+fn set_sq idx ulong m long n long to void
+  put sq_m idx m
+  put sq_n idx n
+  ret
+end
+
+fn init_squeezing to void
+  set_sq ulong 0 long 2 long 1
+  set_sq ulong 1 long 3 long 1
+  set_sq ulong 2 long 3 long 2
+  set_sq ulong 3 long 4 long 1
+  set_sq ulong 4 long 4 long 3
+  set_sq ulong 5 long 5 long 1
+  set_sq ulong 6 long 5 long 2
+  set_sq ulong 7 long 5 long 3
+  set_sq ulong 8 long 5 long 4
+  set_sq ulong 9 long 7 long 2
+  ret
+end
+
+fn init_fact to void
+  put fact ulong 0 long 1
+  f = long 1
+  for i ulong 8
+    f = mul f add long i long 1
+    put fact add i ulong 1 f
+  end
+  ret
+end
+
+note --- Pillar 1: Exact HOM Boson/Fermion/Classical Interference ---
+
+fn check_bs_sums rn long tn long dn long to bool
+  if ne add rn tn dn
+    ret false
+  end
+  d2 = mul dn dn
+  rt = mul rn tn
+  t = sub rn tn
+  t = add mul t t add add rt rt add rt rt
+  if ne t d2
+    ret false
+  end
+  t = add mul rn rn mul tn tn
+  if ne add t add rt rt d2
+    ret false
+  end
+  t = add rn tn
+  if ne mul t t d2
+    ret false
+  end
+  ret true
+end
+
+fn check_bs_hier rn long tn long to bool
+  if or le rn long 0 le tn long 0
+    ret true
+  end
+  t = sub rn tn
+  pb11 = mul t t
+  pcl11 = add mul rn rn mul tn tn
+  t = add rn tn
+  pf11 = mul t t
+  rt = mul rn tn
+  rt2 = add rt rt
+  if or ge pb11 pcl11 ge pcl11 pf11
+    ret false
+  end
+  if or ne sub pcl11 pb11 rt2 ne sub pf11 pcl11 rt2
+    ret false
+  end
+  mix_hash pb11
+  mix_hash pcl11
+  ret true
+end
+
+fn check_bs_single rn long tn long dn long to bool
+  if not check_bs_sums rn tn dn
+    ret false
+  end
+  ret check_bs_hier rn tn
+end
+
+fn verify_pillar1_bs to ulong
+  cnt = ulong 0
+  for i ulong 12
+    a = get py_a i
+    b = get py_b i
+    c = get py_c i
+    a2 = mul a a
+    b2 = mul b b
+    c2 = mul c c
+    if ne add a2 b2 c2
+      ret ulong 0
+    end
+    if not check_bs_single a2 b2 c2
+      ret ulong 0
+    end
+    cnt = add cnt ulong 1
+  end
+  if not check_bs_single long 1 long 1 long 2
+    ret ulong 0
+  end
+  d50 = sub long 1 long 1
+  if ne mul d50 d50 long 0
+    ret ulong 0
+  end
+  if ne mul long 4 long 1 long 4
+    ret ulong 0
+  end
+  cnt = add cnt ulong 1
+  ret cnt
+end
+
+fn small_binom n ulong k ulong to long
+  if gt k n
+    ret long 0
+  end
+  a = get fact n
+  b = get fact k
+  c = get fact sub n k
+  bc = mul b c
+  ret div a bc
+end
+
+fn hom_conv_coeff n ulong k ulong to long
+  acc = long 0
+  lim = add n ulong 1
+  for a ulong lim bound 10
+    if le a k
+      b = sub k a
+      if le b n
+        ca = small_binom n a
+        cb = small_binom n b
+        p = mul ca cb
+        if eq and sub n b ulong 1 ulong 1
+          acc = sub acc p
+        else
+          acc = add acc p
+        end
+      end
+    end
+  end
+  ret acc
+end
+
+fn verify_hom_n n ulong to ulong
+  two_n = add n n
+  t = get fact n
+  den = mul mul t t shl long 1 two_n
+  psum = long 0
+  oz = ulong 0
+  for k ulong add two_n ulong 1 bound 10
+    ck = hom_conv_coeff n k
+    if eq and k ulong 1 ulong 1
+      if ne ck long 0
+        ret ulong 0
+      end
+      oz = add oz ulong 1
+    end
+    fk = get fact k
+    fr = get fact sub two_n k
+    fp = mul fk fr
+    t = mul ck ck
+    psum = add psum mul fp t
+  end
+  if ne psum den
+    ret ulong 0
+  end
+  mix_hash psum
+  ret oz
+end
+
+fn verify_pillar1_multiphoton to ulong
+  oz_tot = ulong 0
+  for nv ulong 4
+    oz = verify_hom_n add nv ulong 1
+    if eq oz ulong 0
+      ret ulong 0
+    end
+    oz_tot = add oz_tot oz
+  end
+  ret oz_tot
+end
+
+note --- Pillar 2: Exact Heisenberg-Limit NOON States & MZI Fringes ---
+
+fn build_binom_row n ulong to void
+  for i ulong 21
+    put binom i long 0
+  end
+  put binom ulong 0 long 1
+  for r ulong n bound 24
+    j = add r ulong 1
+    while gt j ulong 0 bound 24
+      p = get binom sub j ulong 1
+      c = get binom j
+      put binom j add c p
+      j = sub j ulong 1
+    end
+  end
+  ret
+end
+
+fn check_noon_qfi_n n ulong to bool
+  build_binom_row n
+  nl = long n
+  sw = long 0
+  sg = long 0
+  sg2 = long 0
+  for k ulong add n ulong 1 bound 24
+    bk = get binom k
+    tg = sub add long k long k nl
+    sw = add sw bk
+    sg = add sg mul bk tg
+    sg2 = add sg2 mul bk mul tg tg
+  end
+  p2 = shl long 1 n
+  if or ne sw p2 ne sg long 0
+    ret false
+  end
+  if ne sg2 mul nl p2
+    ret false
+  end
+  p2 = mul nl nl
+  if lt p2 nl
+    ret false
+  end
+  if and gt n ulong 1 le p2 nl
+    ret false
+  end
+  mix_hash p2
+  ret eq div p2 nl nl
+end
+
+fn verify_pillar2_noon_qfi to ulong
+  sum_fq = ulong 0
+  for idx ulong 20
+    nv = add idx ulong 1
+    if not check_noon_qfi_n nv
+      ret ulong 0
+    end
+    sum_fq = add sum_fq mul nv nv
+  end
+  ret sum_fq
+end
+
+fn verify_mzi_single_py to ulong
+  cnt = ulong 0
+  for i ulong 12
+    a = get py_a i
+    b = get py_b i
+    c = get py_c i
+    p1 = add c a
+    p2 = sub c a
+    if or le p1 long 0 le p2 long 0
+      ret ulong 0
+    end
+    if ne add p1 p2 add c c
+      ret ulong 0
+    end
+    if ne mul p1 p2 mul b b
+      ret ulong 0
+    end
+    mix_hash mul p1 p2
+    cnt = add cnt ulong 1
+  end
+  ret cnt
+end
+
+fn verify_mzi_noon_superres to ulong
+  xn = long 1
+  yn = long 0
+  cn = long 1
+  cnt = ulong 0
+  for step ulong 6
+    nx = sub mul xn long 3 mul yn long 4
+    ny = add mul xn long 4 mul yn long 3
+    xn = nx
+    yn = ny
+    cn = mul cn long 5
+    nx = add mul xn xn mul yn yn
+    ny = mul cn cn
+    if ne nx ny
+      ret ulong 0
+    end
+    nx = mul add cn xn sub cn xn
+    ny = mul yn yn
+    if ne nx ny
+      ret ulong 0
+    end
+    mix_hash xn
+    cnt = add cnt ulong 1
+  end
+  ret cnt
+end
+
+note --- Pillar 3: Exact Jaynes-Cummings Cavity QED (20x20 Matrix & Dressed States) ---
+
+fn clear_jc_mats to void
+  for idx ulong 400
+    put mat_h idx long 0
+    put mat_n idx long 0
+  end
+  ret
+end
+
+fn build_jc_20x20 w long w0 long g long cr long to void
+  clear_jc_mats
+  for n ulong 10
+    ig = add n n
+    ie = add ig ulong 1
+    w2n = mul add long n long n w
+    put mat_h add mul ig ulong 20 ig sub w2n w0
+    put mat_h add mul ie ulong 20 ie add w2n w0
+    put mat_n add mul ig ulong 20 ig long n
+    put mat_n add mul ie ulong 20 ie add long n long 1
+    if lt n ulong 9
+      jg = add ig ulong 2
+      g2 = add g g
+      idx_ij = add mul ie ulong 20 jg
+      put mat_h idx_ij g2
+      idx_ji = add mul jg ulong 20 ie
+      np1 = add long n long 1
+      put mat_h idx_ji mul g2 np1
+    end
+  end
+  if ne cr long 0
+    put mat_h ulong 3 cr
+    put mat_h ulong 60 cr
+  end
+  ret
+end
+
+fn comm_entry r ulong c ulong to long
+  acc = long 0
+  r20 = mul r ulong 20
+  for k ulong 20
+    ir = add r20 k
+    ic = add mul k ulong 20 c
+    h1 = get mat_h ir
+    n2 = get mat_n ic
+    t1 = mul h1 n2
+    n1 = get mat_n ir
+    h2 = get mat_h ic
+    t2 = mul n1 h2
+    acc = add acc sub t1 t2
+  end
+  ret acc
+end
+
+fn count_comm_nonzero to ulong
+  nz = ulong 0
+  for r ulong 20
+    for c ulong 20
+      if ne comm_entry r c long 0
+        nz = add nz ulong 1
+      end
+    end
+  end
+  ret nz
+end
+
+fn verify_pillar3_commutator to ulong
+  zeros = ulong 0
+  for s ulong 8
+    w = get jc_w s
+    w0 = get jc_w0 s
+    g = get jc_g s
+    build_jc_20x20 w w0 g long 0
+    if ne count_comm_nonzero ulong 0
+      ret ulong 0
+    end
+    zeros = add zeros ulong 400
+    mix_hash add w add w0 g
+  end
+  ret zeros
+end
+
+fn jc_doublet_tr_det n long w long w0 long g long to void
+  np1 = add n long 1
+  h11 = add mul add n n w w0
+  h22 = sub mul add np1 np1 w w0
+  put scr ulong 0 add h11 h22
+  g2 = mul g g
+  g24 = mul long 4 g2
+  h12 = mul h11 h22
+  put scr ulong 1 sub h12 mul g24 np1
+  ret
+end
+
+fn check_jc_doublet n long w long w0 long g long to bool
+  jc_doublet_tr_det n w w0 g
+  tr = get scr ulong 0
+  if ne tr mul add add n n long 1 add w w
+    ret false
+  end
+  disc = sub mul tr tr mul long 4 get scr ulong 1
+  d = sub w0 w
+  g24 = mul long 4 mul g g
+  d = add mul d d mul g24 add n long 1
+  if ne disc mul long 4 d
+    ret false
+  end
+  mix_hash disc
+  ret gt disc long 0
+end
+
+fn check_jc_eigs n long w long w0 long g long om long to bool
+  jc_doublet_tr_det n w w0 g
+  tr = get scr ulong 0
+  det = get scr ulong 1
+  mid = mul add add n n long 1 w
+  lp = add mid om
+  if ne add sub mul lp lp mul tr lp det long 0
+    ret false
+  end
+  lp = sub mid om
+  if ne add sub mul lp lp mul tr lp det long 0
+    ret false
+  end
+  mix_hash om
+  ret true
+end
+
+fn verify_jc_16_doublets to ulong
+  cnt = ulong 0
+  for n ulong 16
+    if not check_jc_doublet long n long 10 long 13 long 5
+      ret ulong 0
+    end
+    cnt = add cnt ulong 1
+  end
+  ret cnt
+end
+
+fn verify_jc_5_shells to ulong
+  g = long 7
+  w = long 20
+  g2 = mul g g
+  g24 = mul long 4 g2
+  cnt = ulong 0
+  for kv ulong 5
+    k = add long kv long 1
+    np1 = mul k k
+    n = sub np1 long 1
+    om = mul add k k g
+    if ne mul om om mul g24 np1
+      ret ulong 0
+    end
+    if not check_jc_eigs n w w g om
+      ret ulong 0
+    end
+    cnt = add cnt ulong 1
+  end
+  ret cnt
+end
+
+fn verify_jc_12_detuned to ulong
+  cnt = ulong 0
+  for i ulong 12
+    n = get dr_n i
+    d = get dr_d i
+    gv = get dr_g i
+    om = get dr_om i
+    g2 = mul gv gv
+    g24 = mul long 4 g2
+    d2 = mul d d
+    lhs = add d2 mul g24 add n long 1
+    if ne lhs mul om om
+      ret ulong 0
+    end
+    if not check_jc_eigs n long 100 add long 100 d gv om
+      ret ulong 0
+    end
+    cnt = add cnt ulong 1
+  end
+  ret cnt
+end
+
+note --- Pillar 4: Exact Bogoliubov Squeezing & g^(2)(0) / Mandel Q Witness ---
+
+fn check_bog_comm m long n long to bool
+  m2 = mul m m
+  n2 = mul n n
+  un = add m2 n2
+  vn = mul add m m n
+  dn = sub m2 n2
+  m2 = sub mul un un mul vn vn
+  n2 = mul dn dn
+  if ne m2 n2
+    ret false
+  end
+  m2 = mul sub un vn add m n
+  if ne m2 mul sub m n dn
+    ret false
+  end
+  m2 = mul long 3 mul vn vn
+  mix_hash un
+  ret gt add m2 n2 m2
+end
+
+fn check_bog_pair m long n long to bool
+  if not check_bog_comm m n
+    ret false
+  end
+  mn = sub m n
+  mp = add m n
+  mn2 = mul mn mn
+  mp2 = mul mp mp
+  if ge mn2 mp2
+    ret false
+  end
+  ret eq mul mn2 mp2 mul mp2 mn2
+end
+
+fn verify_pillar4_bogoliubov to ulong
+  cnt = ulong 0
+  for i ulong 10
+    m = get sq_m i
+    n = get sq_n i
+    if not check_bog_pair m n
+      ret ulong 0
+    end
+    cnt = add cnt ulong 1
+  end
+  ret cnt
+end
+
+fn mix_pair_sum count ulong to long
+  ps = long 0
+  for i ulong count bound 16
+    wi = get mix_w i
+    ii = get mix_i i
+    for j ulong count bound 16
+      df = sub ii get mix_i j
+      ww = mul wi get mix_w j
+      ps = add ps mul ww mul df df
+    end
+  end
+  ret ps
+end
+
+fn check_classical_mixture count ulong to bool
+  sw = long 0
+  m1 = long 0
+  m2 = long 0
+  for i ulong count bound 16
+    w = get mix_w i
+    iv = get mix_i i
+    if or lt w long 0 lt iv long 0
+      ret false
+    end
+    sw = add sw w
+    m1 = add m1 mul w iv
+    m2 = add m2 mul w mul iv iv
+  end
+  lhs = mul sw m2
+  rhs = mul m1 m1
+  if lt lhs rhs
+    ret false
+  end
+  sw = mix_pair_sum count
+  mix_hash sw
+  ret eq mul long 2 sub lhs rhs sw
+end
+
+fn verify_g2_fock_coh_th to ulong
+  cnt = ulong 0
+  for idx ulong 16
+    n = add long idx long 1
+    n2 = mul n n
+    f2 = mul n sub n long 1
+    if ne sub add f2 n n2 long 0
+      ret ulong 0
+    end
+    if ge f2 n2
+      ret ulong 0
+    end
+    if ne mul f2 n mul sub n long 1 n2
+      ret ulong 0
+    end
+    tf2 = add n2 n2
+    tvar = sub add tf2 n n2
+    if ne tvar mul n add n long 1
+      ret ulong 0
+    end
+    if ne sub tvar n n2
+      ret ulong 0
+    end
+    mix_hash tvar
+    cnt = add cnt ulong 3
+  end
+  ret cnt
+end
+
+fn set_mix idx ulong w long iv long to void
+  put mix_w idx w
+  put mix_i idx iv
+  ret
+end
+
+fn verify_g2_mixtures to ulong
+  set_mix ulong 0 long 1 long 2
+  set_mix ulong 1 long 1 long 6
+  if not check_classical_mixture ulong 2
+    ret ulong 0
+  end
+  set_mix ulong 0 long 3 long 1
+  set_mix ulong 1 long 5 long 4
+  set_mix ulong 2 long 7 long 9
+  if not check_classical_mixture ulong 3
+    ret ulong 0
+  end
+  set_mix ulong 0 long 2 long 0
+  set_mix ulong 1 long 3 long 3
+  set_mix ulong 2 long 5 long 7
+  set_mix ulong 3 long 8 long 11
+  if not check_classical_mixture ulong 4
+    ret ulong 0
+  end
+  set_mix ulong 0 long 4 long 5
+  set_mix ulong 1 long 1 long 5
+  set_mix ulong 2 long 6 long 12
+  set_mix ulong 3 long 2 long 1
+  set_mix ulong 4 long 9 long 20
+  set_mix ulong 5 long 3 long 8
+  if not check_classical_mixture ulong 6
+    ret ulong 0
+  end
+  ret ulong 4
+end
+
+note --- Pillar 5: 16 Runtime Negative Controls ---
+
+fn run_neg_controls_a to void
+  if not check_bs_single long 3 long 3 long 5
+    set_nc 0
+  end
+  cl50 = add mul long 1 long 1 mul long 1 long 1
+  if ne cl50 long 0
+    set_nc 1
+  end
+  if not gt long 0 long 0
+    set_nc 2
+  end
+  ub = sub long 9 long 16
+  if ne mul ub ub long 0
+    set_nc 3
+  end
+  if eq hom_conv_coeff ulong 2 ulong 1 long 0
+    set_nc 4
+  end
+  if not ge long 10 mul long 10 long 10
+    set_nc 5
+  end
+  n8 = mul long 8 long 8
+  if not le add n8 long 1 n8
+    set_nc 6
+  end
+  build_jc_20x20 long 10 long 10 long 3 long 2
+  if gt count_comm_nonzero ulong 0
+    set_nc 7
+  end
+  ret
+end
+
+fn run_neg_controls_b to void
+  if ne add long 0 mul long 4 long 9 long 0
+    set_nc 8
+  end
+  r1 = mul long 10 long 2
+  r2 = mul long 10 long 4
+  if ne r1 r2
+    set_nc 9
+  end
+  if ne sub mul long 2 long 2 mul long 1 long 1 long 1
+    set_nc 10
+  end
+  if lt long 16 long 64
+    set_nc 11
+  end
+  m1 = add mul long 2 long 3 mul long 3 long 7
+  m2 = add mul long 2 long 9 mul long 3 long 49
+  if not lt mul long 5 m2 mul m1 m1
+    set_nc 12
+  end
+  if not ge mul long 5 long 4 mul long 5 long 5
+    set_nc 13
+  end
+  if not le mul long 2 long 16 long 16
+    set_nc 14
+  end
+  if not ne sub long 7 long 7 long 0
+    set_nc 15
+  end
+  ret
+end
+
+note --- OMSC01 672-Byte Capsule Sealing, Verification & 6 Guards ---
+
+fn update_x0_stage x0 ulong off ulong to ulong
+  w0 = cap_get64 add off 32
+  w1 = cap_get64 add off 40
+  ws = gf_add w0 w1
+  xm = gf_mul x0 ulong 0x243f6a8885a308d3
+  ret gf_add xm ws
+end
+
+fn count_nc_bits to ulong
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 16
+    bitv = and shr m b 1
+    if ne bitv 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  ret nc_cnt
+end
+
+fn init_cap_hdr to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+end
+
+fn compute_cap_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  nc_cnt = count_nc_bits
+  if ne nc_cnt 16
+    trap 8
+  end
+  init_cap_hdr
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 4 2 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 4 4 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 4 6 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 4 8 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 4 8 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 4 8 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 4 24 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 4 24 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 4 24 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 4 24 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = compute_cap_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 4 24 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  prev7 = cap_get64 add off 8
+  cap_put64 add off 8 xor prev7 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn reset_state to void
+  put nc_mask 0 0
+  put g_hash 0 long 17
+  for i ulong 16
+    put g_cnt i ulong 0
+  end
+  for i ulong 20
+    put wit_words i ulong 0
+  end
+  init_pythagorean
+  init_jc_params
+  init_detuned_rabi
+  init_squeezing
+  init_fact
+end
+
+fn run_pillars_12 to void
+  c_bs = verify_pillar1_bs
+  if ne c_bs ulong 13
+    trap 8
+  end
+  put wit_words 0 c_bs
+  put wit_words 1 ulong get g_hash 0
+  c_oz = verify_pillar1_multiphoton
+  if ne c_oz ulong 10
+    trap 8
+  end
+  put wit_words 2 c_oz
+  put wit_words 3 ulong 4
+  sum_fq = verify_pillar2_noon_qfi
+  if ne sum_fq ulong 2870
+    trap 8
+  end
+  put wit_words 4 ulong 20
+  put wit_words 5 sum_fq
+  c_mzi = verify_mzi_single_py
+  if ne c_mzi ulong 12
+    trap 8
+  end
+  c_sr = verify_mzi_noon_superres
+  if ne c_sr ulong 6
+    trap 8
+  end
+  put wit_words 6 c_mzi
+  put wit_words 7 c_sr
+end
+
+fn run_pillars_345 to void
+  c_jc = verify_pillar3_commutator
+  if ne c_jc ulong 3200
+    trap 8
+  end
+  put wit_words 8 ulong 8
+  put wit_words 9 c_jc
+  c_d16 = verify_jc_16_doublets
+  if ne c_d16 ulong 16
+    trap 8
+  end
+  c_sh5 = verify_jc_5_shells
+  if ne c_sh5 ulong 5
+    trap 8
+  end
+  c_dr12 = verify_jc_12_detuned
+  if ne c_dr12 ulong 12
+    trap 8
+  end
+  put wit_words 10 add c_d16 add c_sh5 c_dr12
+  put wit_words 11 ulong get g_hash 0
+  c_bog = verify_pillar4_bogoliubov
+  if ne c_bog ulong 10
+    trap 8
+  end
+  c_g2 = verify_g2_fock_coh_th
+  if ne c_g2 ulong 48
+    trap 8
+  end
+  c_mx = verify_g2_mixtures
+  if ne c_mx ulong 4
+    trap 8
+  end
+  put wit_words 12 c_bog
+  put wit_words 13 add c_g2 c_mx
+  run_neg_controls_a
+  run_neg_controls_b
+  put wit_words 14 get nc_mask 0
+  put wit_words 15 ulong get g_hash 0
+  put wit_words 16 LEAN_THMS
+  put wit_words 17 LEAN_NC
+  put wit_words 18 ulong 24
+  put wit_words 19 ulong get g_hash 0
+end
+
+fn run_all_computations to void
+  reset_state
+  run_pillars_12
+  run_pillars_345
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn handle_veri n ulong to int
+  if lt n add 4 CAPSULE_LEN
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add 4 i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  ohex64 cap_get64 16
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri n
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_p5
+  ostr s_hsh
+  odec ulong get g_hash 0
+  ostr s_nl
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

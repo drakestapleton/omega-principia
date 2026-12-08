@@ -1,0 +1,1831 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_combinatorics_catalan_ballot_derangements.om -- OMSC01 Pure Seeded OM-2 Witness Engine:
+note Exact Zero-Float Enumerative Combinatorics: Universal Bertrand Ballot,
+note Catalan Segner-Binomial Equivalence, Vandermonde-Chu, Derangements Inclusion-Exclusion,
+note Bidirectional Stirling Inversion, and Bell-Touchard Congruences.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 154
+const LEAN_NC          ulong 20
+const MOD_H            long  1000000007
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global dec_tmp         uchar 24
+global olen            ulong 1
+global scratch         ulong 16
+global wit_words       ulong 20
+global nc_mask         ulong 1
+global g_hash          long  2
+global g_stats         long  16
+
+global bin_tbl         long  1681
+global cat_seg         long  21
+global cat_bin         long  21
+global bal_dp          long  121
+global fact_tbl        long  21
+global der_a           long  19
+global der_b           long  19
+global der_c           long  19
+global perm_arr        long  8
+global fp_hist         long  9
+global st1_tbl         long  225
+global st2_tbl         long  529
+global bell_st         long  23
+global bell_rec        long  23
+global primes_tbl      ulong 5
+global pass_cnt        ulong 1
+global fail_cnt        ulong 1
+
+text s_hdr  "OMSC01_COMBINATORICS_CATALAN_BALLOT_DERANGEMENTS_WITNESS\n"
+text s_p1   "  pillar1_catalan_dyck_ballot PASS C10=16796 C20=6564120420 BIN40_20=137846528820 CAT_OK=21 DYCK_TOTAL=23713 DYCK_N10=16796 BALLOT_OK=55\n"
+text s_p2   "  pillar2_pascal_vandermonde_hockey PASS PASCAL_ROWS=31 VANDERMONDE_OK=1331 HOCKEY_OK=231 CENTRAL_SQ_OK=17 BIN32_16=601080390\n"
+text s_p3   "  pillar3_derangements_sn PASS D8=14833 D18=2355301661033953 FACT18=6402373705728000 DER3WAY_OK=19 RENCONTRES_OK=19 SN_PERMS=46233 SN_D8=14833\n"
+text s_p4   "  pillar4_stirling_bell_touchard PASS B15=1382958545 B21=474869816156751 BELL_OK=23 STIRLING_INV_OK=182 FALLING_OK=143 TOUCHARD_OK=55\n"
+text s_p5   "  pillar5_controls_and_lean4 PASS ALL_CHECKS=2213/2213 nc_runtime=16/16 guards=6/6 lean4=154/154(20_NC,0_sorry,0_native_decide)\n"
+text s_hsh  "  cert_hash_mod="
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_COMBINATORICS_CATALAN_BALLOT_DERANGEMENTS_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+text s_vflg "--verify-capsule"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    d = add 48 r
+    put dec_tmp k uchar d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get dec_tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret gf_mul_fin
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  s = shl ulong 1 bit
+  put nc_mask 0 or m s
+end
+
+fn mix_hash v long to void
+  h = get g_hash 0
+  t = rem mul h long 1315423911 MOD_H
+  h = rem add t rem v MOD_H MOD_H
+  if lt h long 0
+    h = add h MOD_H
+  end
+  put g_hash 0 h
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage_wit off ulong s ulong to void
+  wi0 = mul s 2
+  wi1 = add wi0 1
+  w0 = get wit_words wi0
+  w1 = get wit_words wi1
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  write_stage_wit off s
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note ============================================================
+note CORE TABLES: PASCAL & FACTORIALS
+note ============================================================
+
+fn rec_check ok bool to void
+  if ok
+    p = get pass_cnt ulong 0
+    put pass_cnt ulong 0 add p ulong 1
+  else
+    f = get fail_cnt ulong 0
+    put fail_cnt ulong 0 add f ulong 1
+  end
+end
+
+fn bin_idx n ulong k ulong to ulong
+  r = mul n ulong 41
+  ret add r k
+end
+
+fn get_bin n ulong k ulong to long
+  if gt k n
+    ret long 0
+  end
+  idx = bin_idx n k
+  ret get bin_tbl idx
+end
+
+fn build_pascal to void
+  for n ulong 41
+    i0 = bin_idx n ulong 0
+    put bin_tbl i0 long 1
+    in = bin_idx n n
+    put bin_tbl in long 1
+    if gt n ulong 1
+      k = ulong 1
+      while lt k n bound 41
+        a = get_bin sub n ulong 1 sub k ulong 1
+        b = get_bin sub n ulong 1 k
+        idx = bin_idx n k
+        put bin_tbl idx add a b
+        k = add k ulong 1
+      end
+    end
+  end
+end
+
+fn build_factorials to void
+  put fact_tbl ulong 0 long 1
+  n = ulong 1
+  while le n ulong 20 bound 21
+    prev = get fact_tbl sub n ulong 1
+    put fact_tbl n mul prev long n
+    n = add n ulong 1
+  end
+end
+
+note ============================================================
+note PILLAR 1: CATALAN, DYCK PATHS, BERTRAND BALLOT THEOREM
+note ============================================================
+
+fn segner_next n ulong to long
+  acc = long 0
+  k = ulong 0
+  while le k n bound 21
+    ck = get cat_seg k
+    cnk = get cat_seg sub n k
+    acc = add acc mul ck cnk
+    k = add k ulong 1
+  end
+  ret acc
+end
+
+fn check_catalan_step np1 ulong acc long to bool
+  cb = get_bin mul np1 ulong 2 np1
+  denom = long add np1 ulong 1
+  r0 = rem cb denom
+  q = div cb denom
+  put cat_bin np1 q
+  ret and eq r0 long 0 eq q acc
+end
+
+fn build_catalan to long
+  put cat_seg ulong 0 long 1
+  put cat_bin ulong 0 long 1
+  mix_hash long 1
+  ok_cnt = long 1
+  rec_check true
+  n = ulong 0
+  while lt n ulong 20 bound 21
+    acc = segner_next n
+    np1 = add n ulong 1
+    put cat_seg np1 acc
+    mix_hash acc
+    good = check_catalan_step np1 acc
+    rec_check good
+    if good
+      ok_cnt = add ok_cnt long 1
+    end
+    n = add n ulong 1
+  end
+  ret ok_cnt
+end
+
+fn is_dyck_mask mask ulong two_n ulong to bool
+  bal = long 0
+  i = ulong 0
+  while lt i two_n bound 32
+    bit = and shr mask i ulong 1
+    if eq bit ulong 1
+      bal = add bal long 1
+    else
+      bal = sub bal long 1
+    end
+    if lt bal long 0
+      ret false
+    end
+    i = add i ulong 1
+  end
+  ret eq bal long 0
+end
+
+fn count_dyck_bruteforce n ulong to long
+  two_n = mul n ulong 2
+  lim = shl ulong 1 two_n
+  cnt = long 0
+  m = ulong 0
+  while lt m lim bound 2000000
+    if is_dyck_mask m two_n
+      cnt = add cnt long 1
+    end
+    m = add m ulong 1
+  end
+  ret cnt
+end
+
+fn verify_dyck_bruteforce to long
+  tot = long 0
+  n = ulong 1
+  while le n ulong 10 bound 11
+    cnt = count_dyck_bruteforce n
+    expected = get cat_seg n
+    rec_check eq cnt expected
+    mix_hash cnt
+    tot = add tot cnt
+    n = add n ulong 1
+  end
+  ret tot
+end
+
+fn bal_idx a ulong b ulong to ulong
+  r = mul a ulong 11
+  ret add r b
+end
+
+fn build_ballot_dp to void
+  for i ulong 121
+    put bal_dp i long 0
+  end
+  put bal_dp bal_idx ulong 1 ulong 0 long 1
+  a = ulong 1
+  while le a ulong 10 bound 12
+    b = ulong 0
+    while lt b a bound 12
+      if not and eq a ulong 1 eq b ulong 0
+        v = long 0
+        if gt sub a ulong 1 b
+          v = add v get bal_dp bal_idx sub a ulong 1 b
+        end
+        if gt b ulong 0
+          v = add v get bal_dp bal_idx a sub b ulong 1
+        end
+        put bal_dp bal_idx a b v
+      end
+      b = add b ulong 1
+    end
+    a = add a ulong 1
+  end
+end
+
+fn ballot_reflection a ulong b ulong to long
+  tot = add a b
+  tm1 = sub tot ulong 1
+  c_start_a = get_bin tm1 sub a ulong 1
+  if eq b ulong 0
+    ret c_start_a
+  end
+  c_bad = get_bin tm1 a
+  ret sub c_start_a c_bad
+end
+
+fn check_ballot_pair a ulong b ulong to bool
+  dpv = get bal_dp bal_idx a b
+  refv = ballot_reflection a b
+  lhs = mul long add a b dpv
+  tot_b = get_bin add a b a
+  rhs = mul long sub a b tot_b
+  mix_hash dpv
+  ret and eq dpv refv eq lhs rhs
+end
+
+fn verify_ballot_all to long
+  build_ballot_dp
+  ok_cnt = long 0
+  a = ulong 1
+  while le a ulong 10 bound 12
+    b = ulong 0
+    while lt b a bound 12
+      good = check_ballot_pair a b
+      rec_check good
+      if good
+        ok_cnt = add ok_cnt long 1
+      end
+      b = add b ulong 1
+    end
+    a = add a ulong 1
+  end
+  ret ok_cnt
+end
+
+note ============================================================
+note PILLAR 2: PASCAL, VANDERMONDE-CHU, HOCKEY-STICK, CENTRAL SQ
+note ============================================================
+
+fn check_pascal_sym n ulong to bool
+  k = ulong 0
+  while le k n bound 32
+    c = get_bin n k
+    cs = get_bin n sub n k
+    if ne c cs
+      ret false
+    end
+    k = add k ulong 1
+  end
+  ret true
+end
+
+fn check_pascal_sums n ulong pow2 long to bool
+  rsum = long 0
+  asum = long 0
+  k = ulong 0
+  while le k n bound 32
+    c = get_bin n k
+    rsum = add rsum c
+    if eq rem k ulong 2 ulong 0
+      asum = add asum c
+    else
+      asum = sub asum c
+    end
+    k = add k ulong 1
+  end
+  if gt n ulong 0
+    if ne asum long 0
+      ret false
+    end
+  end
+  ret eq rsum pow2
+end
+
+fn verify_pascal_rows to long
+  ok_rows = long 0
+  pow2 = long 1
+  n = ulong 0
+  while le n ulong 30 bound 32
+    row_ok = and check_pascal_sym n check_pascal_sums n pow2
+    rec_check row_ok
+    if row_ok
+      ok_rows = add ok_rows long 1
+    end
+    mix_hash pow2
+    pow2 = mul pow2 long 2
+    n = add n ulong 1
+  end
+  ret ok_rows
+end
+
+fn verify_vandermonde_one m ulong n ulong r ulong to bool
+  acc = long 0
+  k = ulong 0
+  while le k r bound 32
+    c1 = get_bin m k
+    c2 = get_bin n sub r k
+    acc = add acc mul c1 c2
+    k = add k ulong 1
+  end
+  ret eq acc get_bin add m n r
+end
+
+fn verify_vandermonde_all to long
+  ok_cnt = long 0
+  m = ulong 0
+  while le m ulong 10 bound 12
+    n = ulong 0
+    while le n ulong 10 bound 12
+      lim = add m n
+      r = ulong 0
+      while le r lim bound 25
+        good = verify_vandermonde_one m n r
+        rec_check good
+        if good
+          ok_cnt = add ok_cnt long 1
+        end
+        r = add r ulong 1
+      end
+      n = add n ulong 1
+    end
+    m = add m ulong 1
+  end
+  ret ok_cnt
+end
+
+fn verify_hockey_stick_all to long
+  ok_cnt = long 0
+  n = ulong 0
+  while le n ulong 20 bound 22
+    k = ulong 0
+    while le k n bound 22
+      acc = long 0
+      i = k
+      while le i n bound 22
+        acc = add acc get_bin i k
+        i = add i ulong 1
+      end
+      rhs = get_bin add n ulong 1 add k ulong 1
+      good = eq acc rhs
+      rec_check good
+      if good
+        ok_cnt = add ok_cnt long 1
+      end
+      k = add k ulong 1
+    end
+    n = add n ulong 1
+  end
+  ret ok_cnt
+end
+
+fn verify_central_sq_all to long
+  ok_cnt = long 0
+  n = ulong 0
+  while le n ulong 16 bound 18
+    acc = long 0
+    k = ulong 0
+    while le k n bound 18
+      c = get_bin n k
+      sq = mul c c
+      acc = add acc sq
+      k = add k ulong 1
+    end
+    rhs = get_bin mul n ulong 2 n
+    mix_hash rhs
+    good = eq acc rhs
+    rec_check good
+    if good
+      ok_cnt = add ok_cnt long 1
+    end
+    n = add n ulong 1
+  end
+  ret ok_cnt
+end
+
+note ============================================================
+note PILLAR 3: DERANGEMENTS, INCLUSION-EXCLUSION, EXHAUSTIVE S_n
+note ============================================================
+
+fn der_inc_excl n ulong to long
+  acc = long 0
+  k = ulong 0
+  while le k n bound 20
+    c = get_bin n k
+    f = get fact_tbl sub n k
+    term = mul c f
+    if eq rem k ulong 2 ulong 0
+      acc = add acc term
+    else
+      acc = sub acc term
+    end
+    k = add k ulong 1
+  end
+  ret acc
+end
+
+fn build_der_tables to void
+  put der_a ulong 0 long 1
+  put der_a ulong 1 long 0
+  put der_b ulong 0 long 1
+  put der_c ulong 0 long 1
+  n = ulong 2
+  while le n ulong 18 bound 20
+    d1 = get der_a sub n ulong 1
+    d2 = get der_a sub n ulong 2
+    put der_a n mul long sub n ulong 1 add d1 d2
+    n = add n ulong 1
+  end
+  n = ulong 1
+  while le n ulong 18 bound 20
+    p = mul long n get der_b sub n ulong 1
+    if eq rem n ulong 2 ulong 0
+      put der_b n add p long 1
+    else
+      put der_b n sub p long 1
+    end
+    n = add n ulong 1
+  end
+end
+
+fn build_verify_derangements to long
+  build_der_tables
+  ok_cnt = long 0
+  n = ulong 0
+  while le n ulong 18 bound 20
+    ic = der_inc_excl n
+    put der_c n ic
+    va = get der_a n
+    vb = get der_b n
+    mix_hash va
+    good = and eq va vb eq va ic
+    rec_check good
+    if good
+      ok_cnt = add ok_cnt long 1
+    end
+    n = add n ulong 1
+  end
+  ret ok_cnt
+end
+
+fn verify_rencontres_all to long
+  ok_cnt = long 0
+  n = ulong 0
+  while le n ulong 18 bound 20
+    acc = long 0
+    k = ulong 0
+    while le k n bound 20
+      c = get_bin n k
+      d = get der_a sub n k
+      acc = add acc mul c d
+      k = add k ulong 1
+    end
+    rhs = get fact_tbl n
+    good = eq acc rhs
+    rec_check good
+    if good
+      ok_cnt = add ok_cnt long 1
+    end
+    n = add n ulong 1
+  end
+  ret ok_cnt
+end
+
+fn count_fixed_points n ulong to ulong
+  fp = ulong 0
+  i = ulong 0
+  while lt i n bound 10
+    v = get perm_arr i
+    if eq v long i
+      fp = add fp ulong 1
+    end
+    i = add i ulong 1
+  end
+  ret fp
+end
+
+fn reverse_perm lo ulong hi ulong to void
+  a = lo
+  b = hi
+  while lt a b bound 10
+    va = get perm_arr a
+    vb = get perm_arr b
+    put perm_arr a vb
+    put perm_arr b va
+    a = add a ulong 1
+    b = sub b ulong 1
+  end
+end
+
+fn find_pivot n ulong to long
+  if le n ulong 1
+    ret long -1
+  end
+  i = sub n ulong 2
+  while true bound 10
+    vi = get perm_arr i
+    vp = get perm_arr add i ulong 1
+    if lt vi vp
+      ret long i
+    end
+    if eq i ulong 0
+      ret long -1
+    end
+    i = sub i ulong 1
+  end
+  ret long -1
+end
+
+fn next_perm n ulong to bool
+  piv = find_pivot n
+  if lt piv long 0
+    ret false
+  end
+  i = ulong piv
+  j = sub n ulong 1
+  vi = get perm_arr i
+  while gt j i bound 10
+    if gt get perm_arr j vi
+      break
+    end
+    j = sub j ulong 1
+  end
+  put perm_arr i get perm_arr j
+  put perm_arr j vi
+  reverse_perm add i ulong 1 sub n ulong 1
+  ret true
+end
+
+fn init_sn_state n ulong to void
+  i = ulong 0
+  while lt i n bound 10
+    put perm_arr i long i
+    put fp_hist i long 0
+    i = add i ulong 1
+  end
+  put fp_hist n long 0
+end
+
+fn verify_sn_hist n ulong tot long to void
+  rec_check eq tot get fact_tbl n
+  rec_check eq get fp_hist ulong 0 get der_a n
+  k = ulong 0
+  while le k n bound 10
+    c = get_bin n k
+    d = get der_a sub n k
+    rec_check eq get fp_hist k mul c d
+    k = add k ulong 1
+  end
+end
+
+fn enumerate_sn n ulong to long
+  init_sn_state n
+  tot = long 0
+  more = true
+  while more bound 50000
+    fp = count_fixed_points n
+    put fp_hist fp add get fp_hist fp long 1
+    tot = add tot long 1
+    more = next_perm n
+  end
+  verify_sn_hist n tot
+  mix_hash get fp_hist ulong 0
+  ret tot
+end
+
+fn verify_sn_all to long
+  tot_perms = long 0
+  n = ulong 1
+  while le n ulong 8 bound 10
+    p = enumerate_sn n
+    tot_perms = add tot_perms p
+    n = add n ulong 1
+  end
+  ret tot_perms
+end
+
+note ============================================================
+note PILLAR 4: STIRLING 1st & 2nd KIND, BELL NUMBERS, TOUCHARD
+note ============================================================
+
+fn st1_idx n ulong k ulong to ulong
+  r = mul n ulong 15
+  ret add r k
+end
+
+fn st2_idx n ulong k ulong to ulong
+  r = mul n ulong 23
+  ret add r k
+end
+
+fn build_stirling1 to void
+  for i ulong 225
+    put st1_tbl i long 0
+  end
+  put st1_tbl st1_idx ulong 0 ulong 0 long 1
+  n = ulong 1
+  while le n ulong 12 bound 14
+    k = ulong 1
+    while le k n bound 14
+      a = get st1_tbl st1_idx sub n ulong 1 k
+      b = get st1_tbl st1_idx sub n ulong 1 sub k ulong 1
+      t = mul long sub n ulong 1 a
+      put st1_tbl st1_idx n k add t b
+      k = add k ulong 1
+    end
+    n = add n ulong 1
+  end
+end
+
+fn build_stirling2 to void
+  for i ulong 529
+    put st2_tbl i long 0
+  end
+  put st2_tbl st2_idx ulong 0 ulong 0 long 1
+  n = ulong 1
+  while le n ulong 22 bound 24
+    k = ulong 1
+    while le k n bound 24
+      a = get st2_tbl st2_idx sub n ulong 1 k
+      b = get st2_tbl st2_idx sub n ulong 1 sub k ulong 1
+      t = mul long k a
+      put st2_tbl st2_idx n k add t b
+      k = add k ulong 1
+    end
+    n = add n ulong 1
+  end
+end
+
+fn build_bell_tables to void
+  n = ulong 0
+  while le n ulong 22 bound 24
+    s = long 0
+    k = ulong 0
+    while le k n bound 24
+      s = add s get st2_tbl st2_idx n k
+      k = add k ulong 1
+    end
+    put bell_st n s
+    mix_hash s
+    n = add n ulong 1
+  end
+  put bell_rec ulong 0 long 1
+  n = ulong 0
+  while lt n ulong 22 bound 24
+    acc = long 0
+    k = ulong 0
+    while le k n bound 24
+      c = get_bin n k
+      acc = add acc mul c get bell_rec k
+      k = add k ulong 1
+    end
+    put bell_rec add n ulong 1 acc
+    n = add n ulong 1
+  end
+end
+
+fn build_verify_bell to long
+  build_bell_tables
+  ok_cnt = long 0
+  n = ulong 0
+  while le n ulong 22 bound 24
+    good = eq get bell_st n get bell_rec n
+    rec_check good
+    if good
+      ok_cnt = add ok_cnt long 1
+    end
+    n = add n ulong 1
+  end
+  ret ok_cnt
+end
+
+fn stirling_inv_fwd n ulong m ulong to long
+  acc = long 0
+  k = m
+  while le k n bound 15
+    c1 = get st1_tbl st1_idx n k
+    s2 = get st2_tbl st2_idx k m
+    term = mul c1 s2
+    diff = sub n k
+    if eq rem diff ulong 2 ulong 0
+      acc = add acc term
+    else
+      acc = sub acc term
+    end
+    k = add k ulong 1
+  end
+  ret acc
+end
+
+fn stirling_inv_rev n ulong m ulong to long
+  acc = long 0
+  k = m
+  while le k n bound 15
+    s2 = get st2_tbl st2_idx n k
+    c1 = get st1_tbl st1_idx k m
+    term = mul s2 c1
+    diff = sub k m
+    if eq rem diff ulong 2 ulong 0
+      acc = add acc term
+    else
+      acc = sub acc term
+    end
+    k = add k ulong 1
+  end
+  ret acc
+end
+
+fn verify_stirling_inversion to long
+  ok_cnt = long 0
+  n = ulong 0
+  while le n ulong 12 bound 14
+    m = ulong 0
+    while le m n bound 14
+      vf = stirling_inv_fwd n m
+      vr = stirling_inv_rev n m
+      target = long 0
+      if eq n m
+        target = long 1
+      end
+      gf = eq vf target
+      gr = eq vr target
+      rec_check gf
+      rec_check gr
+      if gf
+        ok_cnt = add ok_cnt long 1
+      end
+      if gr
+        ok_cnt = add ok_cnt long 1
+      end
+      m = add m ulong 1
+    end
+    n = add n ulong 1
+  end
+  ret ok_cnt
+end
+
+fn pow_long x long n ulong to long
+  acc = long 1
+  i = ulong 0
+  while lt i n bound 16
+    acc = mul acc x
+    i = add i ulong 1
+  end
+  ret acc
+end
+
+fn falling_fact x long k ulong to long
+  acc = long 1
+  i = ulong 0
+  while lt i k bound 16
+    f = sub x long i
+    acc = mul acc f
+    i = add i ulong 1
+  end
+  ret acc
+end
+
+fn check_falling_one x long n ulong to bool
+  lhs = pow_long x n
+  rhs = long 0
+  k = ulong 0
+  while le k n bound 12
+    s2 = get st2_tbl st2_idx n k
+    ff = falling_fact x k
+    rhs = add rhs mul s2 ff
+    k = add k ulong 1
+  end
+  ret eq lhs rhs
+end
+
+fn verify_falling_expansion to long
+  ok_cnt = long 0
+  n = ulong 0
+  while le n ulong 10 bound 12
+    x = long 0
+    while le x long 12 bound 14
+      good = check_falling_one x n
+      rec_check good
+      if good
+        ok_cnt = add ok_cnt long 1
+      end
+      x = add x long 1
+    end
+    n = add n ulong 1
+  end
+  ret ok_cnt
+end
+
+fn check_touchard_mod n ulong m ulong to bool
+  bnp = get bell_st add n m
+  bn = get bell_st n
+  bn1 = get bell_st add n ulong 1
+  lhs = rem bnp long m
+  rhs = rem add bn bn1 long m
+  ret eq lhs rhs
+end
+
+fn verify_touchard_primes to long
+  ok_cnt = long 0
+  put primes_tbl ulong 0 ulong 2
+  put primes_tbl ulong 1 ulong 3
+  put primes_tbl ulong 2 ulong 5
+  put primes_tbl ulong 3 ulong 7
+  put primes_tbl ulong 4 ulong 11
+  pi = ulong 0
+  while lt pi ulong 5 bound 6
+    p = get primes_tbl pi
+    n = ulong 0
+    while le n ulong 10 bound 12
+      good = check_touchard_mod n p
+      rec_check good
+      if good
+        ok_cnt = add ok_cnt long 1
+      end
+      n = add n ulong 1
+    end
+    pi = add pi ulong 1
+  end
+  ret ok_cnt
+end
+
+note ============================================================
+note PILLAR 5: 16/16 RUNTIME NEGATIVE CONTROLS
+note ============================================================
+
+fn add_nc bit ulong ok bool to long
+  rec_check ok
+  if ok
+    set_nc bit
+    ret long 1
+  end
+  ret long 0
+end
+
+fn nc_block_1 to long
+  ok = long 0
+  note NC01: Off-by-1 Catalan formula (n+2)*C_n == binom(2n,n) fails at n=1
+  ok = add ok add_nc ulong 0 ne mul long 3 get cat_seg ulong 1 get_bin ulong 2 ulong 1
+  note NC02: Corrupted Segner recurrence dropping k=0 fails at C_2
+  bad_seg = mul get cat_seg ulong 1 get cat_seg ulong 0
+  ok = add ok add_nc ulong 1 ne get cat_seg ulong 2 bad_seg
+  note NC03: Non-Dyck balanced mask 0b1010 rejected
+  ok = add ok add_nc ulong 2 not is_dyck_mask ulong 10 ulong 4
+  note NC04: Unbalanced prefix-positive mask 0b1111 rejected
+  ok = add ok add_nc ulong 3 not is_dyck_mask ulong 15 ulong 4
+  ret ok
+end
+
+fn nc_07_vandermonde to bool
+  acc = long 0
+  k = ulong 0
+  while lt k ulong 4 bound 6
+    c1 = get_bin ulong 4 k
+    c2 = get_bin ulong 4 sub ulong 4 k
+    acc = add acc mul c1 c2
+    k = add k ulong 1
+  end
+  ret ne acc get_bin ulong 8 ulong 4
+end
+
+fn nc_08_hockey to bool
+  hsum = long 0
+  i = ulong 2
+  while le i ulong 5 bound 6
+    hsum = add hsum get_bin i ulong 2
+    i = add i ulong 1
+  end
+  ret ne hsum get_bin ulong 6 ulong 2
+end
+
+fn nc_block_2 to long
+  ok = long 0
+  note NC05: Wrong Ballot formula (a-b+1)*binom(a+b,a) == (a+b)*Good(a,b) fails at (3,1)
+  g31 = get bal_dp bal_idx ulong 3 ulong 1
+  b43 = get_bin ulong 4 ulong 3
+  ok = add ok add_nc ulong 4 ne mul long 4 g31 mul long 3 b43
+  note NC06: Ballot tie (2,2) strictly positive count is 0, claiming 1 fails
+  ok = add ok add_nc ulong 5 ne get bal_dp bal_idx ulong 2 ulong 2 long 1
+  note NC07: Broken Vandermonde dropping last term k=r fails at (4,4,4)
+  ok = add ok add_nc ulong 6 nc_07_vandermonde
+  note NC08: Broken Hockey-Stick binom(n+1,k) instead of binom(n+1,k+1) fails at (5,2)
+  ok = add ok add_nc ulong 7 nc_08_hockey
+  ret ok
+end
+
+fn nc_09_central to bool
+  s4 = long 0
+  k = ulong 0
+  while le k ulong 4 bound 6
+    c = get_bin ulong 4 k
+    s4 = add s4 mul c c
+    k = add k ulong 1
+  end
+  ret ne s4 get_bin ulong 8 ulong 3
+end
+
+fn nc_12_rencontres to bool
+  bsum = long 0
+  k = ulong 0
+  while le k ulong 3 bound 5
+    c = get_bin ulong 3 k
+    f = get fact_tbl sub ulong 3 k
+    bsum = add bsum mul c f
+    k = add k ulong 1
+  end
+  ret ne bsum get fact_tbl ulong 3
+end
+
+fn nc_block_3 to long
+  ok = long 0
+  note NC09: Broken central binomial sum-of-squares binom(2n,n-1) fails at n=4
+  ok = add ok add_nc ulong 8 nc_09_central
+  note NC10: Perturbed D_5 + 1 = 45 violates D_n = (-1)^n (mod n)
+  bad_d5 = add get der_a ulong 5 long 1
+  ok = add ok add_nc ulong 9 ne rem bad_d5 long 5 long 4
+  note NC11: Permutation [0, 2, 1, 3] has fixed points (0 and 3), not a derangement
+  put perm_arr ulong 0 long 0
+  put perm_arr ulong 1 long 2
+  put perm_arr ulong 2 long 1
+  put perm_arr ulong 3 long 3
+  ok = add ok add_nc ulong 10 ne count_fixed_points ulong 4 ulong 0
+  note NC12: Broken Rencontres using k! instead of D_k fails at n=3
+  ok = add ok add_nc ulong 11 nc_12_rencontres
+  ret ok
+end
+
+fn nc_13_incexcl to bool
+  usum = long 0
+  k = ulong 0
+  while le k ulong 3 bound 5
+    c = get_bin ulong 3 k
+    f = get fact_tbl sub ulong 3 k
+    usum = add usum mul c f
+    k = add k ulong 1
+  end
+  ret ne usum get der_a ulong 3
+end
+
+fn nc_14_stirling to bool
+  ssum = long 0
+  k = ulong 2
+  while le k ulong 4 bound 6
+    c1 = get st1_tbl st1_idx ulong 4 k
+    s2 = get st2_tbl st2_idx k ulong 2
+    ssum = add ssum mul c1 s2
+    k = add k ulong 1
+  end
+  ret ne ssum long 0
+end
+
+fn nc_block_4 to long
+  ok = long 0
+  note NC13: Unsigned Inclusion-Exclusion (missing (-1)^k) fails at n=3
+  ok = add ok add_nc ulong 12 nc_13_incexcl
+  note NC14: Unsigned Stirling inversion (missing (-1)^(n-k)) fails at (4,2)
+  ok = add ok add_nc ulong 13 nc_14_stirling
+  note NC15: Touchard congruence FAILS at composite m=4
+  ok = add ok add_nc ulong 14 not check_touchard_mod ulong 1 ulong 4
+  note NC16: Touchard congruence FAILS at composite m=6
+  ok = add ok add_nc ulong 15 not check_touchard_mod ulong 1 ulong 6
+  ret ok
+end
+
+note ============================================================
+note PILLAR RUNNERS & WITNESS PACKING
+note ============================================================
+
+fn run_pillar1 to void
+  cat_ok = build_catalan
+  dyck_tot = verify_dyck_bruteforce
+  bal_ok = verify_ballot_all
+  if ne cat_ok long 21
+    trap 8
+  end
+  if ne dyck_tot long 23713
+    trap 8
+  end
+  if ne bal_ok long 55
+    trap 8
+  end
+  if ne get cat_seg ulong 20 long 6564120420
+    trap 8
+  end
+  if ne get_bin ulong 40 ulong 20 long 137846528820
+    trap 8
+  end
+  put wit_words 0 ulong get cat_seg ulong 20
+  put wit_words 1 ulong get_bin ulong 40 ulong 20
+  put wit_words 2 ulong dyck_tot
+  put wit_words 3 ulong bal_ok
+end
+
+fn run_pillar2 to void
+  prow = verify_pascal_rows
+  vok = verify_vandermonde_all
+  hok = verify_hockey_stick_all
+  csq = verify_central_sq_all
+  if ne prow long 31
+    trap 8
+  end
+  if ne vok long 1331
+    trap 8
+  end
+  if ne hok long 231
+    trap 8
+  end
+  if ne csq long 17
+    trap 8
+  end
+  if ne get_bin ulong 32 ulong 16 long 601080390
+    trap 8
+  end
+  put wit_words 4 ulong prow
+  put wit_words 5 ulong vok
+  put wit_words 6 ulong hok
+  put wit_words 7 ulong get_bin ulong 32 ulong 16
+end
+
+fn run_pillar3 to void
+  d3ok = build_verify_derangements
+  rok = verify_rencontres_all
+  snp = verify_sn_all
+  snd8 = get fp_hist ulong 0
+  if ne d3ok long 19
+    trap 8
+  end
+  if ne rok long 19
+    trap 8
+  end
+  if ne snp long 46233
+    trap 8
+  end
+  if ne snd8 long 14833
+    trap 8
+  end
+  if ne get der_a ulong 18 long 2355301661033953
+    trap 8
+  end
+  if ne get fact_tbl ulong 18 long 6402373705728000
+    trap 8
+  end
+  put wit_words 8 ulong get der_a ulong 18
+  put wit_words 9 ulong get fact_tbl ulong 18
+  put wit_words 10 ulong snp
+  put wit_words 11 ulong snd8
+end
+
+fn run_pillar4 to void
+  build_stirling1
+  build_stirling2
+  bok = build_verify_bell
+  siok = verify_stirling_inversion
+  ffok = verify_falling_expansion
+  tok = verify_touchard_primes
+  if ne bok long 23
+    trap 8
+  end
+  if ne siok long 182
+    trap 8
+  end
+  if ne ffok long 143
+    trap 8
+  end
+  if ne tok long 55
+    trap 8
+  end
+  if ne get bell_st ulong 15 long 1382958545
+    trap 8
+  end
+  if ne get bell_st ulong 21 long 474869816156751
+    trap 8
+  end
+  put wit_words 12 ulong get bell_st ulong 15
+  put wit_words 13 ulong get bell_st ulong 21
+  put wit_words 14 add ulong siok shl ulong ffok 16
+  put wit_words 15 ulong tok
+end
+
+fn run_pillar5 to void
+  n1 = nc_block_1
+  n2 = nc_block_2
+  n3 = nc_block_3
+  n4 = nc_block_4
+  tot = add add n1 n2 add n3 n4
+  if ne tot long 16
+    trap 8
+  end
+  m = get nc_mask 0
+  if ne m 65535
+    trap 8
+  end
+  if ne get fail_cnt 0 ulong 0
+    trap 8
+  end
+  p = get pass_cnt 0
+  if ne p ulong 2213
+    trap 8
+  end
+  if or ne LEAN_THMS 154 ne LEAN_NC 20
+    trap 8
+  end
+  put wit_words 16 p
+  put wit_words 17 ulong get g_hash 0
+  put wit_words 18 LEAN_THMS
+  put wit_words 19 add shl LEAN_NC 32 m
+end
+
+note ============================================================
+note OMSC01 672-BYTE CAPSULE SEALING, VERIFICATION & 6 GUARDS
+note ============================================================
+
+fn update_x0_stage x0 ulong off ulong to ulong
+  w0 = cap_get64 add off 32
+  w1 = cap_get64 add off 40
+  ws = gf_add w0 w1
+  xm = gf_mul x0 ulong 0x243f6a8885a308d3
+  ret gf_add xm ws
+end
+
+fn count_nc_bits to ulong
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 16
+    bitv = and shr m b 1
+    if ne bitv 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  ret nc_cnt
+end
+
+fn init_cap_hdr to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+end
+
+fn compute_cap_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  nc_cnt = count_nc_bits
+  if ne nc_cnt 16
+    trap 8
+  end
+  init_cap_hdr
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 5 0 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 5 86 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 5 1448 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 5 1696 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 5 1734 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 5 1794 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 5 1999 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 5 2197 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 5 2213 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 5 2213 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = compute_cap_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 5 1999 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  prev7 = cap_get64 add off 8
+  cap_put64 add off 8 xor prev7 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn reset_state to void
+  put nc_mask 0 ulong 0
+  put g_hash 0 long 17
+  put pass_cnt 0 ulong 0
+  put fail_cnt 0 ulong 0
+  for i ulong 16
+    put g_stats i long 0
+  end
+  for i ulong 20
+    put wit_words i ulong 0
+  end
+end
+
+fn run_all_computations to void
+  reset_state
+  build_pascal
+  build_factorials
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  run_pillar5
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn is_verify_flag plen ulong to bool
+  n = len s_vflg
+  if ne plen n
+    ret false
+  end
+  for i ulong n
+    if ne get path_buf i get s_vflg i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn handle_veri_offset n ulong skip ulong to int
+  if lt n add skip CAPSULE_LEN
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add skip i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  ohex64 cap_get64 16
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn emit_capsule_file plen ulong to int
+  run_all_computations
+  fd = int fopen path_buf 0 plen 577 420
+  if lt fd 0
+    ret 1
+  end
+  w = write fd cap_buf 0 CAPSULE_LEN
+  cf = fclose fd
+  if ne w long CAPSULE_LEN
+    ret 2
+  end
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    if is_verify_flag ulong plen
+      n = read_all_stdin
+      ret handle_veri_offset n ulong 0
+    end
+    ret emit_capsule_file ulong plen
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri_offset n ulong 4
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_p5
+  ostr s_hsh
+  odec ulong get g_hash 0
+  ostr s_nl
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

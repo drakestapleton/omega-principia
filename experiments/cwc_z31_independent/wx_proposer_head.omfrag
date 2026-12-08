@@ -1,0 +1,397 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Pure Seeded OM-2 execpure Counterfactual Pocket-Melting Worker (HEAD)
+note ZERO host syscalls except read(0), write(1), and exit_group (survives kernel execpure seccomp/Landlock).
+
+const MAX_M ulong 700
+const OV_LIMIT ulong 9
+const OV_SIZE ulong 490000
+const COACT_SIZE ulong 1024
+const SLAB_BYTES ulong 5664
+const OTKJ_BYTES ulong 2864
+
+global slab_in   uchar 5664
+global otkj_out  uchar 2864
+
+global g_m       ulong 1
+global g_mseed   ulong 1
+global g_rng     ulong 1
+global g_evals   ulong 1
+global g_melt    ulong 1
+global g_pcenter ulong 1
+global g_pool    ulong 1
+
+global w_init    uint  700
+global w_cur     uint  700
+global w_best    uint  700
+global stub_cnt  uint  700
+global in_pocket uchar 700
+global pock_list uint  700
+global pock_n    ulong 1
+
+global ov_mat    uchar 490000
+global conf_deg  uint  700
+global conf_list uint  700
+global conf_pos  int   700
+global conf_n    ulong 1
+
+global bit_load  int   32
+global cbit_load int   32
+global coact_mat int   1024
+
+global g_conf    long  1
+global g_energy  long  1
+global g_init_e  long  1
+global g_peak_e  long  1
+global g_best_c  long  1
+global g_best_e  long  1
+global g_swaps   ulong 1
+global old_w_tmp uint  4
+
+global cand_k    ulong 1
+global cand_u    ulong 6
+global cand_a    ulong 6
+global cand_b    ulong 6
+global cand_dom  ulong 1
+
+global best_k    ulong 1
+global best_u    ulong 6
+global best_a    ulong 6
+global best_b    ulong 6
+global picked_ab ulong 2
+
+global f_acc     long  12
+
+fn popcnt32 x uint to ulong
+  v = ulong x
+  v = sub v and shr v 1 0x55555555
+  v = add and v 0x33333333 and shr v 2 0x33333333
+  v = and add v shr v 4 0x0f0f0f0f
+  v = mul v 0x01010101
+  ret and shr v 24 63
+end
+
+fn rng_next to ulong
+  s = add get g_rng 0 0x9e3779b97f4a7c15
+  put g_rng 0 s
+  z = mul xor s shr s 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn rng_bound n ulong to ulong
+  if le n 1
+    ret 0
+  end
+  ret rem rng_next n
+end
+
+fn read_u32_le off ulong to uint
+  b0 = ulong get slab_in off
+  b1 = ulong get slab_in add off 1
+  b2 = ulong get slab_in add off 2
+  b3 = ulong get slab_in add off 3
+  ret uint or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn read_u64_le off ulong to ulong
+  lo = ulong read_u32_le off
+  hi = ulong read_u32_le add off 4
+  ret or lo shl hi 32
+end
+
+fn write_u32_le off ulong v uint to void
+  u = ulong v
+  put otkj_out off uchar and u 255
+  put otkj_out add off 1 uchar and shr u 8 255
+  put otkj_out add off 2 uchar and shr u 16 255
+  put otkj_out add off 3 uchar and shr u 24 255
+end
+
+fn write_u64_le off ulong v ulong to void
+  write_u32_le off uint and v 0xffffffff
+  write_u32_le add off 4 uint and shr v 32 0xffffffff
+end
+
+fn read_slab_full to int
+  got = ulong 0
+  while lt got SLAB_BYTES bound 65536
+    r = read 0 slab_in got sub SLAB_BYTES got
+    if le r 0
+      ret 1
+    end
+    got = add got ulong r
+  end
+  if ne get slab_in 0 uchar 79
+    ret 2
+  end
+  if ne get slab_in 1 uchar 77
+    ret 2
+  end
+  put g_m 0 read_u64_le 8
+  put g_mseed 0 read_u64_le 16
+  put g_rng 0 xor read_u64_le 24 0x517cc1b727220a95
+  put g_evals 0 read_u64_le 32
+  put g_melt 0 read_u64_le 40
+  put g_pcenter 0 read_u64_le 48
+  put g_pool 0 read_u64_le 56
+  m = get g_m 0
+  if gt m MAX_M
+    ret 3
+  end
+  for i ulong m bound 700
+    wi = read_u32_le add 64 mul i 4
+    put w_init i wi
+    put w_cur i wi
+    put w_best i wi
+    put stub_cnt i read_u32_le add 2864 mul i 4
+  end
+  ret 0
+end
+
+fn write_otkj_full to int
+  put otkj_out 0 uchar 79
+  put otkj_out 1 uchar 77
+  put otkj_out 2 uchar 79
+  put otkj_out 3 uchar 84
+  put otkj_out 4 uchar 75
+  put otkj_out 5 uchar 74
+  put otkj_out 6 uchar 48
+  put otkj_out 7 uchar 49
+  write_u64_le 8 ulong get g_best_e 0
+  write_u64_le 16 ulong get g_best_c 0
+  write_u64_le 24 ulong get g_init_e 0
+  write_u64_le 32 ulong get g_peak_e 0
+  write_u64_le 40 get g_swaps 0
+  mo = ulong 0
+  ms = get g_mseed 0
+  for i ulong ms bound 700
+    if ne get w_best i get w_init i
+      mo = add mo 1
+    end
+  end
+  write_u64_le 48 mo
+  write_u64_le 56 0
+  m = get g_m 0
+  for i ulong m bound 700
+    write_u32_le add 64 mul i 4 get w_best i
+  end
+  sent = ulong 0
+  while lt sent OTKJ_BYTES bound 65536
+    w = write 1 otkj_out sent sub OTKJ_BYTES sent
+    if le w 0
+      ret 1
+    end
+    sent = add sent ulong w
+  end
+  ret 0
+end
+
+fn conf_list_add u ulong to void
+  if ge get conf_pos u 0
+    ret
+  end
+  n = get conf_n 0
+  put conf_list n uint u
+  put conf_pos u int n
+  put conf_n 0 add n 1
+end
+
+fn conf_list_rem u ulong to void
+  pos = get conf_pos u
+  if lt pos 0
+    ret
+  end
+  n = sub get conf_n 0 1
+  last = ulong get conf_list n
+  put conf_list ulong pos uint last
+  put conf_pos last pos
+  put conf_pos u int -1
+  put conf_n 0 n
+end
+
+fn add_cbit_mask sh uint delta int to void
+  for b ulong 32 bound 32
+    if ne and shr ulong sh b 1 0
+      put cbit_load b add get cbit_load b delta
+    end
+  end
+end
+
+fn ov_energy ov ulong to long
+  if le ov OV_LIMIT
+    ret 0
+  end
+  ex = long sub ov OV_LIMIT
+  ret mul ex ex
+end
+
+fn bump_conf_deg u ulong delta int to void
+  d0 = int get conf_deg u
+  d1 = add d0 delta
+  put conf_deg u uint d1
+  if eq d0 0
+    if gt d1 0
+      conf_list_add u
+    end
+  else
+    if eq d1 0
+      conf_list_rem u
+    end
+  end
+end
+
+fn rebuild_coact_stats to void
+  for b ulong 32 bound 32
+    put bit_load b 0
+    put cbit_load b 0
+  end
+  for k ulong COACT_SIZE bound 1024
+    put coact_mat k 0
+  end
+  m = get g_m 0
+  for i ulong m bound 700
+    wi = get w_cur i
+    for b1 ulong 32 bound 32
+      if ne and shr ulong wi b1 1 0
+        put bit_load b1 add get bit_load b1 1
+        row = mul b1 32
+        for b2 ulong 32 bound 32
+          if ne and shr ulong wi b2 1 0
+            idx = add row b2
+            put coact_mat idx add get coact_mat idx 1
+          end
+        end
+      end
+    end
+  end
+end
+
+fn rebuild_pair_row i ulong m ulong to void
+  wi = get w_cur i
+  row_i = mul i MAX_M
+  put ov_mat add row_i i uchar 15
+  j = add i 1
+  while lt j m bound 700
+    sh = and wi get w_cur j
+    ov = popcnt32 sh
+    put ov_mat add row_i j uchar ov
+    put ov_mat add mul j MAX_M i uchar ov
+    if gt ov OV_LIMIT
+      put g_conf 0 add get g_conf 0 1
+      put g_energy 0 add get g_energy 0 ov_energy ov
+      bump_conf_deg i int 1
+      bump_conf_deg j int 1
+      add_cbit_mask sh int 1
+    end
+    j = add j 1
+  end
+end
+
+fn rebuild_all_state to void
+  m = get g_m 0
+  for i ulong m bound 700
+    put conf_deg i 0
+    put conf_pos i int -1
+  end
+  put conf_n 0 0
+  put g_conf 0 0
+  put g_energy 0 0
+  rebuild_coact_stats
+  for i ulong m bound 700
+    rebuild_pair_row i m
+  end
+  put g_init_e 0 get g_energy 0
+  put g_peak_e 0 get g_energy 0
+  put g_best_c 0 get g_conf 0
+  put g_best_e 0 get g_energy 0
+end
+
+fn update_coact_for_swap wu_old uint a ulong b ulong to void
+  put bit_load a sub get bit_load a 1
+  put bit_load b add get bit_load b 1
+  put coact_mat add mul a 32 a sub get coact_mat add mul a 32 a 1
+  put coact_mat add mul b 32 b add get coact_mat add mul b 32 b 1
+  rem_m = xor wu_old uint shl ulong 1 a
+  for k ulong 32 bound 32
+    if ne and shr ulong rem_m k 1 0
+      idx = add mul a 32 k
+      put coact_mat idx sub get coact_mat idx 1
+      idx = add mul k 32 a
+      put coact_mat idx sub get coact_mat idx 1
+      idx = add mul b 32 k
+      put coact_mat idx add get coact_mat idx 1
+      idx = add mul k 32 b
+      put coact_mat idx add get coact_mat idx 1
+    end
+  end
+end
+
+fn swap_ov_pair u ulong j ulong a ulong b ulong upd ulong to void
+  wj = get w_cur j
+  ha = and shr ulong wj a 1
+  hb = and shr ulong wj b 1
+  if eq ha hb
+    ret
+  end
+  ov_old = ulong get ov_mat add mul u MAX_M j
+  ov_new = sub ov_old 1
+  if eq hb 1
+    ov_new = add ov_old 1
+  end
+  put ov_mat add mul u MAX_M j uchar ov_new
+  put ov_mat add mul j MAX_M u uchar ov_new
+
+  de = sub ov_energy ov_new ov_energy ov_old
+  if ne de 0
+    put g_energy 0 add get g_energy 0 de
+  end
+
+  if le ov_old OV_LIMIT
+    if gt ov_new OV_LIMIT
+      put g_conf 0 add get g_conf 0 1
+      bump_conf_deg u int 1
+      bump_conf_deg j int 1
+      if eq upd 1
+        add_cbit_mask and get w_cur u wj int 1
+      end
+    end
+    ret
+  end
+
+  if le ov_new OV_LIMIT
+    put g_conf 0 sub get g_conf 0 1
+    bump_conf_deg u int -1
+    bump_conf_deg j int -1
+    if eq upd 1
+      add_cbit_mask and get old_w_tmp 0 wj int -1
+    end
+    ret
+  end
+
+  if eq upd 1
+    if eq ha 1
+      put cbit_load a sub get cbit_load a 1
+    end
+    if eq hb 1
+      put cbit_load b add get cbit_load b 1
+    end
+  end
+end
+
+fn apply_one_swap u ulong a ulong b ulong upd ulong to void
+  wu_old = get w_cur u
+  put old_w_tmp 0 wu_old
+  put w_cur u or xor wu_old uint shl ulong 1 a uint shl ulong 1 b
+  if eq upd 1
+    update_coact_for_swap wu_old a b
+  end
+  m = get g_m 0
+  for j ulong m bound 700
+    if ne j u
+      swap_ov_pair u j a b upd
+    end
+  end
+end
+
+note === SYNTHESIZED SYMBOLIC OM-2 PROPOSER LAW INSERTED BELOW ===

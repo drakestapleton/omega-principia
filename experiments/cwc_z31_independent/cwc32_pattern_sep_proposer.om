@@ -1,0 +1,1509 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_z31_independent/cwc32_pattern_sep_proposer.om
+note Pattern-Separation Learned Group-Swap Proposer vs Plain Randomized Swaps
+note for A(32, 12, 15) at M=700 (642 verified seed words + 58 tentative words, all 700 movable).
+note Exact checking is always in charge over all C(700,2) = 244,650 unordered pairs.
+note Learned proposer uses ONLY bit-permutation-invariant co-activation features (zero bit-ID weights)
+note trained online from exact-checker outcomes.
+note
+note Usage:
+note   cwc32_pattern_sep_proposer <seed642.txt> <mode> <prng_seed> <budget_evals> <pool_size> <out_path>
+note   mode 0 = rand1    (plain randomized single swaps on conflicting pairs)
+note   mode 1 = randG    (plain randomized K-swap groups, K in 1..4)
+note   mode 2 = learnedG (online learned co-activation neural proposer over K-swap groups)
+note   mode 3 = randG_sa (randG + matched gentle escape on stall)
+note   mode 4 = learnedG_sa (learnedG + matched gentle escape on stall)
+
+const M_TOT ulong 700
+const M_SEED ulong 642
+const OV_LIMIT ulong 9
+const OV_SIZE ulong 490000
+const COACT_SIZE ulong 1024
+const N_FEAT ulong 12
+const N_HID ulong 16
+const MAX_K ulong 4
+
+note Core pattern state
+global w_seed    uint  700
+global w_cur     uint  700
+global w_best    uint  700
+global ov_mat    uchar 490000
+global conf_deg  uint  700
+global conf_list uint  700
+global conf_pos  int   700
+global conf_n    ulong 1
+
+note Exact conflict counters
+global g_conf    long  1
+global g_energy  long  1
+global g_best_c  long  1
+global g_best_e  long  1
+global g_best_ev ulong 1
+global g_evals   ulong 1
+global g_accepts ulong 1
+
+note Permutation-invariant co-activation statistics (maintained incrementally)
+global bit_load  int   32
+global cbit_load int   32
+global coact_mat int   1024
+
+note Candidate group workspace (up to K=4 swaps)
+global cand_k    ulong 1
+global cand_u    ulong 4
+global cand_a    ulong 4
+global cand_b    ulong 4
+
+note Best candidate group from proposer pool
+global best_k    ulong 1
+global best_u    ulong 4
+global best_a    ulong 4
+global best_b    ulong 4
+global best_feat f64   12
+global best_pred f64   1
+
+note Temp arrays for exact group evaluation & rollback
+global old_w_tmp uint  4
+global cur_feat  f64   12
+global hid_act   f64   16
+global hid_pre   f64   16
+
+note Online neural proposer weights (12 -> 16 ReLU -> 1 + 12 linear skip + bias)
+global nn_w1     f64   192
+global nn_b1     f64   16
+global nn_w2     f64   16
+global nn_wlin   f64   12
+global nn_b2     f64   1
+
+note Online prediction telemetry
+global g_mae_sum f64   1
+global g_mae_cnt ulong 1
+global g_lr_cnt  ulong 1
+
+note PRNG and CLI/IO buffers
+global rng_state ulong 1
+global arg_buf   uchar 256
+global seed_path uchar 256
+global seed_plen ulong 1
+global out_path  uchar 256
+global out_plen  ulong 1
+global fbuf      uchar 262144
+global obuf      uchar 16384
+global opos      ulong 1
+global num_dig   ulong 32
+global w_outbuf  uchar 32768
+
+note Mode and config
+global cfg_mode  ulong 1
+global cfg_seed  ulong 1
+global cfg_budg  ulong 1
+global cfg_pool  ulong 1
+global g_t0_ns   long  1
+
+note Conflict map histograms
+global hist_ov   ulong 16
+global hist_deg  ulong 16
+global c_orig_orig ulong 1
+global c_orig_tent ulong 1
+global c_tent_tent ulong 1
+global g_moved_orig ulong 1
+global g_moved_tent ulong 1
+global g_drift_orig ulong 1
+global g_drift_tent ulong 1
+
+text t_nl    "\n"
+text t_sp    " "
+text t_dot   "."
+text t_minus "-"
+text t_hdr   "PATTERN_SEP_START mode="
+text t_seed  " seed="
+text t_budg  " budget="
+text t_pool  " pool="
+text t_init  "INIT_STATE M=700 pairs=244650 seed_ok=642 conflicts="
+text t_ener  " energy="
+text t_ckpt  "CKPT eval="
+text t_conf  " conf="
+text t_best  " best_conf="
+text t_acc   " accepts="
+text t_mae   " mae_milli="
+text t_ms    " ms="
+text t_done  "PATTERN_SEP_DONE mode="
+text t_endc  " final_conf="
+text t_bestc " best_conf="
+text t_beste " best_energy="
+text t_bev   " best_at_eval="
+text t_vok   " EXACT_REVERIFY_OK="
+text t_vbad  " EXACT_REVERIFY_MISMATCH="
+text t_map1  "CONFLICT_MAP orig_orig="
+text t_map2  " orig_tent="
+text t_map3  " tent_tent="
+text t_map4  " moved_orig="
+text t_map5  " moved_tent="
+text t_map6  " avg_drift_orig_x100="
+text t_map7  " avg_drift_tent_x100="
+text t_ovh   "OV_HIST ov10="
+text t_ov11  " ov11="
+text t_ov12  " ov12="
+text t_ov13  " ov13p="
+text t_degh  "DEG_HIST deg0="
+text t_deg1  " deg1="
+text t_deg2  " deg2="
+text t_deg3  " deg3p="
+text t_err   "ERROR code="
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 16000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn oidec v long to void
+  if lt v 0
+    oput uchar 45
+    odec ulong neg v
+  else
+    odec ulong v
+  end
+end
+
+fn popcnt32 x uint to ulong
+  v = ulong x
+  v = sub v and shr v 1 0x55555555
+  v = add and v 0x33333333 and shr v 2 0x33333333
+  v = and add v shr v 4 0x0f0f0f0f
+  v = mul v 0x01010101
+  ret and shr v 24 63
+end
+
+fn rng_next to ulong
+  s = add get rng_state 0 0x9e3779b97f4a7c15
+  put rng_state 0 s
+  z = s
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn rng_bound n ulong to ulong
+  if le n 1
+    ret 0
+  end
+  ret rem rng_next n
+end
+
+fn parse_ulong_arg idx ulong to ulong
+  nr = argread idx arg_buf 0 64
+  if le nr 0
+    ret 0
+  end
+  val = ulong 0
+  for i ulong ulong nr bound 64
+    c = ulong get arg_buf i
+    if ge c 48
+      if le c 57
+        val = add mul val 10 sub c 48
+      end
+    end
+  end
+  ret val
+end
+
+fn pick_random_set_bit mask uint to ulong
+  cnt = popcnt32 mask
+  if eq cnt 0
+    ret 32
+  end
+  k = rng_bound cnt
+  seen = ulong 0
+  for b ulong 32 bound 32
+    bit = and shr ulong mask b 1
+    if eq bit 1
+      if eq seen k
+        ret b
+      end
+      seen = add seen 1
+    end
+  end
+  ret 32
+end
+
+fn load_seed_642 to int
+  pl = get seed_plen 0
+  if eq pl 0
+    ret 1
+  end
+  fd = int fopen seed_path 0 pl 0 0
+  if lt fd 0
+    ret 2
+  end
+  nr = read fd fbuf 0 262000
+  sc = fclose fd
+  if le nr 0
+    ret 3
+  end
+  m = ulong 0
+  cur = ulong 0
+  bc = ulong 0
+  for pos ulong ulong nr bound 262145
+    ch = ulong get fbuf pos
+    if eq ch 10
+      if eq bc 32
+        if lt m M_SEED
+          put w_seed m uint and cur 0xffffffff
+          m = add m 1
+        end
+      end
+      cur = ulong 0
+      bc = ulong 0
+    else
+      if eq ch 48
+        cur = shl cur 1
+        bc = add bc 1
+      else
+        if eq ch 49
+          cur = or shl cur 1 1
+          bc = add bc 1
+        end
+      end
+    end
+  end
+  if eq bc 32
+    if lt m M_SEED
+      put w_seed m uint and cur 0xffffffff
+      m = add m 1
+    end
+  end
+  if ne m M_SEED
+    ret 4
+  end
+  ret 0
+end
+
+fn gen_random_w15 to uint
+  w = uint 0
+  cnt = ulong 0
+  while lt cnt 15 bound 256
+    b = rng_bound 32
+    mask = uint shl ulong 1 b
+    if eq and w mask 0
+      w = or w mask
+      cnt = add cnt 1
+    end
+  end
+  ret w
+end
+
+fn init_700_words to void
+  for i ulong M_SEED bound 700
+    w = get w_seed i
+    put w_cur i w
+    put w_best i w
+  end
+  for i ulong 58 bound 64
+    idx = add M_SEED i
+    w = gen_random_w15
+    put w_seed idx w
+    put w_cur idx w
+    put w_best idx w
+  end
+end
+
+fn conf_list_add u ulong to void
+  pos = get conf_pos u
+  if ge pos 0
+    ret
+  end
+  n = get conf_n 0
+  put conf_list n uint u
+  put conf_pos u int n
+  put conf_n 0 add n 1
+end
+
+fn conf_list_rem u ulong to void
+  pos = get conf_pos u
+  if lt pos 0
+    ret
+  end
+  n = sub get conf_n 0 1
+  last = ulong get conf_list n
+  put conf_list ulong pos uint last
+  put conf_pos last pos
+  put conf_pos u int -1
+  put conf_n 0 n
+end
+
+fn add_cbit_mask sh uint delta int to void
+  for b ulong 32 bound 32
+    if ne and shr ulong sh b 1 0
+      put cbit_load b add get cbit_load b delta
+    end
+  end
+end
+
+fn rebuild_coact_stats to void
+  for b ulong 32 bound 32
+    put bit_load b 0
+    put cbit_load b 0
+  end
+  for k ulong COACT_SIZE bound 1024
+    put coact_mat k 0
+  end
+  for i ulong M_TOT bound 700
+    wi = get w_cur i
+    for b1 ulong 32 bound 32
+      if ne and shr ulong wi b1 1 0
+        put bit_load b1 add get bit_load b1 1
+        row = mul b1 32
+        for b2 ulong 32 bound 32
+          if ne and shr ulong wi b2 1 0
+            idx = add row b2
+            put coact_mat idx add get coact_mat idx 1
+          end
+        end
+      end
+    end
+  end
+end
+
+fn rebuild_all_state to void
+  for i ulong M_TOT bound 700
+    put conf_deg i 0
+    put conf_pos i int -1
+  end
+  put conf_n 0 0
+  rebuild_coact_stats
+
+  note Exact pairwise overlap matrix + conflicts + cbit_load
+  tot_c = long 0
+  tot_e = long 0
+  for i ulong M_TOT bound 700
+    wi = get w_cur i
+    row_i = mul i M_TOT
+    put ov_mat add row_i i uchar 15
+    j = add i 1
+    while lt j M_TOT bound 700
+      wj = get w_cur j
+      shared = and wi wj
+      ov = popcnt32 shared
+      put ov_mat add row_i j uchar ov
+      put ov_mat add mul j M_TOT i uchar ov
+      if gt ov OV_LIMIT
+        tot_c = add tot_c 1
+        ex = long sub ov OV_LIMIT
+        tot_e = add tot_e mul ex ex
+        di = add get conf_deg i 1
+        put conf_deg i di
+        if eq di 1
+          conf_list_add i
+        end
+        dj = add get conf_deg j 1
+        put conf_deg j dj
+        if eq dj 1
+          conf_list_add j
+        end
+        add_cbit_mask shared int 1
+      end
+      j = add j 1
+    end
+  end
+  put g_conf 0 tot_c
+  put g_energy 0 tot_e
+  put g_best_c 0 tot_c
+  put g_best_e 0 tot_e
+  put g_best_ev 0 0
+end
+
+fn update_coact_for_swap wu_old uint a ulong b ulong to void
+  put bit_load a sub get bit_load a 1
+  put bit_load b add get bit_load b 1
+  put coact_mat add mul a 32 a sub get coact_mat add mul a 32 a 1
+  put coact_mat add mul b 32 b add get coact_mat add mul b 32 b 1
+  rem_mask = xor wu_old uint shl ulong 1 a
+  for k ulong 32 bound 32
+    if ne and shr ulong rem_mask k 1 0
+      idx = add mul a 32 k
+      put coact_mat idx sub get coact_mat idx 1
+      idx = add mul k 32 a
+      put coact_mat idx sub get coact_mat idx 1
+      idx = add mul b 32 k
+      put coact_mat idx add get coact_mat idx 1
+      idx = add mul k 32 b
+      put coact_mat idx add get coact_mat idx 1
+    end
+  end
+end
+
+fn ov_energy ov ulong to long
+  if le ov OV_LIMIT
+    ret 0
+  end
+  ex = long sub ov OV_LIMIT
+  ret mul ex ex
+end
+
+fn bump_conf_deg u ulong delta int to void
+  d0 = int get conf_deg u
+  d1 = add d0 delta
+  put conf_deg u uint d1
+  if eq d0 0
+    if gt d1 0
+      conf_list_add u
+    end
+  else
+    if eq d1 0
+      conf_list_rem u
+    end
+  end
+end
+
+fn swap_ov_pair u ulong j ulong a ulong b ulong update_stats ulong to void
+  wj = get w_cur j
+  ha = and shr ulong wj a 1
+  hb = and shr ulong wj b 1
+  if eq ha hb
+    ret
+  end
+  ov_old = ulong get ov_mat add mul u M_TOT j
+  ov_new = sub ov_old 1
+  if eq hb 1
+    ov_new = add ov_old 1
+  end
+  put ov_mat add mul u M_TOT j uchar ov_new
+  put ov_mat add mul j M_TOT u uchar ov_new
+
+  de = sub ov_energy ov_new ov_energy ov_old
+  if ne de 0
+    put g_energy 0 add get g_energy 0 de
+  end
+
+  if le ov_old OV_LIMIT
+    if gt ov_new OV_LIMIT
+      put g_conf 0 add get g_conf 0 1
+      bump_conf_deg u int 1
+      bump_conf_deg j int 1
+      if eq update_stats 1
+        add_cbit_mask and get w_cur u wj int 1
+      end
+    end
+    ret
+  end
+
+  if le ov_new OV_LIMIT
+    put g_conf 0 sub get g_conf 0 1
+    bump_conf_deg u int -1
+    bump_conf_deg j int -1
+    if eq update_stats 1
+      add_cbit_mask and get old_w_tmp 0 wj int -1
+    end
+    ret
+  end
+
+  if eq update_stats 1
+    if eq ha 1
+      put cbit_load a sub get cbit_load a 1
+    end
+    if eq hb 1
+      put cbit_load b add get cbit_load b 1
+    end
+  end
+end
+
+note Apply a single swap (u: a -> b) to w_cur, ov_mat, conf_deg, conf_list, g_conf, g_energy
+note If update_stats == 1, also update bit_load, cbit_load, coact_mat
+fn apply_one_swap u ulong a ulong b ulong update_stats ulong to void
+  wu_old = get w_cur u
+  put old_w_tmp 0 wu_old
+  wu_new = or xor wu_old uint shl ulong 1 a uint shl ulong 1 b
+  put w_cur u wu_new
+
+  if eq update_stats 1
+    update_coact_for_swap wu_old a b
+  end
+
+  for j ulong M_TOT bound 700
+    if ne j u
+      swap_ov_pair u j a b update_stats
+    end
+  end
+end
+
+fn pick_conflicting_partner u ulong to ulong
+  row_u = mul u M_TOT
+  deg = ulong get conf_deg u
+  if eq deg 0
+    ret M_TOT
+  end
+  k = rng_bound deg
+  seen = ulong 0
+  for j ulong M_TOT bound 700
+    if ne j u
+      if gt ulong get ov_mat add row_u j OV_LIMIT
+        if eq seen k
+          ret j
+        end
+        seen = add seen 1
+      end
+    end
+  end
+  ret M_TOT
+end
+
+fn pick_near_neighbor u ulong to ulong
+  row_u = mul u M_TOT
+  cnt = ulong 0
+  for j ulong M_TOT bound 700
+    if ne j u
+      if ge ulong get ov_mat add row_u j OV_LIMIT
+        cnt = add cnt 1
+      end
+    end
+  end
+  if eq cnt 0
+    ret M_TOT
+  end
+  k = rng_bound cnt
+  seen = ulong 0
+  for j ulong M_TOT bound 700
+    if ne j u
+      if ge ulong get ov_mat add row_u j OV_LIMIT
+        if eq seen k
+          ret j
+        end
+        seen = add seen 1
+      end
+    end
+  end
+  ret M_TOT
+end
+
+fn word_in_cand u ulong cur_k ulong to ulong
+  for r ulong cur_k bound 4
+    if eq get cand_u r u
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn pick_domino_neighbor u ulong b_bit ulong to ulong
+  row_u = mul u M_TOT
+  cnt = ulong 0
+  for j ulong M_TOT bound 700
+    if ne j u
+      if ge ulong get ov_mat add row_u j OV_LIMIT
+        if ne and shr ulong get w_cur j b_bit 1 0
+          cnt = add cnt 1
+        end
+      end
+    end
+  end
+  if eq cnt 0
+    ret M_TOT
+  end
+  k = rng_bound cnt
+  seen = ulong 0
+  for j ulong M_TOT bound 700
+    if ne j u
+      if ge ulong get ov_mat add row_u j OV_LIMIT
+        if ne and shr ulong get w_cur j b_bit 1 0
+          if eq seen k
+            ret j
+          end
+          seen = add seen 1
+        end
+      end
+    end
+  end
+  ret M_TOT
+end
+
+fn try_add_domino_member k ulong to ulong
+  ub = get cand_u sub k 1
+  bb = get cand_b sub k 1
+  z = pick_domino_neighbor ub bb
+  if ge z M_TOT
+    ret k
+  end
+  if ne word_in_cand z k 0
+    ret k
+  end
+  wz = get w_cur z
+  wub = get w_cur ub
+  bz = pick_random_set_bit xor or wz wub uint 0xffffffff
+  if ge bz 32
+    ret k
+  end
+  put cand_u k z
+  put cand_a k bb
+  put cand_b k bz
+  ret add k 1
+end
+
+fn try_add_shell_member u0 ulong k ulong to ulong
+  v = pick_conflicting_partner u0
+  if ge v M_TOT
+    ret k
+  end
+  if ne word_in_cand v k 0
+    ret k
+  end
+  wv = get w_cur v
+  wu0 = get w_cur u0
+  av = pick_random_set_bit and wv wu0
+  bv = pick_random_set_bit xor or wv wu0 uint 0xffffffff
+  if ge av 32
+    ret k
+  end
+  if ge bv 32
+    ret k
+  end
+  put cand_u k v
+  put cand_a k av
+  put cand_b k bv
+  ret add k 1
+end
+
+fn try_add_cascade_member k ulong to ulong
+  cn = get conf_n 0
+  ub = get cand_u rng_bound k
+  z = pick_near_neighbor ub
+  if ge z M_TOT
+    z = ulong get conf_list rng_bound cn
+  end
+  if ne word_in_cand z k 0
+    ret k
+  end
+  wz = get w_cur z
+  wub = get w_cur ub
+  az = pick_random_set_bit and wz wub
+  bz = pick_random_set_bit xor or wz wub uint 0xffffffff
+  if ge az 32
+    ret k
+  end
+  if ge bz 32
+    ret k
+  end
+  put cand_u k z
+  put cand_a k az
+  put cand_b k bz
+  ret add k 1
+end
+
+fn try_add_partner v0 ulong a0 ulong b0 ulong k ulong to ulong
+  if ne word_in_cand v0 k 0
+    ret k
+  end
+  u0 = get cand_u 0
+  sh0 = and get w_cur u0 get w_cur v0
+  un0 = xor or get w_cur u0 get w_cur v0 uint 0xffffffff
+  a1 = pick_random_set_bit and sh0 xor uint 0xffffffff uint shl ulong 1 a0
+  b1 = pick_random_set_bit and un0 xor uint 0xffffffff uint shl ulong 1 b0
+  if ge a1 32
+    ret k
+  end
+  if ge b1 32
+    ret k
+  end
+  put cand_u k v0
+  put cand_a k a1
+  put cand_b k b1
+  ret add k 1
+end
+
+note Generate a candidate group of K swaps into cand_k, cand_u, cand_a, cand_b
+note allow_group = 0 forces K=1 (plain single swaps); allow_group = 1 mixes K in 1..4
+fn generate_candidate_group allow_group ulong to ulong
+  cn = get conf_n 0
+  if eq cn 0
+    ret 0
+  end
+  u0 = ulong get conf_list rng_bound cn
+  v0 = pick_conflicting_partner u0
+  if ge v0 M_TOT
+    ret 0
+  end
+  a0 = pick_random_set_bit and get w_cur u0 get w_cur v0
+  b0 = pick_random_set_bit xor or get w_cur u0 get w_cur v0 uint 0xffffffff
+  if ge a0 32
+    ret 0
+  end
+  if ge b0 32
+    ret 0
+  end
+  put cand_u 0 u0
+  put cand_a 0 a0
+  put cand_b 0 b0
+  k = ulong 1
+
+  if eq allow_group 0
+    put cand_k 0 1
+    ret 1
+  end
+
+  rv = rng_bound 100
+  target_k = ulong 1
+  if ge rv 40
+    if lt rv 75
+      target_k = ulong 2
+    else
+      if lt rv 90
+        target_k = ulong 3
+      else
+        target_k = ulong 4
+      end
+    end
+  end
+
+  if eq target_k 1
+    put cand_k 0 1
+    ret 1
+  end
+
+  note Group strategy: 35% partner repulsion, 35% crystal-shell deformation, 30% domino cascade
+  gs = rng_bound 100
+  if lt gs 35
+    k = try_add_partner v0 a0 b0 k
+  else
+    if lt gs 70
+      k = try_add_shell_member u0 k
+    else
+      k = try_add_domino_member k
+    end
+  end
+
+  tries = ulong 0
+  while lt k target_k bound 16
+    tries = add tries 1
+    if gt tries 10
+      break
+    end
+    if lt gs 70
+      k = try_add_shell_member u0 k
+    else
+      k = try_add_domino_member k
+    end
+    if lt k target_k
+      k = try_add_cascade_member k
+    end
+  end
+
+  put cand_k 0 k
+  ret k
+end
+
+fn coact_align_diff u ulong a ulong b ulong to f64
+  wu = get w_cur u
+  rem_m = xor wu uint shl ulong 1 a
+  al_a = long 0
+  al_b = long 0
+  for bit ulong 32 bound 32
+    if ne and shr ulong rem_m bit 1 0
+      al_a = add al_a long get coact_mat add mul a 32 bit
+      al_b = add al_b long get coact_mat add mul b 32 bit
+    end
+  end
+  ret div sub f64 al_a f64 al_b 500.0f64
+end
+
+fn extract_single_feats k ulong to void
+  for f ulong 12 bound 12
+    put cur_feat f 0.0f64
+  end
+  for r ulong k bound 4
+    u = get cand_u r
+    a = get cand_a r
+    b = get cand_b r
+    v = div sub f64 get cbit_load a f64 get cbit_load b 50.0f64
+    put cur_feat 0 add get cur_feat 0 v
+    v = div sub f64 get bit_load a f64 get bit_load b 50.0f64
+    put cur_feat 1 add get cur_feat 1 v
+    v = coact_align_diff u a b
+    put cur_feat 2 add get cur_feat 2 v
+    v = div f64 get coact_mat add mul a 32 b 200.0f64
+    put cur_feat 3 add get cur_feat 3 v
+    v = div f64 get conf_deg u 5.0f64
+    put cur_feat 4 add get cur_feat 4 v
+    if lt u M_SEED
+      put cur_feat 11 add get cur_feat 11 1.0f64
+    end
+  end
+  fk = f64 k
+  put cur_feat 0 div get cur_feat 0 fk
+  put cur_feat 1 div get cur_feat 1 fk
+  put cur_feat 2 div get cur_feat 2 fk
+  put cur_feat 3 div get cur_feat 3 fk
+  put cur_feat 4 div get cur_feat 4 fk
+  put cur_feat 10 div fk 4.0f64
+  put cur_feat 11 div get cur_feat 11 fk
+end
+
+fn extract_pair_feat_one r ulong s ulong to void
+  ur = get cand_u r
+  us = get cand_u s
+  ar = get cand_a r
+  as_bit = get cand_a s
+  br = get cand_b r
+  bs_bit = get cand_b s
+
+  ov_rs = ulong get ov_mat add mul ur M_TOT us
+  put cur_feat 5 add get cur_feat 5 div f64 ov_rs 15.0f64
+  if gt ov_rs OV_LIMIT
+    put cur_feat 9 add get cur_feat 9 1.0f64
+  end
+  if ne ar as_bit
+    if ne and shr ulong get w_cur us ar 1 0
+      put cur_feat 6 add get cur_feat 6 1.0f64
+    end
+    if ne and shr ulong get w_cur ur as_bit 1 0
+      put cur_feat 6 add get cur_feat 6 1.0f64
+    end
+  end
+  if eq br bs_bit
+    put cur_feat 7 add get cur_feat 7 1.0f64
+  end
+  if ne and shr ulong get w_cur us br 1 0
+    put cur_feat 7 add get cur_feat 7 0.5f64
+  end
+  if ne and shr ulong get w_cur ur bs_bit 1 0
+    put cur_feat 7 add get cur_feat 7 0.5f64
+  end
+  v = div f64 get coact_mat add mul br 32 bs_bit 200.0f64
+  put cur_feat 8 add get cur_feat 8 v
+end
+
+note Extract 12 strictly bit-permutation-invariant co-activation features for current candidate group
+fn extract_group_features to void
+  k = get cand_k 0
+  extract_single_feats k
+  pairs = ulong 0
+  for r ulong k bound 4
+    s = add r 1
+    while lt s k bound 4
+      extract_pair_feat_one r s
+      pairs = add pairs 1
+      s = add s 1
+    end
+  end
+  if gt pairs 0
+    fp = f64 pairs
+    put cur_feat 5 div get cur_feat 5 fp
+    put cur_feat 6 div get cur_feat 6 fp
+    put cur_feat 7 div get cur_feat 7 fp
+    put cur_feat 8 div get cur_feat 8 fp
+    put cur_feat 9 div get cur_feat 9 fp
+  end
+end
+
+fn init_nn to void
+  for i ulong 192 bound 192
+    r = sub div f64 and rng_next 1023 512.0f64 1.0f64
+    put nn_w1 i mul r 0.15f64
+  end
+  for h ulong N_HID bound 16
+    put nn_b1 h 0.0f64
+    r = sub div f64 and rng_next 1023 512.0f64 1.0f64
+    put nn_w2 h mul r 0.15f64
+  end
+  for f ulong N_FEAT bound 12
+    put nn_wlin f 0.0f64
+  end
+  put nn_b2 0 0.0f64
+end
+
+note Forward pass of 2-layer ReLU + linear-skip neural proposer (predicts expected dE; lower is better)
+fn nn_forward to f64
+  acc = get nn_b2 0
+  for f ulong N_FEAT bound 12
+    acc = fma get nn_wlin f get cur_feat f acc
+  end
+  for h ulong N_HID bound 16
+    s = get nn_b1 h
+    base = mul h N_FEAT
+    for f ulong N_FEAT bound 12
+      s = fma get nn_w1 add base f get cur_feat f s
+    end
+    put hid_pre h s
+    act = 0.0f64
+    if gt s 0.0f64
+      act = s
+    end
+    put hid_act h act
+    acc = fma get nn_w2 h act acc
+  end
+  ret acc
+end
+
+fn nn_train_w1_row h ulong dh f64 lr f64 to void
+  base = mul h N_FEAT
+  for f ulong N_FEAT bound 12
+    idx = add base f
+    w1v = get nn_w1 idx
+    gw = add mul dh get cur_feat f mul 0.0001f64 w1v
+    put nn_w1 idx sub w1v mul lr gw
+  end
+end
+
+fn nn_train_hidden g f64 lr f64 to void
+  for h ulong N_HID bound 16
+    w2h = get nn_w2 h
+    grad = add mul g get hid_act h mul 0.0001f64 w2h
+    put nn_w2 h sub w2h mul lr grad
+    if gt get hid_pre h 0.0f64
+      dh = mul g w2h
+      put nn_b1 h sub get nn_b1 h mul lr dh
+      nn_train_w1_row h dh lr
+    end
+  end
+end
+
+note Online SGD update on (best_feat, true_dE) with gradient clipping
+fn nn_train true_de f64 to void
+  for f ulong N_FEAT bound 12
+    put cur_feat f get best_feat f
+  end
+  err = sub nn_forward true_de
+  put g_mae_sum 0 add get g_mae_sum 0 fabs err
+  put g_mae_cnt 0 add get g_mae_cnt 0 1
+
+  g = err
+  if gt g 5.0f64
+    g = 5.0f64
+  end
+  if lt g -5.0f64
+    g = -5.0f64
+  end
+
+  step = get g_lr_cnt 0
+  put g_lr_cnt 0 add step 1
+  lr = div 0.02f64 add 1.0f64 mul 0.00002f64 f64 step
+
+  put nn_b2 0 sub get nn_b2 0 mul lr g
+  for f ulong N_FEAT bound 12
+    wl = get nn_wlin f
+    gl = add mul g get cur_feat f mul 0.0001f64 wl
+    put nn_wlin f sub wl mul lr gl
+  end
+  nn_train_hidden g lr
+end
+
+fn copy_cand_to_best pred f64 to void
+  k = get cand_k 0
+  put best_k 0 k
+  put best_pred 0 pred
+  for r ulong k bound 4
+    put best_u r get cand_u r
+    put best_a r get cand_a r
+    put best_b r get cand_b r
+  end
+  for f ulong N_FEAT bound 12
+    put best_feat f get cur_feat f
+  end
+end
+
+fn save_best_snapshot to void
+  for i ulong M_TOT bound 700
+    put w_best i get w_cur i
+  end
+  put g_best_c 0 get g_conf 0
+  put g_best_e 0 get g_energy 0
+  put g_best_ev 0 get g_evals 0
+end
+
+fn rollback_best_group k ulong to void
+  r = k
+  while gt r 0 bound 4
+    r = sub r 1
+    apply_one_swap get best_u r get best_b r get best_a r 0
+  end
+end
+
+fn commit_best_group k ulong to void
+  rollback_best_group k
+  for rr ulong k bound 4
+    apply_one_swap get best_u rr get best_a rr get best_b rr 1
+  end
+  put g_accepts 0 add get g_accepts 0 1
+  if lt get g_energy 0 get g_best_e 0
+    save_best_snapshot
+  else
+    if eq get g_energy 0 get g_best_e 0
+      if lt get g_conf 0 get g_best_c 0
+        save_best_snapshot
+      end
+    end
+  end
+end
+
+note Exact evaluation of best_k swaps in best_u/best_a/best_b, plus anti-collapse acceptance/rollback
+fn exact_eval_and_decide allow_sa ulong stall ulong is_learned ulong to void
+  k = get best_k 0
+  if eq k 0
+    ret
+  end
+  c0 = get g_conf 0
+  e0 = get g_energy 0
+
+  for r ulong k bound 4
+    apply_one_swap get best_u r get best_a r get best_b r 0
+  end
+
+  dc = sub get g_conf 0 c0
+  de = sub get g_energy 0 e0
+  put g_evals 0 add get g_evals 0 1
+
+  if eq is_learned 1
+    nn_train f64 de
+  end
+
+  note Anti-collapse exact acceptance: primary Lyapunov potential is quadratic excess energy E
+  ok_acc = ulong 0
+  if lt de 0
+    ok_acc = ulong 1
+  else
+    if eq de 0
+      if le dc 0
+        ok_acc = ulong 1
+      end
+    end
+  end
+
+  note Gentle barrier crossing (de <= +2 only: prevents ov>=13 collapse, matched across modes 3 and 4)
+  if eq ok_acc 0
+    if eq allow_sa 1
+      if le de 2
+        if ge stall 200
+          if lt rng_bound 100 15
+            ok_acc = ulong 1
+          end
+        else
+          if lt rng_bound 1000 5
+            ok_acc = ulong 1
+          end
+        end
+      end
+    end
+  end
+
+  if eq ok_acc 1
+    commit_best_group k
+  else
+    rollback_best_group k
+  end
+end
+
+fn print_checkpoint ev ulong to void
+  now_ns = monons
+  ms = div sub now_ns get g_t0_ns 0 1000000
+  mae_milli = ulong 0
+  mc = get g_mae_cnt 0
+  if gt mc 0
+    mae_milli = ulong mul div get g_mae_sum 0 f64 mc 1000.0f64
+  end
+  ostr t_ckpt
+  odec ev
+  ostr t_conf
+  oidec get g_conf 0
+  ostr t_best
+  oidec get g_best_c 0
+  ostr t_ener
+  oidec get g_energy 0
+  ostr t_acc
+  odec get g_accepts 0
+  ostr t_mae
+  odec mae_milli
+  ostr t_ms
+  oidec ms
+  ostr t_nl
+  oflush
+end
+
+note Completely independent exact re-verification of w_best over all 244,650 pairs + conflict map
+fn exact_reverify_and_map to ulong
+  for i ulong 16 bound 16
+    put hist_ov i 0
+    put hist_deg i 0
+  end
+  put c_orig_orig 0 0
+  put c_orig_tent 0 0
+  put c_tent_tent 0 0
+  put g_moved_orig 0 0
+  put g_moved_tent 0 0
+  put g_drift_orig 0 0
+  put g_drift_tent 0 0
+
+  bad_wt = ulong 0
+  for i ulong M_TOT bound 700
+    put conf_deg i 0
+    wb = get w_best i
+    ws = get w_seed i
+    if ne popcnt32 wb 15
+      bad_wt = add bad_wt 1
+    end
+    if ne wb ws
+      dr = popcnt32 xor wb ws
+      if lt i M_SEED
+        put g_moved_orig 0 add get g_moved_orig 0 1
+        put g_drift_orig 0 add get g_drift_orig 0 dr
+      else
+        put g_moved_tent 0 add get g_moved_tent 0 1
+        put g_drift_tent 0 add get g_drift_tent 0 dr
+      end
+    end
+  end
+
+  exact_c = long 0
+  for i ulong M_TOT bound 700
+    wi = get w_best i
+    j = add i 1
+    while lt j M_TOT bound 700
+      wj = get w_best j
+      ov = popcnt32 and wi wj
+      if gt ov OV_LIMIT
+        exact_c = add exact_c 1
+        put conf_deg i add get conf_deg i 1
+        put conf_deg j add get conf_deg j 1
+        if lt ov 13
+          put hist_ov ov add get hist_ov ov 1
+        else
+          put hist_ov 13 add get hist_ov 13 1
+        end
+        if lt i M_SEED
+          if lt j M_SEED
+            put c_orig_orig 0 add get c_orig_orig 0 1
+          else
+            put c_orig_tent 0 add get c_orig_tent 0 1
+          end
+        else
+          put c_tent_tent 0 add get c_tent_tent 0 1
+        end
+      end
+      j = add j 1
+    end
+  end
+
+  for i ulong M_TOT bound 700
+    d = ulong get conf_deg i
+    if lt d 3
+      put hist_deg d add get hist_deg d 1
+    else
+      put hist_deg 3 add get hist_deg 3 1
+    end
+  end
+
+  if ne bad_wt 0
+    ret 999999
+  end
+  if ne exact_c get g_best_c 0
+    ret 888888
+  end
+  ret ulong exact_c
+end
+
+fn save_best_witness to void
+  pl = get out_plen 0
+  if eq pl 0
+    ret
+  end
+  if eq pl 4
+    if eq get out_path 0 uchar 110
+      if eq get out_path 1 uchar 111
+        ret
+      end
+    end
+  end
+  fd = int fopen out_path 0 pl 577 420
+  if lt fd 0
+    ret
+  end
+  pos = ulong 0
+  for i ulong M_TOT bound 700
+    w = get w_best i
+    for b ulong 32 bound 32
+      sh = sub 31 b
+      bit = and shr ulong w sh 1
+      put w_outbuf pos uchar add 48 bit
+      pos = add pos 1
+    end
+    put w_outbuf pos uchar 10
+    pos = add pos 1
+  end
+  wr = write fd w_outbuf 0 pos
+  sc = fclose fd
+end
+
+fn run_learned_step allow_sa ulong stall ulong pool_sz ulong to void
+  if lt rng_bound 100 10
+    gk = generate_candidate_group 1
+    if gt gk 0
+      extract_group_features
+      pred = nn_forward
+      copy_cand_to_best pred
+      exact_eval_and_decide allow_sa stall 1
+    end
+    ret
+  end
+  have_best = ulong 0
+  min_pred = 1.0e30f64
+  for p ulong pool_sz bound 256
+    gk = generate_candidate_group 1
+    if gt gk 0
+      extract_group_features
+      pred = nn_forward
+      if eq have_best 0
+        min_pred = pred
+        copy_cand_to_best pred
+        have_best = ulong 1
+      else
+        if lt pred min_pred
+          min_pred = pred
+          copy_cand_to_best pred
+        end
+      end
+    end
+  end
+  if eq have_best 1
+    exact_eval_and_decide allow_sa stall 1
+  end
+end
+
+fn maybe_ckpt ev1 ulong to void
+  if eq ev1 5000
+    print_checkpoint ev1
+  end
+  if eq ev1 10000
+    print_checkpoint ev1
+  end
+  if eq ev1 25000
+    print_checkpoint ev1
+  end
+  if eq ev1 50000
+    print_checkpoint ev1
+  end
+  if eq ev1 100000
+    print_checkpoint ev1
+  end
+  if eq ev1 200000
+    print_checkpoint ev1
+  end
+  if eq ev1 500000
+    print_checkpoint ev1
+  end
+end
+
+fn run_search allow_group ulong is_learned ulong allow_sa ulong budg ulong pool_sz ulong to void
+  stall = ulong 0
+  last_best = get g_best_e 0
+  for ev ulong budg bound 5000000
+    if eq get g_conf 0 0
+      break
+    end
+    if eq is_learned 0
+      gk = generate_candidate_group allow_group
+      if gt gk 0
+        copy_cand_to_best 0.0f64
+        exact_eval_and_decide allow_sa stall 0
+      end
+    else
+      run_learned_step allow_sa stall pool_sz
+    end
+    if lt get g_best_e 0 last_best
+      last_best = get g_best_e 0
+      stall = ulong 0
+    else
+      stall = add stall 1
+    end
+    maybe_ckpt add ev 1
+  end
+end
+
+fn print_final_report ver_c ulong to void
+  ms = div sub monons get g_t0_ns 0 1000000
+  ostr t_done
+  odec get cfg_mode 0
+  ostr t_seed
+  odec get cfg_seed 0
+  ostr t_endc
+  oidec get g_conf 0
+  ostr t_bestc
+  oidec get g_best_c 0
+  ostr t_beste
+  oidec get g_best_e 0
+  ostr t_bev
+  odec get g_best_ev 0
+  ostr t_ms
+  oidec ms
+  ostr t_nl
+
+  if eq ver_c ulong get g_best_c 0
+    ostr t_vok
+    odec ver_c
+  else
+    ostr t_vbad
+    odec ver_c
+  end
+  ostr t_nl
+
+  ostr t_map1
+  odec get c_orig_orig 0
+  ostr t_map2
+  odec get c_orig_tent 0
+  ostr t_map3
+  odec get c_tent_tent 0
+  ostr t_map4
+  odec get g_moved_orig 0
+  ostr t_map5
+  odec get g_moved_tent 0
+  ostr t_map6
+  odec div mul get g_drift_orig 0 100 M_SEED
+  ostr t_map7
+  odec div mul get g_drift_tent 0 100 58
+  ostr t_nl
+
+  ostr t_ovh
+  odec get hist_ov 10
+  ostr t_ov11
+  odec get hist_ov 11
+  ostr t_ov12
+  odec get hist_ov 12
+  ostr t_ov13
+  odec get hist_ov 13
+  ostr t_nl
+
+  ostr t_degh
+  odec get hist_deg 0
+  ostr t_deg1
+  odec get hist_deg 1
+  ostr t_deg2
+  odec get hist_deg 2
+  ostr t_deg3
+  odec get hist_deg 3
+  ostr t_nl
+  oflush
+end
+
+fn main to int
+  if lt ulong argcnt 6
+    ostr t_err
+    odec 1
+    ostr t_nl
+    oflush
+    ret 1
+  end
+
+  n1 = argread 1 seed_path 0 240
+  if le n1 0
+    ret 2
+  end
+  put seed_plen 0 ulong n1
+
+  mode = parse_ulong_arg 2
+  seed = parse_ulong_arg 3
+  budg = parse_ulong_arg 4
+  pool = parse_ulong_arg 5
+  if eq pool 0
+    pool = ulong 24
+  end
+  put cfg_mode 0 mode
+  put cfg_seed 0 seed
+  put cfg_budg 0 budg
+  put cfg_pool 0 pool
+
+  if gt ulong argcnt 6
+    n6 = argread 6 out_path 0 240
+    if gt n6 0
+      put out_plen 0 ulong n6
+    end
+  end
+
+  rc = load_seed_642
+  if ne rc 0
+    ostr t_err
+    odec ulong add 10 rc
+    ostr t_nl
+    oflush
+    ret 3
+  end
+
+  put rng_state 0 xor seed 0x517cc1b727220a95
+  init_700_words
+  rebuild_all_state
+  init_nn
+  put g_t0_ns 0 monons
+
+  ostr t_hdr
+  odec mode
+  ostr t_seed
+  odec seed
+  ostr t_budg
+  odec budg
+  ostr t_pool
+  odec pool
+  ostr t_nl
+  ostr t_init
+  oidec get g_conf 0
+  ostr t_ener
+  oidec get g_energy 0
+  ostr t_nl
+  oflush
+
+  allow_group = ulong 0
+  is_learned = ulong 0
+  allow_sa = ulong 0
+  if ne mode 0
+    allow_group = ulong 1
+  end
+  if eq mode 2
+    is_learned = ulong 1
+  end
+  if eq mode 4
+    is_learned = ulong 1
+  end
+  if eq mode 3
+    allow_sa = ulong 1
+  end
+  if eq mode 4
+    allow_sa = ulong 1
+  end
+
+  run_search allow_group is_learned allow_sa budg pool
+  ver_c = exact_reverify_and_map
+  save_best_witness
+  print_final_report ver_c
+  ret 0
+end

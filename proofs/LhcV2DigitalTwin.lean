@@ -112,7 +112,7 @@ def hhPoly100 (k10 : Int) : Int := 294 * k10 * k10 - 14340 * k10 + 214000
 def hhPoly14Lo (k10 : Int) : Int := 610 * k10 * k10 - 21800 * k10 + 257000
 def hhPoly14Hi (k10 : Int) : Int := 165 * k10 * k10 - 9600 * k10 + 179500
 
-private theorem int_sq_nonneg (x : Int) : 0 ≤ x * x := by
+theorem int_sq_nonneg (x : Int) : 0 ≤ x * x := by
   cases Int.le_total 0 x with
   | inl h => exact Int.mul_nonneg h h
   | inr h =>
@@ -341,7 +341,10 @@ theorem neg_ctrl_coulomb_only_and_qed_sign_refuted_by_cms :
     (816 < 1180 ∧ 1180 < 2129) := by
   decide
 
--- Axiom audit for every theorem (strictly standard core axioms, 0 sorryAx, 0 native_decide)
+-- Axiom audit for every theorem and helper lemma (23/23, strictly core axioms, 0 sorryAx, 0 native_decide)
+#print axioms pow6_strict_mono
+#print axioms pow4_strict_mono
+#print axioms int_sq_nonneg
 #print axioms glauber_eccentricity_sq_le_one
 #print axioms bdmps_raa_strictly_monotone_in_energy_loss
 #print axioms quarkonium_sequential_melting_order

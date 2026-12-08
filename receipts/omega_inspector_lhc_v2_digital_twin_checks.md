@@ -1,4 +1,4 @@
-# `omega-inspector`, Lean 4.36.0, 3-Node Capsule & Live CERN CMS Audit Receipt — `lhc_v2_digital_twin`
+# `omega-inspector`, Lean 4.36.0, 4-Node Capsule & Live CERN CMS Audit Receipt — `lhc_v2_digital_twin` (v1.1.0)
 
 ```yaml
 audit_metadata:
@@ -39,23 +39,32 @@ audit_metadata:
 - `src/omsci_cms_cornell_sigma.om`: `rc=0`, `verdict=CLEAN`, `functions=22`, `max_regs=12`, `spill_regs=0`, `eager_bounds=0`, `unbounded_while=0`, `zeon_retry_trap=0`, `call_cycles=0`
 - `src/omsci_lhc_v2_20core.om`: `rc=0`, `verdict=CLEAN`, `functions=12`, `max_regs=12`, `spill_regs=0`, `unbounded_while=0`, `zeon_retry_trap=0`
 - `src/omsci_lhc_v2_gb10_1pflop.om`: `rc=0`, `verdict=CLEAN`, `functions=50`, `max_regs=12`, `spill_regs=0`, `unbounded_while=0`, `zeon_retry_trap=0`
-- `src/omsci_lhc_v2_digital_twin_publish.om`: `rc=0`, `verdict=CLEAN`, `functions=16`, `max_regs=12`, `spill_regs=0`, `eager_bounds=0`, `unbounded_while=0`, `zeon_retry_trap=0`
+- `src/omsci_core.om`: `rc=0`, `verdict=CLEAN`, `spill_regs=0`, exact-672-byte `VERI` check (`671`/`673`/`720` B -> `rc=61`)
+- `src/omsci_lhc_v2_digital_twin_publish.om`: `rc=0`, `verdict=CLEAN`, `spill_regs=0`, `eager_bounds=0`, `unbounded_while=0`, `zeon_retry_trap=0`, exact-672-byte check + `EXPECTED_X0`/`EXPECTED_ROOT` cross-paper mismatch refusal (`rc=61`, `0` B)
+- `src/omsci_su3_live_lattice_verifier.om`: `rc=0`, `verdict=CLEAN`, `spill_regs=0`
 
-## 2. 672-Byte `OMSC01` Capsule Verification & 3-Node Bit-Exact Parity
+## 2. 672-Byte `OMSC01` Capsule Verification & 4-Node Bit-Exact Parity
 
-- `paper/lhc_v2_digital_twin.omp`: `672` bytes
+- `paper/lhc_v2_digital_twin.omp`: `672` bytes (seals strictly the 5-stage deterministic CPU engine `src/omsci_lhc_v2_digital_twin.om`; does **not** cover live GPU telemetry or external CSV inputs)
   - `omh08_x0`: `0x596b458097c64259`
   - `root_digest`: `0x3d6931f9d8bf2ab1`
   - `omega-inspector verify-capsule paper/lhc_v2_digital_twin.omp`: `rc=0`, `verdict=PASS`
-  - 1-bit tamper control (`byte 200 ^= 1`): `rc=61`, `verdict=FAIL`; fail-closed publisher `PUB_TAMPER_RC=61`, `BYTES=0`
-- **3-Node Physical ARM64 Bit-Identical SHA-256:**
+  - Exhaustive negative controls (`omsci_core`, `omsci_lhc_v2_digital_twin_publish`, `omega-inspector`):
+    - `5,376/5,376` single-bit flips rejected (`rc=61`); byte-192 tamper -> `rc=61`, `0 B`
+    - Truncated `671`-byte capsule -> `rc=61`, `0 B`
+    - Trailing-byte `673`-byte & `720`-byte capsules -> `rc=61`, `0 B`
+    - Cross-paper valid capsule (`paper/inaugural.omp`) -> `rc=61`, `0 B`
+    - Empty stdin -> `rc=61`, `0 B`
+- **4-Node Bit-Identical SHA-256 (`Darwin/arm64`, `Linux/aarch64` x2, `Linux/x86_64`):**
   - Apple Silicon MacBook (`a64macos`): `b1b0544cd80a70c65b0012ab04d1bdd04077e687d6f2c2894ffb5b565c0c5ad7`
   - DGX Spark Grace (`aarch64`): `b1b0544cd80a70c65b0012ab04d1bdd04077e687d6f2c2894ffb5b565c0c5ad7`
   - Raspberry Pi 5 `hub` (`aarch64`): `b1b0544cd80a70c65b0012ab04d1bdd04077e687d6f2c2894ffb5b565c0c5ad7`
+  - Independent cloud container (`Linux/x86_64`, `target x86linux`): `b1b0544cd80a70c65b0012ab04d1bdd04077e687d6f2c2894ffb5b565c0c5ad7`
 
 ## 3. Live CERN CMS Open Data Quarkonium Cornell-Potential $\sqrt{\sigma}$ Extraction (External QCD-with-Quarks Check)
 
-Verbatim output of `/tmp/cms_cornell_sigma ~/lhc_gpu_exp/cms_dimuon_100k.csv` on DGX Spark (`2026-12-08`):
+- **Public CC0 Source Dataset:** CERN Open Data Portal Record `545` (`Dimuon_DoubleMu.csv`, DOI `10.7483/OPENDATA.CMS.CB8H.MFFA`, URL `https://opendata.cern.ch/record/545/files/Dimuon_DoubleMu.csv`, `13,935,840` bytes, `SHA-256 58caa45c580f8bcf4b457281c8525a56de0e0b8eb0e0b29e86a9b655a8e64d35`, verified bit-for-bit identical to `~/lhc_gpu_exp/cms_dimuon_100k.csv` on DGX Spark).
+- Verbatim output of `/tmp/cms_cornell_sigma ~/lhc_gpu_exp/cms_dimuon_100k.csv` on DGX Spark (`2026-12-08`):
 
 ```text
 === OMEGA PURE-OM-2 LIVE CERN CMS QUARKONIUM CORNELL-POTENTIAL sqrt(sigma) EXTRACTOR ===
@@ -82,6 +91,6 @@ Verbatim output of `/tmp/cms_cornell_sigma ~/lhc_gpu_exp/cms_dimuon_100k.csv` on
 CMS_CORNELL_SIGMA_EXTERNAL_CHECK: PASS
 ```
 
-## 4. Lean 4.36.0 Axiom Audit (`proofs/LhcV2DigitalTwin.lean`, `LEAN_RC=0`, `20/20 PASS`)
+## 4. Lean 4.36.0 Axiom Audit (`proofs/LhcV2DigitalTwin.lean`, `LEAN_RC=0`, `23/23 PASS` via `gate_lhc_v2.sh`)
 
-All `20` theorems verified with `0 sorry`, `0 native_decide`, `0 warnings`, and strictly standard core axioms (`[]` or subset of `[propext, Classical.choice, Quot.sound]`).
+All `20` core theorems plus `3` helper lemmas (`pow6_strict_mono`, `pow4_strict_mono`, `int_sq_nonneg` — `23/23` declarations) are machine-verified by `gate_lhc_v2.sh` with `0 sorry`, `0 native_decide`, `0 warnings`, strict allowlist verification (`[]` or subset of `[propext, Classical.choice, Quot.sound]`), and a live negative control proving the gate catches injected incomplete-proof axioms even when `lean` exits `0`.

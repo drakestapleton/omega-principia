@@ -50,7 +50,12 @@ shasum -a 256 -c SHA256SUMS.txt
 lean --version   # Expect Lean (version 4.36.0, ...)
 {{LEAN_BUILD_CMDS}}
 ```
-To inspect axioms for every declaration, append `#print axioms <decl_name>` to a temporary copy and run `lean` (all declarations must use only a subset of `propext`, `Classical.choice`, `Quot.sound`).
+Because `lean` still exits `0` when a proof uses `sorry` (emitting `sorryAx` only in the `#print axioms` report), capture stdout/stderr and fail closed on forbidden axioms:
+```sh
+lean <file>.lean > /tmp/lean_check.out 2>&1
+! grep -Eq 'sorryAx|native_decide|ofReduceBool|trustCompiler' /tmp/lean_check.out
+```
+All declarations must depend only on a subset of `{propext, Classical.choice, Quot.sound}`.
 
 ### B. Compile Pure Seeded `OM-2` Sources (`omc`)
 On **macOS Apple Silicon (`Darwin/arm64`)**:
@@ -81,6 +86,10 @@ Using `omsci_core` (compiled from `src/omsci_core.om` in `omega-principia` or at
 cp {{PRIMARY_OMP}} /tmp/tampered.omp
 printf '\000' | dd of=/tmp/tampered.omp bs=1 seek=192 count=1 conv=notrunc 2>/dev/null
 { printf 'VERI'; cat /tmp/tampered.omp; } | /tmp/omsci_core ; echo "tamper_rc=$?"
+
+# Wrong-length trailing-byte negative control (673 bytes, must fail closed with rc=61):
+cp {{PRIMARY_OMP}} /tmp/trailing.omp && printf 'X' >> /tmp/trailing.omp
+{ printf 'VERI'; cat /tmp/trailing.omp; } | /tmp/omsci_core ; echo "trailing_rc=$?"
 ```
 
 ### D. Full Repository Gate (Latest `main`)

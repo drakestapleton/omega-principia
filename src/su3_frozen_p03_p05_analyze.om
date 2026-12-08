@@ -1,0 +1,1544 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/su3_frozen_p03_p05_analyze.om: Pure Seeded OM-2 High-Statistics Frozen-Pair Analyzer
+note
+note Reads verbatim raw chains from su3_frozen_p03_p05 (K <= 20, M <= 512, L <= 16, P03 vs P05)
+note and evaluates:
+note   1. Thermalization & decorrelation audit (HOT vs COLD parity, chain therm_z, lag-1 rho1)
+note   2. Signal-strength & normalized retention scorecard across tau = 0..L/2 (targeting tau >= 4)
+note   3. Paired leave-one-chain-out jackknife decay-rate scorecard (delta_m = a*m(P03) - a*m(P05))
+note      across every step (0->1, 1->2, 2->3, 3->4, 4->5) and matched windows ([0..tSh], [1..tSh],
+note      [1..3], and long-distance plateau [2..tSh]) with exact Student-t_{K-1, 0.975} 95% CIs
+note   4. Split-half fresh-seed repeatability (first K/2 vs second K/2 chains)
+note   5. Exact Arvesen U-statistic independent-pair null controls across all K*(K-1)/2 pairs
+note   6. Honest decisive verdict distinguishing persistent slower decay beyond 0.369 fm from
+note      early-advantage + shared scalar plateau.
+
+const MAX_K    ulong 20
+const MAX_M    ulong 512
+const MAX_L    ulong 16
+const MAX_HALF ulong 9
+
+note Storage: gO[((r * 512 + c) * 2 + p) * 16 + t] -> 327,680 f64 (2.6 MiB)
+global gO        f64 327680
+global gP3       f64 10240
+global gCfgCnt   ulong 20
+global gCurCfg   ulong 20
+global gStartH   ulong 20
+global gThermZ   f64 20
+global gRho1     f64 20
+global gUerr     f64 20
+
+note Per-chain stats for active probe
+global gMeanO    f64 20
+global gMeanP3   f64 20
+global gProd     f64 180
+
+note Saved P03 (B) and P05 (C) correlators & jackknife arrays (20 * 9 = 180)
+global gCB       f64 9
+global gEB       f64 9
+global gSB       f64 9
+global gJkB      f64 180
+global gCC       f64 9
+global gEC       f64 9
+global gSC       f64 9
+global gJkC      f64 180
+
+note Saved per-chain summaries for both probes (needed for split-half repeatability)
+global gMeanOB   f64 20
+global gProdB    f64 180
+global gMeanOC   f64 20
+global gProdC    f64 180
+
+note Independent-pair U-statistic buffers (20x20 = 400)
+global gIndMat   f64 400
+global gIndBM    f64 9
+global gIndBE    f64 9
+global gIndBZ    f64 9
+global gIndCM    f64 9
+global gIndCE    f64 9
+global gIndCZ    f64 9
+
+note Jackknife & fit scratch
+global gTmpJk    f64 20
+global gTmpJk2   f64 20
+global gTmpDiff  f64 20
+global gFitC     f64 9
+global gFitW     f64 9
+global gRes      f64 16
+global gParams   ulong 12
+
+note File I/O & output buffers
+global fbuf      uchar 65536
+global lbuf      uchar 2048
+global fpath     uchar 512
+global obuf      uchar 16384
+global olen      ulong 1
+global gLineLen  ulong 1
+global gParsePos ulong 1
+global gParseVal f64 1
+
+text tHdr      "=== 4D SU(3) HIGH-STATISTICS FROZEN PAIR ANALYZER: P03 VS FROZEN P05 (PURE SEEDED OM-2) ===\n"
+text tUsage    "Usage: su3_frozen_p03_p05_analyze <L> <K> <chain_0.txt> ... <chain_{K-1}.txt>\n"
+text tEns      "ENSEMBLE L="
+text tChains   " K_chains="
+text tTotCfg   " total_cfgs="
+text tP3       " P3_spatial="
+text tPm       " +/- "
+text tHC       "HOT_VS_COLD P3_hot="
+text tCold     " P3_cold="
+text tZ        " z="
+text tThAud    "THERM_AUDIT pass_z3="
+text tSlash    "/"
+text tMaxThZ   " max_therm_z="
+text tMeanRho  " mean_lag1_rho1="
+text tMaxU     " max_unit_err="
+text tSecSig   "\n--- [1] SIGNAL-STRENGTH & RETENTION SCORECARD (P03 BASELINE VS FROZEN P05) ---\n"
+text tColSig   "tau\tC_P03\tSE_P03\tSNR_P03\tret_P03\tC_P05\tSE_P05\tSNR_P05\tret_P05\tSNR_ratio\n"
+text tHoriz    "RESOLVED_TAU_MAX P03="
+text tP05Eq    " P05="
+text tShEq     " shared="
+text tSecRate  "\n--- [2] DECAY-RATE SCORECARD (PAIRED JACKKNIFE ON EXACT SAME GAUGE CONFIGS) ---\n"
+text tSignNote "Sign convention: delta_m = a*m(P03) - a*m(P05) (positive => P05 decays MORE SLOWLY; 95% CI uses Student-t_{K-1})\n"
+text tColRate  "window\ta*m_P03\tSE_P03\ta*m_P05\tSE_P05\tdelta_m(B-C)\tSE_paired\tz_paired\tCI95_lo\tCI95_hi\n"
+text tStepPre  "step_"
+text tArrow    "->"
+text tFitPre   "fit_["
+text tDots     ".."
+text tBrClose  "]"
+text tSecSplit "\n--- [3] FRESH-SEED SPLIT-HALF REPEATABILITY (FIRST K/2 VS SECOND K/2 CHAINS) ---\n"
+text tSp12A    "SPLIT_A step_1->2 delta_m(P03-P05)="
+text tSp12B    "SPLIT_B step_1->2 delta_m(P03-P05)="
+text tSpPlA    "SPLIT_A fit_[2.."
+text tSpPlB    "SPLIT_B fit_[2.."
+text tSpPlMid  "] P03="
+text tSpP05    " P05="
+text tSpDm     " delta_m="
+text tSecInd   "\n--- [4] INDEPENDENT-PAIR NULL CONTROLS (ARVESEN U-STATISTIC ACROSS ALL K*(K-1)/2 PAIRS) ---\n"
+text tColInd   "tau\tP03_indep\tP03_SE\tP03_z\tP05_indep\tP05_SE\tP05_z\n"
+text tIndSumB  "INDEP_NULL_P03 max_abs_z="
+text tIndSumC  "INDEP_NULL_P05 max_abs_z="
+text tChi2Dof  " chi2_dof="
+text tSecVerd  "\n--- [5] DECISIVE VERDICT ---\n"
+text tVPers    "DECISIVE_VERDICT=PERSISTENT_SLOWER_DECAY_BEYOND_0369FM\n"
+text tVShared  "DECISIVE_VERDICT=EARLY_ADVANTAGE_SHARED_PLATEAU_BEYOND_0369FM\n"
+text tVNoEarly "DECISIVE_VERDICT=NO_EARLY_ADVANTAGE_AFTER_WARMUP\n"
+text tVUnres   "DECISIVE_VERDICT=BEYOND_0369FM_UNRESOLVED\n"
+text tVIndBad  "DECISIVE_VERDICT=INDEP_CONTROL_FAILED\n"
+text tTab      "\t"
+text tNl       "\n"
+text tMinus    "-"
+text tDot      "."
+text tInf      "INF"
+text tErrOpen  "ERROR: cannot open file\n"
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+w = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn oput c uchar to void
+n = get olen 0
+if ge n 16376
+oflush
+n = get olen 0
+end
+put obuf n c
+put olen 0 add n 1
+end
+
+fn pStr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn pU64 x ulong to void
+b = new uchar 24 0
+pos = ulong 24
+v = x
+while true bound 24
+pos = sub pos 1
+put b pos uchar add 48 rem v 10
+v = div v 10
+if eq v 0
+break
+end
+end
+while lt pos 24 bound 24
+oput get b pos
+pos = add pos 1
+end
+end
+
+fn fAbs x f64 to f64
+if lt x 0.0f64
+ret sub 0.0f64 x
+end
+ret x
+end
+
+fn fSqrt x f64 to f64
+if le x 0.0f64
+ret 0.0f64
+end
+ret fsqrt x
+end
+
+fn cLn2 to f64
+ret bitcast f64 ulong 0x3fe62e42fefa39ef
+end
+
+fn cInvLn2 to f64
+ret bitcast f64 ulong 0x3ff71547652b82fe
+end
+
+fn fExp v f64 to f64
+if gt v 700.0f64
+ret bitcast f64 ulong 0x7e37e43c8800759c
+end
+if lt v neg 700.0f64
+ret 0.0f64
+end
+kf = mul v cInvLn2
+ki = long 0
+if ge kf 0.0f64
+ki = long add kf 0.5f64
+else
+ki = long sub kf 0.5f64
+end
+r = sub v mul f64 ki cLn2
+p = f64 1.0f64
+p = add 1.0f64 mul r div p 12.0f64
+p = add 1.0f64 mul r div p 11.0f64
+p = add 1.0f64 mul r div p 10.0f64
+p = add 1.0f64 mul r div p 9.0f64
+p = add 1.0f64 mul r div p 8.0f64
+p = add 1.0f64 mul r div p 7.0f64
+p = add 1.0f64 mul r div p 6.0f64
+p = add 1.0f64 mul r div p 5.0f64
+p = add 1.0f64 mul r div p 4.0f64
+p = add 1.0f64 mul r div p 3.0f64
+p = add 1.0f64 mul r div p 2.0f64
+p = add 1.0f64 mul r p
+eb = shl ulong add ki 1023 52
+ret mul p bitcast f64 eb
+end
+
+fn fCosh x f64 to f64
+ax = fAbs x
+if gt ax 50.0f64
+ret mul 0.5f64 fExp 50.0f64
+end
+ret mul 0.5f64 add fExp ax fExp neg ax
+end
+
+fn tCrit95 K ulong to f64
+if le K 4
+ret 3.182446f64
+end
+if eq K 6
+ret 2.570582f64
+end
+if eq K 8
+ret 2.364624f64
+end
+if eq K 10
+ret 2.262157f64
+end
+if eq K 12
+ret 2.200985f64
+end
+if eq K 16
+ret 2.131450f64
+end
+if eq K 20
+ret 2.093024f64
+end
+ret 2.131450f64
+end
+
+fn pF64_4 v f64 to void
+buf = new uchar 4 48
+x = v
+if lt x 0.0f64
+pStr tMinus
+x = sub 0.0f64 x
+end
+if gt x 1000000000000.0f64
+pStr tInf
+ret
+end
+sc = ulong add mul x 10000.0f64 0.5f64
+pU64 div sc 10000
+pStr tDot
+p = ulong 4
+f = rem sc 10000
+while gt p 0 bound 6
+p = sub p 1
+put buf p uchar add 48 rem f 10
+f = div f 10
+end
+for i ulong 4
+oput get buf i
+end
+end
+
+fn pF64_6 v f64 to void
+buf = new uchar 6 48
+x = v
+if lt x 0.0f64
+pStr tMinus
+x = sub 0.0f64 x
+end
+if gt x 1000000000000.0f64
+pStr tInf
+ret
+end
+sc = ulong add mul x 1000000.0f64 0.5f64
+pU64 div sc 1000000
+pStr tDot
+p = ulong 6
+f = rem sc 1000000
+while gt p 0 bound 8
+p = sub p 1
+put buf p uchar add 48 rem f 10
+f = div f 10
+end
+for i ulong 6
+oput get buf i
+end
+end
+
+fn pF64_9 v f64 to void
+buf = new uchar 9 48
+x = v
+if lt x 0.0f64
+pStr tMinus
+x = sub 0.0f64 x
+end
+if gt x 1000000000.0f64
+pStr tInf
+ret
+end
+sc = ulong add mul x 1000000000.0f64 0.5f64
+pU64 div sc 1000000000
+pStr tDot
+p = ulong 9
+f = rem sc 1000000000
+while gt p 0 bound 10
+p = sub p 1
+put buf p uchar add 48 rem f 10
+f = div f 10
+end
+for i ulong 9
+oput get buf i
+end
+end
+
+note =========================================================================
+note File Parser: CFG, P03, P05, and META (start, therm_z, rho1, unit_err)
+note =========================================================================
+fn oIdx r ulong c ulong p ulong t ulong to ulong
+rc = add mul r MAX_M c
+rcp = add mul rc 2 p
+ret add mul rcp MAX_L t
+end
+
+fn skipSpacesTabs n ulong to void
+pos = get gParsePos 0
+while lt pos n bound 2048
+c = get lbuf pos
+if or eq c uchar 32 eq c uchar 9
+pos = add pos 1
+else
+break
+end
+end
+put gParsePos 0 pos
+end
+
+fn parseNextF64 n ulong to ulong
+skipSpacesTabs n
+pos = get gParsePos 0
+if ge pos n
+ret 0
+end
+negf = ulong 0
+if eq get lbuf pos uchar 45
+negf = ulong 1
+pos = add pos 1
+end
+ip = f64 0.0f64
+got = ulong 0
+while lt pos n bound 64
+c = get lbuf pos
+if and ge c uchar 48 le c uchar 57
+ip = add mul ip 10.0f64 f64 sub c uchar 48
+got = ulong 1
+pos = add pos 1
+else
+break
+end
+end
+fp = f64 0.0f64
+scale = f64 1.0f64
+if lt pos n
+if eq get lbuf pos uchar 46
+pos = add pos 1
+while lt pos n bound 64
+c2 = get lbuf pos
+if and ge c2 uchar 48 le c2 uchar 57
+fp = add mul fp 10.0f64 f64 sub c2 uchar 48
+scale = mul scale 10.0f64
+got = ulong 1
+pos = add pos 1
+else
+break
+end
+end
+end
+end
+val = add ip div fp scale
+if eq negf 1
+val = neg val
+end
+put gParsePos 0 pos
+put gParseVal 0 val
+ret got
+end
+
+fn parseNextU64 n ulong to ulong
+skipSpacesTabs n
+pos = get gParsePos 0
+acc = ulong 0
+while lt pos n bound 32
+c = get lbuf pos
+if and ge c uchar 48 le c uchar 57
+acc = add mul acc 10 ulong sub c uchar 48
+pos = add pos 1
+else
+break
+end
+end
+put gParsePos 0 pos
+ret acc
+end
+
+fn parseMetaFields r ulong n ulong to void
+if lt n 12
+ret
+end
+lim = sub n 8
+for i ulong lim bound 2048
+c0 = get lbuf i
+if eq c0 uchar 115
+if and eq get lbuf add i 1 uchar 116 eq get lbuf add i 5 uchar 61
+if eq get lbuf add i 6 uchar 72
+put gStartH r 1
+end
+if eq get lbuf add i 6 uchar 67
+put gStartH r 0
+end
+end
+end
+if eq c0 uchar 116
+if and eq get lbuf add i 1 uchar 104 eq get lbuf add i 7 uchar 61
+put gParsePos 0 add i 8
+if ne parseNextF64 n 0
+put gThermZ r get gParseVal 0
+end
+end
+end
+if eq c0 uchar 114
+if and eq get lbuf add i 1 uchar 104 eq get lbuf add i 4 uchar 61
+put gParsePos 0 add i 5
+if ne parseNextF64 n 0
+put gRho1 r get gParseVal 0
+end
+end
+end
+if eq c0 uchar 117
+if and eq get lbuf add i 1 uchar 110 eq get lbuf add i 8 uchar 61
+put gParsePos 0 add i 9
+if ne parseNextF64 n 0
+put gUerr r get gParseVal 0
+end
+end
+end
+end
+end
+
+fn processCfgLine r ulong n ulong to void
+c = get gCfgCnt r
+if ge c MAX_M
+ret
+end
+put gParsePos 0 3
+mIdx = parseNextU64 n
+if eq parseNextF64 n 0
+ret
+end
+put gP3 add mul r MAX_M c get gParseVal 0
+put gCurCfg r c
+put gCfgCnt r add c 1
+end
+
+fn processProbeLine r ulong L ulong p ulong n ulong to void
+c = get gCurCfg r
+if ge c MAX_M
+ret
+end
+put gParsePos 0 3
+for t ulong L bound 16
+if ne parseNextF64 n 0
+put gO oIdx r c p t get gParseVal 0
+end
+end
+end
+
+fn processLine r ulong L ulong to void
+n = get gLineLen 0
+if lt n 4
+ret
+end
+c0 = get lbuf 0
+c1 = get lbuf 1
+c2 = get lbuf 2
+if and eq c0 uchar 77 and eq c1 uchar 69 eq c2 uchar 84
+parseMetaFields r n
+ret
+end
+if and eq c0 uchar 67 and eq c1 uchar 70 eq c2 uchar 71
+processCfgLine r n
+ret
+end
+if and eq c0 uchar 80 and eq c1 uchar 48 eq c2 uchar 51
+processProbeLine r L 0 n
+ret
+end
+if and eq c0 uchar 80 and eq c1 uchar 48 eq c2 uchar 53
+processProbeLine r L 1 n
+ret
+end
+end
+
+fn loadChainFile r ulong argIdx ulong L ulong to ulong
+plen = argread argIdx fpath 0 510
+if le plen 0
+ret 1
+end
+put fpath ulong plen uchar 0
+fd = fopen fpath 0 ulong plen 0 0
+if lt fd 0
+pStr tErrOpen
+oflush
+ret 2
+end
+put gCfgCnt r 0
+put gCurCfg r MAX_M
+put gStartH r 2
+put gThermZ r 0.0f64
+put gRho1 r 0.0f64
+put gUerr r 0.0f64
+put gLineLen 0 0
+while true bound 400000
+nr = read int fd fbuf 0 65536
+if le nr 0
+break
+end
+for i ulong ulong nr bound 65536
+ch = get fbuf i
+if eq ch uchar 10
+processLine r L
+put gLineLen 0 0
+else
+if ne ch uchar 13
+ll = get gLineLen 0
+if lt ll 2040
+put lbuf ll ch
+put gLineLen 0 add ll 1
+end
+end
+end
+end
+end
+if gt get gLineLen 0 0
+processLine r L
+put gLineLen 0 0
+end
+rc = fclose int fd
+ret 0
+end
+
+note =========================================================================
+note Correlators, Jackknife, Paired Differences & Arvesen U-Stat Null Controls
+note =========================================================================
+fn jkErrBuf K ulong which ulong to f64
+mu = f64 0.0f64
+for j ulong K bound 20
+if eq which 0
+mu = add mu get gTmpJk j
+else
+if eq which 1
+mu = add mu get gTmpJk2 j
+else
+mu = add mu get gTmpDiff j
+end
+end
+end
+mu = div mu f64 K
+ss = f64 0.0f64
+for j2 ulong K bound 20
+v = f64 0.0f64
+if eq which 0
+v = get gTmpJk j2
+else
+if eq which 1
+v = get gTmpJk2 j2
+else
+v = get gTmpDiff j2
+end
+end
+d = sub v mu
+ss = add ss mul d d
+end
+ret fSqrt mul div f64 sub K 1 f64 K ss
+end
+
+fn computeChainP3Means K ulong to void
+for r ulong K bound 20
+M = get gCfgCnt r
+s = f64 0.0f64
+for c ulong M bound 512
+s = add s get gP3 add mul r MAX_M c
+end
+if gt M 0
+put gMeanP3 r div s f64 M
+else
+put gMeanP3 r 0.0f64
+end
+end
+end
+
+fn computeProbeChainMean r ulong L ulong p ulong to void
+M = get gCfgCnt r
+if eq M 0
+put gMeanO r 0.0f64
+ret
+end
+sumO = f64 0.0f64
+for c ulong M bound 512
+for t ulong L bound 16
+sumO = add sumO get gO oIdx r c p t
+end
+end
+put gMeanO r div sumO f64 mul M L
+end
+
+fn computeProbeChainProd r ulong L ulong p ulong tau ulong to void
+M = get gCfgCnt r
+if eq M 0
+put gProd add mul r MAX_HALF tau 0.0f64
+ret
+end
+acc = f64 0.0f64
+for c ulong M bound 512
+for t ulong L bound 16
+tNext = rem add t tau L
+acc = add acc mul get gO oIdx r c p t get gO oIdx r c p tNext
+end
+end
+put gProd add mul r MAX_HALF tau div acc f64 mul M L
+end
+
+fn saveProbeTauRes tau ulong cVal f64 se f64 isP05 ulong to void
+snr = f64 0.0f64
+if gt se 0.0f64
+snr = div cVal se
+end
+if eq isP05 0
+put gCB tau cVal
+put gEB tau se
+put gSB tau snr
+else
+put gCC tau cVal
+put gEC tau se
+put gSC tau snr
+end
+end
+
+fn fillSameJkTau K ulong tau ulong totO f64 totP f64 to void
+isP05 = get gParams 2
+invKm1 = div 1.0f64 f64 sub K 1
+for j ulong K bound 20
+idx = add mul j MAX_HALF tau
+mJ = mul sub totO get gMeanO j invKm1
+pJ = mul sub totP get gProd idx invKm1
+cJ = sub pJ mul mJ mJ
+if eq isP05 0
+put gJkB idx cJ
+else
+put gJkC idx cJ
+end
+put gTmpJk j cJ
+end
+end
+
+fn computeProbeSameTau K ulong tau ulong totO f64 meanO f64 to void
+totP = f64 0.0f64
+for r ulong K bound 20
+totP = add totP get gProd add mul r MAX_HALF tau
+end
+cVal = sub div totP f64 K mul meanO meanO
+fillSameJkTau K tau totO totP
+se = jkErrBuf K 0
+saveProbeTauRes tau cVal se get gParams 2
+end
+
+fn computeProbeSameAll K ulong L ulong p ulong to void
+halfL = div L 2
+put gParams 2 p
+totO = f64 0.0f64
+for r ulong K bound 20
+computeProbeChainMean r L p
+mO = get gMeanO r
+totO = add totO mO
+if eq p 0
+put gMeanOB r mO
+else
+put gMeanOC r mO
+end
+for tau ulong add halfL 1 bound 9
+computeProbeChainProd r L p tau
+idx = add mul r MAX_HALF tau
+if eq p 0
+put gProdB idx get gProd idx
+else
+put gProdC idx get gProd idx
+end
+end
+end
+meanO = div totO f64 K
+for tau2 ulong add halfL 1 bound 9
+computeProbeSameTau K tau2 totO meanO
+end
+end
+
+fn indepCfgDot r1 ulong r2 ulong c ulong p ulong to f64
+L = get gParams 0
+tau = get gParams 1
+s = f64 0.0f64
+for t ulong L bound 16
+tNext = rem add t tau L
+s = add s mul get gO oIdx r1 c p t get gO oIdx r2 c p tNext
+end
+ret s
+end
+
+fn indepPairVal r1 ulong r2 ulong p ulong to f64
+L = get gParams 0
+M = get gCfgCnt r1
+if lt get gCfgCnt r2 M
+M = get gCfgCnt r2
+end
+acc = f64 0.0f64
+for c ulong M bound 512
+acc = add acc indepCfgDot r1 r2 c p
+end
+m1 = get gMeanOB r1
+m2 = get gMeanOB r2
+if eq p 1
+m1 = get gMeanOC r1
+m2 = get gMeanOC r2
+end
+ret sub div acc f64 mul M L mul m1 m2
+end
+
+fn fillIndepMat K ulong p ulong to f64
+tot = f64 0.0f64
+for r ulong K bound 20
+put gIndMat add mul r MAX_K r 0.0f64
+r2 = add r 1
+while lt r2 K bound 20
+v = indepPairVal r r2 p
+put gIndMat add mul r MAX_K r2 v
+put gIndMat add mul r2 MAX_K r v
+tot = add tot v
+r2 = add r2 1
+end
+end
+ret tot
+end
+
+fn rowSumIndep K ulong skip ulong to f64
+s = f64 0.0f64
+for r ulong K bound 20
+if ne r skip
+s = add s get gIndMat add mul skip MAX_K r
+end
+end
+ret s
+end
+
+fn computeIndepTauProbe K ulong p ulong tau ulong to void
+put gParams 1 tau
+tot = fillIndepMat K p
+nPairs = div mul K sub K 1 2
+nSub = div mul sub K 1 sub K 2 2
+full = div tot f64 nPairs
+for skip ulong K bound 20
+put gTmpJk skip div sub tot rowSumIndep K skip f64 nSub
+end
+se = jkErrBuf K 0
+z = f64 0.0f64
+if gt se 0.0f64
+z = div full se
+end
+if eq p 0
+put gIndBM tau full
+put gIndBE tau se
+put gIndBZ tau z
+else
+put gIndCM tau full
+put gIndCE tau se
+put gIndCZ tau z
+end
+end
+
+fn computeIndepForProbe K ulong L ulong p ulong to void
+halfL = div L 2
+put gParams 0 L
+for tau ulong add halfL 1 bound 9
+computeIndepTauProbe K p tau
+end
+end
+
+fn solveCoshMass ratio f64 tau ulong L ulong to f64
+if le ratio 1.0f64
+ret 0.0f64
+end
+hL = mul 0.5f64 f64 L
+d1 = sub hL f64 tau
+d2 = sub hL f64 add tau 1
+lo = f64 0.0f64
+hi = f64 8.0f64
+for it ulong 60
+mid = mul 0.5f64 add lo hi
+rMid = div fCosh mul mid d1 fCosh mul mid d2
+if lt rMid ratio
+lo = mid
+else
+hi = mid
+end
+end
+ret mul 0.5f64 add lo hi
+end
+
+fn coshFitAmp m f64 tMin ulong tMax ulong L ulong to f64
+hL = mul 0.5f64 f64 L
+num = f64 0.0f64
+den = f64 0.0f64
+tau = tMin
+while le tau tMax bound 9
+f = fCosh mul m sub hL f64 tau
+w = get gFitW tau
+num = add num mul w mul get gFitC tau f
+den = add den mul w mul f f
+tau = add tau 1
+end
+if le den 0.0f64
+ret neg 1.0f64
+end
+ret div num den
+end
+
+fn coshFitChi2 m f64 tMin ulong tMax ulong L ulong to f64
+A = coshFitAmp m tMin tMax L
+if lt A 0.0f64
+ret 1000000000.0f64
+end
+hL = mul 0.5f64 f64 L
+chi2 = f64 0.0f64
+tau = tMin
+while le tau tMax bound 9
+f2 = fCosh mul m sub hL f64 tau
+res = sub get gFitC tau mul A f2
+chi2 = add chi2 mul get gFitW tau mul res res
+tau = add tau 1
+end
+ret chi2
+end
+
+fn fitCoshGrid tMin ulong tMax ulong L ulong to f64
+bestM = f64 0.5f64
+bestChi = coshFitChi2 0.5f64 tMin tMax L
+for i ulong 200
+m = add 0.02f64 mul 0.02f64 f64 i
+c = coshFitChi2 m tMin tMax L
+if lt c bestChi
+bestChi = c
+bestM = m
+end
+end
+ret bestM
+end
+
+fn fitCoshMass tMin ulong tMax ulong L ulong to f64
+bestM = fitCoshGrid tMin tMax L
+lo = sub bestM 0.03f64
+if lt lo 0.01f64
+lo = f64 0.01f64
+end
+hi = add bestM 0.03f64
+for it ulong 48
+m1 = add lo mul 0.38196601125f64 sub hi lo
+m2 = add lo mul 0.61803398875f64 sub hi lo
+if lt coshFitChi2 m1 tMin tMax L coshFitChi2 m2 tMin tMax L
+hi = m2
+else
+lo = m1
+end
+end
+ret mul 0.5f64 add lo hi
+end
+
+fn resolvedTauMax isP05 ulong L ulong to ulong
+halfL = div L 2
+tMax = ulong 0
+for i ulong halfL bound 8
+tau = add i 1
+snr = get gSB tau
+if eq isP05 1
+snr = get gSC tau
+end
+if ge snr 2.0f64
+tMax = tau
+else
+break
+end
+end
+ret tMax
+end
+
+fn checkBothPosWindow K ulong tMin ulong tMax ulong to ulong
+tau = tMin
+while le tau tMax bound 9
+if le get gCB tau 0.0f64
+ret 0
+end
+if le get gCC tau 0.0f64
+ret 0
+end
+for j ulong K bound 20
+if le get gJkB add mul j MAX_HALF tau 0.0f64
+ret 0
+end
+if le get gJkC add mul j MAX_HALF tau 0.0f64
+ret 0
+end
+end
+tau = add tau 1
+end
+ret 1
+end
+
+fn printPairedStatsRow K ulong to ulong
+mB = get gRes 0
+eB = get gRes 1
+mC = get gRes 2
+eC = get gRes 3
+dm = get gRes 4
+eD = get gRes 5
+zD = f64 0.0f64
+if gt eD 0.0f64
+zD = div dm eD
+end
+hw = mul tCrit95 K eD
+ciLo = sub dm hw
+pStr tTab
+pF64_6 mB
+pStr tTab
+pF64_6 eB
+pStr tTab
+pF64_6 mC
+pStr tTab
+pF64_6 eC
+pStr tTab
+pF64_6 dm
+pStr tTab
+pF64_6 eD
+pStr tTab
+pF64_4 zD
+pStr tTab
+pF64_6 ciLo
+pStr tTab
+pF64_6 add dm hw
+pStr tNl
+if gt ciLo 0.0f64
+ret 1
+end
+ret 0
+end
+
+fn fillPairedStepJk K ulong L ulong tau ulong to void
+tNext = add tau 1
+for j ulong K bound 20
+b = mul j MAX_HALF
+rB = div get gJkB add b tau get gJkB add b tNext
+rC = div get gJkC add b tau get gJkC add b tNext
+mjB = solveCoshMass rB tau L
+mjC = solveCoshMass rC tau L
+put gTmpJk j mjB
+put gTmpJk2 j mjC
+put gTmpDiff j sub mjB mjC
+end
+end
+
+fn evalPairedStep K ulong L ulong tau ulong to ulong
+if eq checkBothPosWindow K tau add tau 1 0
+ret 0
+end
+mB = solveCoshMass div get gCB tau get gCB add tau 1 tau L
+mC = solveCoshMass div get gCC tau get gCC add tau 1 tau L
+fillPairedStepJk K L tau
+put gRes 0 mB
+put gRes 1 jkErrBuf K 0
+put gRes 2 mC
+put gRes 3 jkErrBuf K 1
+put gRes 4 sub mB mC
+put gRes 5 jkErrBuf K 2
+pStr tStepPre
+pU64 tau
+pStr tArrow
+pU64 add tau 1
+ret printPairedStatsRow K
+end
+
+fn loadWeightsProbe isP05 ulong tMin ulong tMax ulong to void
+tau = tMin
+while le tau tMax bound 9
+se = get gEB tau
+if eq isP05 1
+se = get gEC tau
+end
+if gt se 0.0f64
+put gFitW tau div 1.0f64 mul se se
+else
+put gFitW tau 1.0f64
+end
+tau = add tau 1
+end
+end
+
+fn loadFitProbe isP05 ulong j ulong tMin ulong tMax ulong to void
+tau = tMin
+while le tau tMax bound 9
+if eq isP05 0
+if eq j 999
+put gFitC tau get gCB tau
+else
+put gFitC tau get gJkB add mul j MAX_HALF tau
+end
+else
+if eq j 999
+put gFitC tau get gCC tau
+else
+put gFitC tau get gJkC add mul j MAX_HALF tau
+end
+end
+tau = add tau 1
+end
+end
+
+fn evalPairedWindow K ulong L ulong tMin ulong tMax ulong to ulong
+if lt tMax add tMin 1
+ret 0
+end
+if eq checkBothPosWindow K tMin tMax 0
+ret 0
+end
+loadWeightsProbe 0 tMin tMax
+loadFitProbe 0 999 tMin tMax
+mB = fitCoshMass tMin tMax L
+for j ulong K bound 20
+loadFitProbe 0 j tMin tMax
+put gTmpJk j fitCoshMass tMin tMax L
+end
+loadWeightsProbe 1 tMin tMax
+loadFitProbe 1 999 tMin tMax
+mC = fitCoshMass tMin tMax L
+for j2 ulong K bound 20
+loadFitProbe 1 j2 tMin tMax
+mjC = fitCoshMass tMin tMax L
+put gTmpJk2 j2 mjC
+put gTmpDiff j2 sub get gTmpJk j2 mjC
+end
+put gRes 0 mB
+put gRes 1 jkErrBuf K 0
+put gRes 2 mC
+put gRes 3 jkErrBuf K 1
+put gRes 4 sub mB mC
+put gRes 5 jkErrBuf K 2
+pStr tFitPre
+pU64 tMin
+pStr tDots
+pU64 tMax
+pStr tBrClose
+ret printPairedStatsRow K
+end
+
+note =========================================================================
+note Split-Half Fresh-Seed Repeatability Helpers
+note =========================================================================
+fn splitCorrProbe isP05 ulong rStart ulong rEnd ulong rSkip ulong tau ulong to f64
+Ks = sub rEnd rStart
+if lt rSkip rEnd
+Ks = sub Ks 1
+end
+sumO = f64 0.0f64
+sumP = f64 0.0f64
+r = rStart
+while lt r rEnd bound 20
+if ne r rSkip
+idx = add mul r MAX_HALF tau
+if eq isP05 0
+sumO = add sumO get gMeanOB r
+sumP = add sumP get gProdB idx
+else
+sumO = add sumO get gMeanOC r
+sumP = add sumP get gProdC idx
+end
+end
+r = add r 1
+end
+mO = div sumO f64 Ks
+ret sub div sumP f64 Ks mul mO mO
+end
+
+fn splitStep12One isP05 ulong rStart ulong rEnd ulong rSkip ulong L ulong to f64
+c1 = splitCorrProbe isP05 rStart rEnd rSkip 1
+c2 = splitCorrProbe isP05 rStart rEnd rSkip 2
+if or le c1 0.0f64 le c2 0.0f64
+ret 0.0f64
+end
+ret solveCoshMass div c1 c2 1 L
+end
+
+fn evalSplitStep12 rStart ulong rEnd ulong L ulong isB ulong to void
+Ks = sub rEnd rStart
+mB = splitStep12One 0 rStart rEnd 999 L
+mC = splitStep12One 1 rStart rEnd 999 L
+if or le mB 0.0f64 le mC 0.0f64
+ret
+end
+dm = sub mB mC
+j = ulong 0
+r = rStart
+while lt r rEnd bound 20
+mBj = splitStep12One 0 rStart rEnd r L
+mCj = splitStep12One 1 rStart rEnd r L
+put gTmpDiff j sub mBj mCj
+j = add j 1
+r = add r 1
+end
+se = jkErrBuf Ks 2
+if eq isB 0
+pStr tSp12A
+else
+pStr tSp12B
+end
+pF64_6 dm
+pStr tPm
+pF64_6 se
+pStr tNl
+end
+
+fn fillSplitFitVec isP05 ulong rStart ulong rEnd ulong rSkip ulong tMax ulong to void
+tau = ulong 2
+while le tau tMax bound 9
+put gFitC tau splitCorrProbe isP05 rStart rEnd rSkip tau
+tau = add tau 1
+end
+end
+
+fn splitPlateauOne isP05 ulong rStart ulong rEnd ulong rSkip ulong L ulong to f64
+tMax = get gParams 3
+loadWeightsProbe isP05 2 tMax
+fillSplitFitVec isP05 rStart rEnd rSkip tMax
+ret fitCoshMass 2 tMax L
+end
+
+fn evalSplitPlateau rStart ulong rEnd ulong L ulong tMax ulong isB ulong to void
+if lt tMax 3
+ret
+end
+put gParams 3 tMax
+Ks = sub rEnd rStart
+mB = splitPlateauOne 0 rStart rEnd 999 L
+mC = splitPlateauOne 1 rStart rEnd 999 L
+j = ulong 0
+r = rStart
+while lt r rEnd bound 20
+mBj = splitPlateauOne 0 rStart rEnd r L
+mCj = splitPlateauOne 1 rStart rEnd r L
+put gTmpDiff j sub mBj mCj
+j = add j 1
+r = add r 1
+end
+se = jkErrBuf Ks 2
+if eq isB 0
+pStr tSpPlA
+else
+pStr tSpPlB
+end
+pU64 tMax
+pStr tSpPlMid
+pF64_6 mB
+pStr tSpP05
+pF64_6 mC
+pStr tSpDm
+pF64_6 sub mB mC
+pStr tPm
+pF64_6 se
+pStr tNl
+end
+
+note =========================================================================
+note Printing & Main Driver
+note =========================================================================
+fn countStartKind K ulong kind ulong to ulong
+n = ulong 0
+for r ulong K bound 20
+if eq get gStartH r kind
+n = add n 1
+end
+end
+ret n
+end
+
+fn meanStartKind K ulong kind ulong to f64
+n = countStartKind K kind
+if eq n 0
+ret 0.0f64
+end
+s = f64 0.0f64
+for r ulong K bound 20
+if eq get gStartH r kind
+s = add s get gMeanP3 r
+end
+end
+ret div s f64 n
+end
+
+fn seSqStartKind K ulong kind ulong mu f64 to f64
+n = countStartKind K kind
+if lt n 2
+ret 0.0f64
+end
+v = f64 0.0f64
+for r ulong K bound 20
+if eq get gStartH r kind
+d = sub get gMeanP3 r mu
+v = add v mul d d
+end
+end
+ret div v f64 mul n sub n 1
+end
+
+fn printHotColdAndThermAudit K ulong to void
+if and ge countStartKind K 1 2 ge countStartKind K 0 2
+mH = meanStartKind K 1
+mC = meanStartKind K 0
+seDiff = fSqrt add seSqStartKind K 1 mH seSqStartKind K 0 mC
+zHC = f64 0.0f64
+if gt seDiff 0.0f64
+zHC = div fAbs sub mH mC seDiff
+end
+pStr tHC
+pF64_6 mH
+pStr tCold
+pF64_6 mC
+pStr tZ
+pF64_6 zHC
+pStr tNl
+end
+nPass = ulong 0
+mxZ = f64 0.0f64
+sRho = f64 0.0f64
+mxU = f64 0.0f64
+for r ulong K bound 20
+tz = get gThermZ r
+if le tz 3.0f64
+nPass = add nPass 1
+end
+if gt tz mxZ
+mxZ = tz
+end
+sRho = add sRho get gRho1 r
+if gt get gUerr r mxU
+mxU = get gUerr r
+end
+end
+pStr tThAud
+pU64 nPass
+pStr tSlash
+pU64 K
+pStr tMaxThZ
+pF64_4 mxZ
+pStr tMeanRho
+pF64_4 div sRho f64 K
+pStr tMaxU
+pF64_6 mxU
+pStr tNl
+end
+
+fn printEnsembleHeader K ulong L ulong to void
+totCfg = ulong 0
+mP3 = f64 0.0f64
+for r ulong K bound 20
+totCfg = add totCfg get gCfgCnt r
+mP3 = add mP3 get gMeanP3 r
+end
+mP3 = div mP3 f64 K
+ss = f64 0.0f64
+for r2 ulong K bound 20
+d = sub get gMeanP3 r2 mP3
+ss = add ss mul d d
+end
+seP3 = fSqrt div ss f64 mul K sub K 1
+pStr tEns
+pU64 L
+pStr tChains
+pU64 K
+pStr tTotCfg
+pU64 totCfg
+pStr tP3
+pF64_6 mP3
+pStr tPm
+pF64_6 seP3
+pStr tNl
+printHotColdAndThermAudit K
+end
+
+fn printSignalTable L ulong to void
+pStr tSecSig
+pStr tColSig
+halfL = div L 2
+cB0 = get gCB 0
+cC0 = get gCC 0
+for tau ulong add halfL 1 bound 9
+retB = f64 0.0f64
+if gt cB0 0.0f64
+retB = div get gCB tau cB0
+end
+retC = f64 0.0f64
+if gt cC0 0.0f64
+retC = div get gCC tau cC0
+end
+sRat = f64 0.0f64
+if gt get gSB tau 0.0f64
+sRat = div get gSC tau get gSB tau
+end
+pU64 tau
+pStr tTab
+pF64_9 get gCB tau
+pStr tTab
+pF64_9 get gEB tau
+pStr tTab
+pF64_4 get gSB tau
+pStr tTab
+pF64_4 retB
+pStr tTab
+pF64_9 get gCC tau
+pStr tTab
+pF64_9 get gEC tau
+pStr tTab
+pF64_4 get gSC tau
+pStr tTab
+pF64_4 retC
+pStr tTab
+pF64_4 sRat
+pStr tNl
+end
+end
+
+fn printIndepTableAndPass L ulong to ulong
+pStr tSecInd
+pStr tColInd
+halfL = div L 2
+mxB = f64 0.0f64
+c2B = f64 0.0f64
+mxC = f64 0.0f64
+c2C = f64 0.0f64
+for tau ulong add halfL 1 bound 9
+zB = get gIndBZ tau
+zC = get gIndCZ tau
+if gt fAbs zB mxB
+mxB = fAbs zB
+end
+if gt fAbs zC mxC
+mxC = fAbs zC
+end
+c2B = add c2B mul zB zB
+c2C = add c2C mul zC zC
+pU64 tau
+pStr tTab
+pF64_9 get gIndBM tau
+pStr tTab
+pF64_9 get gIndBE tau
+pStr tTab
+pF64_4 zB
+pStr tTab
+pF64_9 get gIndCM tau
+pStr tTab
+pF64_9 get gIndCE tau
+pStr tTab
+pF64_4 zC
+pStr tNl
+end
+dof = f64 add halfL 1
+pStr tIndSumB
+pF64_4 mxB
+pStr tChi2Dof
+pF64_4 div c2B dof
+pStr tNl
+pStr tIndSumC
+pF64_4 mxC
+pStr tChi2Dof
+pF64_4 div c2C dof
+pStr tNl
+if and le mxB 4.0f64 le mxC 4.0f64
+ret 1
+end
+ret 0
+end
+
+fn printDecisiveVerdict tSh ulong indOk ulong pass12 ulong pass34 ulong passPl ulong to void
+pStr tSecVerd
+if eq indOk 0
+pStr tVIndBad
+ret
+end
+if lt tSh 4
+pStr tVUnres
+ret
+end
+if or eq passPl 1 eq pass34 1
+pStr tVPers
+ret
+end
+if eq pass12 1
+pStr tVShared
+ret
+end
+pStr tVNoEarly
+end
+
+fn runAnalysis K ulong L ulong to void
+computeChainP3Means K
+printEnsembleHeader K L
+computeProbeSameAll K L 0
+computeProbeSameAll K L 1
+printSignalTable L
+tMaxB = resolvedTauMax 0 L
+tMaxC = resolvedTauMax 1 L
+tSh = tMaxB
+if lt tMaxC tSh
+tSh = tMaxC
+end
+pStr tHoriz
+pU64 tMaxB
+pStr tP05Eq
+pU64 tMaxC
+pStr tShEq
+pU64 tSh
+pStr tNl
+pStr tSecRate
+pStr tSignNote
+pStr tColRate
+p01 = evalPairedStep K L 0
+p12 = evalPairedStep K L 1
+p23 = evalPairedStep K L 2
+p34 = ulong 0
+if ge tSh 4
+p34 = evalPairedStep K L 3
+end
+if ge tSh 5
+p45 = evalPairedStep K L 4
+end
+pf0 = evalPairedWindow K L 0 tSh
+pf13 = evalPairedWindow K L 1 3
+pf1 = ulong 0
+if ge tSh 4
+pf1 = evalPairedWindow K L 1 tSh
+end
+pPl = evalPairedWindow K L 2 tSh
+pStr tSecSplit
+halfK = div K 2
+if ge halfK 4
+evalSplitStep12 0 halfK L 0
+evalSplitStep12 halfK K L 1
+evalSplitPlateau 0 halfK L tSh 0
+evalSplitPlateau halfK K L tSh 1
+end
+computeIndepForProbe K L 0
+computeIndepForProbe K L 1
+indOk = printIndepTableAndPass L
+printDecisiveVerdict tSh indOk p12 p34 pPl
+end
+
+fn parseU64Arg idx ulong to ulong
+buf = new uchar 32 0
+n = argread idx buf 0 32
+if le n 0
+ret ulong 0
+end
+acc = ulong 0
+for i ulong ulong n bound 32
+c = get buf i
+if and ge c uchar 48 le c uchar 57
+acc = add mul acc 10 ulong sub c uchar 48
+end
+end
+ret acc
+end
+
+fn main to int
+pStr tHdr
+ac = argcnt
+if lt ac 5
+pStr tUsage
+oflush
+ret 1
+end
+L = parseU64Arg 1
+K = parseU64Arg 2
+if or lt L 4 gt L 16
+pStr tUsage
+oflush
+ret 1
+end
+if or lt K 4 gt K MAX_K
+pStr tUsage
+oflush
+ret 1
+end
+if ne ulong ac add K 3
+pStr tUsage
+oflush
+ret 1
+end
+for r ulong K bound 20
+rc = loadChainFile r add r 3 L
+if ne rc 0
+ret 2
+end
+end
+runAnalysis K L
+oflush
+ret 0
+end

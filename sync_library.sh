@@ -532,7 +532,8 @@ $ROOT/paper/su3_ir_gap_plaq4_v3_0630_1088.omp
 $ROOT/paper/phase7_frontier_cpu.omp
 $ROOT/paper/qldpc_2d_threshold_bench.omp
 $ROOT/paper/gb10_rns_fp64_bf16_live.omp
-$ROOT/paper/execpure_wx_pattern_sep.omp"
+$ROOT/paper/execpure_wx_pattern_sep.omp
+$ROOT/paper/gb10_execpure_hmma_cwc32.omp"
 
 ensure_library_gen
 

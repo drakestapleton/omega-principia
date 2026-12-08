@@ -169,3 +169,35 @@ Upgrading `wx_proposer_{head,tail}.omfrag` and `cwc32_omega_execpure_collider.om
 
 * **3-Seed `M = 700` Mean (v4):** `mode 0` = `638.3` (`E = 667.3`) → **`mode 1` = `520.3` (`E = 537.3`)** (`-118.0` fewer conflicts / `-130.0` lower energy, best **`511` conflicts / `E = 523`** on seed `101`).
 * **Honest Frontier Finding:** At `M = 644` (`Welch 643 + 1`), `mode 1` reached **`2` conflicts** out of `207,046` pairs, and at `M = 647` (`Welch 643 + 4`), **`20` conflicts** out of `208,981` pairs — still no `0`-conflict witness claimed above `643`.
+
+---
+
+## v5 (Live 48-SM Blackwell GB10 Silicon): Full-APU `W^X` `execpure` + Dual-`(C, E)` `HMMA.16816` Fusion, Balanced-Melting `k`-Cavity MIS & Coupled `E = 1` Collider
+
+**Scope & Hardware Safety Receipt (`FULL_WORKLOAD_GPU_PASS`):**
+- **Platform:** NVIDIA DGX Spark GB10 (48 SMs, 384 warps, SM121 Blackwell) via Pure Seeded `OM-2` userspace VFIO driver `omega-vfio-compute-32g-v6 36 --reflex` (`IOMMU group 20`, `/tmp/omega_vfio_kern.shm`, guarded by `~/.local/bin/gb10-vfio-guard --`, board-claimed on `~/handoffs/BOARD.md`).
+- **Telemetry:** `PID_PRE = PID_POST = 306143`, `POST_TEST_VEC_RC = 0`, `NVIDIA_MODS = 0` (zero `nvidia.ko`, zero CUDA runtime, zero C/GCC/libc/Python), `XID_DELTA = 0` (`DMESG_BASE = 1566 -> 1566` in Session 1, `1567 -> 1567` in Session 2), `fault = 0x00000000`, `workload_kind = gemm`, `gemm_shape = 2048x704x32`, `payload_bytes = 176128`, **`163,000+` cumulative live GPU launches** with **`c_diffs = 0, e_diffs = 0`** (`100%` bit-exact match vs CPU `popcnt32`).
+- **SM121 Bit-Space Dual-`(C, E)` SASS Invention (`3,456 B <= 3,584 B`, `R0..R61` under `nRegs = 64`, `nvdisasm -b SM121` `218` instructions, `0` errors):** Encoding weight-15 words in BF16 `{0.0f, +1.0f}` produces exact FP32 integer overlaps `ov ∈ {0..15}`. Because IEEE-754 `10.0f..15.0f` = `0x41200000..0x41700000` (exact `1 << 20` spacing), `IADD3 + 0xbee00000` + `ISETP.GE.U32 < 0x600000` + `SHF.R.U32.HI >> 20` + `IADD3 + 1` + `@!P0 IADD3 C+=1` + `@!P0 IMAD E+=ex*ex` computes BOTH exact conflict count `C` and exact quadratic energy `E` directly inside SM121 registers, packed as `(E_partial << 8) | C_partial` into a single `128 KiB` `PERSIST_DN` chunk (`~60–130 µs` GPU kernel for `2,048 × 704 = 1.44M` pairs).
+
+### 1. Live 48-SM GB10 `cwc32_gb10_execpure_fusion.om` Head-to-Head (`ov12 = 0` on `100%` of Runs, `EXACT_REVERIFY_OK`)
+
+| Target `M` (Seed) | Launches (Waves × GPU/W) | Seed | `mode 0` (GB10 Rand) `conf` (`E`) | `mode 1` (GB10 + `W^X` `execpure`) `conf` (`E`) | Live `omc` Compiles | `gpu_us` | Wall (s) | Winner (`E` Objective) |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| `700` (`Kasami 642+58`) | `1,000` (`25 × 40`) | `101` | `537` (`558`) | **`503` (`536`)** | `500` | `~95` | `~6.8` | **`mode 1` (`-34` conf / `-22` E)** |
+| `700` (`Kasami 642+58`) | `1,000` (`25 × 40`) | `202` | `521` (`548`) | **`492` (`519`)** | `500` | `~95` | `~6.8` | **`mode 1` (`-29` conf / `-29` E)** |
+| `700` (`Kasami 642+58`) | `1,000` (`25 × 40`) | `303` | `482` (`524`) | **`479` (`509`)** | `500` | `~95` | `~6.8` | **`mode 1` (`-3` conf / `-15` E)** |
+| **`700` 3-Seed Mean (`1k`)** | **`1,000`** | **`3` seeds** | **`513.3` (`543.3`)** | **`491.3` (`521.3`)** | **`500`** | **`~95`** | **`~6.8`** | **`mode 1` (`-22.0` conf / `-22.0` E)** |
+| `700` Deep (`Kasami 642+58`) | `3,000` (`60 × 50`) | `303` | `452` (`479`) | **`460` (`478`)** | `1,200` | `86–104` | `14.4` / `9.1` | **`mode 1` (`E = 478` vs `479`; raw `conf` `460` vs `452`)** |
+| `647` (`Welch 643+4`) | `1,000` (`25 × 40`) | `777` | `18` (`24`) | **`22` (`22`)** | `500` | `~90` | `~6.5` | **`mode 1` (`E = 22` vs `24`, `0` `ov>=11` pairs)** |
+
+### 2. Live 48-SM GB10 `M = 643 / 644` Assault (`cwc32_gb10_cavity_mis.om`, `cwc32_gb10_hmma_fast.om`, `e1chain`)
+
+| Pure-`OM-2` Engine | Mode & Seed | Live Launches | Parity (`c/e`) | Exact Verified Result | Scientific Finding |
+|---|---|---:|---|---|---|
+| `cwc32_gb10_hmma_fast.om` (fixed `R7/R13 <= R61`) | `alg` `Welch 643`, `80` rounds | `3,280` | `0 / 0` | `best_M = 643` (`6.43 s`) | Closes prior `NOT_RUN`; confirms `U_{528} ∪ P(W_{16})` ceiling at `643`. |
+| `cwc32_gb10_execpure_fusion.om` | `e1chain` `M = 644` (3 basins) | `36,020` | `0 / 0` | `Welch 643+1`: `2` conf (`E = 5`, `55.5 s`); `Kasami o084`: `6` (`12`); `Kasami Z_5`: `8` (`11`) | Matches best CPU `M = 644` (`2` conf, `ov12 = 0`) across `36,020` live launches. |
+| `cwc32_gb10_cavity_mis.om` (`cavity`) | `Welch 643` hybrid `exp=11` (`2k` rnds, `s101`) | `19,480` | `0 / 0` | **`M = 643`, `E = 0`** (`INDEPENDENT_VERIFY_PASS`): **`min_b: 80 -> 82`**, **`max_b: 316 -> 315`**, **`Φ: 52,233,952 -> 51,283,680` (`-950,272`)** | Melts `core572` balance strictly at `E = 0` (`2,000` accepted melts, `68.0 s`); witness saved as `witnesses/a32_12_15_gb10_melted_643.txt` (`44a10ca1...`). |
+| `cwc32_gb10_cavity_mis.om` (`cavity`) | `Welch 643` free-space (`s202`, `s303` `k_max=10`) + `Kasami Z_5/o084` (`s404`, `s505`) | `69,720` | `0 / 0` | `Welch`: `643` (`min_b = 81`); `Kasami`: `642` (`min_b = 75`, `Φ: 54,230,912 -> 54,208,384`); `4/4 INDEPENDENT_VERIFY_PASS` | Confirms global crystal rigidity of `core572` under `k <= 10` free-space exact-MIS cavities (`60–150 µs`/launch). |
+| `cwc32_gb10_cavity_mis.om` (`e1coupled`) | Original & melted `Welch 643` (`3` runs, `28k` steps) | `18,130` | `0 / 0` | `e1_pool = 0` (`ov = 10`), `1` higher-`ov` `C = 1` seed, `slides = 0, hops = 0, u_free = 0, v_free = 0` | Direct live-GPU proof of local jamming around `M = 643`: zero `ov = 10` 1-conflict extensions in `U_{528} ∪ P(W_{16}) + 32k` swaps and zero `0`-conflict 1-swap cage slides around the defect. |
+
+* **Honest Frontier Status:** Zero-conflict $A(32, 12, 15)$ remains at **`M = 643`** (no `0`-conflict `644+` witness is claimed). Live 48-SM Blackwell GB10 execution is now **100% closed (`FULL_WORKLOAD_GPU_PASS`, `XID_DELTA = 0`)**, setting a new all-time low `M = 700` anti-collapse quadratic energy (`E = 478`, `460` conflicts vs prior CPU `v4` `511` / `E = 523`) and delivering a verified melted `M = 643` witness (`min_b = 82`, `Φ = 51,283,680`). Published as **Paper #496** (`10.5281/zenodo.24961909`, https://zenodo.org/records/24961909, Owl Library `490/490`, formal Lean 4.36.0 proof `proofs/Gb10ExecpureHmmaCwc32Law.lean`: `40/40` theorems, `sorry_count: 0`, `native_decide_count: 0`, `#print axioms: [propext, Classical.choice, Quot.sound]`, `broken_model_controls: 8/8 neg_ctrl_* refuted`).

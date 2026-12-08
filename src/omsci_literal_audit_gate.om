@@ -1,0 +1,1258 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_literal_audit_gate.om -- Pure Seeded OM-2 Static Literal-Capsule Audit Gate
+note Scans omsci_*.om witness files and flags hardcoded-literal OMSC01 capsule defects (Audit Defect #1):
+note   1) FIXED_PASS_SUMMARY_TEXT : top-level `text` declaration containing `PASS` with embedded numeric results
+note                                (e.g. `=17`, `>=17`, `<=1.0900`, `4/4`, `0.856413`; excludes hex prefix `=0x`)
+note   2) LITERAL_ONLY_STAGE      : witness stage function (`run_pillar*`, `pillar*`, `stage*`, `run_stage*`,
+note                                `run_math*`, `check_stage*`, `verify_pillar*`) that executes `if` checks
+note                                with zero live I/O, zero live global reads, zero loops, and zero calls to
+note                                live compute/parse helpers
+note   3) LITERAL_TAUTOLOGY_IF    : individual `if` condition inside a witness stage function referencing ONLY
+note                                compile-time literals, `const`s, and static literal-assigned locals
+note   4) NO_DYNAMIC_REPORT       : OMSC01 capsule witness (`fn build_capsule`) that never prints dynamic numeric
+note                                values via `odec`/`ou64` outside error handlers
+note
+note Usage:
+note   ./omsci_literal_audit_gate <file1.om> [file2.om ...]
+note   ./omsci_literal_audit_gate - < file.om
+note Exit codes:
+note   0 : AUDIT_PASS (all scanned files have 0 literal-capsule violations)
+note   5 : AUDIT_FAIL (one or more files flagged)
+note   2 : I/O or usage error
+note Compiles with stock pinned omc (Darwin/arm64, Linux/aarch64, Linux/x86_64); omega-inspector --strict CLEAN (spill_regs=0).
+note Zero C, zero gcc, zero libc, zero Python, zero floats.
+
+const SRC_CAP      ulong 262144
+const SYM_CAP      ulong 65536
+const MAX_FNS      ulong 256
+const MAX_GLOBS    ulong 256
+const MAX_DYN      ulong 128
+const MAX_TOKS     ulong 64
+const MAX_BLK      ulong 32
+
+global src_buf     uchar 262144
+global src_len     ulong 1
+global path_buf    uchar 512
+global obuf        uchar 16384
+global olen        ulong 1
+
+note Symbol string pool
+global sym_buf     uchar 65536
+global sym_used    ulong 1
+
+note Live (non-boilerplate) globals table
+global g_cnt       ulong 1
+global g_off       ulong 256
+global g_len       ulong 256
+
+note Function table
+global fn_cnt      ulong 1
+global fn_noff     ulong 256
+global fn_nlen     ulong 256
+global fn_soff     ulong 256
+global fn_eoff     ulong 256
+global fn_sline    ulong 256
+global fn_stage    ulong 256
+global fn_live     ulong 256
+
+note Per-function dynamic local symbols & block stack
+global dyn_cnt     ulong 1
+global dyn_off     ulong 128
+global dyn_len     ulong 128
+global blk_stk     ulong 32
+global blk_sp      ulong 1
+global dyn_depth   ulong 1
+
+note Current line token slices (offsets/lengths into src_buf)
+global tok_cnt     ulong 1
+global tok_off     ulong 64
+global tok_len     ulong 64
+
+note Per-file audit counters (st[0..15])
+note 0:fixed_text  1:lit_stage   2:lit_if      3:has_capsule
+note 4:dyn_prints  5:stage_cnt   6:live_stages 7:file_fails
+note 8:tot_files   9:tot_fails   10:st_if_cnt  11:st_has_live
+note 12:st_lit_if  13:cur_fn_idx 14:in_veri    15:no_dyn_rep
+global st          ulong 16
+
+text kw_note       "note"
+text kw_text       "text"
+text kw_global     "global"
+text kw_fn         "fn"
+text kw_to         "to"
+text kw_end        "end"
+text kw_if         "if"
+text kw_else       "else"
+text kw_for        "for"
+text kw_while      "while"
+text kw_get        "get"
+text kw_fopen      "fopen"
+text kw_read       "read"
+text kw_argread    "argread"
+text kw_envread    "envread"
+text kw_argcnt     "argcnt"
+text kw_monons     "monons"
+text kw_random     "random"
+text kw_odec       "odec"
+text kw_ou64       "ou64"
+text kw_wr_u64     "wr_u64"
+text kw_build_cap  "build_capsule"
+text kw_veri       "veri"
+text kw_handle_v   "handle_veri"
+text kw_rc         "rc"
+text kw_ERR        "ERR_"
+text kw_PASS       "PASS"
+text kw_dash       "-"
+
+note Boilerplate globals (capsule/output sinks, not live input/compute data)
+text bp_g0         "cap_buf"
+text bp_g1         "cap_tmp"
+text bp_g2         "obuf"
+text bp_g3         "olen"
+text bp_g4         "wit_words"
+text bp_g5         "nc_mask"
+text bp_g6         "path_buf"
+text bp_g7         "arg_buf"
+
+note Boilerplate helper functions (excluded from live-compute propagation)
+text bp_f0         "mark_nc"
+text bp_f1         "set_nc"
+text bp_f2         "ostr"
+text bp_f3         "oput"
+text bp_f4         "oflush"
+text bp_f5         "odec"
+text bp_f6         "ohex64"
+text bp_f7         "cap_put32"
+text bp_f8         "cap_put64"
+text bp_f9         "cap_get32"
+text bp_f10        "cap_get64"
+text bp_f11        "write_stage"
+text bp_f12        "pack_metrics"
+text bp_f13        "pack_lean"
+text bp_f14        "build_capsule"
+text bp_f15        "verify_capsule"
+text bp_f16        "verify_stage_frame"
+text bp_f17        "run_capsule_guards"
+text bp_f18        "save_cap_to_tmp"
+text bp_f19        "restore_cap_from_tmp"
+text bp_f20        "rechain_from"
+text bp_f21        "frame_hash_at"
+
+note Stage function name prefixes
+text sp_0          "run_pillar"
+text sp_1          "pillar"
+text sp_2          "stage"
+text sp_3          "run_stage"
+text sp_4          "run_math"
+text sp_5          "check_stage"
+text sp_6          "verify_pillar"
+
+text s_use         "Usage: omsci_literal_audit_gate <file1.om> [file2.om ...] | -\n"
+text s_f_pass      "AUDIT_PASS file="
+text s_f_fail      "AUDIT_FAIL file="
+text s_m_st        " stages="
+text s_m_live      " live_stages="
+text s_m_ft        " fixed_pass_text="
+text s_m_ls        " lit_only_stage="
+text s_m_li        " lit_tautology_if="
+text s_m_dp        " dyn_odec_prints="
+text s_m_nd        " no_dyn_report="
+text s_v_ft        "  FLAG[FIXED_PASS_SUMMARY_TEXT] line="
+text s_v_ls        "  FLAG[LITERAL_ONLY_STAGE] line="
+text s_v_li        "  FLAG[LITERAL_TAUTOLOGY_IF] line="
+text s_v_nd        "  FLAG[NO_DYNAMIC_REPORT] capsule_has_zero_dynamic_odec_prints=1\n"
+text s_v_sym       " sym="
+text s_sum_ok      "LITERAL_AUDIT_GATE: PASS files="
+text s_sum_bad     "LITERAL_AUDIT_GATE: FAIL files="
+text s_sum_f       " failed="
+text s_err_io      "AUDIT_ERROR: cannot read file="
+text s_stdin_nm    "<stdin>"
+text s_nl          "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn osrc off ulong cnt ulong to void
+  for i ulong cnt bound 256
+    oput get src_buf add off i
+  end
+end
+
+fn osym off ulong cnt ulong to void
+  for i ulong cnt bound 256
+    oput get sym_buf add off i
+  end
+end
+
+fn opath cnt ulong to void
+  for i ulong cnt bound 512
+    oput get path_buf i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    put tmp k uchar add 48 rem x 10
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    oput get tmp k
+  end
+end
+
+fn is_ws c uchar to bool
+  if eq c uchar 32
+    ret true
+  end
+  if eq c uchar 9
+    ret true
+  end
+  if eq c uchar 13
+    ret true
+  end
+  ret false
+end
+
+fn is_digit c uchar to bool
+  if ge c uchar 48
+    if le c uchar 57
+      ret true
+    end
+  end
+  ret false
+end
+
+fn tok_eq ti ulong pat view uchar * to bool
+  tl = get tok_len ti
+  if ne tl len pat
+    ret false
+  end
+  to0 = get tok_off ti
+  for i ulong tl bound 64
+    if ne get src_buf add to0 i get pat i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn tok_starts ti ulong pat view uchar * to bool
+  tl = get tok_len ti
+  pl = len pat
+  if lt tl pl
+    ret false
+  end
+  to0 = get tok_off ti
+  for i ulong pl bound 64
+    if ne get src_buf add to0 i get pat i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn src_eq_sym so ulong sl ulong yo ulong yl ulong to bool
+  if ne sl yl
+    ret false
+  end
+  for i ulong sl bound 64
+    if ne get src_buf add so i get sym_buf add yo i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn sym_eq_pat yo ulong yl ulong pat view uchar * to bool
+  if ne yl len pat
+    ret false
+  end
+  for i ulong yl bound 64
+    if ne get sym_buf add yo i get pat i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn sym_starts_pat yo ulong yl ulong pat view uchar * to bool
+  pl = len pat
+  if lt yl pl
+    ret false
+  end
+  for i ulong pl bound 64
+    if ne get sym_buf add yo i get pat i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn add_sym so ulong sl ulong to ulong
+  u = get sym_used 0
+  if gt add u sl SYM_CAP
+    ret u
+  end
+  for i ulong sl bound 64
+    put sym_buf add u i get src_buf add so i
+  end
+  put sym_used 0 add u sl
+  ret u
+end
+
+note Tokenize one source line [lo, hi) into tok_off/tok_len (stops at quote for text lines)
+fn tokenize_line lo ulong hi ulong to ulong
+  p = lo
+  tc = ulong 0
+  while lt p hi bound 512
+    while lt p hi bound 512
+      if is_ws get src_buf p
+        p = add p 1
+      else
+        break
+      end
+    end
+    if ge p hi
+      break
+    end
+    if eq get src_buf p uchar 34
+      break
+    end
+    if ge tc MAX_TOKS
+      break
+    end
+    st0 = p
+    while lt p hi bound 512
+      c = get src_buf p
+      if is_ws c
+        break
+      end
+      if eq c uchar 40
+        if gt p st0
+          break
+        end
+        p = add p 1
+        break
+      end
+      if eq c uchar 41
+        if gt p st0
+          break
+        end
+        p = add p 1
+        break
+      end
+      p = add p 1
+    end
+    tlen = sub p st0
+    if gt tlen 0
+      c0 = get src_buf st0
+      if ne c0 uchar 40
+        if ne c0 uchar 41
+          put tok_off tc st0
+          put tok_len tc tlen
+          tc = add tc 1
+        end
+      end
+    end
+  end
+  put tok_cnt 0 tc
+  ret tc
+end
+
+fn is_bp_global ti ulong to bool
+  if tok_eq ti bp_g0
+    ret true
+  end
+  if tok_eq ti bp_g1
+    ret true
+  end
+  if tok_eq ti bp_g2
+    ret true
+  end
+  if tok_eq ti bp_g3
+    ret true
+  end
+  if tok_eq ti bp_g4
+    ret true
+  end
+  if tok_eq ti bp_g5
+    ret true
+  end
+  if tok_eq ti bp_g6
+    ret true
+  end
+  if tok_eq ti bp_g7
+    ret true
+  end
+  ret false
+end
+
+fn is_bp_fn_a yo ulong yl ulong to bool
+  if sym_eq_pat yo yl bp_f0
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f1
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f2
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f3
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f4
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f5
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f6
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f7
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f8
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f9
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f10
+    ret true
+  end
+  ret false
+end
+
+fn is_bp_fn_b yo ulong yl ulong to bool
+  if sym_eq_pat yo yl bp_f11
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f12
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f13
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f14
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f15
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f16
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f17
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f18
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f19
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f20
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f21
+    ret true
+  end
+  ret false
+end
+
+fn is_bp_fn idx ulong to bool
+  yo = get fn_noff idx
+  yl = get fn_nlen idx
+  if is_bp_fn_a yo yl
+    ret true
+  end
+  ret is_bp_fn_b yo yl
+end
+
+fn is_stage_name yo ulong yl ulong to bool
+  if sym_starts_pat yo yl sp_0
+    ret true
+  end
+  if sym_starts_pat yo yl sp_1
+    ret true
+  end
+  if sym_starts_pat yo yl sp_2
+    ret true
+  end
+  if sym_starts_pat yo yl sp_3
+    ret true
+  end
+  if sym_starts_pat yo yl sp_4
+    ret true
+  end
+  if sym_starts_pat yo yl sp_5
+    ret true
+  end
+  if sym_starts_pat yo yl sp_6
+    ret true
+  end
+  ret false
+end
+
+fn is_live_global ti ulong to bool
+  so = get tok_off ti
+  sl = get tok_len ti
+  gc = get g_cnt 0
+  for i ulong gc bound 256
+    if src_eq_sym so sl get g_off i get g_len i
+      ret true
+    end
+  end
+  ret false
+end
+
+fn find_fn_by_tok ti ulong to ulong
+  so = get tok_off ti
+  sl = get tok_len ti
+  fc = get fn_cnt 0
+  for i ulong fc bound 256
+    if src_eq_sym so sl get fn_noff i get fn_nlen i
+      ret add i 1
+    end
+  end
+  ret 0
+end
+
+fn is_io_tok ti ulong to bool
+  if tok_eq ti kw_fopen
+    ret true
+  end
+  if tok_eq ti kw_read
+    ret true
+  end
+  if tok_eq ti kw_argread
+    ret true
+  end
+  if tok_eq ti kw_envread
+    ret true
+  end
+  if tok_eq ti kw_argcnt
+    ret true
+  end
+  if tok_eq ti kw_monons
+    ret true
+  end
+  if tok_eq ti kw_random
+    ret true
+  end
+  ret false
+end
+
+fn is_dyn_local ti ulong to bool
+  so = get tok_off ti
+  sl = get tok_len ti
+  dc = get dyn_cnt 0
+  for i ulong dc bound 128
+    if src_eq_sym so sl get dyn_off i get dyn_len i
+      ret true
+    end
+  end
+  ret false
+end
+
+fn add_dyn_local ti ulong to void
+  if is_dyn_local ti
+    ret
+  end
+  dc = get dyn_cnt 0
+  if ge dc MAX_DYN
+    ret
+  end
+  so = get tok_off ti
+  sl = get tok_len ti
+  yo = add_sym so sl
+  put dyn_off dc yo
+  put dyn_len dc sl
+  put dyn_cnt 0 add dc 1
+end
+
+fn find_nl_from pos ulong to ulong
+  n = get src_len 0
+  p = pos
+  while lt p n bound 4096
+    if eq get src_buf p uchar 10
+      ret p
+    end
+    p = add p 1
+  end
+  ret n
+end
+
+note Rule 1 check on a `text` line [lo, hi): contains "PASS" AND embedded numeric result (excluding "=0x")
+fn text_has_pass q0 ulong q1 ulong to bool
+  if lt sub q1 q0 4
+    ret false
+  end
+  lim = sub q1 3
+  for p ulong sub lim q0 bound 1024
+    i = add q0 p
+    if eq get src_buf i uchar 80
+      if eq get src_buf add i 1 uchar 65
+        if eq get src_buf add i 2 uchar 83
+          if eq get src_buf add i 3 uchar 83
+            ret true
+          end
+        end
+      end
+    end
+  end
+  ret false
+end
+
+fn text_has_embedded_num q0 ulong q1 ulong to bool
+  for p ulong sub q1 q0 bound 1024
+    i = add q0 p
+    c = get src_buf i
+    if lt add i 1 q1
+      c1 = get src_buf add i 1
+      note Check =<digit>, =+<digit>, =-<digit> (excluding =0x hex prefix)
+      if eq c uchar 61
+        if is_digit c1
+          is_hex = false
+          if eq c1 uchar 48
+            if lt add i 2 q1
+              if eq get src_buf add i 2 uchar 120
+                is_hex = true
+              end
+            end
+          end
+          if eq is_hex false
+            ret true
+          end
+        end
+        if eq c1 uchar 43
+          if lt add i 2 q1
+            if is_digit get src_buf add i 2
+              ret true
+            end
+          end
+        end
+        if eq c1 uchar 45
+          if lt add i 2 q1
+            if is_digit get src_buf add i 2
+              ret true
+            end
+          end
+        end
+      end
+      note Check <digit>/<digit> or <digit>.<digit> (fractional/ratio result literal)
+      if is_digit c
+        if eq c1 uchar 47
+          if lt add i 2 q1
+            if is_digit get src_buf add i 2
+              ret true
+            end
+          end
+        end
+        if eq c1 uchar 46
+          if lt add i 2 q1
+            if is_digit get src_buf add i 2
+              ret true
+            end
+          end
+        end
+      end
+    end
+  end
+  ret false
+end
+
+fn check_text_line lo ulong hi ulong lno ulong to void
+  q0 = ulong 0
+  q1 = ulong 0
+  for p ulong sub hi lo bound 1024
+    i = add lo p
+    if eq get src_buf i uchar 34
+      if eq q0 0
+        q0 = add i 1
+      else
+        q1 = i
+      end
+    end
+  end
+  if eq q0 0
+    ret
+  end
+  if le q1 q0
+    ret
+  end
+  if text_has_pass q0 q1
+    if text_has_embedded_num q0 q1
+      put st 0 add get st 0 1
+      ostr s_v_ft
+      odec lno
+      ostr s_v_sym
+      if ge get tok_cnt 0 2
+        osrc get tok_off 1 get tok_len 1
+      end
+      ostr s_nl
+    end
+  end
+end
+
+fn count_dyn_print tc ulong to void
+  if ne get st 14 0
+    ret
+  end
+  is_pr = ulong 0
+  if tok_eq 0 kw_odec
+    is_pr = ulong 1
+  end
+  if tok_eq 0 kw_ou64
+    is_pr = ulong 1
+  end
+  if tok_eq 0 kw_wr_u64
+    is_pr = ulong 1
+  end
+  if eq is_pr 0
+    ret
+  end
+  if ge tc 2
+    if tok_eq 1 kw_rc
+      ret
+    end
+    if tok_starts 1 kw_ERR
+      ret
+    end
+  end
+  put st 4 add get st 4 1
+end
+
+note Pass 1: Collect globals, functions (ranges, stage flags, direct live-compute/IO flags), and Rule 1 text checks
+fn pass1_scan to void
+  n = get src_len 0
+  pos = ulong 0
+  lno = ulong 0
+  in_fn = ulong 0
+  cur_f = ulong 0
+  depth = ulong 0
+  while lt pos n bound 16384
+    lno = add lno 1
+    lend = find_nl_from pos
+    tc = tokenize_line pos lend
+    if gt tc 0
+      if tok_eq 0 kw_note
+        tc = ulong 0
+      end
+    end
+    if gt tc 0
+      if eq in_fn 0
+        if tok_eq 0 kw_global
+          if ge tc 2
+            if eq is_bp_global 1 false
+              gc = get g_cnt 0
+              if lt gc MAX_GLOBS
+                put g_off gc add_sym get tok_off 1 get tok_len 1
+                put g_len gc get tok_len 1
+                put g_cnt 0 add gc 1
+              end
+            end
+          end
+        end
+        if tok_eq 0 kw_text
+          check_text_line pos lend lno
+        end
+        if tok_eq 0 kw_fn
+          if ge tc 2
+            fc = get fn_cnt 0
+            if lt fc MAX_FNS
+              yo = add_sym get tok_off 1 get tok_len 1
+              yl = get tok_len 1
+              put fn_noff fc yo
+              put fn_nlen fc yl
+              put fn_soff fc pos
+              put fn_eoff fc n
+              put fn_sline fc lno
+              if is_stage_name yo yl
+                put fn_stage fc 1
+                put st 5 add get st 5 1
+              else
+                put fn_stage fc 0
+              end
+              put fn_live fc 0
+              if tok_eq 1 kw_build_cap
+                put st 3 1
+              end
+              if tok_eq 1 bp_f15
+                put st 3 1
+              end
+              in_fn = ulong 1
+              cur_f = fc
+              depth = ulong 1
+              put fn_cnt 0 add fc 1
+              if tok_starts 1 kw_veri
+                put st 14 1
+              else
+                if tok_eq 1 kw_handle_v
+                  put st 14 1
+                else
+                  put st 14 0
+                end
+              end
+            end
+          end
+        end
+      else
+        if tok_eq 0 kw_if
+          depth = add depth 1
+        end
+        if tok_eq 0 kw_for
+          depth = add depth 1
+          if eq is_bp_fn cur_f false
+            put fn_live cur_f 1
+          end
+        end
+        if tok_eq 0 kw_while
+          depth = add depth 1
+          if eq is_bp_fn cur_f false
+            put fn_live cur_f 1
+          end
+        end
+        if tok_eq 0 kw_end
+          if gt depth 0
+            depth = sub depth 1
+          end
+          if eq depth 0
+            put fn_eoff cur_f lend
+            in_fn = ulong 0
+            put st 14 0
+          end
+        end
+        if eq in_fn 1
+          if eq is_bp_fn cur_f false
+            for ti ulong tc bound 64
+              if is_io_tok ti
+                put fn_live cur_f 1
+              end
+              if tok_eq ti kw_get
+                if lt add ti 1 tc
+                  if is_live_global add ti 1
+                    put fn_live cur_f 1
+                  end
+                end
+              end
+            end
+          end
+          count_dyn_print tc
+        end
+      end
+    end
+    pos = add lend 1
+  end
+end
+
+note Pass 2: Transitive propagation of fn_live across non-boilerplate helper calls (3 rounds)
+fn pass2_propagate_once to void
+  fc = get fn_cnt 0
+  for f ulong fc bound 256
+    if eq get fn_live f 0
+      if eq is_bp_fn f false
+        p = get fn_soff f
+        e = get fn_eoff f
+        first = ulong 1
+        while lt p e bound 1024
+          lend = find_nl_from p
+          if eq first 1
+            first = ulong 0
+          else
+            tc = tokenize_line p lend
+            if gt tc 0
+              if eq tok_eq 0 kw_note false
+                for ti ulong tc bound 64
+                  fid = find_fn_by_tok ti
+                  if gt fid 0
+                    if eq get fn_live sub fid 1 1
+                      put fn_live f 1
+                    end
+                  end
+                end
+              end
+            end
+          end
+          p = add lend 1
+        end
+      end
+    end
+  end
+end
+
+note Check whether expression tokens[start..tc) reference any live/dynamic source
+fn expr_is_dynamic start ulong tc ulong to bool
+  for ti ulong tc bound 64
+    if ge ti start
+      if is_io_tok ti
+        ret true
+      end
+      if is_dyn_local ti
+        ret true
+      end
+      if tok_eq ti kw_get
+        if lt add ti 1 tc
+          if is_live_global add ti 1
+            ret true
+          end
+        end
+      end
+      fid = find_fn_by_tok ti
+      if gt fid 0
+        if eq get fn_live sub fid 1 1
+          ret true
+        end
+      end
+    end
+  end
+  ret false
+end
+
+fn push_blk kind ulong to void
+  sp = get blk_sp 0
+  if lt sp MAX_BLK
+    put blk_stk sp kind
+    put blk_sp 0 add sp 1
+    if eq kind 1
+      put dyn_depth 0 add get dyn_depth 0 1
+    end
+  end
+end
+
+fn pop_blk to void
+  sp = get blk_sp 0
+  if gt sp 0
+    sp = sub sp 1
+    put blk_sp 0 sp
+    if eq get blk_stk sp 1
+      if gt get dyn_depth 0 0
+        put dyn_depth 0 sub get dyn_depth 0 1
+      end
+    end
+  end
+end
+
+fn seed_fn_params to void
+  tc = get tok_cnt 0
+  i = ulong 2
+  while lt i tc bound 64
+    if tok_eq i kw_to
+      break
+    end
+    add_dyn_local i
+    i = add i 2
+    if lt i tc
+      if tok_eq sub i 1 kw_to
+        break
+      end
+    end
+  end
+end
+
+fn analyze_stage_line tc ulong lno ulong fidx ulong to void
+  if tok_eq 0 kw_note
+    ret
+  end
+  if tok_eq 0 kw_for
+    if ge tc 2
+      add_dyn_local 1
+    end
+    put st 11 1
+    push_blk 1
+    ret
+  end
+  if tok_eq 0 kw_while
+    put st 11 1
+    push_blk 1
+    ret
+  end
+  if tok_eq 0 kw_if
+    put st 10 add get st 10 1
+    dyn = expr_is_dynamic 1 tc
+    if dyn
+      put st 11 1
+      push_blk 1
+    else
+      put st 12 add get st 12 1
+      put st 2 add get st 2 1
+      ostr s_v_li
+      odec lno
+      ostr s_v_sym
+      osym get fn_noff fidx get fn_nlen fidx
+      ostr s_nl
+      if gt get dyn_depth 0 0
+        push_blk 1
+      else
+        push_blk 0
+      end
+    end
+    ret
+  end
+  if tok_eq 0 kw_else
+    ret
+  end
+  if tok_eq 0 kw_end
+    pop_blk
+    ret
+  end
+  note Check assignment `<lhs> = <rhs...>`
+  if ge tc 3
+    if eq get tok_len 1 1
+      if eq get src_buf get tok_off 1 uchar 61
+        dyn = expr_is_dynamic 2 tc
+        if dyn
+          add_dyn_local 0
+          put st 11 1
+        else
+          if gt get dyn_depth 0 0
+            add_dyn_local 0
+          end
+        end
+        ret
+      end
+    end
+  end
+  note Void statement call: check if it calls a live helper
+  if expr_is_dynamic 0 tc
+    put st 11 1
+  end
+end
+
+fn pass3_audit_stages to void
+  fc = get fn_cnt 0
+  for f ulong fc bound 256
+    if eq get fn_stage f 1
+      put dyn_cnt 0 0
+      put blk_sp 0 0
+      put dyn_depth 0 0
+      put st 10 0
+      put st 11 0
+      put st 12 0
+      p = get fn_soff f
+      e = get fn_eoff f
+      lno = get fn_sline f
+      first = ulong 1
+      while lt p e bound 1024
+        lend = find_nl_from p
+        tc = tokenize_line p lend
+        if eq first 1
+          seed_fn_params
+          first = ulong 0
+        else
+          if gt tc 0
+            analyze_stage_line tc lno f
+          end
+        end
+        p = add lend 1
+        lno = add lno 1
+      end
+      if eq get st 11 1
+        put st 6 add get st 6 1
+      else
+        if gt get st 10 0
+          put st 1 add get st 1 1
+          ostr s_v_ls
+          odec get fn_sline f
+          ostr s_v_sym
+          osym get fn_noff f get fn_nlen f
+          ostr s_nl
+        end
+      end
+    end
+  end
+end
+
+fn reset_file_state to void
+  put sym_used 0 0
+  put g_cnt 0 0
+  put fn_cnt 0 0
+  put dyn_cnt 0 0
+  put blk_sp 0 0
+  put dyn_depth 0 0
+  for i ulong 16 bound 16
+    if ne i 8
+      if ne i 9
+        put st i 0
+      end
+    end
+  end
+end
+
+fn read_fd_src fd int to ulong
+  tot = ulong 0
+  go = true
+  while go bound 2048
+    if ge tot SRC_CAP
+      go = false
+    else
+      remn = sub SRC_CAP tot
+      k = read fd src_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  put src_len 0 tot
+  ret tot
+end
+
+fn audit_loaded_buffer is_stdin ulong plen ulong to ulong
+  reset_file_state
+  pass1_scan
+  pass2_propagate_once
+  pass2_propagate_once
+  pass2_propagate_once
+  pass3_audit_stages
+  note Rule 4: OMSC01 capsule with zero dynamic odec/ou64 printing in report
+  if eq get st 3 1
+    if eq get st 4 0
+      put st 15 1
+      ostr s_v_nd
+    end
+  end
+  fails = add add get st 0 get st 1 add get st 2 get st 15
+  put st 8 add get st 8 1
+  if gt fails 0
+    put st 9 add get st 9 1
+    ostr s_f_fail
+  else
+    ostr s_f_pass
+  end
+  if eq is_stdin 1
+    ostr s_stdin_nm
+  else
+    opath plen
+  end
+  ostr s_m_st
+  odec get st 5
+  ostr s_m_live
+  odec get st 6
+  ostr s_m_ft
+  odec get st 0
+  ostr s_m_ls
+  odec get st 1
+  ostr s_m_li
+  odec get st 2
+  ostr s_m_dp
+  odec get st 4
+  ostr s_m_nd
+  odec get st 15
+  ostr s_nl
+  oflush
+  ret fails
+end
+
+fn is_dash_arg plen ulong to bool
+  if ne plen 1
+    ret false
+  end
+  if eq get path_buf 0 uchar 45
+    ret true
+  end
+  ret false
+end
+
+fn main to int
+  put st 8 0
+  put st 9 0
+  ac = argcnt
+  if lt ac 2
+    n = read_fd_src 0
+    if eq n 0
+      ostr s_use
+      oflush
+      ret 2
+    end
+    f = audit_loaded_buffer 1 0
+    if gt f 0
+      ret 5
+    end
+    ret 0
+  end
+  idx = ulong 1
+  while lt idx ulong ac bound 256
+    pn = argread idx path_buf 0 511
+    if le pn 0
+      ret 2
+    end
+    plen = ulong pn
+    if is_dash_arg plen
+      n = read_fd_src 0
+      if eq n 0
+        ret 2
+      end
+      z = audit_loaded_buffer 1 0
+    else
+      fd = int fopen path_buf 0 plen 0 0
+      if lt fd 0
+        ostr s_err_io
+        opath plen
+        ostr s_nl
+        oflush
+        ret 2
+      end
+      n = read_fd_src fd
+      cf = fclose fd
+      if eq n 0
+        ostr s_err_io
+        opath plen
+        ostr s_nl
+        oflush
+        ret 2
+      end
+      z = audit_loaded_buffer 0 plen
+    end
+    idx = add idx 1
+  end
+  if gt get st 9 0
+    ostr s_sum_bad
+    odec get st 8
+    ostr s_sum_f
+    odec get st 9
+    ostr s_nl
+    oflush
+    ret 5
+  end
+  ostr s_sum_ok
+  odec get st 8
+  ostr s_sum_f
+  odec get st 9
+  ostr s_nl
+  oflush
+  ret 0
+end

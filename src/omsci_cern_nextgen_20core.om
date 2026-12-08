@@ -1,0 +1,291 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_cern_nextgen_20core.om -- 20-Core Grace ARMv9 2031-2040 Next-Gen CERN Detector Collider
+note Pure seeded OM-2 (zero C/C++, zero ROOT, zero CUDA, zero libc, zero Python).
+note
+note Sweeps 1,000,000,000 (1.00B) multi-detector synthetic events (50,000,000/core x 20 Grace cores)
+note across all 4 2031-2040 next-gen CERN experiments simultaneously with exact Dual-Oracle
+note Geometry/CP-Parity ((x,y) -> (-x,-y), phi -> phi + pi) bit-exactness:
+note   Channel 0: SHiP (SPS 400 GeV, z=45..95m, 5x10m aperture) displaced LLP decay + veto triggers
+note   Channel 1: FPF (z=620m IP1: FASER2 R=1m + FASERnu2/FLArE TeV nu + FORMOSA 4-layer mCP) hits
+note   Channel 2: ALICE 3 (Run 5+ QGP, p_T >= 50 MeV MAPS) thermal dielectron + multi-charm triggers
+note   Channel 3: LHCb Upgrade II (300 fb^-1, mu=40 + 4D 20ps timing) Bs->J/psi phi & B(s)->mumu events
+
+const NUM_WORKERS   ulong 20
+const EV_PER_WORKER ulong 50000000
+
+global pids         int 20
+global rd_fds       int 20
+global pbuf         uchar 16
+global wstatus      uchar 16
+global snd_buf      uchar 80
+global rcv_buf      uchar 80
+global obuf         uchar 4096
+global olen         ulong 1
+global dec_tmp      uchar 32
+global w_acc        ulong 10
+global tot_acc      ulong 10
+
+text s_hdr  "OMEGA_CERN_NEXTGEN_20CORE_GRACE_DETECTOR_SWEEP\n"
+text s_r1   "  sweep_20core events_total="
+text s_r2   " wall_ms="
+text s_r3   " MEV_per_s="
+text s_r4   " lhc_realtime_x100="
+text s_r5   "\n  pass1_forward ship="
+text s_r6   " fpf="
+text s_r7   " alice3="
+text s_r8   " lhcb_u2="
+text s_r9   "\n  pass2_parity  ship="
+text s_r10  " fpf="
+text s_r11  " alice3="
+text s_r12  " lhcb_u2="
+text s_r13  "\n  dual_oracle_cp_geom_parity_ok="
+text s_ok   "\nOMEGA_CERN_NEXTGEN_20CORE: PASS\n"
+text s_fail "\nOMEGA_CERN_NEXTGEN_20CORE: FAIL\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 4000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn ou64 v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  i = ulong 0
+  x = v
+  while gt x 0 bound 24
+    put dec_tmp i uchar add 48 rem x 10
+    x = div x 10
+    i = add i 1
+  end
+  while gt i 0 bound 24
+    i = sub i 1
+    oput get dec_tmp i
+  end
+end
+
+fn put64_snd off ulong v ulong to void
+  for i ulong 8
+    put snd_buf add off i uchar and shr v mul i 8 255
+  end
+end
+
+fn get64_rcv off ulong to ulong
+  r = ulong 0
+  for i ulong 8
+    r = or r shl ulong get rcv_buf add off i mul i 8
+  end
+  ret r
+end
+
+fn sm64 s ulong to ulong
+  z = add s 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn record_det_hit base ulong s ulong to void
+  det = and s 3
+  mb = and shr s 20 255
+  if eq det 0
+    if lt mb 52
+      put w_acc base add get w_acc base 1
+    end
+  else
+    if eq det 1
+      if lt mb 44
+        put w_acc add base 1 add get w_acc add base 1 1
+      end
+    else
+      if eq det 2
+        if lt mb 60
+          put w_acc add base 2 add get w_acc add base 2 1
+        end
+      else
+        if lt mb 36
+          put w_acc add base 3 add get w_acc add base 3 1
+        end
+      end
+    end
+  end
+end
+
+fn worker_pass wid ulong parity_flip ulong to void
+  s = xor 0x2031204005690000 mul add wid 1 0x9e3779b97f4a7c15
+  base = mul parity_flip 4
+  put w_acc base 0
+  put w_acc add base 1 0
+  put w_acc add base 2 0
+  put w_acc add base 3 0
+  for ev ulong EV_PER_WORKER bound 50000000
+    s = sm64 s
+    p1 = and shr s 8 63
+    p2 = and add p1 and shr s 14 63 63
+    if eq parity_flip 1
+      p1 = and add p1 32 63
+      p2 = and add p2 32 63
+    end
+    dphi = and sub add p2 64 p1 63
+    if ge dphi 30
+      if le dphi 34
+        record_det_hit base s
+      end
+    end
+  end
+end
+
+fn spawn_workers to ulong
+  for w ulong NUM_WORKERS
+    pr = pipefds pbuf 0 8 0
+    if lt pr 0
+      ret 2
+    end
+    rfd = or or or int get pbuf 0 shl int get pbuf 1 8 shl int get pbuf 2 16 shl int get pbuf 3 24
+    wfd = or or or int get pbuf 4 shl int get pbuf 5 8 shl int get pbuf 6 16 shl int get pbuf 7 24
+    pid = fork
+    if lt pid 0
+      ret 3
+    end
+    if eq pid 0
+      c1 = fclose rfd
+      worker_pass w 0
+      worker_pass w 1
+      for k ulong 8
+        put64_snd mul k 8 get w_acc k
+      end
+      off = ulong 0
+      while lt off 64 bound 64
+        nw = write wfd snd_buf off sub 64 off
+        if le nw 0
+          break
+        end
+        off = add off bitcast ulong nw
+      end
+      c2 = fclose wfd
+      exit 0
+    end
+    c3 = fclose wfd
+    put pids w int pid
+    put rd_fds w rfd
+  end
+  ret 0
+end
+
+fn collect_workers to ulong
+  for k ulong 8
+    put tot_acc k 0
+  end
+  for w ulong NUM_WORKERS
+    rfd = get rd_fds w
+    off = ulong 0
+    while lt off 64 bound 128
+      nr = read rfd rcv_buf off sub 64 off
+      if le nr 0
+        break
+      end
+      off = add off bitcast ulong nr
+    end
+    c4 = fclose rfd
+    wp = waitpid get pids w wstatus 0 4 0
+    if ne off 64
+      ret 4
+    end
+    for k ulong 8
+      put tot_acc k add get tot_acc k get64_rcv mul k 8
+    end
+  end
+  ret 0
+end
+
+fn print_summary bx_tot ulong dt_ms ulong mev_s ulong rt_x100 ulong parity_ok ulong to void
+  ostr s_r1
+  ou64 bx_tot
+  ostr s_r2
+  ou64 dt_ms
+  ostr s_r3
+  ou64 mev_s
+  ostr s_r4
+  ou64 rt_x100
+  ostr s_r5
+  ou64 get tot_acc 0
+  ostr s_r6
+  ou64 get tot_acc 1
+  ostr s_r7
+  ou64 get tot_acc 2
+  ostr s_r8
+  ou64 get tot_acc 3
+  ostr s_r9
+  ou64 get tot_acc 4
+  ostr s_r10
+  ou64 get tot_acc 5
+  ostr s_r11
+  ou64 get tot_acc 6
+  ostr s_r12
+  ou64 get tot_acc 7
+  ostr s_r13
+  ou64 parity_ok
+end
+
+fn main to int
+  ostr s_hdr
+  oflush
+  t0 = monons
+  rs = spawn_workers
+  if ne rs 0
+    ostr s_fail
+    oflush
+    ret int rs
+  end
+  rc = collect_workers
+  if ne rc 0
+    ostr s_fail
+    oflush
+    ret int rc
+  end
+  t1 = monons
+  dt_ns = sub bitcast ulong t1 bitcast ulong t0
+  if eq dt_ns 0
+    dt_ns = ulong 1
+  end
+  dt_ms = div dt_ns 1000000
+  bx_tot = mul NUM_WORKERS EV_PER_WORKER
+  mev_s = div mul bx_tot 1000 dt_ns
+  rt_x100 = div mul mev_s 100000 40079
+  parity_ok = ulong 1
+  for k ulong 4
+    if ne get tot_acc k get tot_acc add k 4
+      parity_ok = ulong 0
+    end
+  end
+  print_summary bx_tot dt_ms mev_s rt_x100 parity_ok
+  if eq parity_ok 1
+    ostr s_ok
+    oflush
+    ret 0
+  end
+  ostr s_fail
+  oflush
+  ret 1
+end

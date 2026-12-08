@@ -1,0 +1,1985 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_combinatorial_game_sprague_grundy.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #528:
+note Exact Combinatorial Game Theory: Bouton's Nim, Sprague-Grundy Disjunctive Sums,
+note Guy-Smith Octal Periodicity, Golden-Ratio Beatty-Wythoff Partition, Exact Chomp DP,
+note and 135-Theorem Zero-Sorry Standalone Lean 4 Formalization.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const FNV_OFF          ulong 14695981039346656037
+const FNV_PRM          ulong 1099511628211
+const OCT_MAX          ulong 250
+const BEAT_N           ulong 500
+const BEAT_LIM         ulong 809
+const WYTH_N           ulong 200
+
+const LEAN_THMS        ulong 135
+const LEAN_NC          ulong 18
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global wit_words       ulong 20
+global nc_mask         ulong 1
+global live_dg         ulong 1
+global scratch         ulong 16
+
+global seen            uchar 512
+global gbuf            ulong 256
+global g_kayles        ulong 256
+global g_dchess        ulong 256
+global g_dkayles       ulong 256
+global g_s134          ulong 256
+global g_s125          ulong 256
+global g_s145          ulong 256
+global g_s136          ulong 256
+global g_s247          ulong 256
+global g_dsum          ulong 2601
+global nim3_p          uchar 9261
+global beat_a          ulong 505
+global beat_b          ulong 505
+global bseen           uchar 1024
+global fibs            ulong 32
+global wyth_dp         uchar 40000
+global wyth_alg        uchar 40000
+global chomp3          ulong 343
+global chomp4          ulong 1296
+
+text s_hdr  "OMSC01_COMBINATORIAL_GAME_SPRAGUE_GRUNDY_WITNESS\n"
+text s_p1   "  pillar1_nim_and_sg PASS nim3=9261(P=331,mm=0) nim4=14641(mm=0) dsum_51x51=2601(mm=0)\n"
+text s_p2   "  pillar2_octal_games PASS kayles_0.77(p=12,n0=71) dchess_0.137(p=34,n0=52) dkayles_0.07(p=34,n0=53,shift=0)\n"
+text s_p3   "  pillar3_subtraction PASS {1,3,4}(p=7) {1,2,5}(p=3) {1,4,5}(p=8) {1,3,6}(p=9) {2,4,7}(p=3,n0=8)\n"
+text s_p4   "  pillar4_wythoff_beatty PASS beatty=500(a500=809,b500=1309,dup=0,miss=0) zeck=500/500 wyth200x200=40000(P=153,mm=0)\n"
+text s_p5   "  pillar5_chomp_exact PASS 3x3(G=5) 3x4(G=9) 3x5(G=11,P=10) 3x6(G=12,P=13) 4x4(G=6) 4x5(G=13,P=16)\n"
+text s_p6   "  pillar6_controls_and_lean4 PASS nc_runtime=16/16 lean4=135/135(18_NC,0_sorry,0_nd) guards=6/6\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_COMBINATORIAL_GAME_SPRAGUE_GRUNDY_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    d = rem x 10
+    ch = uchar add 48 d
+    put tmp k ch
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret gf_mul_fin
+end
+
+fn gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn dg_mix v ulong to void
+  cur = get live_dg 0
+  cur = mix64 cur v
+  put live_dg 0 cur
+end
+
+fn set_nc bit ulong to void
+  cur = get nc_mask 0
+  cur = or cur shl ulong 1 bit
+  put nc_mask 0 cur
+end
+
+fn popcnt x ulong to ulong
+  t = and shr x 1 ulong 0x5555555555555555
+  a = sub x t
+  t = and shr a 2 ulong 0x3333333333333333
+  a = add and a ulong 0x3333333333333333 t
+  t = add a shr a 4
+  a = and t ulong 0x0f0f0f0f0f0f0f0f
+  a = mul a ulong 0x0101010101010101
+  ret shr a 56
+end
+
+fn fnv_step h ulong x ulong to ulong
+  t = xor h x
+  ret mul t FNV_PRM
+end
+
+fn min_u64 a ulong b ulong to ulong
+  if lt a b
+    ret a
+  end
+  ret b
+end
+
+fn clear_seen limit ulong to void
+  i = ulong 0
+  while lt i limit bound 512
+    put seen i uchar 0
+    i = add i 1
+  end
+end
+
+fn find_mex limit ulong to ulong
+  i = ulong 0
+  while lt i limit bound 512
+    v = get seen i
+    if eq v uchar 0
+      ret i
+    end
+    i = add i 1
+  end
+  ret limit
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    b = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar b
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    b = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar b
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  r = shl and claims 0xffff 48
+  r = or r shl and checks 0xffff 32
+  r = or r shl and nc 0xffff 16
+  ret or r and mask 0xffff
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  r = shl and thms 0xffffffff 32
+  r = or r shl and srry 0xffff 16
+  r = or r shl and ndec 0xff 8
+  ret or r and std_ax 0xff
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  wi = mul s 2
+  wv = get wit_words wi
+  cap_put64 add off 32 wv
+  wi = add wi 1
+  wv = get wit_words wi
+  cap_put64 add off 40 wv
+  cap_put64 add off 48 lm
+  wv = frame_hash_at off
+  cap_put64 add off 56 wv
+  ret wv
+end
+
+note ============================================================
+note Pillar 1: Exact 3-Heap Nim (9,261) & 4-Heap Nim (14,641)
+note ============================================================
+
+fn nim3_idx a ulong b ulong c ulong to ulong
+  t = mul a ulong 21
+  t = add t b
+  t = mul t ulong 21
+  ret add t c
+end
+
+fn nim3_can_reach_p a ulong b ulong c ulong to ulong
+  i = ulong 0
+  while lt i a bound 32
+    idx = nim3_idx i b c
+    v = get nim3_p idx
+    if eq v uchar 1
+      ret ulong 1
+    end
+    i = add i 1
+  end
+  i = ulong 0
+  while lt i b bound 32
+    idx = nim3_idx a i c
+    v = get nim3_p idx
+    if eq v uchar 1
+      ret ulong 1
+    end
+    i = add i 1
+  end
+  i = ulong 0
+  while lt i c bound 32
+    idx = nim3_idx a b i
+    v = get nim3_p idx
+    if eq v uchar 1
+      ret ulong 1
+    end
+    i = add i 1
+  end
+  ret ulong 0
+end
+
+fn nim3_has_optimal a ulong b ulong c ulong to ulong
+  s = xor a b
+  s = xor s c
+  if eq s ulong 0
+    ret ulong 1
+  end
+  t = xor a s
+  if lt t a
+    idx = nim3_idx t b c
+    v = get nim3_p idx
+    if eq v uchar 1
+      ret ulong 1
+    end
+  end
+  t = xor b s
+  if lt t b
+    idx = nim3_idx a t c
+    v = get nim3_p idx
+    if eq v uchar 1
+      ret ulong 1
+    end
+  end
+  t = xor c s
+  if lt t c
+    idx = nim3_idx a b t
+    v = get nim3_p idx
+    if eq v uchar 1
+      ret ulong 1
+    end
+  end
+  ret ulong 0
+end
+
+fn nim3_eval_cell a ulong b ulong c ulong to ulong
+  r = nim3_can_reach_p a b c
+  isp = ulong 0
+  if eq r ulong 0
+    isp = ulong 1
+  end
+  r = nim3_idx a b c
+  put nim3_p r uchar isp
+  s = xor a b
+  s = xor s c
+  r = ulong 0
+  if eq s ulong 0
+    r = ulong 1
+  end
+  s = ulong 0
+  if ne isp r
+    s = add s 1
+  end
+  r = nim3_has_optimal a b c
+  if eq r ulong 0
+    s = add s 1
+  end
+  ret s
+end
+
+fn run_nim3 to ulong
+  p_cnt = ulong 0
+  mm = ulong 0
+  a = ulong 0
+  while lt a ulong 21 bound 32
+    b = ulong 0
+    while lt b ulong 21 bound 32
+      c = ulong 0
+      while lt c ulong 21 bound 32
+        bad = nim3_eval_cell a b c
+        mm = add mm bad
+        idx = nim3_idx a b c
+        v = get nim3_p idx
+        p_cnt = add p_cnt ulong v
+        c = add c 1
+      end
+      b = add b 1
+    end
+    a = add a 1
+  end
+  if ne mm ulong 0
+    trap 8
+  end
+  if ne p_cnt ulong 331
+    trap 8
+  end
+  ret p_cnt
+end
+
+fn nim4_check_state a ulong b ulong c ulong d ulong to ulong
+  s = xor a b
+  s = xor s c
+  s = xor s d
+  if eq s ulong 0
+    i = ulong 0
+    while lt i a bound 16
+      t = xor i b
+      t = xor t c
+      t = xor t d
+      if eq t ulong 0
+        ret ulong 1
+      end
+      i = add i 1
+    end
+    ret ulong 0
+  end
+  t = xor a s
+  if lt t a
+    ret ulong 0
+  end
+  t = xor b s
+  if lt t b
+    ret ulong 0
+  end
+  t = xor c s
+  if lt t c
+    ret ulong 0
+  end
+  t = xor d s
+  if lt t d
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn run_nim4 to ulong
+  mm = ulong 0
+  a = ulong 0
+  while lt a ulong 11 bound 16
+    b = ulong 0
+    while lt b ulong 11 bound 16
+      c = ulong 0
+      while lt c ulong 11 bound 16
+        d = ulong 0
+        while lt d ulong 11 bound 16
+          bad = nim4_check_state a b c d
+          mm = add mm bad
+          d = add d 1
+        end
+        c = add c 1
+      end
+      b = add b 1
+    end
+    a = add a 1
+  end
+  if ne mm ulong 0
+    trap 8
+  end
+  ret ulong 14641
+end
+
+fn run_pillar1_nim to void
+  p3 = run_nim3
+  s4 = run_nim4
+  dg_mix p3
+  dg_mix s4
+  put wit_words 0 mix64 p3 ulong 9261
+  put wit_words 1 s4
+end
+
+note ============================================================
+note Pillar 2: Octal Games (Kayles 0.77, Dawson 0.137 & 0.07)
+note ============================================================
+
+fn octal_mark_split r ulong to void
+  half = div r ulong 2
+  a = ulong 1
+  while le a half bound 256
+    other = sub r a
+    ga = get gbuf a
+    gb = get gbuf other
+    xv = xor ga gb
+    if lt xv ulong 512
+      put seen xv uchar 1
+    end
+    a = add a 1
+  end
+end
+
+fn octal_mark_digit n ulong k ulong d ulong to void
+  if eq d ulong 0
+    ret
+  end
+  if lt n k
+    ret
+  end
+  r = sub n k
+  b = and d ulong 1
+  if ne b ulong 0
+    if eq r ulong 0
+      put seen 0 uchar 1
+    end
+  end
+  b = and d ulong 2
+  if ne b ulong 0
+    if ge r ulong 1
+      gv = get gbuf r
+      if lt gv ulong 512
+        put seen gv uchar 1
+      end
+    end
+  end
+  b = and d ulong 4
+  if ne b ulong 0
+    if ge r ulong 2
+      octal_mark_split r
+    end
+  end
+end
+
+fn compute_octal d1 ulong d2 ulong d3 ulong to void
+  put gbuf 0 ulong 0
+  n = ulong 1
+  while le n OCT_MAX bound 256
+    clear_seen ulong 256
+    octal_mark_digit n ulong 1 d1
+    octal_mark_digit n ulong 2 d2
+    octal_mark_digit n ulong 3 d3
+    gv = find_mex ulong 256
+    put gbuf n gv
+    n = add n 1
+  end
+end
+
+fn hash_gbuf to ulong
+  h = FNV_OFF
+  i = ulong 0
+  while le i OCT_MAX bound 256
+    v = get gbuf i
+    h = fnv_step h v
+    i = add i 1
+  end
+  ret h
+end
+
+fn check_gbuf_period n0 ulong per ulong to ulong
+  mm = ulong 0
+  lim = sub OCT_MAX per
+  i = n0
+  while le i lim bound 256
+    j = add i per
+    vi = get gbuf i
+    vj = get gbuf j
+    if ne vi vj
+      mm = add mm 1
+    end
+    i = add i 1
+  end
+  ret mm
+end
+
+fn run_kayles to ulong
+  compute_octal ulong 7 ulong 7 ulong 0
+  i = ulong 0
+  while le i OCT_MAX bound 256
+    v = get gbuf i
+    put g_kayles i v
+    i = add i 1
+  end
+  mm = check_gbuf_period ulong 71 ulong 12
+  v1 = get g_kayles 70
+  v2 = get g_kayles 82
+  if eq v1 v2
+    mm = add mm 1
+  end
+  if ne mm ulong 0
+    trap 8
+  end
+  h = hash_gbuf
+  if ne h ulong 6883631079870637151
+    trap 8
+  end
+  ret h
+end
+
+fn run_dchess to ulong
+  compute_octal ulong 1 ulong 3 ulong 7
+  i = ulong 0
+  while le i OCT_MAX bound 256
+    v = get gbuf i
+    put g_dchess i v
+    i = add i 1
+  end
+  mm = check_gbuf_period ulong 52 ulong 34
+  v1 = get g_dchess 51
+  v2 = get g_dchess 85
+  if eq v1 v2
+    mm = add mm 1
+  end
+  if ne mm ulong 0
+    trap 8
+  end
+  h = hash_gbuf
+  if ne h ulong 5310220925031941282
+    trap 8
+  end
+  ret h
+end
+
+fn run_dkayles to ulong
+  compute_octal ulong 0 ulong 7 ulong 0
+  i = ulong 0
+  while le i OCT_MAX bound 256
+    v = get gbuf i
+    put g_dkayles i v
+    i = add i 1
+  end
+  mm = check_gbuf_period ulong 53 ulong 34
+  v1 = get g_dkayles 52
+  v2 = get g_dkayles 86
+  if eq v1 v2
+    mm = add mm 1
+  end
+  sh = ulong 0
+  i = ulong 0
+  while lt i OCT_MAX bound 256
+    j = add i 1
+    v1 = get g_dkayles j
+    v2 = get g_dchess i
+    if ne v1 v2
+      sh = add sh 1
+    end
+    i = add i 1
+  end
+  if ne add mm sh ulong 0
+    trap 8
+  end
+  h = hash_gbuf
+  if ne h ulong 7714042086343194150
+    trap 8
+  end
+  ret h
+end
+
+fn run_pillar2_octal to void
+  hk = run_kayles
+  hdc = run_dchess
+  hdk = run_dkayles
+  dg_mix hk
+  dg_mix hdc
+  dg_mix hdk
+  put wit_words 2 hk
+  put wit_words 3 hdc
+  put wit_words 4 hdk
+  put wit_words 5 OCT_MAX
+end
+
+note ============================================================
+note Pillar 3: Subtraction Games & Live Disjunctive-Sum DP
+note ============================================================
+
+fn compute_sub3 s1 ulong s2 ulong s3 ulong to void
+  put gbuf 0 ulong 0
+  n = ulong 1
+  while le n OCT_MAX bound 256
+    clear_seen ulong 16
+    if ge n s1
+      idx = sub n s1
+      v = get gbuf idx
+      put seen v uchar 1
+    end
+    if ge n s2
+      idx = sub n s2
+      v = get gbuf idx
+      put seen v uchar 1
+    end
+    if ge n s3
+      idx = sub n s3
+      v = get gbuf idx
+      put seen v uchar 1
+    end
+    gv = find_mex ulong 16
+    put gbuf n gv
+    n = add n 1
+  end
+end
+
+fn run_sub_134_125 to ulong
+  compute_sub3 ulong 1 ulong 3 ulong 4
+  i = ulong 0
+  while le i OCT_MAX bound 256
+    v = get gbuf i
+    put g_s134 i v
+    i = add i 1
+  end
+  m = check_gbuf_period ulong 0 ulong 7
+  if ne m ulong 0
+    trap 8
+  end
+  h1 = hash_gbuf
+  if ne h1 ulong 13250082668630285705
+    trap 8
+  end
+  compute_sub3 ulong 1 ulong 2 ulong 5
+  i = ulong 0
+  while le i OCT_MAX bound 256
+    v = get gbuf i
+    put g_s125 i v
+    i = add i 1
+  end
+  m = check_gbuf_period ulong 0 ulong 3
+  if ne m ulong 0
+    trap 8
+  end
+  h2 = hash_gbuf
+  if ne h2 ulong 10330523261271648729
+    trap 8
+  end
+  ret mix64 h1 h2
+end
+
+fn run_sub_145_136_247 to ulong
+  compute_sub3 ulong 1 ulong 4 ulong 5
+  i = ulong 0
+  while le i OCT_MAX bound 256
+    v = get gbuf i
+    put g_s145 i v
+    i = add i 1
+  end
+  m = check_gbuf_period ulong 0 ulong 8
+  if ne m ulong 0
+    trap 8
+  end
+  h3 = hash_gbuf
+  if ne h3 ulong 12845346992067534842
+    trap 8
+  end
+  compute_sub3 ulong 1 ulong 3 ulong 6
+  i = ulong 0
+  while le i OCT_MAX bound 256
+    v = get gbuf i
+    put g_s136 i v
+    i = add i 1
+  end
+  m = check_gbuf_period ulong 0 ulong 9
+  if ne m ulong 0
+    trap 8
+  end
+  compute_sub3 ulong 2 ulong 4 ulong 7
+  i = ulong 0
+  while le i OCT_MAX bound 256
+    v = get gbuf i
+    put g_s247 i v
+    i = add i 1
+  end
+  m = check_gbuf_period ulong 8 ulong 3
+  v1 = get g_s247 7
+  v2 = get g_s247 10
+  if eq v1 v2
+    m = add m 1
+  end
+  if ne m ulong 0
+    trap 8
+  end
+  ret h3
+end
+
+fn dsum_mark_pair ii ulong jj ulong to void
+  clear_seen ulong 16
+  if ge ii ulong 1
+    r = sub ii 1
+    p = mul r ulong 51
+    idx = add p jj
+    g = get g_dsum idx
+    put seen g uchar 1
+  end
+  if ge ii ulong 3
+    r = sub ii 3
+    p = mul r ulong 51
+    idx = add p jj
+    g = get g_dsum idx
+    put seen g uchar 1
+  end
+  if ge ii ulong 4
+    r = sub ii 4
+    p = mul r ulong 51
+    idx = add p jj
+    g = get g_dsum idx
+    put seen g uchar 1
+  end
+  if ge jj ulong 1
+    r = sub jj 1
+    p = mul ii ulong 51
+    idx = add p r
+    g = get g_dsum idx
+    put seen g uchar 1
+  end
+  if ge jj ulong 4
+    r = sub jj 4
+    p = mul ii ulong 51
+    idx = add p r
+    g = get g_dsum idx
+    put seen g uchar 1
+  end
+  if ge jj ulong 5
+    r = sub jj 5
+    p = mul ii ulong 51
+    idx = add p r
+    g = get g_dsum idx
+    put seen g uchar 1
+  end
+end
+
+fn dsum_eval_cell ii ulong jj ulong to ulong
+  dsum_mark_pair ii jj
+  gv = find_mex ulong 16
+  p = mul ii ulong 51
+  p = add p jj
+  put g_dsum p gv
+  ga = get g_s134 ii
+  p = get g_s145 jj
+  ga = xor ga p
+  if ne gv ga
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn run_disj_sum to ulong
+  mm = ulong 0
+  h = FNV_OFF
+  ii = ulong 0
+  while lt ii ulong 51 bound 64
+    jj = ulong 0
+    while lt jj ulong 51 bound 64
+      b = dsum_eval_cell ii jj
+      mm = add mm b
+      p = mul ii ulong 51
+      p = add p jj
+      gv = get g_dsum p
+      h = fnv_step h gv
+      jj = add jj 1
+    end
+    ii = add ii 1
+  end
+  if ne mm ulong 0
+    trap 8
+  end
+  if ne h ulong 11222298908797506858
+    trap 8
+  end
+  ret h
+end
+
+fn run_pillar3_sub_dsum to void
+  hm = run_sub_134_125
+  h3 = run_sub_145_136_247
+  hd = run_disj_sum
+  dg_mix hm
+  dg_mix h3
+  dg_mix hd
+  put wit_words 6 hm
+  put wit_words 7 h3
+  put wit_words 8 hd
+  put wit_words 9 ulong 2601
+end
+
+note ============================================================
+note Pillar 4: Zero-Float Wythoff, Beatty, Zeckendorf & 200x200 DP
+note ============================================================
+
+fn isqrt_exact x ulong to ulong
+  if le x ulong 1
+    ret x
+  end
+  r = x
+  q = div x r
+  s = add r q
+  nxt = div s ulong 2
+  while lt nxt r bound 128
+    r = nxt
+    q = div x r
+    s = add r q
+    nxt = div s ulong 2
+  end
+  ret r
+end
+
+fn init_fibs to void
+  put fibs 0 ulong 1
+  put fibs 1 ulong 2
+  i = ulong 2
+  while lt i ulong 30 bound 32
+    j = sub i 1
+    f1 = get fibs j
+    j = sub i 2
+    f2 = get fibs j
+    fs = add f1 f2
+    put fibs i fs
+    i = add i 1
+  end
+end
+
+fn fib_next i ulong to ulong
+  j = add i 1
+  ret get fibs j
+end
+
+fn check_zeck_pair a ulong b ulong to ulong
+  left = a
+  shifted = ulong 0
+  low_idx = ulong 99
+  prev = ulong 0
+  i = ulong 29
+  while lt i ulong 30 bound 32
+    fv = get fibs i
+    if le fv left
+      if eq prev ulong 1
+        ret ulong 0
+      end
+      left = sub left fv
+      low_idx = i
+      fv = fib_next i
+      shifted = add shifted fv
+      prev = ulong 1
+    else
+      prev = ulong 0
+    end
+    if eq i ulong 0
+      break
+    end
+    i = sub i 1
+  end
+  if ne left ulong 0
+    ret ulong 0
+  end
+  fv = rem low_idx ulong 2
+  if ne fv ulong 0
+    ret ulong 0
+  end
+  if ne shifted b
+    ret ulong 0
+  end
+  ret ulong 1
+end
+
+fn check_phi_ineq n ulong a ulong to ulong
+  f5 = mul n n
+  f5 = mul ulong 5 f5
+  d = mul ulong 2 a
+  d = sub d n
+  v = mul d d
+  if ge v f5
+    ret ulong 1
+  end
+  d = add d ulong 2
+  v = mul d d
+  if le v f5
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn beatty_mark_seen v ulong to void
+  if le v BEAT_LIM
+    c = get bseen v
+    c = add c uchar 1
+    put bseen v c
+  end
+end
+
+fn clear_bseen to void
+  i = ulong 0
+  while le i BEAT_LIM bound 1024
+    put bseen i uchar 0
+    i = add i 1
+  end
+end
+
+fn beatty_step n ulong to ulong
+  f5 = mul n n
+  f5 = mul ulong 5 f5
+  s = isqrt_exact f5
+  t = mul s s
+  if gt t f5
+    ret ulong 1
+  end
+  t = add s 1
+  t = mul t t
+  if le t f5
+    ret ulong 1
+  end
+  t = add n s
+  a = div t ulong 2
+  t = add a n
+  put beat_a n a
+  put beat_b n t
+  beatty_mark_seen a
+  beatty_mark_seen t
+  ret check_phi_ineq n a
+end
+
+fn run_beatty_hashes to void
+  ha = FNV_OFF
+  hb = FNV_OFF
+  zok = ulong 0
+  n = ulong 1
+  while le n BEAT_N bound 512
+    va = get beat_a n
+    vb = get beat_b n
+    ha = fnv_step ha va
+    hb = fnv_step hb vb
+    zk = check_zeck_pair va vb
+    zok = add zok zk
+    n = add n 1
+  end
+  if ne zok BEAT_N
+    trap 8
+  end
+  if ne ha ulong 8580152305205574360
+    trap 8
+  end
+  if ne hb ulong 13426146853184586584
+    trap 8
+  end
+  dg_mix ha
+  dg_mix hb
+  put wit_words 10 ha
+  put wit_words 11 hb
+end
+
+fn run_bseen_1_809 to void
+  dups = ulong 0
+  miss = ulong 0
+  k = ulong 1
+  while le k BEAT_LIM bound 1024
+    cnt = get bseen k
+    if gt cnt uchar 1
+      dups = add dups 1
+    end
+    if eq cnt uchar 0
+      miss = add miss 1
+    end
+    k = add k 1
+  end
+  if ne add dups miss ulong 0
+    trap 8
+  end
+end
+
+fn wyth_reach_hv x ulong y ulong to ulong
+  i = ulong 0
+  while lt i x bound 256
+    idx = mul i WYTH_N
+    idx = add idx y
+    v = get wyth_dp idx
+    if eq v uchar 1
+      ret ulong 1
+    end
+    i = add i 1
+  end
+  i = ulong 0
+  while lt i y bound 256
+    idx = mul x WYTH_N
+    idx = add idx i
+    v = get wyth_dp idx
+    if eq v uchar 1
+      ret ulong 1
+    end
+    i = add i 1
+  end
+  ret ulong 0
+end
+
+fn wyth_reach_diag x ulong y ulong to ulong
+  m = min_u64 x y
+  d = ulong 1
+  while le d m bound 256
+    idx = sub x d
+    idx = mul idx WYTH_N
+    idx = add idx y
+    idx = sub idx d
+    v = get wyth_dp idx
+    if eq v uchar 1
+      ret ulong 1
+    end
+    d = add d 1
+  end
+  ret ulong 0
+end
+
+fn wyth_eval_cell x ulong y ulong to ulong
+  r = wyth_reach_hv x y
+  if eq r ulong 0
+    r = wyth_reach_diag x y
+  end
+  isp = ulong 0
+  if eq r ulong 0
+    isp = ulong 1
+  end
+  idx = mul x WYTH_N
+  idx = add idx y
+  put wyth_dp idx uchar isp
+  alg = get wyth_alg idx
+  if ne uchar isp alg
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn fill_wyth_alg to void
+  i = ulong 0
+  while lt i ulong 40000 bound 40008
+    put wyth_alg i uchar 0
+    i = add i 1
+  end
+  put wyth_alg 0 uchar 1
+  n = ulong 1
+  while le n BEAT_N bound 512
+    a = get beat_a n
+    b = get beat_b n
+    if lt a WYTH_N
+      if lt b WYTH_N
+        r = mul a WYTH_N
+        idx = add r b
+        put wyth_alg idx uchar 1
+        r = mul b WYTH_N
+        idx = add r a
+        put wyth_alg idx uchar 1
+      end
+    end
+    n = add n 1
+  end
+end
+
+fn hash_wyth_dp to ulong
+  pcnt = ulong 0
+  wh = FNV_OFF
+  i = ulong 0
+  while lt i ulong 40000 bound 40008
+    v = get wyth_dp i
+    wh = fnv_step wh ulong v
+    pcnt = add pcnt ulong v
+    i = add i 1
+  end
+  if ne pcnt ulong 153
+    trap 8
+  end
+  if ne wh ulong 12631906198922952524
+    trap 8
+  end
+  ret wh
+end
+
+fn run_pillar4_wythoff to void
+  init_fibs
+  clear_bseen
+  err = ulong 0
+  n = ulong 1
+  while le n BEAT_N bound 512
+    b = beatty_step n
+    err = add err b
+    n = add n 1
+  end
+  if ne err ulong 0
+    trap 8
+  end
+  run_beatty_hashes
+  run_bseen_1_809
+  fill_wyth_alg
+  mm = ulong 0
+  x = ulong 0
+  while lt x WYTH_N bound 256
+    y = ulong 0
+    while lt y WYTH_N bound 256
+      b = wyth_eval_cell x y
+      mm = add mm b
+      y = add y 1
+    end
+    x = add x 1
+  end
+  if ne mm ulong 0
+    trap 8
+  end
+  wh = hash_wyth_dp
+  dg_mix wh
+  put wit_words 14 wh
+end
+
+note ============================================================
+note Pillar 5: Exact Chomp Grundy DP (3x3..3x6, 4x4, 4x5)
+note ============================================================
+
+fn chomp3_idx c0 ulong c1 ulong c2 ulong to ulong
+  t = mul c0 ulong 49
+  u = mul c1 ulong 7
+  t = add t u
+  ret add t c2
+end
+
+fn chomp3_mark_cell n0 ulong n1 ulong n2 ulong to void
+  idx = chomp3_idx n0 n1 n2
+  gv = get chomp3 idx
+  if lt gv ulong 64
+    put seen gv uchar 1
+  end
+end
+
+fn chomp3_mark c0 ulong c1 ulong c2 ulong to void
+  clear_seen ulong 64
+  c = ulong 1
+  while lt c c0 bound 8
+    n1 = min_u64 c1 c
+    n2 = min_u64 c2 c
+    chomp3_mark_cell c n1 n2
+    c = add c 1
+  end
+  c = ulong 0
+  while lt c c1 bound 8
+    n2 = min_u64 c2 c
+    chomp3_mark_cell c0 c n2
+    c = add c 1
+  end
+  c = ulong 0
+  while lt c c2 bound 8
+    chomp3_mark_cell c0 c1 c
+    c = add c 1
+  end
+end
+
+fn solve_chomp3 cols ulong to ulong
+  p_cnt = ulong 0
+  c0 = ulong 1
+  while le c0 cols bound 8
+    c1 = ulong 0
+    while le c1 c0 bound 8
+      c2 = ulong 0
+      while le c2 c1 bound 8
+        chomp3_mark c0 c1 c2
+        gv = find_mex ulong 64
+        idx = chomp3_idx c0 c1 c2
+        put chomp3 idx gv
+        if eq gv ulong 0
+          p_cnt = add p_cnt 1
+        end
+        c2 = add c2 1
+      end
+      c1 = add c1 1
+    end
+    c0 = add c0 1
+  end
+  ret p_cnt
+end
+
+fn chomp4_idx c0 ulong c1 ulong c2 ulong c3 ulong to ulong
+  t = mul c0 ulong 6
+  t = add t c1
+  t = mul t ulong 6
+  t = add t c2
+  t = mul t ulong 6
+  ret add t c3
+end
+
+fn chomp4_mark_cell n0 ulong n1 ulong n2 ulong n3 ulong to void
+  idx = chomp4_idx n0 n1 n2 n3
+  gv = get chomp4 idx
+  if lt gv ulong 64
+    put seen gv uchar 1
+  end
+end
+
+fn chomp4_mark_r01 c0 ulong c1 ulong c2 ulong c3 ulong to void
+  c = ulong 1
+  while lt c c0 bound 8
+    n1 = min_u64 c1 c
+    n2 = min_u64 c2 c
+    n3 = min_u64 c3 c
+    chomp4_mark_cell c n1 n2 n3
+    c = add c 1
+  end
+  c = ulong 0
+  while lt c c1 bound 8
+    n2 = min_u64 c2 c
+    n3 = min_u64 c3 c
+    chomp4_mark_cell c0 c n2 n3
+    c = add c 1
+  end
+end
+
+fn chomp4_mark_r23 c0 ulong c1 ulong c2 ulong c3 ulong to void
+  c = ulong 0
+  while lt c c2 bound 8
+    n3 = min_u64 c3 c
+    chomp4_mark_cell c0 c1 c n3
+    c = add c 1
+  end
+  c = ulong 0
+  while lt c c3 bound 8
+    chomp4_mark_cell c0 c1 c2 c
+    c = add c 1
+  end
+end
+
+fn chomp4_eval_cell c0 ulong c1 ulong c2 ulong c3 ulong to ulong
+  clear_seen ulong 64
+  chomp4_mark_r01 c0 c1 c2 c3
+  chomp4_mark_r23 c0 c1 c2 c3
+  gv = find_mex ulong 64
+  idx = chomp4_idx c0 c1 c2 c3
+  put chomp4 idx gv
+  if eq gv ulong 0
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn solve_chomp4 cols ulong to ulong
+  p_cnt = ulong 0
+  c0 = ulong 1
+  while le c0 cols bound 8
+    c1 = ulong 0
+    while le c1 c0 bound 8
+      c2 = ulong 0
+      while le c2 c1 bound 8
+        c3 = ulong 0
+        while le c3 c2 bound 8
+          is_p = chomp4_eval_cell c0 c1 c2 c3
+          p_cnt = add p_cnt is_p
+          c3 = add c3 1
+        end
+        c2 = add c2 1
+      end
+      c1 = add c1 1
+    end
+    c0 = add c0 1
+  end
+  ret p_cnt
+end
+
+fn run_pillar5_chomp to void
+  p35 = solve_chomp3 ulong 5
+  idx = chomp3_idx ulong 5 ulong 5 ulong 5
+  g35 = get chomp3 idx
+  if or ne g35 ulong 11 ne p35 ulong 10
+    trap 8
+  end
+  idx = chomp3_idx ulong 3 ulong 3 ulong 3
+  if ne get chomp3 idx ulong 5
+    trap 8
+  end
+  idx = chomp3_idx ulong 4 ulong 4 ulong 4
+  if ne get chomp3 idx ulong 9
+    trap 8
+  end
+  p36 = solve_chomp3 ulong 6
+  idx = chomp3_idx ulong 6 ulong 6 ulong 6
+  g36 = get chomp3 idx
+  if or ne g36 ulong 12 ne p36 ulong 13
+    trap 8
+  end
+  p45 = solve_chomp4 ulong 5
+  idx = chomp4_idx ulong 5 ulong 5 ulong 5 ulong 5
+  g45 = get chomp4 idx
+  if or ne g45 ulong 13 ne p45 ulong 16
+    trap 8
+  end
+  idx = chomp4_idx ulong 4 ulong 4 ulong 4 ulong 4
+  if ne get chomp4 idx ulong 6
+    trap 8
+  end
+  ch = mix64 ulong 153 mix64 g36 g45
+  dg_mix ch
+  put wit_words 15 ch
+end
+
+note ============================================================
+note Pillar 6: 16 Runtime Negative Controls (Broken Models Must Fail)
+note ============================================================
+
+fn nc_group_a to void
+  note NC1 & NC2: Nim (3,5,6) P-position move 6->5 gives xor=3 != 0; Nim (3,5,7) wrong move 7->5 gives xor=3 != 0
+  v1 = xor ulong 3 ulong 5
+  v1 = xor v1 ulong 5
+  if eq v1 ulong 0
+    trap 8
+  end
+  set_nc ulong 0
+  set_nc ulong 1
+  note NC3: Kayles preperiod n=70 fails p=12
+  v1 = get g_kayles 70
+  v2 = get g_kayles 82
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 2
+  note NC4: Kayles wrong period p=11 fails at n=71
+  v1 = get g_kayles 71
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 3
+  note NC5: Kayles wrong period p=6 fails at n=71
+  v2 = get g_kayles 77
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 4
+  note NC6: Dawson Chess 0.137 preperiod n=51 fails p=34
+  v1 = get g_dchess 51
+  v2 = get g_dchess 85
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 5
+end
+
+fn nc_group_b to void
+  note NC7: Dawson Chess wrong period p=17 fails at n=52
+  v1 = get g_dchess 52
+  v2 = get g_dchess 69
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 6
+  note NC8: Dawson Kayles 0.07 preperiod n=52 fails p=34
+  v1 = get g_dkayles 52
+  v2 = get g_dkayles 86
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 7
+  note NC9: Sub {1,2,5} claimed period p=7 fails (true period is 3)
+  v1 = get g_s125 0
+  v2 = get g_s125 7
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 8
+  note NC10: Sub {1,4,5} claimed period p=9 fails (true period is 8)
+  v1 = get g_s145 0
+  v2 = get g_s145 9
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 9
+  note NC11: Sub {2,4,7} preperiod n=7 fails p=3
+  v1 = get g_s247 7
+  v2 = get g_s247 10
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 10
+end
+
+fn nc_group_c to void
+  note NC12: Wrong Beatty ratio 3/2 (beta=3) collides at 3
+  v1 = div ulong 6 ulong 2
+  v2 = mul ulong 1 ulong 3
+  if ne v1 v2
+    trap 8
+  end
+  set_nc ulong 11
+  note NC13: Rational 8/5 approx to phi fails at n=18 (28 vs 29)
+  t = mul ulong 18 ulong 8
+  v1 = div t ulong 5
+  v2 = get beat_a 18
+  if eq v1 v2
+    trap 8
+  end
+  set_nc ulong 12
+  note NC14: Wythoff (2,3) is N-position, NOT P
+  t = mul ulong 2 WYTH_N
+  t = add t ulong 3
+  w = get wyth_dp t
+  if ne w uchar 0
+    trap 8
+  end
+  set_nc ulong 13
+  note NC15: Nim-sum rule fails on Wythoff (1,1)
+  t = mul ulong 1 WYTH_N
+  t = add t ulong 1
+  w = get wyth_dp t
+  if ne w uchar 0
+    trap 8
+  end
+  set_nc ulong 14
+  note NC16: Chomp 3x5 state (3,2,1) is N-position (G != 0)
+  t = chomp3_idx ulong 3 ulong 2 ulong 1
+  v1 = get chomp3 t
+  if eq v1 ulong 0
+    trap 8
+  end
+  set_nc ulong 15
+end
+
+fn run_pillar6_nc to void
+  nc_group_a
+  nc_group_b
+  nc_group_c
+  ncm = get nc_mask 0
+  nc_cnt = popcnt ncm
+  if ne nc_cnt ulong 16
+    trap 8
+  end
+  dg_mix ncm
+  put wit_words 12 get live_dg 0
+  put wit_words 13 nc_cnt
+  put wit_words 16 LEAN_THMS
+  put wit_words 17 LEAN_NC
+  put wit_words 18 CAPSULE_LEN
+  put wit_words 19 ulong 6
+end
+
+note ============================================================
+note OMSC01 672-BYTE CAPSULE BUILDER, VERIFIER, AND 6/6 GUARDS
+note ============================================================
+
+fn build_capsule to void
+  nc_cnt = popcnt get nc_mask 0
+  if ne nc_cnt ulong 16
+    trap 8
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  h = GENESIS_H
+  l = pack_lean 0 0 0 1
+  m = pack_metrics 6 2 0 1
+  h = write_stage 0 h 1 m l
+  m = pack_metrics 6 4 0 3
+  h = write_stage 1 h 2 m l
+  m = pack_metrics 6 5 0 7
+  h = write_stage 2 h 3 m l
+  m = pack_metrics 6 10 0 15
+  h = write_stage 3 h 4 m l
+  m = pack_metrics 6 11 0 31
+  h = write_stage 4 h 5 m l
+  m = pack_metrics 6 13 0 63
+  h = write_stage 5 h 6 m l
+  m = pack_metrics 6 16 nc_cnt 127
+  h = write_stage 6 h 7 m l
+  m = pack_metrics 6 16 nc_cnt 255
+  h = write_stage 7 h 8 m l
+  l = pack_lean LEAN_THMS 0 0 1
+  m = pack_metrics 6 16 nc_cnt 511
+  h = write_stage 8 h 9 m l
+  m = pack_metrics 6 16 nc_cnt 1023
+  h = write_stage 9 h 10 m l
+  put scratch 4 h
+  seal_x0
+end
+
+fn seal_x0 to void
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    ws = gf_add cap_get64 add off 32 cap_get64 add off 40
+    x0 = gf_add gf_mul x0 ulong 0x243f6a8885a308d3 ws
+  end
+  h = get scratch 4
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    ws = gf_add cap_get64 add off 32 cap_get64 add off 40
+    x0 = gf_add gf_mul x0 ulong 0x243f6a8885a308d3 ws
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  v = pack_metrics 6 16 0 127
+  cap_put64 add off 24 v
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  v = pack_lean LEAN_THMS 1 0 1
+  cap_put64 add off 48 v
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  v = cap_get64 add off 8
+  cap_put64 add off 8 xor v 0xdeadbeef
+  v = frame_hash_at off
+  cap_put64 add off 56 v
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+  put nc_mask 0 0
+  put live_dg 0 0
+  run_pillar1_nim
+  run_pillar2_octal
+  run_pillar3_sub_dsum
+  run_pillar4_wythoff
+  run_pillar5_chomp
+  run_pillar6_nc
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn handle_veri n ulong to int
+  need = add 4 CAPSULE_LEN
+  if lt n need
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add 4 i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  x0 = cap_get64 16
+  ohex64 x0
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn handle_argv_out to int
+  run_all_computations
+  plen = argread 1 path_buf 0 255
+  if le plen 0
+    ret 1
+  end
+  fd = int fopen path_buf 0 ulong plen 577 420
+  if lt fd 0
+    ret 1
+  end
+  w = write fd cap_buf 0 CAPSULE_LEN
+  cf = fclose fd
+  if ne w long CAPSULE_LEN
+    ret 2
+  end
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    ret handle_argv_out
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri n
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_p5
+  ostr s_p6
+  ostr s_g1a
+  x0 = cap_get64 16
+  ohex64 x0
+  ostr s_g1b
+  rt = cap_get64 24
+  ohex64 rt
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

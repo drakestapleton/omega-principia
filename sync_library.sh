@@ -563,7 +563,13 @@ $ROOT/paper/spectral_ramanujan_expanders.omp
 $ROOT/paper/elliptic_congruent_mordell_weil.omp
 $ROOT/paper/fmm_flip_winograd_rank.omp
 $ROOT/paper/su3_temporal_plaq_cube_knabe_opnorm.omp
-$ROOT/paper/su3_balaban_sub18_fp_closure.omp"
+$ROOT/paper/su3_balaban_sub18_fp_closure.omp
+$ROOT/paper/knot_jones_kauffman_invariants.omp
+$ROOT/paper/ramsey_schur_extremal_cert.omp
+$ROOT/paper/celestial_symplectic_3body.omp
+$ROOT/paper/combinatorial_game_sprague_grundy.omp
+$ROOT/paper/general_relativity_blackholes.omp
+$ROOT/paper/classical_coding_macwilliams.omp"
 
 ensure_library_gen
 

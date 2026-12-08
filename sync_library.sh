@@ -608,7 +608,8 @@ $ROOT/paper/lhc_v2_digital_twin.omp
 $ROOT/paper/cms_root61m.omp
 $ROOT/paper/cern_nextgen.omp
 $ROOT/paper/su3_sub17_quartic_chain_fiber_uv.omp
-$ROOT/paper/sds_2026_3924_frontier.omp"
+$ROOT/paper/sds_2026_3924_frontier.omp
+$ROOT/paper/su3_gb10_dual_cliff_1pflop_gpu.omp"
 
 ensure_library_gen
 

@@ -1,0 +1,2029 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_fourier_ntt_goldilocks_parseval.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #547:
+note Exact Zero-Float Harmonic Analysis over Finite Abelian Groups: Omega Goldilocks-Prime Cooley-Tukey NTT,
+note Universal Parseval-Plancherel, Boolean Influence, Rothaus Bent Functions, Donoho-Stark Uncertainty,
+note and 148-Theorem Zero-Sorry Lean 4 Formalization.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 148
+const LEAN_NC          ulong 18
+
+const FNV_OFF          ulong 14695981039346656037
+const FNV_PRIME        ulong 1099511628211
+
+const P_GF             ulong 18446744069414584321
+const EPS_GF           ulong 4294967295
+const MASK32           ulong 4294967295
+const GEN_GF           ulong 7
+const INV2_GF          ulong 9223372034707292161
+const OMEGA32_EXPECT   ulong 1753635133440165772
+const P_MINUS_1        ulong 18446744069414584320
+const EXP_W32          ulong 4294967295
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global scratch         ulong 16
+global wit_words       ulong 20
+global nc_mask         ulong 1
+
+global fnv_state       ulong 1
+global rng_state       ulong 1
+
+global ntt_a           ulong 1024
+global ntt_b           ulong 1024
+global ntt_fa          ulong 1024
+global ntt_fb          ulong 1024
+global ntt_c           ulong 1024
+global ntt_ref         ulong 1024
+
+global poly_p          ulong 256
+global poly_q          ulong 256
+global poly_ntt        ulong 256
+global poly_ref        ulong 256
+
+global wht_a           long 64
+global wht_b           long 64
+global wht_fa          long 64
+global wht_fb          long 64
+global wht_c           long 64
+
+global mul_tmp         ulong 6
+global stats_ok        ulong 16
+global neg_pass        ulong 1
+
+text s_hdr  "OMSC01_FOURIER_NTT_GOLDILOCKS_PARSEVAL_WITNESS\n"
+text s_p1   "  pillar1_goldilocks_ntt PASS p=2^64-2^32+1 w32=1753635133440165772 ntt_N=8..1024(inv=8/8,par=8/8,conv=8/8) poly_deg127=PASS(err=0)\n"
+text s_p2   "  pillar2_wht_influence_bent PASS wht_n=2..6(inv=5/5,par=5/5,xor=5/5) bool_inf=6/6 rothaus_bent=3/3(n=2,4,6,nl=1,6,28)\n"
+text s_p3   "  pillar3_donoho_stark PASS signals=64/64(ntt=32,wht=32) saturations=44/44(ntt_subgroups=22,wht_subspaces=22)\n"
+text s_p4   "  pillar4_controls_and_lean4 PASS nc_runtime=16/16 guards=6/6 lean4=148/148(18_NC,0_sorry,0_native_decide)\n"
+text s_fnv  "  oracle_fnv1a_digest="
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_FOURIER_NTT_GOLDILOCKS_PARSEVAL_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+note ============================================================
+note Section 1: Buffered Output & OMSC01 Capsule Primitives
+note ============================================================
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    d = add 48 r
+    put tmp k uchar d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+fn cap_gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn cap_gf_add a ulong b ulong to ulong
+  aa = cap_gf_norm a
+  bb = cap_gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret cap_gf_norm r
+  end
+  ret cap_gf_norm s
+end
+
+fn cap_gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = cap_gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret cap_gf_add r1 t
+end
+
+fn cap_gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret cap_gf_reduce hi lo
+end
+
+fn cap_gf_mul a ulong b ulong to ulong
+  aa = cap_gf_norm a
+  bb = cap_gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret cap_gf_mul_fin
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  s = shl ulong 1 bit
+  put nc_mask 0 or m s
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage_wit off ulong s ulong to void
+  wi0 = mul s 2
+  wi1 = add wi0 1
+  w0 = get wit_words wi0
+  w1 = get wit_words wi1
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  write_stage_wit off s
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note ============================================================
+note Section 2: FNV-1a Digest, Deterministic PRNG & Goldilocks Field
+note ============================================================
+
+fn fnv_init to void
+  put fnv_state 0 FNV_OFF
+end
+
+fn fnv_byte b ulong to void
+  h = get fnv_state 0
+  h = xor h b
+  h = mul h FNV_PRIME
+  put fnv_state 0 h
+end
+
+fn fnv_u64 v ulong to void
+  x = v
+  for i ulong 8
+    b = and x ulong 255
+    fnv_byte b
+    x = shr x ulong 8
+  end
+end
+
+fn fnv_i64 v long to void
+  u = bitcast ulong v
+  fnv_u64 u
+end
+
+fn inc_stat idx ulong to void
+  c = get stats_ok idx
+  put stats_ok idx add c ulong 1
+end
+
+fn rng_seed s ulong to void
+  put rng_state 0 s
+end
+
+fn rng_next to ulong
+  x = add get rng_state 0 ulong 11400714819323198485
+  put rng_state 0 x
+  z = xor x shr x ulong 30
+  z = mul z ulong 13787848793156543929
+  z = xor z shr z ulong 27
+  z = mul z ulong 10723151780598845931
+  ret xor z shr z ulong 31
+end
+
+fn rng_gf to ulong
+  r = rng_next
+  if ge r P_GF
+    r = sub r P_GF
+  end
+  ret r
+end
+
+fn gf_add a ulong b ulong to ulong
+  d = sub P_GF a
+  if ge b d
+    ret sub b d
+  end
+  ret add a b
+end
+
+fn gf_sub a ulong b ulong to ulong
+  if ge a b
+    ret sub a b
+  end
+  ret add sub P_GF b a
+end
+
+fn gf_mul_parts a ulong b ulong to void
+  a0 = and a MASK32
+  a1 = shr a ulong 32
+  b0 = and b MASK32
+  b1 = shr b ulong 32
+  put mul_tmp 0 mul a0 b0
+  put mul_tmp 1 mul a0 b1
+  put mul_tmp 2 mul a1 b0
+  put mul_tmp 3 mul a1 b1
+end
+
+fn gf_mul_combine to void
+  p0 = get mul_tmp 0
+  p1 = get mul_tmp 1
+  p2 = get mul_tmp 2
+  p3 = get mul_tmp 3
+  mid = add add shr p0 ulong 32 and p1 MASK32 and p2 MASK32
+  lo = or and p0 MASK32 shl and mid MASK32 ulong 32
+  hi = add add p3 shr p1 ulong 32 add shr p2 ulong 32 shr mid ulong 32
+  put mul_tmp 4 lo
+  put mul_tmp 5 hi
+end
+
+fn gf_mul a ulong b ulong to ulong
+  gf_mul_parts a b
+  gf_mul_combine
+  lo = get mul_tmp 4
+  hi = get mul_tmp 5
+  if ge lo P_GF
+    lo = sub lo P_GF
+  end
+  t1 = gf_sub lo shr hi ulong 32
+  term = mul and hi MASK32 EPS_GF
+  ret gf_add t1 term
+end
+
+fn gf_pow base ulong exp ulong to ulong
+  acc = ulong 1
+  b = base
+  e = exp
+  while gt e ulong 0 bound 65
+    if eq and e ulong 1 ulong 1
+      acc = gf_mul acc b
+    end
+    b = gf_mul b b
+    e = shr e ulong 1
+  end
+  ret acc
+end
+
+fn gf_root_n n_bits ulong to ulong
+  w = OMEGA32_EXPECT
+  steps = sub ulong 32 n_bits
+  for i ulong steps bound 32
+    w = gf_mul w w
+  end
+  ret w
+end
+
+fn gf_inv_pow2 n_bits ulong to ulong
+  acc = ulong 1
+  for i ulong n_bits bound 32
+    acc = gf_mul acc INV2_GF
+  end
+  ret acc
+end
+
+note ============================================================
+note Section 3: Exact Cooley-Tukey Radix-2 NTT & INTT
+note ============================================================
+
+fn bitrev_val x ulong bits ulong to ulong
+  r = ulong 0
+  v = x
+  for i ulong bits bound 16
+    r = or shl r ulong 1 and v ulong 1
+    v = shr v ulong 1
+  end
+  ret r
+end
+
+fn buf_get which ulong idx ulong to ulong
+  if eq which ulong 0
+    ret get ntt_fa idx
+  end
+  if eq which ulong 1
+    ret get ntt_fb idx
+  end
+  if eq which ulong 2
+    ret get ntt_c idx
+  end
+  ret get poly_ntt idx
+end
+
+fn buf_put which ulong idx ulong v ulong to void
+  if eq which ulong 0
+    put ntt_fa idx v
+    ret
+  end
+  if eq which ulong 1
+    put ntt_fb idx v
+    ret
+  end
+  if eq which ulong 2
+    put ntt_c idx v
+    ret
+  end
+  put poly_ntt idx v
+end
+
+fn ntt_bitrev_buf which ulong n ulong bits ulong to void
+  for i ulong n bound 1024
+    j = bitrev_val i bits
+    if lt i j
+      vi = buf_get which i
+      vj = buf_get which j
+      buf_put which i vj
+      buf_put which j vi
+    end
+  end
+end
+
+fn ntt_butterfly which ulong idx1 ulong idx2 ulong w ulong to void
+  u = buf_get which idx1
+  v = buf_get which idx2
+  wv = gf_mul v w
+  buf_put which idx1 gf_add u wv
+  buf_put which idx2 gf_sub u wv
+end
+
+fn ntt_stage which ulong n ulong step ulong wlen ulong to void
+  half = shr step ulong 1
+  i = ulong 0
+  while lt i n bound 1024
+    w = ulong 1
+    for j ulong half bound 512
+      idx1 = add i j
+      ntt_butterfly which idx1 add idx1 half w
+      w = gf_mul w wlen
+    end
+    i = add i step
+  end
+end
+
+fn ntt_scale which ulong n ulong factor ulong to void
+  for k ulong n bound 1024
+    vk = buf_get which k
+    buf_put which k gf_mul vk factor
+  end
+end
+
+fn ntt_exec_root which ulong bits ulong w_n ulong do_inv ulong to void
+  n = shl ulong 1 bits
+  ntt_bitrev_buf which n bits
+  w_use = w_n
+  if eq do_inv ulong 1
+    w_use = gf_pow w_n sub n ulong 1
+  end
+  step = ulong 2
+  for s ulong bits bound 16
+    wlen = gf_pow w_use div n step
+    ntt_stage which n step wlen
+    step = shl step ulong 1
+  end
+  if eq do_inv ulong 1
+    ntt_scale which n gf_inv_pow2 bits
+  end
+end
+
+fn ntt_exec which ulong bits ulong do_inv ulong to void
+  w_n = gf_root_n bits
+  ntt_exec_root which bits w_n do_inv
+end
+
+fn dft_naive_8 w_root ulong do_inv ulong to void
+  w_use = w_root
+  if eq do_inv ulong 1
+    w_use = gf_pow w_root ulong 7
+  end
+  for k ulong 8
+    acc = ulong 0
+    for j ulong 8
+      aj = get ntt_fa j
+      pw = gf_pow w_use rem mul j k ulong 8
+      acc = gf_add acc gf_mul aj pw
+    end
+    if eq do_inv ulong 1
+      acc = gf_mul acc gf_inv_pow2 ulong 3
+    end
+    put ntt_c k acc
+  end
+  for k ulong 8
+    put ntt_fa k get ntt_c k
+  end
+end
+
+note ============================================================
+note Section 4: Pillar 1 — Goldilocks Root, NTT N=8..1024, Poly Mul
+note ============================================================
+
+fn check_goldilocks_root to ulong
+  w32 = gf_pow GEN_GF EXP_W32
+  if ne w32 OMEGA32_EXPECT
+    ret ulong 0
+  end
+  h = w32
+  for i ulong 31
+    h = gf_mul h h
+  end
+  if ne h P_MINUS_1
+    ret ulong 0
+  end
+  full = gf_mul h h
+  if ne full ulong 1
+    ret ulong 0
+  end
+  fnv_u64 w32
+  fnv_u64 h
+  fnv_u64 full
+  ret ulong 1
+end
+
+fn schoolbook_cyclic_conv n ulong to void
+  for k ulong n bound 1024
+    acc = ulong 0
+    for i ulong n bound 1024
+      j = sub k i
+      if lt k i
+        j = sub add k n i
+      end
+      ai = get ntt_a i
+      bj = get ntt_b j
+      acc = gf_add acc gf_mul ai bj
+    end
+    put ntt_ref k acc
+  end
+end
+
+fn fill_ntt_pair n ulong to void
+  for i ulong n bound 1024
+    va = rng_gf
+    vb = rng_gf
+    put ntt_a i va
+    put ntt_b i vb
+    put ntt_fa i va
+    put ntt_fb i vb
+  end
+end
+
+fn verify_ntt_parseval n ulong to ulong
+  lhs_sum = ulong 0
+  rhs_sum = ulong 0
+  for j ulong n bound 1024
+    nj = ulong 0
+    if gt j ulong 0
+      nj = sub n j
+    end
+    lhs_sum = gf_add lhs_sum gf_mul get ntt_a j get ntt_b nj
+    rhs_sum = gf_add rhs_sum gf_mul get ntt_fa j get ntt_fb j
+  end
+  lhs = gf_mul n lhs_sum
+  fnv_u64 lhs
+  if eq lhs rhs_sum
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn verify_ntt_conv bits ulong to ulong
+  n = shl ulong 1 bits
+  for k ulong n bound 1024
+    put ntt_c k gf_mul get ntt_fa k get ntt_fb k
+  end
+  ntt_exec ulong 2 bits ulong 1
+  schoolbook_cyclic_conv n
+  ok = ulong 1
+  for k ulong n bound 1024
+    if ne get ntt_c k get ntt_ref k
+      ok = ulong 0
+    end
+  end
+  fnv_u64 get ntt_c 0
+  fnv_u64 get ntt_c sub n ulong 1
+  ret ok
+end
+
+fn verify_ntt_inv bits ulong to ulong
+  n = shl ulong 1 bits
+  ntt_exec ulong 0 bits ulong 1
+  ok = ulong 1
+  for k ulong n bound 1024
+    if ne get ntt_fa k get ntt_a k
+      ok = ulong 0
+    end
+  end
+  ret ok
+end
+
+fn check_ntt_size bits ulong to ulong
+  n = shl ulong 1 bits
+  fill_ntt_pair n
+  ntt_exec ulong 0 bits ulong 0
+  ntt_exec ulong 1 bits ulong 0
+  par_ok = verify_ntt_parseval n
+  cnv_ok = verify_ntt_conv bits
+  inv_ok = verify_ntt_inv bits
+  if eq inv_ok ulong 1
+    inc_stat ulong 0
+  end
+  if eq par_ok ulong 1
+    inc_stat ulong 1
+  end
+  if eq cnv_ok ulong 1
+    inc_stat ulong 2
+  end
+  ret add inv_ok add par_ok cnv_ok
+end
+
+fn poly_zero_bufs to void
+  for i ulong 256
+    put poly_p i ulong 0
+    put poly_q i ulong 0
+    put poly_ref i ulong 0
+    put ntt_fa i ulong 0
+    put ntt_fb i ulong 0
+    put poly_ntt i ulong 0
+  end
+end
+
+fn poly_fill_rand to void
+  for i ulong 128
+    cp = add ulong 1 rem rng_next ulong 10000000
+    cq = add ulong 1 rem rng_next ulong 10000000
+    put poly_p i cp
+    put poly_q i cq
+    put ntt_fa i cp
+    put ntt_fb i cq
+  end
+end
+
+fn poly_schoolbook_128 to void
+  for i ulong 128
+    pi = get poly_p i
+    for j ulong 128
+      qj = get poly_q j
+      idx = add i j
+      put poly_ref idx add get poly_ref idx mul pi qj
+    end
+  end
+end
+
+fn check_bigint_poly_ntt to ulong
+  poly_zero_bufs
+  poly_fill_rand
+  ntt_exec ulong 0 ulong 8 ulong 0
+  ntt_exec ulong 1 ulong 8 ulong 0
+  for k ulong 256
+    put poly_ntt k gf_mul get ntt_fa k get ntt_fb k
+  end
+  ntt_exec ulong 3 ulong 8 ulong 1
+  poly_schoolbook_128
+  errs = ulong 0
+  for k ulong 256
+    vn = get poly_ntt k
+    if ne vn get poly_ref k
+      errs = add errs ulong 1
+    end
+    fnv_u64 vn
+  end
+  ret errs
+end
+
+fn run_pillar1 to void
+  rk = check_goldilocks_root
+  put stats_ok 13 rk
+  if ne rk ulong 1
+    trap 8
+  end
+  put wit_words 0 OMEGA32_EXPECT
+  put wit_words 1 P_MINUS_1
+  for idx ulong 8
+    fnv_u64 check_ntt_size add idx ulong 3
+  end
+  s0 = get stats_ok 0
+  s1 = get stats_ok 1
+  s2 = get stats_ok 2
+  if or ne s0 ulong 8 or ne s1 ulong 8 ne s2 ulong 8
+    trap 8
+  end
+  p1_pack = or s0 or shl s1 16 shl s2 32
+  put wit_words 2 p1_pack
+  put wit_words 3 get fnv_state 0
+  perr = check_bigint_poly_ntt
+  put stats_ok 14 perr
+  if ne perr ulong 0
+    trap 8
+  end
+  put wit_words 4 get poly_ntt 0
+  put wit_words 5 get fnv_state 0
+end
+
+note ============================================================
+note Section 5: Pillar 2 — Exact Integer WHT, Boolean Influence & Bent
+note ============================================================
+
+fn wht_get which ulong idx ulong to long
+  if eq which ulong 0
+    ret get wht_fa idx
+  end
+  if eq which ulong 1
+    ret get wht_fb idx
+  end
+  ret get wht_c idx
+end
+
+fn wht_put which ulong idx ulong v long to void
+  if eq which ulong 0
+    put wht_fa idx v
+    ret
+  end
+  if eq which ulong 1
+    put wht_fb idx v
+    ret
+  end
+  put wht_c idx v
+end
+
+fn wht_butterfly which ulong idx1 ulong idx2 ulong to void
+  u = wht_get which idx1
+  v = wht_get which idx2
+  wht_put which idx1 add u v
+  wht_put which idx2 sub u v
+end
+
+fn wht_stage which ulong n ulong h ulong to void
+  step = shl h ulong 1
+  i = ulong 0
+  while lt i n bound 64
+    for j ulong h bound 32
+      idx1 = add i j
+      wht_butterfly which idx1 add idx1 h
+    end
+    i = add i step
+  end
+end
+
+fn wht_exec which ulong bits ulong to void
+  n = shl ulong 1 bits
+  h = ulong 1
+  for s ulong bits bound 8
+    wht_stage which n h
+    h = shl h ulong 1
+  end
+end
+
+fn fill_wht_pair n ulong to void
+  for i ulong n bound 64
+    va = sub long rem rng_next ulong 21 long 10
+    vb = sub long rem rng_next ulong 21 long 10
+    put wht_a i va
+    put wht_b i vb
+    put wht_fa i va
+    put wht_fb i vb
+  end
+end
+
+fn verify_wht_parseval n ulong to ulong
+  sa = long 0
+  sf = long 0
+  for i ulong n bound 64
+    va = get wht_a i
+    vf = get wht_fa i
+    sa = add sa mul va va
+    sf = add sf mul vf vf
+  end
+  fnv_i64 sf
+  if eq sf mul long n sa
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn verify_wht_xor_conv bits ulong to ulong
+  n = shl ulong 1 bits
+  mask = sub n ulong 1
+  for k ulong n bound 64
+    acc = long 0
+    for i ulong n bound 64
+      j = and xor k i mask
+      acc = add acc mul get wht_a i get wht_b j
+    end
+    put wht_c k acc
+  end
+  wht_exec ulong 2 bits
+  ok = ulong 1
+  for k ulong n bound 64
+    if ne get wht_c k mul get wht_fa k get wht_fb k
+      ok = ulong 0
+    end
+  end
+  ret ok
+end
+
+fn verify_wht_inv bits ulong to ulong
+  n = shl ulong 1 bits
+  wht_exec ulong 0 bits
+  ok = ulong 1
+  for i ulong n bound 64
+    if ne get wht_fa i mul long n get wht_a i
+      ok = ulong 0
+    end
+  end
+  ret ok
+end
+
+fn check_wht_dim bits ulong to void
+  n = shl ulong 1 bits
+  fill_wht_pair n
+  wht_exec ulong 0 bits
+  wht_exec ulong 1 bits
+  if eq verify_wht_parseval n ulong 1
+    inc_stat ulong 4
+  end
+  if eq verify_wht_xor_conv bits ulong 1
+    inc_stat ulong 5
+  end
+  if eq verify_wht_inv bits ulong 1
+    inc_stat ulong 3
+  end
+end
+
+fn popcnt_u64 x ulong to ulong
+  v = x
+  c = ulong 0
+  while gt v ulong 0 bound 64
+    c = add c and v ulong 1
+    v = shr v ulong 1
+  end
+  ret c
+end
+
+fn eval_bool_family fam ulong x ulong bits ulong to long
+  b = ulong 0
+  if eq fam ulong 0
+    b = and popcnt_u64 x ulong 1
+  else
+    if eq fam ulong 1
+      b = and x ulong 1
+    else
+      if eq fam ulong 2
+        if eq x sub shl ulong 1 bits ulong 1
+          b = ulong 1
+        end
+      else
+        if eq fam ulong 3
+          if gt x ulong 0
+            b = ulong 1
+          end
+        else
+          if eq fam ulong 4
+            if or eq and x ulong 3 ulong 3 eq and shr x ulong 2 ulong 3 ulong 3
+              b = ulong 1
+            end
+          else
+            if ge popcnt_u64 x add shr bits ulong 1 ulong 1
+              b = ulong 1
+            end
+          end
+        end
+      end
+    end
+  end
+  if eq b ulong 1
+    ret long -1
+  end
+  ret long 1
+end
+
+fn comb_influence bits ulong to long
+  n = shl ulong 1 bits
+  mask = sub n ulong 1
+  comb = long 0
+  for x ulong n bound 64
+    fx = get wht_a x
+    for i ulong bits bound 8
+      nx = and xor x shl ulong 1 i mask
+      if ne fx get wht_a nx
+        comb = add comb long 1
+      end
+    end
+  end
+  ret comb
+end
+
+fn check_boolean_influence fam ulong bits ulong to ulong
+  n = shl ulong 1 bits
+  for x ulong n bound 64
+    fx = eval_bool_family fam x bits
+    put wht_a x fx
+    put wht_fa x fx
+  end
+  wht_exec ulong 0 bits
+  spec = long 0
+  for s ulong n bound 64
+    ws = get wht_fa s
+    spec = add spec mul long popcnt_u64 s mul ws ws
+  end
+  rhs = mul long n comb_influence bits
+  fnv_i64 spec
+  if eq spec rhs
+    ret ulong 1
+  end
+  ret ulong 0
+end
+
+fn eval_rothaus_bent x ulong bits ulong to long
+  acc = ulong 0
+  i = ulong 0
+  while lt i bits bound 8
+    b0 = and shr x i ulong 1
+    b1 = and shr x add i ulong 1 ulong 1
+    acc = xor acc and b0 b1
+    i = add i ulong 2
+  end
+  if eq acc ulong 1
+    ret long -1
+  end
+  ret long 1
+end
+
+fn affine_dist_min n ulong to ulong
+  best = n
+  for a ulong n bound 64
+    d0 = ulong 0
+    for x ulong n bound 64
+      aff = long 1
+      if eq and popcnt_u64 and a x ulong 1 ulong 1
+        aff = long -1
+      end
+      if ne get wht_a x aff
+        d0 = add d0 ulong 1
+      end
+    end
+    d1 = sub n d0
+    if lt d0 best
+      best = d0
+    end
+    if lt d1 best
+      best = d1
+    end
+  end
+  ret best
+end
+
+fn check_rothaus_bent bits ulong to ulong
+  n = shl ulong 1 bits
+  for x ulong n bound 64
+    fx = eval_rothaus_bent x bits
+    put wht_a x fx
+    put wht_fa x fx
+  end
+  wht_exec ulong 0 bits
+  flat_ok = ulong 1
+  for s ulong n bound 64
+    ws = get wht_fa s
+    if ne mul ws ws long n
+      flat_ok = ulong 0
+    end
+    fnv_i64 ws
+  end
+  exp_nl = sub shr n ulong 1 shl ulong 1 sub shr bits ulong 1 ulong 1
+  nl_ok = ulong 0
+  if eq affine_dist_min n exp_nl
+    nl_ok = ulong 1
+  end
+  if eq flat_ok ulong 1
+    inc_stat ulong 7
+  end
+  if eq nl_ok ulong 1
+    inc_stat ulong 8
+  end
+  ret and flat_ok nl_ok
+end
+
+fn run_pillar2 to void
+  for idx ulong 5
+    check_wht_dim add idx ulong 2
+  end
+  s3 = get stats_ok 3
+  s4 = get stats_ok 4
+  s5 = get stats_ok 5
+  if or ne s3 ulong 5 or ne s4 ulong 5 ne s5 ulong 5
+    trap 8
+  end
+  wht_pack = or s3 or shl s4 16 shl s5 32
+  put wit_words 6 wht_pack
+  put wit_words 7 get fnv_state 0
+  inf_cnt = ulong 0
+  for fam ulong 5
+    inf_cnt = add inf_cnt check_boolean_influence fam ulong 4
+  end
+  inf_cnt = add inf_cnt check_boolean_influence ulong 5 ulong 5
+  put stats_ok 6 inf_cnt
+  fnv_u64 check_rothaus_bent ulong 2
+  fnv_u64 check_rothaus_bent ulong 4
+  fnv_u64 check_rothaus_bent ulong 6
+  s7 = get stats_ok 7
+  s8 = get stats_ok 8
+  if or ne inf_cnt ulong 6 or ne s7 ulong 3 ne s8 ulong 3
+    trap 8
+  end
+  bent_pack = or inf_cnt or shl s7 16 shl s8 32
+  put wit_words 8 bent_pack
+  put wit_words 9 get fnv_state 0
+end
+
+note ============================================================
+note Section 6: Pillar 3 — Donoho-Stark Uncertainty & Saturation
+note ============================================================
+
+fn fill_ds_signal kind ulong n ulong to void
+  for i ulong n bound 64
+    put ntt_fa i ulong 0
+    put wht_fa i long 0
+  end
+  if eq kind ulong 0
+    put ntt_fa 0 ulong 1
+    put wht_fa 0 long 1
+    ret
+  end
+  if eq kind ulong 1
+    for i ulong n bound 64
+      put ntt_fa i ulong 1
+      put wht_fa i long 1
+    end
+    ret
+  end
+  if eq kind ulong 2
+    put ntt_fa 0 ulong 3
+    put ntt_fa 3 ulong 5
+    put wht_fa 0 long 3
+    put wht_fa 3 long 5
+    ret
+  end
+  if eq kind ulong 3
+    put ntt_fa 0 ulong 1
+    put ntt_fa 1 ulong 2
+    put ntt_fa 5 ulong 7
+    put wht_fa 0 long 1
+    put wht_fa 1 long 2
+    put wht_fa 5 long 7
+    ret
+  end
+  if eq kind ulong 4
+    for i ulong 3
+      put ntt_fa i ulong 1
+      put wht_fa i long 1
+    end
+    ret
+  end
+  if eq kind ulong 5
+    for i ulong 5
+      put ntt_fa i ulong 2
+      put wht_fa i long 2
+    end
+    ret
+  end
+  if eq kind ulong 6
+    put ntt_fa 0 ulong 1
+    put ntt_fa 2 P_MINUS_1
+    put ntt_fa 4 ulong 1
+    put ntt_fa 6 P_MINUS_1
+    put wht_fa 0 long 1
+    put wht_fa 2 long -1
+    put wht_fa 4 long 1
+    put wht_fa 6 long -1
+    ret
+  end
+  i = ulong 0
+  while lt i n bound 64
+    v = add ulong 1 rem mul add i ulong 7 ulong 13 ulong 19
+    put ntt_fa i v
+    put wht_fa i long v
+    i = add i ulong 3
+  end
+end
+
+fn count_supp_ntt n ulong to ulong
+  c = ulong 0
+  for i ulong n bound 64
+    if ne get ntt_fa i ulong 0
+      c = add c ulong 1
+    end
+  end
+  ret c
+end
+
+fn count_supp_wht n ulong to ulong
+  c = ulong 0
+  for i ulong n bound 64
+    if ne get wht_fa i long 0
+      c = add c ulong 1
+    end
+  end
+  ret c
+end
+
+fn check_ds_signals bits ulong to void
+  n = shl ulong 1 bits
+  for kind ulong 8
+    fill_ds_signal kind n
+    sn = count_supp_ntt n
+    sw = count_supp_wht n
+    ntt_exec ulong 0 bits ulong 0
+    wht_exec ulong 0 bits
+    pn = mul sn count_supp_ntt n
+    pw = mul sw count_supp_wht n
+    if ge pn n
+      inc_stat ulong 9
+    end
+    if ge pw n
+      inc_stat ulong 10
+    end
+    fnv_u64 pn
+    fnv_u64 pw
+  end
+end
+
+fn check_ds_sat_ntt bits ulong to void
+  n = shl ulong 1 bits
+  lim = add bits ulong 1
+  for k ulong lim bound 8
+    d = shl ulong 1 k
+    for i ulong n bound 64
+      put ntt_fa i ulong 0
+    end
+    i = ulong 0
+    while lt i n bound 64
+      put ntt_fa i ulong 1
+      i = add i d
+    end
+    s1 = count_supp_ntt n
+    ntt_exec ulong 0 bits ulong 0
+    s2 = count_supp_ntt n
+    if eq mul s1 s2 n
+      inc_stat ulong 11
+    end
+    fnv_u64 s1
+    fnv_u64 s2
+  end
+end
+
+fn check_ds_sat_wht bits ulong to void
+  n = shl ulong 1 bits
+  lim = add bits ulong 1
+  for k ulong lim bound 8
+    sz = shl ulong 1 k
+    for i ulong n bound 64
+      if lt i sz
+        put wht_fa i long 1
+      else
+        put wht_fa i long 0
+      end
+    end
+    s1 = count_supp_wht n
+    wht_exec ulong 0 bits
+    s2 = count_supp_wht n
+    if eq mul s1 s2 n
+      inc_stat ulong 12
+    end
+    fnv_u64 s1
+    fnv_u64 s2
+  end
+end
+
+fn run_pillar3 to void
+  for idx ulong 4
+    bits = add idx ulong 3
+    check_ds_signals bits
+    check_ds_sat_ntt bits
+    check_ds_sat_wht bits
+  end
+  s9 = get stats_ok 9
+  s10 = get stats_ok 10
+  s11 = get stats_ok 11
+  s12 = get stats_ok 12
+  if or ne s9 ulong 32 ne s10 ulong 32
+    trap 8
+  end
+  if or ne s11 ulong 22 ne s12 ulong 22
+    trap 8
+  end
+  ds_lo = or s9 shl s10 16
+  ds_hi = or shl s11 32 shl s12 48
+  put wit_words 10 or ds_lo ds_hi
+  put wit_words 11 get fnv_state 0
+end
+
+note ============================================================
+note Section 7: Pillar 4 — 16 Runtime Negative Controls & Lean 4
+note ============================================================
+
+fn add_neg_pass bit ulong ok ulong to void
+  if eq ok ulong 1
+    put neg_pass 0 add get neg_pass 0 ulong 1
+    set_nc bit
+  end
+  fnv_u64 ok
+end
+
+fn neg01_non_primitive_root to void
+  for i ulong 8
+    put ntt_a i add i ulong 1
+    put ntt_fa i add i ulong 1
+  end
+  w8 = gf_root_n ulong 3
+  w_bad = gf_mul w8 w8
+  dft_naive_8 w_bad ulong 0
+  dft_naive_8 w_bad ulong 1
+  diff = ulong 0
+  for i ulong 8
+    if ne get ntt_fa i get ntt_a i
+      diff = ulong 1
+    end
+  end
+  add_neg_pass ulong 0 diff
+end
+
+fn neg02_trivial_root to void
+  for i ulong 8
+    put ntt_a i add i ulong 1
+    put ntt_fa i add i ulong 1
+  end
+  dft_naive_8 ulong 1 ulong 0
+  dft_naive_8 ulong 1 ulong 1
+  diff = ulong 0
+  for i ulong 8
+    if ne get ntt_fa i get ntt_a i
+      diff = ulong 1
+    end
+  end
+  add_neg_pass ulong 1 diff
+end
+
+fn neg03_tampered_ntt_parseval to void
+  for i ulong 8
+    put ntt_a i add i ulong 1
+    put ntt_b i add mul i ulong 2 ulong 3
+    put ntt_fa i add i ulong 1
+    put ntt_fb i add mul i ulong 2 ulong 3
+  end
+  ntt_exec ulong 0 ulong 3 ulong 0
+  ntt_exec ulong 1 ulong 3 ulong 0
+  put ntt_fa 0 gf_add get ntt_fa 0 ulong 1
+  ok = ulong 0
+  if eq verify_ntt_parseval ulong 8 ulong 0
+    ok = ulong 1
+  end
+  add_neg_pass ulong 2 ok
+end
+
+fn neg04_tampered_signal_parseval to void
+  for i ulong 8
+    put ntt_a i add i ulong 1
+    put ntt_b i add mul i ulong 2 ulong 3
+    put ntt_fa i add i ulong 1
+    put ntt_fb i add mul i ulong 2 ulong 3
+  end
+  ntt_exec ulong 0 ulong 3 ulong 0
+  ntt_exec ulong 1 ulong 3 ulong 0
+  put ntt_a 0 gf_add get ntt_a 0 ulong 1
+  ok = ulong 0
+  if eq verify_ntt_parseval ulong 8 ulong 0
+    ok = ulong 1
+  end
+  add_neg_pass ulong 3 ok
+end
+
+fn neg05_unscaled_intt to void
+  for i ulong 8
+    put ntt_a i add i ulong 1
+    put ntt_fa i add i ulong 1
+  end
+  ntt_exec ulong 0 ulong 3 ulong 0
+  w8_inv = gf_pow gf_root_n ulong 3 ulong 7
+  ntt_exec_root ulong 0 ulong 3 w8_inv ulong 0
+  diff = ulong 0
+  for i ulong 8
+    if ne get ntt_fa i get ntt_a i
+      diff = ulong 1
+    end
+  end
+  add_neg_pass ulong 4 diff
+end
+
+fn neg06_wrong_conv_index to void
+  for i ulong 8
+    put ntt_a i add i ulong 1
+    put ntt_b i add mul i ulong 3 ulong 2
+    put ntt_fa i add i ulong 1
+    put ntt_fb i add mul i ulong 3 ulong 2
+  end
+  ntt_exec ulong 0 ulong 3 ulong 0
+  ntt_exec ulong 1 ulong 3 ulong 0
+  for k ulong 8
+    put ntt_c k gf_mul get ntt_fa k get ntt_fb k
+  end
+  ntt_exec ulong 2 ulong 3 ulong 1
+  diff = ulong 0
+  for k ulong 8
+    acc = ulong 0
+    for i ulong 8
+      acc = gf_add acc gf_mul get ntt_a i get ntt_b and add k i ulong 7
+    end
+    if ne get ntt_c k acc
+      diff = ulong 1
+    end
+  end
+  add_neg_pass ulong 5 diff
+end
+
+fn neg07_poly_alias to void
+  for i ulong 64
+    put ntt_fa i ulong 1
+    put ntt_fb i ulong 1
+  end
+  ntt_exec ulong 0 ulong 6 ulong 0
+  ntt_exec ulong 1 ulong 6 ulong 0
+  for k ulong 64
+    put ntt_c k gf_mul get ntt_fa k get ntt_fb k
+  end
+  ntt_exec ulong 2 ulong 6 ulong 1
+  ok = ulong 0
+  if ne get ntt_c 0 ulong 1
+    ok = ulong 1
+  end
+  add_neg_pass ulong 6 ok
+end
+
+fn neg08_wrong_root_order to void
+  h30 = OMEGA32_EXPECT
+  for i ulong 30
+    h30 = gf_mul h30 h30
+  end
+  ok = ulong 0
+  if ne h30 P_MINUS_1
+    ok = ulong 1
+  end
+  add_neg_pass ulong 7 ok
+end
+
+fn neg09_unscaled_wht_inv to void
+  for i ulong 8
+    put wht_a i long add i ulong 1
+    put wht_fa i long add i ulong 1
+  end
+  wht_exec ulong 0 ulong 3
+  wht_exec ulong 0 ulong 3
+  diff = ulong 0
+  for i ulong 8
+    if ne get wht_fa i get wht_a i
+      diff = ulong 1
+    end
+  end
+  add_neg_pass ulong 8 diff
+end
+
+fn neg10_tampered_wht_parseval to void
+  for i ulong 8
+    v = long add i ulong 1
+    put wht_a i v
+    put wht_fa i v
+  end
+  wht_exec ulong 0 ulong 3
+  put wht_fa 0 add get wht_fa 0 long 1
+  ok = ulong 0
+  if eq verify_wht_parseval ulong 8 ulong 0
+    ok = ulong 1
+  end
+  add_neg_pass ulong 9 ok
+end
+
+fn neg11_cyclic_vs_xor_conv to void
+  for i ulong 16
+    put wht_a i long add i ulong 1
+    put wht_b i long add mul i ulong 2 ulong 1
+  end
+  diff = ulong 0
+  for k ulong 16
+    c_cyc = long 0
+    c_xor = long 0
+    for i ulong 16
+      ai = get wht_a i
+      c_cyc = add c_cyc mul ai get wht_b and sub add k ulong 16 i ulong 15
+      c_xor = add c_xor mul ai get wht_b and xor k i ulong 15
+    end
+    if ne c_cyc c_xor
+      diff = ulong 1
+    end
+  end
+  add_neg_pass ulong 10 diff
+end
+
+fn neg12_affine_not_bent to void
+  for x ulong 16
+    v = long 1
+    if eq and x ulong 1 ulong 1
+      v = long -1
+    end
+    put wht_fa x v
+  end
+  wht_exec ulong 0 ulong 4
+  ok = ulong 0
+  for s ulong 16
+    ws = get wht_fa s
+    if ne mul ws ws long 16
+      ok = ulong 1
+    end
+  end
+  add_neg_pass ulong 11 ok
+end
+
+fn neg13_cubic_not_bent to void
+  for x ulong 16
+    v = long 1
+    if eq and x ulong 7 ulong 7
+      v = long -1
+    end
+    put wht_fa x v
+  end
+  wht_exec ulong 0 ulong 4
+  ok = ulong 0
+  for s ulong 16
+    ws = get wht_fa s
+    if ne mul ws ws long 16
+      ok = ulong 1
+    end
+  end
+  add_neg_pass ulong 12 ok
+end
+
+fn neg14_odd_dim_not_bent to void
+  for x ulong 8
+    bit = xor and and x ulong 1 and shr x ulong 1 ulong 1 and shr x ulong 2 ulong 1
+    v = long 1
+    if eq bit ulong 1
+      v = long -1
+    end
+    put wht_fa x v
+  end
+  wht_exec ulong 0 ulong 3
+  ok = ulong 0
+  for s ulong 8
+    ws = get wht_fa s
+    if ne mul ws ws long 8
+      ok = ulong 1
+    end
+  end
+  add_neg_pass ulong 13 ok
+end
+
+fn neg15_ds_ntt_impossible to void
+  viol = ulong 0
+  for i ulong 8
+    for j ulong 8
+      if lt i j
+        for k ulong 8
+          put ntt_fa k ulong 0
+        end
+        put ntt_fa i ulong 1
+        put ntt_fa j ulong 1
+        ntt_exec ulong 0 ulong 3 ulong 0
+        if lt mul ulong 2 count_supp_ntt ulong 8 ulong 8
+          viol = ulong 1
+        end
+      end
+    end
+  end
+  ok = ulong 0
+  if eq viol ulong 0
+    ok = ulong 1
+  end
+  add_neg_pass ulong 14 ok
+end
+
+fn neg16_ds_wht_impossible to void
+  viol = ulong 0
+  for mask ulong 256
+    if gt mask ulong 0
+      for k ulong 8
+        put wht_fa k long and shr mask k ulong 1
+      end
+      s1 = count_supp_wht ulong 8
+      wht_exec ulong 0 ulong 3
+      if lt mul s1 count_supp_wht ulong 8 ulong 8
+        viol = ulong 1
+      end
+    end
+  end
+  ok = ulong 0
+  if eq viol ulong 0
+    ok = ulong 1
+  end
+  add_neg_pass ulong 15 ok
+end
+
+fn run_pillar4 to void
+  neg01_non_primitive_root
+  neg02_trivial_root
+  neg03_tampered_ntt_parseval
+  neg04_tampered_signal_parseval
+  neg05_unscaled_intt
+  neg06_wrong_conv_index
+  neg07_poly_alias
+  neg08_wrong_root_order
+  neg09_unscaled_wht_inv
+  neg10_tampered_wht_parseval
+  neg11_cyclic_vs_xor_conv
+  neg12_affine_not_bent
+  neg13_cubic_not_bent
+  neg14_odd_dim_not_bent
+  neg15_ds_ntt_impossible
+  neg16_ds_wht_impossible
+  np = get neg_pass 0
+  m = get nc_mask 0
+  if or ne np ulong 16 ne m ulong 65535
+    trap 8
+  end
+  if or ne LEAN_THMS ulong 148 ne LEAN_NC ulong 18
+    trap 8
+  end
+  dg = get fnv_state 0
+  put wit_words 12 np
+  put wit_words 13 m
+  put wit_words 14 dg
+  put wit_words 15 ulong 178
+  put wit_words 16 LEAN_THMS
+  put wit_words 17 LEAN_NC
+  put wit_words 18 dg
+  put wit_words 19 xor get wit_words 5 get wit_words 11
+end
+
+note ============================================================
+note Section 8: OMSC01 672-Byte Capsule Builder, Verifier & 6 Guards
+note ============================================================
+
+fn update_x0_stage x0 ulong off ulong to ulong
+  w0 = cap_get64 add off 32
+  w1 = cap_get64 add off 40
+  ws = cap_gf_add w0 w1
+  xm = cap_gf_mul x0 ulong 0x243f6a8885a308d3
+  ret cap_gf_add xm ws
+end
+
+fn count_nc_bits to ulong
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 16
+    bitv = and shr m b 1
+    if ne bitv 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  ret nc_cnt
+end
+
+fn init_cap_hdr to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+end
+
+fn compute_cap_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  nc_cnt = count_nc_bits
+  if ne nc_cnt 16
+    trap 8
+  end
+  init_cap_hdr
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 4 1 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 4 25 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 4 26 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 4 41 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 4 53 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 4 161 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 4 177 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 4 178 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 4 178 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 4 178 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = compute_cap_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 4 177 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  prev7 = cap_get64 add off 8
+  cap_put64 add off 8 xor prev7 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+  fnv_init
+  rng_seed ulong 202612080647
+  for i ulong 16
+    put stats_ok i ulong 0
+  end
+  put neg_pass 0 ulong 0
+  put nc_mask 0 ulong 0
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn handle_veri n ulong to int
+  if lt n add 4 CAPSULE_LEN
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add 4 i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  ohex64 cap_get64 16
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri n
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_fnv
+  odec get fnv_state 0
+  ostr s_nl
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

@@ -582,7 +582,13 @@ $ROOT/paper/duality_farkas_minimax_sperner.omp
 $ROOT/paper/su3_canyon_wave5_sub19_ir1117.omp
 $ROOT/paper/galois_cyclotomic_17gon.omp
 $ROOT/paper/information_theory_shannon_kraft.omp
-$ROOT/paper/hyperbolic_geometry_gauss_bonnet.omp"
+$ROOT/paper/hyperbolic_geometry_gauss_bonnet.omp
+$ROOT/paper/integrable_toda_lax_solitons.omp
+$ROOT/paper/thermodynamics_carnot_clausius.omp
+$ROOT/paper/fourier_ntt_goldilocks_parseval.omp
+$ROOT/paper/algebraic_geometry_resultant_hasse.omp
+$ROOT/paper/linear_algebra_cayley_perron.omp
+$ROOT/paper/classical_mechanics_noether_euler.omp"
 
 ensure_library_gen
 

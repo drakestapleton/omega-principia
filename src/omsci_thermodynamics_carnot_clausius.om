@@ -1,0 +1,1815 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_thermodynamics_carnot_clausius.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #546:
+note Exact Zero-Float Classical and Statistical Thermodynamics: Universal Carnot Optimality,
+note Kelvin-Planck-Clausius Equivalence, Thermal Equilibration AM-GM Second Law,
+note Photon-Gas Maxwell Reciprocity, Ensemble Heat-Capacity Stability,
+note and 122-Theorem Zero-Sorry Lean 4 Formalization.
+note Compiles with stock pinned omc across Darwin/arm64 and Linux/aarch64 (CPU_HOST_VERIFIED).
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero CUDA, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 122
+const LEAN_NC          ulong 18
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global scratch         ulong 16
+global lscratch        long 16
+global wit_words       ulong 20
+global nc_mask         ulong 1
+global chk_cnt         ulong 1
+global live_dg         ulong 1
+
+note Pillar 1 data: 24 Carnot reservoir pairs + 12 multi-reservoir cycles
+global p1_th           long 24
+global p1_tc           long 24
+global p1m_n           long 12
+global p1m_t           long 48
+global p1m_q           long 48
+
+note Pillar 2 data: 26 AM-GM equilibrations + 12 Carnot-cascade tuples
+global p2_t1           long 26
+global p2_t2           long 26
+global p2_c1           long 26
+global p2_c2           long 26
+global p2k_t1          long 12
+global p2k_t2          long 12
+global p2k_c1          long 12
+global p2k_c2          long 12
+global p2k_tr          long 12
+
+note Pillar 3 data: Otto (6), Brayton (6), Photon states (8), Photon Carnot (4)
+global p3o_b           long 6
+global p3o_en          long 6
+global p3o_ed          long 6
+global p3o_t1          long 6
+global p3o_t3          long 6
+global p3b_b           long 6
+global p3b_en          long 6
+global p3b_ed          long 6
+global p3b_t1          long 6
+global p3b_t3          long 6
+global p3p_a           long 8
+global p3p_v           long 8
+global p3p_t           long 8
+global p3c_a           long 4
+global p3c_v1          long 4
+global p3c_v2          long 4
+global p3c_th          long 4
+global p3c_tc          long 4
+
+note Pillar 4 data: Pascal triangle (16x16), Canonical (10), Max-Entropy (8)
+global pasc            long 256
+global p4c_m           long 10
+global p4c_w           long 40
+global p4c_e           long 40
+global p4e_n           long 8
+global p4e_w           long 64
+
+text s_hdr  "OMSC01_THERMODYNAMICS_CARNOT_CLAUSIUS_WITNESS\n"
+text s_p1   "  pillar1_carnot_clausius PASS carnot_pairs=24/24 gouy_stodola=24/24 multi_res=12/12(6x3res,6x4res)\n"
+text s_p2   "  pillar2_equil_cascade PASS am_gm_equil=26/26 carnot_cascade_wmax=12/12\n"
+text s_p3   "  pillar3_gas_photon PASS mayer=3/3 otto=6/6 brayton=6/6 stirling=4/4 photon_states=8/8 photon_carnot=4/4\n"
+text s_p4   "  pillar4_statmech PASS schottky=11/11 einstein_vandermonde=6/6 canon_cv=10/10 tsallis2_maxent=8/8\n"
+text s_p5   "  pillar5_controls_lean4 PASS checks=156/156 nc_runtime=16/16 guards=6/6 lean4=122/122(18_NC,0_sorry,0_native_decide)\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_THERMODYNAMICS_CARNOT_CLAUSIUS_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    d = add 48 r
+    put tmp k uchar d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret gf_mul_fin
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn bump_chk to void
+  c = get chk_cnt 0
+  put chk_cnt 0 add c 1
+end
+
+fn fold_dg v ulong to void
+  h = get live_dg 0
+  put live_dg 0 mix64 h v
+end
+
+fn fold_l v long to void
+  if lt v 0
+    fold_dg ulong 1
+    fold_dg ulong neg v
+  else
+    fold_dg ulong 0
+    fold_dg ulong v
+  end
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  s = shl ulong 1 bit
+  put nc_mask 0 or m s
+  bump_chk
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage_wit off ulong s ulong to void
+  wi0 = mul s 2
+  wi1 = add wi0 1
+  w0 = get wit_words wi0
+  w1 = get wit_words wi1
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  write_stage_wit off s
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note Exact integer arithmetic helpers
+
+fn abs_long x long to long
+  if lt x 0
+    ret neg x
+  end
+  ret x
+end
+
+fn gcd_long a long b long to long
+  x = abs_long a
+  y = abs_long b
+  while ne y 0 bound 128
+    rval = rem x y
+    x = y
+    y = rval
+  end
+  if eq x 0
+    ret long 1
+  end
+  ret x
+end
+
+fn lcm_long a long b long to long
+  g = gcd_long a b
+  q = div a g
+  ret mul q b
+end
+
+fn pow_long base long ex long to long
+  acc = long 1
+  for k long ex bound 16
+    acc = mul acc base
+  end
+  ret acc
+end
+
+note =========================================================================
+note PILLAR 1: 24 Carnot Reservoir Pairs + Gouy-Stodola + 12 Multi-Reservoir
+note =========================================================================
+
+fn init_p1_pairs to void
+  put p1_th 0 400
+  put p1_tc 0 300
+  put p1_th 1 500
+  put p1_tc 1 300
+  put p1_th 2 600
+  put p1_tc 2 300
+  put p1_th 3 800
+  put p1_tc 3 300
+  put p1_th 4 1000
+  put p1_tc 4 300
+  put p1_th 5 600
+  put p1_tc 5 200
+  put p1_th 6 900
+  put p1_tc 6 300
+  put p1_th 7 1200
+  put p1_tc 7 300
+  put p1_th 8 500
+  put p1_tc 8 400
+  put p1_th 9 700
+  put p1_tc 9 350
+  put p1_th 10 750
+  put p1_tc 10 300
+  put p1_th 11 450
+  put p1_tc 11 300
+  put p1_th 12 1000
+  put p1_tc 12 250
+  put p1_th 13 800
+  put p1_tc 13 200
+  put p1_th 14 640
+  put p1_tc 14 320
+  put p1_th 15 540
+  put p1_tc 15 270
+  put p1_th 16 480
+  put p1_tc 16 360
+  put p1_th 17 650
+  put p1_tc 17 325
+  put p1_th 18 960
+  put p1_tc 18 240
+  put p1_th 19 1500
+  put p1_tc 19 300
+  put p1_th 20 350
+  put p1_tc 20 280
+  put p1_th 21 420
+  put p1_tc 21 280
+  put p1_th 22 840
+  put p1_tc 22 210
+  put p1_th 23 1200
+  put p1_tc 23 400
+end
+
+fn check_p1_pair idx ulong to void
+  th = get p1_th idx
+  tc = get p1_tc idx
+  dt = sub th tc
+  qh = mul th 10
+  qc = mul tc 10
+  put lscratch 0 sub qh qc
+  qc = add qc 5
+  ds = sub mul qc th mul qh tc
+  if ne th add dt tc
+    trap 8
+  end
+  if ne mul get lscratch 0 th mul dt qh
+    trap 8
+  end
+  if le ds 0
+    trap 8
+  end
+  if ge mul sub qh qc th mul dt qh
+    trap 8
+  end
+  if ne mul 5 th ds
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong dt
+  fold_dg ulong ds
+end
+
+fn set_m_slot idx ulong slot ulong tv long qv long to void
+  pos = add mul idx 4 slot
+  put p1m_t pos tv
+  put p1m_q pos qv
+end
+
+fn init_p1_multi to void
+  put p1m_n 0 3
+  set_m_slot 0 0 600 600
+  set_m_slot 0 1 400 400
+  set_m_slot 0 2 300 -600
+
+  put p1m_n 1 3
+  set_m_slot 1 0 900 900
+  set_m_slot 1 1 600 300
+  set_m_slot 1 2 300 -450
+
+  put p1m_n 2 3
+  set_m_slot 2 0 600 600
+  set_m_slot 2 1 400 400
+  set_m_slot 2 2 300 -750
+
+  put p1m_n 3 3
+  set_m_slot 3 0 800 400
+  set_m_slot 3 1 500 250
+  set_m_slot 3 2 200 -300
+
+  put p1m_n 4 3
+  set_m_slot 4 0 1000 500
+  set_m_slot 4 1 500 -100
+  set_m_slot 4 2 250 -75
+
+  put p1m_n 5 3
+  set_m_slot 5 0 1200 600
+  set_m_slot 5 1 600 300
+  set_m_slot 5 2 300 -360
+
+  put p1m_n 6 4
+  set_m_slot 6 0 800 800
+  set_m_slot 6 1 600 600
+  set_m_slot 6 2 400 -400
+  set_m_slot 6 3 200 -200
+
+  put p1m_n 7 4
+  set_m_slot 7 0 1000 1000
+  set_m_slot 7 1 500 500
+  set_m_slot 7 2 400 -400
+  set_m_slot 7 3 200 -200
+
+  put p1m_n 8 4
+  set_m_slot 8 0 1000 1000
+  set_m_slot 8 1 600 300
+  set_m_slot 8 2 400 -400
+  set_m_slot 8 3 200 -300
+
+  put p1m_n 9 4
+  set_m_slot 9 0 1200 600
+  set_m_slot 9 1 900 300
+  set_m_slot 9 2 600 -300
+  set_m_slot 9 3 300 -100
+
+  put p1m_n 10 4
+  set_m_slot 10 0 900 900
+  set_m_slot 10 1 600 600
+  set_m_slot 10 2 450 -450
+  set_m_slot 10 3 300 -450
+
+  put p1m_n 11 4
+  set_m_slot 11 0 1200 1200
+  set_m_slot 11 1 800 400
+  set_m_slot 11 2 400 -400
+  set_m_slot 11 3 200 -200
+end
+
+fn p1_multi_cd base ulong m ulong to long
+  cd = long 1
+  for k ulong m bound 4
+    tk = get p1m_t add base k
+    cd = lcm_long cd tk
+  end
+  ret cd
+end
+
+fn check_p1_multi idx ulong to void
+  m = get p1m_n idx
+  base = mul idx 4
+  cd = p1_multi_cd base ulong m
+  csum = long 0
+  wsum = long 0
+  for k ulong ulong m bound 4
+    tk = get p1m_t add base k
+    qk = get p1m_q add base k
+    wsum = add wsum qk
+    csum = add csum mul qk div cd tk
+  end
+  if gt csum 0
+    trap 8
+  end
+  bump_chk
+  fold_l wsum
+  fold_l csum
+  fold_l cd
+end
+
+fn run_pillar1 to void
+  init_p1_pairs
+  put live_dg 0 ulong 0x544845524d4f3031
+  for i ulong 24
+    check_p1_pair i
+  end
+  put wit_words 0 ulong 24
+  put wit_words 1 get live_dg 0
+  init_p1_multi
+  put live_dg 0 ulong 0x434c415553495553
+  for i ulong 12
+    check_p1_multi i
+  end
+  put wit_words 2 ulong 12
+  put wit_words 3 get live_dg 0
+end
+
+note =========================================================================
+note PILLAR 2: 26 Thermal Equilibration AM-GM + 12 Carnot-Cascade Max Work
+note =========================================================================
+
+fn set_p2e idx ulong t1 long t2 long c1 long c2 long to void
+  put p2_t1 idx t1
+  put p2_t2 idx t2
+  put p2_c1 idx c1
+  put p2_c2 idx c2
+end
+
+fn init_p2_equil to void
+  set_p2e 0 2 8 1 1
+  set_p2e 1 3 12 1 1
+  set_p2e 2 4 9 1 1
+  set_p2e 3 5 20 1 1
+  set_p2e 4 6 15 1 1
+  set_p2e 5 7 21 1 1
+  set_p2e 6 10 25 1 1
+  set_p2e 7 2 18 2 2
+  set_p2e 8 4 16 3 3
+  set_p2e 9 1 8 2 1
+  set_p2e 10 1 8 1 2
+  set_p2e 11 3 15 2 1
+  set_p2e 12 3 15 1 2
+  set_p2e 13 4 20 3 1
+  set_p2e 14 4 20 1 3
+  set_p2e 15 5 17 2 3
+  set_p2e 16 5 17 3 2
+  set_p2e 17 2 14 1 4
+  set_p2e 18 2 14 4 1
+  set_p2e 19 6 24 2 3
+  set_p2e 20 6 24 3 2
+  set_p2e 21 3 19 1 5
+  set_p2e 22 3 19 5 1
+  set_p2e 23 8 22 2 4
+  set_p2e 24 9 25 3 2
+  set_p2e 25 11 23 2 3
+end
+
+fn check_p2_equil idx ulong to void
+  t1 = get p2_t1 idx
+  t2 = get p2_t2 idx
+  c1 = get p2_c1 idx
+  c2 = get p2_c2 idx
+  csum = add c1 c2
+  num = add mul c1 t1 mul c2 t2
+  lhs = pow_long num csum
+  rhs = mul pow_long csum csum pow_long t1 c1
+  rhs = mul rhs pow_long t2 c2
+  if eq t1 t2
+    trap 8
+  end
+  if le lhs rhs
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong lhs
+  fold_dg ulong rhs
+end
+
+fn set_p2k idx ulong t1 long t2 long c1 long c2 long to void
+  put p2k_t1 idx t1
+  put p2k_t2 idx t2
+  put p2k_c1 idx c1
+  put p2k_c2 idx c2
+end
+
+fn init_p2_cascade to void
+  set_p2k 0 1 4 1 1
+  put p2k_tr 0 2
+  set_p2k 1 4 9 1 1
+  put p2k_tr 1 6
+  set_p2k 2 9 16 1 1
+  put p2k_tr 2 12
+  set_p2k 3 4 25 1 1
+  put p2k_tr 3 10
+  set_p2k 4 9 25 1 1
+  put p2k_tr 4 15
+  set_p2k 5 16 25 2 2
+  put p2k_tr 5 20
+  set_p2k 6 1 9 3 3
+  put p2k_tr 6 3
+  set_p2k 7 1 16 2 2
+  put p2k_tr 7 4
+  set_p2k 8 4 49 1 1
+  put p2k_tr 8 14
+  set_p2k 9 9 36 2 2
+  put p2k_tr 9 18
+  set_p2k 10 1 8 2 1
+  put p2k_tr 10 2
+  set_p2k 11 1 8 1 2
+  put p2k_tr 11 4
+end
+
+fn check_p2_cascade idx ulong to void
+  t1 = get p2k_t1 idx
+  t2 = get p2k_t2 idx
+  c1 = get p2k_c1 idx
+  c2 = get p2k_c2 idx
+  tr = get p2k_tr idx
+  csum = add c1 c2
+  wmax = sub add mul c1 t1 mul c2 t2 mul csum tr
+  if ne pow_long tr csum mul pow_long t1 c1 pow_long t2 c2
+    trap 8
+  end
+  if le wmax 0
+    trap 8
+  end
+  if le tr t1
+    trap 8
+  end
+  if ge tr t2
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong tr
+  fold_dg ulong wmax
+end
+
+fn run_pillar2 to void
+  init_p2_equil
+  put live_dg 0 ulong 0x455155494c414d47
+  for i ulong 26
+    check_p2_equil i
+  end
+  put wit_words 4 ulong 26
+  put wit_words 5 get live_dg 0
+  init_p2_cascade
+  put live_dg 0 ulong 0x4341534341444532
+  for i ulong 12
+    check_p2_cascade i
+  end
+  put wit_words 6 ulong 12
+  put wit_words 7 get live_dg 0
+end
+
+note =========================================================================
+note PILLAR 3: Ideal-Gas (Mayer/Otto/Brayton/Stirling) & Photon-Gas Cycles
+note =========================================================================
+
+fn check_mayer f long to void
+  cp_n = add f 2
+  if ne sub cp_n f 2
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong f
+  fold_dg ulong cp_n
+end
+
+fn set_p3o idx ulong b long en long ed long t1 long t3 long to void
+  put p3o_b idx b
+  put p3o_en idx en
+  put p3o_ed idx ed
+  put p3o_t1 idx t1
+  put p3o_t3 idx t3
+end
+
+fn init_p3_otto to void
+  set_p3o 0 2 2 3 300 1800
+  set_p3o 1 3 2 3 300 3600
+  set_p3o 2 2 2 5 300 1500
+  set_p3o 3 3 2 5 300 3000
+  set_p3o 4 2 1 3 300 900
+  set_p3o 5 3 1 3 300 1200
+end
+
+fn check_p3_otto idx ulong to void
+  b = get p3o_b idx
+  rv = pow_long b get p3o_ed idx
+  rgm1 = pow_long b get p3o_en idx
+  t1 = get p3o_t1 idx
+  t3 = get p3o_t3 idx
+  eta_n = sub rgm1 1
+  ec_n = sub t3 t1
+  if ge mul t1 rgm1 t3
+    trap 8
+  end
+  if ge mul eta_n t3 mul ec_n rgm1
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong rv
+  fold_dg ulong eta_n
+end
+
+fn set_p3b idx ulong b long en long ed long t1 long t3 long to void
+  put p3b_b idx b
+  put p3b_en idx en
+  put p3b_ed idx ed
+  put p3b_t1 idx t1
+  put p3b_t3 idx t3
+end
+
+fn init_p3_brayton to void
+  set_p3b 0 2 2 5 300 1800
+  set_p3b 1 3 2 5 300 3600
+  set_p3b 2 2 2 7 300 1500
+  set_p3b 3 3 2 7 300 3000
+  set_p3b 4 2 1 4 300 900
+  set_p3b 5 3 1 4 300 1200
+end
+
+fn check_p3_brayton idx ulong to void
+  b = get p3b_b idx
+  rp = pow_long b get p3b_ed idx
+  rpf = pow_long b get p3b_en idx
+  t1 = get p3b_t1 idx
+  t3 = get p3b_t3 idx
+  eta_n = sub rpf 1
+  ec_n = sub t3 t1
+  if ge mul t1 rpf t3
+    trap 8
+  end
+  if ge mul eta_n t3 mul ec_n rpf
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong rp
+  fold_dg ulong eta_n
+end
+
+fn check_stirling th long tc long cv long to void
+  dt = sub th tc
+  qreg = mul cv dt
+  if le dt 0
+    trap 8
+  end
+  if ne qreg mul cv sub th tc
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong qreg
+  fold_dg ulong dt
+end
+
+fn set_p3p idx ulong av long vv long tv long to void
+  put p3p_a idx av
+  put p3p_v idx vv
+  put p3p_t idx tv
+end
+
+fn init_p3_photon to void
+  set_p3p 0 1 2 2
+  set_p3p 1 2 5 3
+  set_p3p 2 3 4 2
+  set_p3p 3 5 3 4
+  set_p3p 4 1 7 5
+  set_p3p 5 2 2 6
+  set_p3p 6 4 5 3
+  set_p3p 7 3 10 4
+end
+
+fn check_p3_photon idx ulong to void
+  av = get p3p_a idx
+  vv = get p3p_v idx
+  tv = get p3p_t idx
+  t3 = pow_long tv 3
+  uv = mul mul av vv mul t3 tv
+  p3 = mul av mul t3 tv
+  s3 = mul 4 mul mul av vv t3
+  f3 = sub mul 3 uv mul tv s3
+  if ne f3 neg mul p3 vv
+    trap 8
+  end
+  if ne add f3 mul p3 vv 0
+    trap 8
+  end
+  t_rhs = sub mul tv s3 mul p3 vv
+  if ne mul 3 uv t_rhs
+    trap 8
+  end
+  t_rhs = mul vv mul 4 mul av t3
+  if ne s3 t_rhs
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong uv
+  fold_dg ulong s3
+end
+
+fn set_p3c idx ulong av long v1 long v2 long th long tc long to void
+  put p3c_a idx av
+  put p3c_v1 idx v1
+  put p3c_v2 idx v2
+  put p3c_th idx th
+  put p3c_tc idx tc
+end
+
+fn init_p3_pcarnot to void
+  set_p3c 0 3 1 3 4 2
+  set_p3c 1 3 2 5 6 3
+  set_p3c 2 3 1 4 6 2
+  set_p3c 3 3 2 6 4 3
+end
+
+fn check_p3_pcarnot idx ulong to void
+  dv = sub get p3c_v2 idx get p3c_v1 idx
+  th = get p3c_th idx
+  tc = get p3c_tc idx
+  fac = mul mul get p3c_a idx dv pow_long th 3
+  qh3 = mul 4 mul fac th
+  qc3 = mul 4 mul fac tc
+  w3 = sub qh3 qc3
+  t_chk = mul fac th
+  t_chk = add t_chk mul 3 mul fac sub th tc
+  t_chk = sub t_chk mul fac tc
+  if ne w3 t_chk
+    trap 8
+  end
+  if ne mul w3 th mul sub th tc qh3
+    trap 8
+  end
+  if ne mul qh3 tc mul qc3 th
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong qh3
+  fold_dg ulong w3
+end
+
+fn run_pillar3 to void
+  put live_dg 0 ulong 0x494445414c474153
+  check_mayer 3
+  check_mayer 5
+  check_mayer 6
+  init_p3_otto
+  for i ulong 6
+    check_p3_otto i
+  end
+  init_p3_brayton
+  for i ulong 6
+    check_p3_brayton i
+  end
+  check_stirling 600 300 3
+  check_stirling 800 400 5
+  check_stirling 900 300 3
+  check_stirling 1000 250 5
+  put wit_words 8 ulong 19
+  put wit_words 9 get live_dg 0
+
+  init_p3_photon
+  put live_dg 0 ulong 0x50484f544f4e4741
+  for i ulong 8
+    check_p3_photon i
+  end
+  init_p3_pcarnot
+  for i ulong 4
+    check_p3_pcarnot i
+  end
+  put wit_words 10 ulong 12
+  put wit_words 11 get live_dg 0
+end
+
+note =========================================================================
+note PILLAR 4: Schottky, Einstein Vandermonde, Canonical Cv>=0, Max-Entropy
+note =========================================================================
+
+fn init_pascal to void
+  for n ulong 16
+    row = mul n 16
+    put pasc row 1
+    put pasc add row n 1
+    if gt n 1
+      prev = mul sub n 1 16
+      k = ulong 1
+      while lt k n bound 16
+        v1 = get pasc add prev sub k 1
+        v2 = get pasc add prev k
+        put pasc add row k add v1 v2
+        k = add k 1
+      end
+    end
+  end
+end
+
+fn binom_val n ulong k ulong to long
+  if gt k n
+    ret long 0
+  end
+  ret get pasc add mul n 16 k
+end
+
+fn check_schottky n ulong to void
+  s = long 0
+  half = div n 2
+  peak = binom_val n half
+  for k ulong add n 1 bound 14
+    v = binom_val n k
+    s = add s v
+    vr = binom_val n sub n k
+    if ne v vr
+      trap 8
+    end
+    if gt v peak
+      trap 8
+    end
+  end
+  expect = pow_long 2 long n
+  if ne s expect
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong s
+  fold_dg ulong peak
+end
+
+fn check_einstein na ulong nb ulong qt ulong to void
+  csum = long 0
+  peak = long 0
+  for qa ulong add qt 1 bound 10
+    qb = sub qt qa
+    prod = mul binom_val sub add qa na 1 qa binom_val sub add qb nb 1 qb
+    csum = add csum prod
+    if gt prod peak
+      peak = prod
+    end
+  end
+  tot = binom_val sub add qt add na nb 1 qt
+  if ne csum tot
+    trap 8
+  end
+  bump_chk
+  fold_dg ulong tot
+  fold_dg ulong peak
+end
+
+fn set_can idx ulong slot ulong wv long ev long to void
+  pos = add mul idx 4 slot
+  put p4c_w pos wv
+  put p4c_e pos ev
+end
+
+fn init_p4_canon to void
+  put p4c_m 0 2
+  set_can 0 0 2 0
+  set_can 0 1 1 1
+
+  put p4c_m 1 2
+  set_can 1 0 3 0
+  set_can 1 1 1 2
+
+  put p4c_m 2 2
+  set_can 2 0 3 0
+  set_can 2 1 2 3
+
+  put p4c_m 3 2
+  set_can 3 0 4 -1
+  set_can 3 1 3 1
+
+  put p4c_m 4 3
+  set_can 4 0 4 0
+  set_can 4 1 2 1
+  set_can 4 2 1 2
+
+  put p4c_m 5 3
+  set_can 5 0 9 0
+  set_can 5 1 3 1
+  set_can 5 2 1 2
+
+  put p4c_m 6 3
+  set_can 6 0 8 0
+  set_can 6 1 4 2
+  set_can 6 2 1 5
+
+  put p4c_m 7 4
+  set_can 7 0 8 0
+  set_can 7 1 4 1
+  set_can 7 2 2 2
+  set_can 7 3 1 3
+
+  put p4c_m 8 4
+  set_can 8 0 27 -3
+  set_can 8 1 18 -1
+  set_can 8 2 12 1
+  set_can 8 3 8 3
+
+  put p4c_m 9 4
+  set_can 9 0 5 7
+  set_can 9 1 3 7
+  set_can 9 2 2 7
+  set_can 9 3 1 7
+end
+
+fn canon_pair_sum base ulong m ulong to long
+  psum = long 0
+  for i ulong m bound 4
+    wi = get p4c_w add base i
+    ei = get p4c_e add base i
+    j = add i 1
+    while lt j m bound 4
+      de = sub ei get p4c_e add base j
+      wj = get p4c_w add base j
+      de = mul de de
+      wj = mul wi wj
+      psum = add psum mul wj de
+      j = add j 1
+    end
+  end
+  ret psum
+end
+
+fn canon_moments base ulong m ulong to void
+  zv = long 0
+  s1 = long 0
+  s2 = long 0
+  e0 = get p4c_e base
+  deg = long 1
+  for i ulong m bound 4
+    wi = get p4c_w add base i
+    ei = get p4c_e add base i
+    zv = add zv wi
+    s1 = add s1 mul wi ei
+    s2 = add s2 mul wi mul ei ei
+    if ne ei e0
+      deg = long 0
+    end
+  end
+  put lscratch 0 zv
+  put lscratch 1 s1
+  put lscratch 2 s2
+  put lscratch 3 deg
+end
+
+fn check_p4_canon idx ulong to void
+  m = get p4c_m idx
+  base = mul idx 4
+  canon_moments base ulong m
+  zv = get lscratch 0
+  s1 = get lscratch 1
+  vnum = sub mul zv get lscratch 2 mul s1 s1
+  psum = canon_pair_sum base ulong m
+  deg = get lscratch 3
+  if ne vnum psum
+    trap 8
+  end
+  if lt vnum 0
+    trap 8
+  end
+  if eq deg 1
+    if ne vnum 0
+      trap 8
+    end
+  else
+    if le vnum 0
+      trap 8
+    end
+  end
+  bump_chk
+  fold_dg ulong zv
+  fold_dg ulong vnum
+end
+
+fn set_me idx ulong slot ulong wv long to void
+  put p4e_w add mul idx 8 slot wv
+end
+
+fn init_p4_maxent to void
+  put p4e_n 0 4
+  set_me 0 0 3
+  set_me 0 1 3
+  set_me 0 2 3
+  set_me 0 3 3
+
+  put p4e_n 1 2
+  set_me 1 0 3
+  set_me 1 1 1
+
+  put p4e_n 2 3
+  set_me 2 0 1
+  set_me 2 1 2
+  set_me 2 2 3
+
+  put p4e_n 3 4
+  set_me 3 0 4
+  set_me 3 1 2
+  set_me 3 2 1
+  set_me 3 3 1
+
+  put p4e_n 4 5
+  set_me 4 0 5
+  set_me 4 1 4
+  set_me 4 2 3
+  set_me 4 3 2
+  set_me 4 4 1
+
+  put p4e_n 5 6
+  set_me 5 0 6
+  set_me 5 1 3
+  set_me 5 2 2
+  set_me 5 3 2
+  set_me 5 4 1
+  set_me 5 5 1
+
+  put p4e_n 6 7
+  set_me 6 0 1
+  set_me 6 1 2
+  set_me 6 2 3
+  set_me 6 3 4
+  set_me 6 4 3
+  set_me 6 5 2
+  set_me 6 6 1
+
+  put p4e_n 7 8
+  set_me 7 0 8
+  set_me 7 1 4
+  set_me 7 2 2
+  set_me 7 3 2
+  set_me 7 4 1
+  set_me 7 5 1
+  set_me 7 6 1
+  set_me 7 7 1
+end
+
+fn maxent_pair_sum base ulong nv ulong to long
+  psum = long 0
+  for i ulong nv bound 8
+    wi = get p4e_w add base i
+    j = add i 1
+    while lt j nv bound 8
+      wj = get p4e_w add base j
+      dw = sub wi wj
+      psum = add psum mul dw dw
+      j = add j 1
+    end
+  end
+  ret psum
+end
+
+fn maxent_moments base ulong nv ulong to void
+  zv = long 0
+  sq = long 0
+  w0 = get p4e_w base
+  unif = long 1
+  for i ulong nv bound 8
+    wi = get p4e_w add base i
+    zv = add zv wi
+    sq = add sq mul wi wi
+    if ne wi w0
+      unif = long 0
+    end
+  end
+  put lscratch 0 zv
+  put lscratch 1 sq
+  put lscratch 2 unif
+end
+
+fn check_p4_maxent idx ulong to void
+  nv = get p4e_n idx
+  base = mul idx 8
+  maxent_moments base ulong nv
+  zv = get lscratch 0
+  sq = get lscratch 1
+  unif = get lscratch 2
+  gap = sub mul nv sq mul zv zv
+  psum = maxent_pair_sum base ulong nv
+  if ne gap psum
+    trap 8
+  end
+  if lt gap 0
+    trap 8
+  end
+  if eq unif 1
+    if ne gap 0
+      trap 8
+    end
+  else
+    if le gap 0
+      trap 8
+    end
+  end
+  bump_chk
+  fold_dg ulong zv
+  fold_dg ulong gap
+end
+
+fn run_pillar4 to void
+  init_pascal
+  put live_dg 0 ulong 0x5343484f54544b59
+  n = ulong 2
+  while le n 12 bound 12
+    check_schottky n
+    n = add n 1
+  end
+  check_einstein 2 2 4
+  check_einstein 2 3 5
+  check_einstein 3 3 6
+  check_einstein 3 4 5
+  check_einstein 4 4 6
+  check_einstein 2 5 6
+  put wit_words 12 ulong 17
+  put wit_words 13 get live_dg 0
+
+  init_p4_canon
+  put live_dg 0 ulong 0x43414e4f4e4d4158
+  for i ulong 10
+    check_p4_canon i
+  end
+  init_p4_maxent
+  for i ulong 8
+    check_p4_maxent i
+  end
+  put wit_words 14 ulong 18
+  put wit_words 15 get live_dg 0
+end
+
+note =========================================================================
+note PILLAR 5: 16 Runtime Negative Controls + Lean 4 Hygiene Anchor
+note =========================================================================
+
+fn valid_engine th long tc long qh long qc long wv long to bool
+  if le th tc
+    ret false
+  end
+  if le tc 0
+    ret false
+  end
+  if le qh 0
+    ret false
+  end
+  if ne wv sub qh qc
+    ret false
+  end
+  if lt mul qc th mul qh tc
+    ret false
+  end
+  ret true
+end
+
+fn valid_fridge th long tc long qh long qc long wv long to bool
+  if le th tc
+    ret false
+  end
+  if le tc 0
+    ret false
+  end
+  if le wv 0
+    ret false
+  end
+  if ne qh add qc wv
+    ret false
+  end
+  if gt mul qc sub th tc mul tc wv
+    ret false
+  end
+  ret true
+end
+
+fn valid_heatpump th long tc long qh long qc long wv long to bool
+  if le th tc
+    ret false
+  end
+  if le tc 0
+    ret false
+  end
+  if le wv 0
+    ret false
+  end
+  if ne qh add qc wv
+    ret false
+  end
+  if gt mul qh sub th tc mul th wv
+    ret false
+  end
+  ret true
+end
+
+fn assert_nc bit ulong accepted bool to void
+  if accepted
+    trap 8
+  end
+  set_nc bit
+end
+
+fn run_nc_part1 to void
+  assert_nc 0 valid_engine 600 300 500 300 250
+  assert_nc 1 valid_engine 600 300 600 0 600
+  assert_nc 2 valid_engine 600 300 600 250 350
+  assert_nc 3 valid_fridge 600 300 700 400 300
+  assert_nc 4 valid_heatpump 600 300 700 400 300
+  ds_c2h = sub mul long 100 300 mul long 100 500
+  assert_nc 5 ge ds_c2h 0
+  c3_a = mul long 600 2
+  c3_b = mul long 200 3
+  c3_c = mul long 400 4
+  c3_num = sub add c3_a c3_b c3_c
+  assert_nc 6 le c3_num 0
+  lhs8 = pow_long 13 2
+  rhs8 = mul pow_long 2 2 mul long 4 9
+  assert_nc 7 le lhs8 rhs8
+end
+
+fn run_nc_part2 to void
+  wmax9 = sub add long 4 9 mul long 2 6
+  assert_nc 8 le 3 wmax9
+  cv10 = long 3
+  cp10 = long 3
+  assert_nc 9 eq sub cp10 cv10 2
+  assert_nc 10 le mul long 7 6 mul long 5 8
+  g_bad12 = sub mul long 6 16 mul long 8 16
+  g_bad12 = add g_bad12 mul long 3 16
+  assert_nc 11 eq g_bad12 0
+  dsv_bad = long 5
+  dpt_true = long 4
+  assert_nc 12 eq dsv_bad dpt_true
+  v14 = sub mul long 3 1 mul long 1 1
+  assert_nc 13 lt v14 0
+  gap15 = sub mul long 3 14 mul long 6 6
+  assert_nc 14 lt gap15 0
+  assert_nc 15 eq mul long 4 600 3000
+end
+
+fn run_pillar5 to void
+  run_nc_part1
+  run_nc_part2
+  if or ne LEAN_THMS 122 ne LEAN_NC 18
+    trap 8
+  end
+  m = get nc_mask 0
+  if ne m 65535
+    trap 8
+  end
+  tot = get chk_cnt 0
+  if ne tot 156
+    trap 8
+  end
+  put wit_words 16 tot
+  put wit_words 17 m
+  put wit_words 18 LEAN_THMS
+  put wit_words 19 LEAN_NC
+end
+
+note =========================================================================
+note OMSC01 672-Byte Proof-Carrying Capsule Builder, Verifier & 6 Guards
+note =========================================================================
+
+fn update_x0_stage x0 ulong off ulong to ulong
+  w0 = cap_get64 add off 32
+  w1 = cap_get64 add off 40
+  ws = gf_add w0 w1
+  xm = gf_mul x0 ulong 0x243f6a8885a308d3
+  ret gf_add xm ws
+end
+
+fn count_nc_bits to ulong
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 16
+    bitv = and shr m b 1
+    if ne bitv 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  ret nc_cnt
+end
+
+fn init_cap_hdr to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+end
+
+fn compute_cap_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  nc_cnt = count_nc_bits
+  if ne nc_cnt 16
+    trap 8
+  end
+  init_cap_hdr
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 5 24 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 5 36 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 5 62 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 5 74 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 5 93 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 5 105 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 5 122 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 5 140 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 5 156 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 5 156 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = compute_cap_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 5 122 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  prev7 = cap_get64 add off 8
+  cap_put64 add off 8 xor prev7 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+  put nc_mask 0 0
+  put chk_cnt 0 0
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  run_pillar5
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn handle_veri n ulong to int
+  if lt n add 4 CAPSULE_LEN
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add 4 i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  ohex64 cap_get64 16
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri n
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_p5
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

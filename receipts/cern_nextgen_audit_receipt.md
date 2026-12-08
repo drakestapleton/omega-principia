@@ -55,9 +55,10 @@ audit_metadata:
     - DGX Spark Grace (`aarch64`): `d7d8e7251889e69c3fba7c3932b1a2c681bcd13e56ab7843f5945be7e08b461b`
     - Raspberry Pi 5 `hub` (`aarch64`): `d7d8e7251889e69c3fba7c3932b1a2c681bcd13e56ab7843f5945be7e08b461b`
   - **3-Node Bit-Identical 1,184-Byte Sealed Bundle (`672 B capsule || 512 B OMNG569 metrics`):**
-    - MacBook == Spark == Pi 5: `ef61d0edccca0b1ccaa161fbb138478bb9b228aef06c24967505d120cf90d5b7`
-  - **3-Node Bit-Identical Dynamically Emitted LaTeX (`paper/cern_nextgen.tex`):**
-    - MacBook == Spark == Pi 5: `34948ad7d040b410a4fad2f2a63e99dfbce737a0482cd3a1a3df7d71381eff7d`
+    - CPU-only baseline (MacBook == Spark == Pi 5): `ef61d0edccca0b1ccaa161fbb138478bb9b228aef06c24967505d120cf90d5b7`
+    - Companion-hardware re-sealed (`985.406 TFLOP/s` live companion receipt, MacBook == Spark): `54f4c4992e3c416f0bd7d3f035d15084aa63eff0578db7e7de8ded3666e8e98b`
+  - **Bit-Identical Dynamically Emitted LaTeX (`paper/cern_nextgen.tex`):**
+    - MacBook == Spark: `bdea1888a1ae7b8ed9b1640ee630c08231af9d89552256723efc77c28c1d5d11`
 
 ## 3. Fail-Closed Negative Controls & Dynamic Non-Hardcoded Publisher Proof
 

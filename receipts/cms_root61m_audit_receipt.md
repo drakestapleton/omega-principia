@@ -44,21 +44,21 @@ audit_metadata:
 ## 2. 672-Byte `OMSC01` Capsule, 1,312-Byte Dynamic Bundle & 3-Node Bit-Exact Parity
 
 - **`paper/cms_root61m.omp` (`672` bytes):**
-  - `omh08_x0`: `0x06ab2cc561a2f72f`
-  - `root_digest`: `0x1763219b38ebdee0`
+  - `omh08_x0`: `0x3b0bd715c26e9b2b`
+  - `root_digest`: `0x9a94fd30d76d87c3`
   - `S0` Paper #568 domain words: `o_lo=0x6792bdbeb6f00e3d`, `o_hi=0x64450c9dbd517c69`
-  - `OMM61P01` 640-byte dynamic packet digest: `0x4743bcbfa40ac707` (cross-bound into capsule stage `S7`)
+  - `OMM61P01` 640-byte dynamic packet digest: `0x5e7e3c9a9c9216ce` (cross-bound into capsule stage `S7`, paired with live companion hardware receipt `receipts/cms_root61m_gb10_receipt.md`)
   - `omega-inspector verify-capsule paper/cms_root61m.omp`: `rc=0`, `verdict=PASS`
 - **3-Node Bit-Identical SHA-256 (`Darwin/arm64`, Spark `Linux/aarch64`, Pi 5 `Linux/aarch64`):**
   - Apple Silicon MacBook (`a64macos`):
-    - `cms_root61m.omp` (`672 B`): `8f48e24a22a3b8849d464dac7514f6730495599cc433f112dc049664891f6942`
-    - `cms_root61m.bundle` (`1,312 B`): `cd7f26ee3ecff5a5989b6ce14ec8e0a71444a8b1bb23e15e66c3411deb4500fd`
+    - `cms_root61m.omp` (`672 B`): `c19ce6c1beae3d5131eeea225839ce1856f4543d4b18e5c73520d04fdc48781b`
+    - `cms_root61m.bundle` (`1,312 B`): `1378c17680e122e98d5fc10973c9fe8e38c383a0ce76c6a0f147a7eefc924e08`
   - DGX Spark Grace (`aarch64`):
-    - `cms_root61m.omp` (`672 B`): `8f48e24a22a3b8849d464dac7514f6730495599cc433f112dc049664891f6942`
-    - `cms_root61m.bundle` (`1,312 B`): `cd7f26ee3ecff5a5989b6ce14ec8e0a71444a8b1bb23e15e66c3411deb4500fd`
+    - `cms_root61m.omp` (`672 B`): `c19ce6c1beae3d5131eeea225839ce1856f4543d4b18e5c73520d04fdc48781b`
+    - `cms_root61m.bundle` (`1,312 B`): `1378c17680e122e98d5fc10973c9fe8e38c383a0ce76c6a0f147a7eefc924e08`
   - Raspberry Pi 5 `hub` (`aarch64`):
-    - `cms_root61m.omp` (`672 B`): `8f48e24a22a3b8849d464dac7514f6730495599cc433f112dc049664891f6942`
-    - `cms_root61m.bundle` (`1,312 B`): `cd7f26ee3ecff5a5989b6ce14ec8e0a71444a8b1bb23e15e66c3411deb4500fd`
+    - `cms_root61m.omp` (`672 B`): `c19ce6c1beae3d5131eeea225839ce1856f4543d4b18e5c73520d04fdc48781b`
+    - `cms_root61m.bundle` (`1,312 B`): `1378c17680e122e98d5fc10973c9fe8e38c383a0ce76c6a0f147a7eefc924e08`
 - **Fail-Closed Negative Controls & Dynamic Non-Hardcoding Proof (`gate_cms_root61m.sh`):**
   - `omsci_core VERI`: rejects `tamper192.omp`, `trunc671.omp`, `trail673.omp`, `trail720.omp`, and empty stdin with `rc=61`.
   - `omega-inspector verify-capsule`: accepts intact `cms_root61m.omp` (`rc=0`), rejects `tamper192.omp`, `trunc671.omp`, and `trail673.omp` with `rc=61`.

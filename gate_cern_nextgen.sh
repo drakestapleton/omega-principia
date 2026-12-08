@@ -100,6 +100,18 @@ fi
 cat "$CAP" "$WORK/metrics.bin" > "$WORK/bundle_cat.omb"
 cmp -s "$WORK/bundle1.omb" "$WORK/bundle_cat.omb"
 BUNDLE="$WORK/bundle1.omb"
+if [ -f "$ROOT/receipts/cern_nextgen_gb10_receipt.md" ] && grep -Fq "verdict: FULL_WORKLOAD_GPU_PASS" "$ROOT/receipts/cern_nextgen_gb10_receipt.md"; then
+  GB_PEAK="$(sed -nE 's/.*peak_sm121_tflops=([0-9]+)\.([0-9]+).*/\1\2/p' "$ROOT/receipts/cern_nextgen_gb10_receipt.md" | head -n 1)"
+  GB_MED="$(sed -nE 's/.*iters=8192 .*med_tf=([0-9]+)\.([0-9]+).*/\1\2/p' "$ROOT/receipts/cern_nextgen_gb10_receipt.md" | head -n 1)"
+  GB_TOT="$(sed -nE 's/.*total_tflops_executed=([0-9]+)\.([0-9]+).*/\1\2/p' "$ROOT/receipts/cern_nextgen_gb10_receipt.md" | head -n 1)"
+  GB_XID="$(sed -nE 's/.*xid_delta: ([0-9]+).*/\1/p' "$ROOT/receipts/cern_nextgen_gb10_receipt.md" | head -n 1)"
+  "$ROOT/build/omsci_cern_nextgen_detectors" --bundle-gb10 "$GB_PEAK" "$GB_MED" "$GB_TOT" "$GB_XID" > "$WORK/bundle_gb10_1.omb"
+  "$ROOT/build/omsci_cern_nextgen_detectors" --bundle-gb10 "$GB_PEAK" "$GB_MED" "$GB_TOT" "$GB_XID" > "$WORK/bundle_gb10_2.omb"
+  cmp -s "$WORK/bundle_gb10_1.omb" "$WORK/bundle_gb10_2.omb"
+  dd if="$WORK/bundle_gb10_1.omb" of="$WORK/cap_gb10.omp" bs=1 count=672 2>/dev/null
+  cmp -s "$CAP" "$WORK/cap_gb10.omp"
+  BUNDLE="$WORK/bundle_gb10_1.omb"
+fi
 echo "  capsule_and_bundle_rebuild PASS (cap=672 B sha256=$(hash_file "$CAP"), bundle=1184 B)"
 
 echo "[3/8] Verifying exact-length fail-closed capsule & bundle negative controls (core + publisher)..."

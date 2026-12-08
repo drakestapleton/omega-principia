@@ -606,7 +606,8 @@ $ROOT/paper/su3_sub18_clique24_cb4_uv.omp
 $ROOT/paper/su3_centered_schur_ir_opnorm.omp
 $ROOT/paper/lhc_v2_digital_twin.omp
 $ROOT/paper/cms_root61m.omp
-$ROOT/paper/cern_nextgen.omp"
+$ROOT/paper/cern_nextgen.omp
+$ROOT/paper/su3_sub17_quartic_chain_fiber_uv.omp"
 
 ensure_library_gen
 

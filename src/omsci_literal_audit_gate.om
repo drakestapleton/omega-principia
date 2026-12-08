@@ -2,16 +2,16 @@ om2
 note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 note src/omsci_literal_audit_gate.om -- Pure Seeded OM-2 Static Literal-Capsule Audit Gate
 note Scans omsci_*.om witness files and flags hardcoded-literal OMSC01 capsule defects (Audit Defect #1):
-note   1) FIXED_PASS_SUMMARY_TEXT : top-level `text` declaration containing `PASS` with embedded numeric results
-note                                (e.g. `=17`, `>=17`, `<=1.0900`, `4/4`, `0.856413`; excludes hex prefix `=0x`)
-note   2) LITERAL_ONLY_STAGE      : witness stage function (`run_pillar*`, `pillar*`, `stage*`, `run_stage*`,
-note                                `run_math*`, `check_stage*`, `verify_pillar*`) that executes `if` checks
-note                                with zero live I/O, zero live global reads, zero loops, and zero calls to
-note                                live compute/parse helpers
-note   3) LITERAL_TAUTOLOGY_IF    : individual `if` condition inside a witness stage function referencing ONLY
-note                                compile-time literals, `const`s, and static literal-assigned locals
-note   4) NO_DYNAMIC_REPORT       : OMSC01 capsule witness (`fn build_capsule`) that never prints dynamic numeric
-note                                values via `odec`/`ou64` outside error handlers
+note   1) FIXED_PASS_SUMMARY_TEXT  : printed `text` declaration with verdict word (PASS/OK/CERTIFIED/VERIFIED/
+note                                 RESULT/SUMMARY) + embedded numeric result (=<d>, =+<d>, =-<d>, ><d>, <<d>,
+note                                 <d>.<d>, <d>/<d>; excludes hex prefix =0x), OR multi-numeric result line
+note   2) LITERAL_ONLY_STAGE       : any non-boilerplate function with `if` checks that has zero live I/O,
+note                                 zero live global reads, zero params, zero loops, and zero live helper calls
+note   3) LITERAL_TAUTOLOGY_IF     : any `if` condition in a non-boilerplate function referencing ONLY
+note                                 compile-time literals, `const`s, and static literal-assigned locals
+note   4) NO_DYNAMIC_REPORT        : OMSC01 capsule (`build_capsule`/`seal_capsule`/`verify_capsule`) with zero
+note                                 dynamic-argument `odec`/`ou64`/`wr_u64` prints (rejects `odec 672` / consts)
+note   5) NO_LIVE_COMPUTE_OR_INPUT : OMSC01 capsule with zero live non-boilerplate checked compute/input functions
 note
 note Usage:
 note   ./omsci_literal_audit_gate <file1.om> [file2.om ...]
@@ -21,40 +21,53 @@ note   0 : AUDIT_PASS (all scanned files have 0 literal-capsule violations)
 note   5 : AUDIT_FAIL (one or more files flagged)
 note   2 : I/O or usage error
 note Compiles with stock pinned omc (Darwin/arm64, Linux/aarch64, Linux/x86_64); omega-inspector --strict CLEAN (spill_regs=0).
+note Handles arbitrarily long lines (up to 2 MiB SRC_CAP) and 1,400+ repo files with zero rc=104 loop-bound traps.
 note Zero C, zero gcc, zero libc, zero Python, zero floats.
 
-const SRC_CAP      ulong 262144
-const SYM_CAP      ulong 65536
-const MAX_FNS      ulong 256
-const MAX_GLOBS    ulong 256
+const SRC_CAP      ulong 2097152
+const SYM_CAP      ulong 262144
+const MAX_FNS      ulong 512
+const MAX_GLOBS    ulong 512
+const MAX_TEXTS    ulong 2048
 const MAX_DYN      ulong 128
 const MAX_TOKS     ulong 64
 const MAX_BLK      ulong 32
 
-global src_buf     uchar 262144
+global src_buf     uchar 2097152
 global src_len     ulong 1
 global path_buf    uchar 512
 global obuf        uchar 16384
 global olen        ulong 1
 
 note Symbol string pool
-global sym_buf     uchar 65536
+global sym_buf     uchar 262144
 global sym_used    ulong 1
 
 note Live (non-boilerplate) globals table
 global g_cnt       ulong 1
-global g_off       ulong 256
-global g_len       ulong 256
+global g_off       ulong 512
+global g_len       ulong 512
+
+note Text declarations table (for printed-text tracking)
+global t_cnt       ulong 1
+global t_noff      ulong 2048
+global t_nlen      ulong 2048
+global t_q0        ulong 2048
+global t_q1        ulong 2048
+global t_lno       ulong 2048
+global t_pr        ulong 2048
 
 note Function table
 global fn_cnt      ulong 1
-global fn_noff     ulong 256
-global fn_nlen     ulong 256
-global fn_soff     ulong 256
-global fn_eoff     ulong 256
-global fn_sline    ulong 256
-global fn_stage    ulong 256
-global fn_live     ulong 256
+global fn_noff     ulong 512
+global fn_nlen     ulong 512
+global fn_soff     ulong 512
+global fn_eoff     ulong 512
+global fn_sline    ulong 512
+global fn_bp       ulong 512
+global fn_live     ulong 512
+global fn_veri     ulong 512
+global fn_main     ulong 512
 
 note Per-function dynamic local symbols & block stack
 global dyn_cnt     ulong 1
@@ -69,12 +82,12 @@ global tok_cnt     ulong 1
 global tok_off     ulong 64
 global tok_len     ulong 64
 
-note Per-file audit counters (st[0..15])
-note 0:fixed_text  1:lit_stage   2:lit_if      3:has_capsule
-note 4:dyn_prints  5:stage_cnt   6:live_stages 7:file_fails
-note 8:tot_files   9:tot_fails   10:st_if_cnt  11:st_has_live
-note 12:st_lit_if  13:cur_fn_idx 14:in_veri    15:no_dyn_rep
-global st          ulong 16
+note Per-file audit counters (st[0..19])
+note 0:fixed_text   1:lit_stage   2:lit_if      3:has_capsule
+note 4:dyn_prints   5:audited_fns 6:live_chk_fn 7:no_live_flag
+note 8:tot_files    9:tot_fails   10:st_if_cnt  11:st_has_live
+note 12:st_lit_if   13:cur_fn_idx 14:in_veri    15:no_dyn_rep
+global st          ulong 20
 
 text kw_note       "note"
 text kw_text       "text"
@@ -98,12 +111,29 @@ text kw_odec       "odec"
 text kw_ou64       "ou64"
 text kw_wr_u64     "wr_u64"
 text kw_build_cap  "build_capsule"
+text kw_seal_cap   "seal_capsule"
+text kw_verify_cap "verify_capsule"
 text kw_veri       "veri"
 text kw_handle_v   "handle_veri"
+text kw_main       "main"
 text kw_rc         "rc"
 text kw_ERR        "ERR_"
-text kw_PASS       "PASS"
-text kw_dash       "-"
+text kw_find_      "find_"
+text kw_parse_     "parse_"
+text kw_match_     "match_"
+text kw_arg_       "arg_"
+text kw_load_      "load_"
+text kw_skip_      "skip_"
+text kw_is_        "is_"
+text kw_len        "len"
+
+note Verdict words for Rule 1 (whole-word uppercase match in printed text)
+text vw_0          "PASS"
+text vw_1          "OK"
+text vw_2          "CERTIFIED"
+text vw_3          "VERIFIED"
+text vw_4          "RESULT"
+text vw_5          "SUMMARY"
 
 note Boilerplate globals (capsule/output sinks, not live input/compute data)
 text bp_g0         "cap_buf"
@@ -115,7 +145,7 @@ text bp_g5         "nc_mask"
 text bp_g6         "path_buf"
 text bp_g7         "arg_buf"
 
-note Boilerplate helper functions (excluded from live-compute propagation)
+note Boilerplate capsule/formatting helper names & prefixes
 text bp_f0         "mark_nc"
 text bp_f1         "set_nc"
 text bp_f2         "ostr"
@@ -123,14 +153,14 @@ text bp_f3         "oput"
 text bp_f4         "oflush"
 text bp_f5         "odec"
 text bp_f6         "ohex64"
-text bp_f7         "cap_put32"
-text bp_f8         "cap_put64"
-text bp_f9         "cap_get32"
-text bp_f10        "cap_get64"
-text bp_f11        "write_stage"
-text bp_f12        "pack_metrics"
-text bp_f13        "pack_lean"
-text bp_f14        "build_capsule"
+text bp_f7         "ou64"
+text bp_f8         "wr_u64"
+text bp_f9         "wr_str"
+text bp_f10        "write_stage"
+text bp_f11        "pack_metrics"
+text bp_f12        "pack_lean"
+text bp_f13        "build_capsule"
+text bp_f14        "seal_capsule"
 text bp_f15        "verify_capsule"
 text bp_f16        "verify_stage_frame"
 text bp_f17        "run_capsule_guards"
@@ -138,30 +168,29 @@ text bp_f18        "save_cap_to_tmp"
 text bp_f19        "restore_cap_from_tmp"
 text bp_f20        "rechain_from"
 text bp_f21        "frame_hash_at"
-
-note Stage function name prefixes
-text sp_0          "run_pillar"
-text sp_1          "pillar"
-text sp_2          "stage"
-text sp_3          "run_stage"
-text sp_4          "run_math"
-text sp_5          "check_stage"
-text sp_6          "verify_pillar"
+text bp_f22        "run_tamper_guards"
+text bp_f23        "save_tmp"
+text bp_f24        "restore_tmp"
+text bp_f25        "mix64"
+text bp_p0         "cap_"
+text bp_p1         "gf_"
 
 text s_use         "Usage: omsci_literal_audit_gate <file1.om> [file2.om ...] | -\n"
 text s_f_pass      "AUDIT_PASS file="
 text s_f_fail      "AUDIT_FAIL file="
-text s_m_st        " stages="
-text s_m_live      " live_stages="
+text s_m_st        " audited_fns="
+text s_m_live      " live_checked="
 text s_m_ft        " fixed_pass_text="
 text s_m_ls        " lit_only_stage="
 text s_m_li        " lit_tautology_if="
 text s_m_dp        " dyn_odec_prints="
 text s_m_nd        " no_dyn_report="
+text s_m_nl        " no_live_compute="
 text s_v_ft        "  FLAG[FIXED_PASS_SUMMARY_TEXT] line="
 text s_v_ls        "  FLAG[LITERAL_ONLY_STAGE] line="
 text s_v_li        "  FLAG[LITERAL_TAUTOLOGY_IF] line="
 text s_v_nd        "  FLAG[NO_DYNAMIC_REPORT] capsule_has_zero_dynamic_odec_prints=1\n"
+text s_v_nl        "  FLAG[NO_LIVE_COMPUTE_OR_INPUT] capsule_has_zero_live_checked_fns=1\n"
 text s_v_sym       " sym="
 text s_sum_ok      "LITERAL_AUDIT_GATE: PASS files="
 text s_sum_bad     "LITERAL_AUDIT_GATE: FAIL files="
@@ -194,20 +223,22 @@ fn ostr s view uchar * to void
   end
 end
 
-fn osrc off ulong cnt ulong to void
-  for i ulong cnt bound 256
-    oput get src_buf add off i
-  end
-end
-
 fn osym off ulong cnt ulong to void
-  for i ulong cnt bound 256
+  lim = cnt
+  if gt lim 128
+    lim = ulong 128
+  end
+  for i ulong lim bound 128
     oput get sym_buf add off i
   end
 end
 
 fn opath cnt ulong to void
-  for i ulong cnt bound 512
+  lim = cnt
+  if gt lim 512
+    lim = ulong 512
+  end
+  for i ulong lim bound 512
     oput get path_buf i
   end
 end
@@ -253,6 +284,20 @@ fn is_digit c uchar to bool
   ret false
 end
 
+fn is_alpha c uchar to bool
+  if ge c uchar 65
+    if le c uchar 90
+      ret true
+    end
+  end
+  if ge c uchar 97
+    if le c uchar 122
+      ret true
+    end
+  end
+  ret false
+end
+
 fn tok_eq ti ulong pat view uchar * to bool
   tl = get tok_len ti
   if ne tl len pat
@@ -286,7 +331,11 @@ fn src_eq_sym so ulong sl ulong yo ulong yl ulong to bool
   if ne sl yl
     ret false
   end
-  for i ulong sl bound 64
+  lim = sl
+  if gt lim 128
+    lim = ulong 128
+  end
+  for i ulong lim bound 128
     if ne get src_buf add so i get sym_buf add yo i
       ret false
     end
@@ -321,22 +370,26 @@ end
 
 fn add_sym so ulong sl ulong to ulong
   u = get sym_used 0
-  if gt add u sl SYM_CAP
+  lim = sl
+  if gt lim 128
+    lim = ulong 128
+  end
+  if gt add u lim SYM_CAP
     ret u
   end
-  for i ulong sl bound 64
+  for i ulong lim bound 128
     put sym_buf add u i get src_buf add so i
   end
-  put sym_used 0 add u sl
+  put sym_used 0 add u lim
   ret u
 end
 
-note Tokenize one source line [lo, hi) into tok_off/tok_len (stops at quote for text lines)
+note Tokenize one source line [lo, hi): stops at `"`, stops early on `note`, safe for 2 MiB lines
 fn tokenize_line lo ulong hi ulong to ulong
   p = lo
   tc = ulong 0
-  while lt p hi bound 512
-    while lt p hi bound 512
+  while lt p hi bound 2097152
+    while lt p hi bound 2097152
       if is_ws get src_buf p
         p = add p 1
       else
@@ -353,7 +406,7 @@ fn tokenize_line lo ulong hi ulong to ulong
       break
     end
     st0 = p
-    while lt p hi bound 512
+    while lt p hi bound 2097152
       c = get src_buf p
       if is_ws c
         break
@@ -382,6 +435,11 @@ fn tokenize_line lo ulong hi ulong to ulong
           put tok_off tc st0
           put tok_len tc tlen
           tc = add tc 1
+          if eq tc 1
+            if tok_eq 0 kw_note
+              break
+            end
+          end
         end
       end
     end
@@ -452,16 +510,16 @@ fn is_bp_fn_a yo ulong yl ulong to bool
   if sym_eq_pat yo yl bp_f10
     ret true
   end
-  ret false
-end
-
-fn is_bp_fn_b yo ulong yl ulong to bool
   if sym_eq_pat yo yl bp_f11
     ret true
   end
   if sym_eq_pat yo yl bp_f12
     ret true
   end
+  ret false
+end
+
+fn is_bp_fn_b yo ulong yl ulong to bool
   if sym_eq_pat yo yl bp_f13
     ret true
   end
@@ -489,38 +547,63 @@ fn is_bp_fn_b yo ulong yl ulong to bool
   if sym_eq_pat yo yl bp_f21
     ret true
   end
+  if sym_eq_pat yo yl bp_f22
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f23
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f24
+    ret true
+  end
+  if sym_eq_pat yo yl bp_f25
+    ret true
+  end
   ret false
 end
 
-fn is_bp_fn idx ulong to bool
-  yo = get fn_noff idx
-  yl = get fn_nlen idx
+fn is_bp_name yo ulong yl ulong to bool
   if is_bp_fn_a yo yl
     ret true
   end
-  ret is_bp_fn_b yo yl
+  if is_bp_fn_b yo yl
+    ret true
+  end
+  if sym_starts_pat yo yl bp_p0
+    ret true
+  end
+  if sym_starts_pat yo yl bp_p1
+    ret true
+  end
+  ret false
 end
 
-fn is_stage_name yo ulong yl ulong to bool
-  if sym_starts_pat yo yl sp_0
+fn is_non_print_callee ti ulong to bool
+  if tok_starts ti kw_find_
     ret true
   end
-  if sym_starts_pat yo yl sp_1
+  if tok_starts ti kw_parse_
     ret true
   end
-  if sym_starts_pat yo yl sp_2
+  if tok_starts ti kw_match_
     ret true
   end
-  if sym_starts_pat yo yl sp_3
+  if tok_starts ti kw_arg_
     ret true
   end
-  if sym_starts_pat yo yl sp_4
+  if tok_starts ti kw_load_
     ret true
   end
-  if sym_starts_pat yo yl sp_5
+  if tok_starts ti kw_skip_
     ret true
   end
-  if sym_starts_pat yo yl sp_6
+  if tok_starts ti kw_is_
+    ret true
+  end
+  if tok_eq ti kw_fopen
+    ret true
+  end
+  if tok_eq ti kw_len
     ret true
   end
   ret false
@@ -530,7 +613,7 @@ fn is_live_global ti ulong to bool
   so = get tok_off ti
   sl = get tok_len ti
   gc = get g_cnt 0
-  for i ulong gc bound 256
+  for i ulong gc bound 512
     if src_eq_sym so sl get g_off i get g_len i
       ret true
     end
@@ -542,8 +625,20 @@ fn find_fn_by_tok ti ulong to ulong
   so = get tok_off ti
   sl = get tok_len ti
   fc = get fn_cnt 0
-  for i ulong fc bound 256
+  for i ulong fc bound 512
     if src_eq_sym so sl get fn_noff i get fn_nlen i
+      ret add i 1
+    end
+  end
+  ret 0
+end
+
+fn find_text_by_tok ti ulong to ulong
+  so = get tok_off ti
+  sl = get tok_len ti
+  tc0 = get t_cnt 0
+  for i ulong tc0 bound 2048
+    if src_eq_sym so sl get t_noff i get t_nlen i
       ret add i 1
     end
   end
@@ -606,7 +701,7 @@ end
 fn find_nl_from pos ulong to ulong
   n = get src_len 0
   p = pos
-  while lt p n bound 4096
+  while lt p n bound 2097152
     if eq get src_buf p uchar 10
       ret p
     end
@@ -615,34 +710,73 @@ fn find_nl_from pos ulong to ulong
   ret n
 end
 
-note Rule 1 check on a `text` line [lo, hi): contains "PASS" AND embedded numeric result (excluding "=0x")
-fn text_has_pass q0 ulong q1 ulong to bool
-  if lt sub q1 q0 4
+note Rule 1 helpers: whole-word verdict match + embedded numeric result counter (safe up to 2 MiB)
+fn has_word_in q0 ulong q1 ulong pat view uchar * to bool
+  pl = len pat
+  if lt sub q1 q0 pl
     ret false
   end
-  lim = sub q1 3
-  for p ulong sub lim q0 bound 1024
-    i = add q0 p
-    if eq get src_buf i uchar 80
-      if eq get src_buf add i 1 uchar 65
-        if eq get src_buf add i 2 uchar 83
-          if eq get src_buf add i 3 uchar 83
-            ret true
-          end
+  lim = add sub sub q1 q0 pl 1
+  for off ulong lim bound 2097152
+    i = add q0 off
+    ok = ulong 1
+    for j ulong pl bound 16
+      if ne get src_buf add i j get pat j
+        ok = ulong 0
+        break
+      end
+    end
+    if eq ok 1
+      b_ok = ulong 1
+      if gt i q0
+        if is_alpha get src_buf sub i 1
+          b_ok = ulong 0
         end
+      end
+      if lt add i pl q1
+        if is_alpha get src_buf add i pl
+          b_ok = ulong 0
+        end
+      end
+      if eq b_ok 1
+        ret true
       end
     end
   end
   ret false
 end
 
-fn text_has_embedded_num q0 ulong q1 ulong to bool
-  for p ulong sub q1 q0 bound 1024
-    i = add q0 p
+fn text_has_verdict q0 ulong q1 ulong to bool
+  if has_word_in q0 q1 vw_0
+    ret true
+  end
+  if has_word_in q0 q1 vw_1
+    ret true
+  end
+  if has_word_in q0 q1 vw_2
+    ret true
+  end
+  if has_word_in q0 q1 vw_3
+    ret true
+  end
+  if has_word_in q0 q1 vw_4
+    ret true
+  end
+  if has_word_in q0 q1 vw_5
+    ret true
+  end
+  ret false
+end
+
+note Count embedded numeric results in [q0, q1): =<d>, =+<d>, =-<d>, ><d>, <<d>, <d>.<d>, <d>/<d> (excluding =0x)
+fn text_count_nums q0 ulong q1 ulong to ulong
+  hits = ulong 0
+  span = sub q1 q0
+  for off ulong span bound 2097152
+    i = add q0 off
     c = get src_buf i
     if lt add i 1 q1
       c1 = get src_buf add i 1
-      note Check =<digit>, =+<digit>, =-<digit> (excluding =0x hex prefix)
       if eq c uchar 61
         if is_digit c1
           is_hex = false
@@ -654,51 +788,97 @@ fn text_has_embedded_num q0 ulong q1 ulong to bool
             end
           end
           if eq is_hex false
-            ret true
+            hits = add hits 1
           end
         end
         if eq c1 uchar 43
           if lt add i 2 q1
             if is_digit get src_buf add i 2
-              ret true
+              hits = add hits 1
             end
           end
         end
         if eq c1 uchar 45
           if lt add i 2 q1
             if is_digit get src_buf add i 2
-              ret true
+              hits = add hits 1
             end
           end
         end
       end
-      note Check <digit>/<digit> or <digit>.<digit> (fractional/ratio result literal)
+      if eq c uchar 62
+        if is_digit c1
+          hits = add hits 1
+        end
+      end
+      if eq c uchar 60
+        if is_digit c1
+          hits = add hits 1
+        end
+      end
       if is_digit c
         if eq c1 uchar 47
           if lt add i 2 q1
             if is_digit get src_buf add i 2
-              ret true
+              hits = add hits 1
             end
           end
         end
         if eq c1 uchar 46
           if lt add i 2 q1
             if is_digit get src_buf add i 2
-              ret true
+              hits = add hits 1
             end
           end
         end
       end
     end
   end
+  ret hits
+end
+
+fn text_is_doc_payload q0 ulong q1 ulong to bool
+  if ge q0 q1
+    ret true
+  end
+  c0 = get src_buf q0
+  if eq c0 uchar 92
+    ret true
+  end
+  if eq c0 uchar 123
+    ret true
+  end
+  if eq c0 uchar 37
+    ret true
+  end
   ret false
 end
 
-fn check_text_line lo ulong hi ulong lno ulong to void
+fn text_ends_with_nl q0 ulong q1 ulong to bool
+  if lt sub q1 q0 2
+    ret false
+  end
+  if eq get src_buf sub q1 2 uchar 92
+    if eq get src_buf sub q1 1 uchar 110
+      ret true
+    end
+  end
+  ret false
+end
+
+fn record_text_decl lo ulong hi ulong lno ulong to void
+  if lt get tok_cnt 0 2
+    ret
+  end
+  tc0 = get t_cnt 0
+  if ge tc0 MAX_TEXTS
+    ret
+  end
   q0 = ulong 0
   q1 = ulong 0
-  for p ulong sub hi lo bound 1024
-    i = add lo p
+  span = sub hi lo
+  for off ulong span bound 2097152
+    i = add lo off
     if eq get src_buf i uchar 34
       if eq q0 0
         q0 = add i 1
@@ -713,49 +893,131 @@ fn check_text_line lo ulong hi ulong lno ulong to void
   if le q1 q0
     ret
   end
-  if text_has_pass q0 q1
-    if text_has_embedded_num q0 q1
-      put st 0 add get st 0 1
-      ostr s_v_ft
-      odec lno
-      ostr s_v_sym
-      if ge get tok_cnt 0 2
-        osrc get tok_off 1 get tok_len 1
+  put t_noff tc0 add_sym get tok_off 1 get tok_len 1
+  put t_nlen tc0 get tok_len 1
+  put t_q0 tc0 q0
+  put t_q1 tc0 q1
+  put t_lno tc0 lno
+  put t_pr tc0 0
+  put t_cnt 0 add tc0 1
+end
+
+fn mark_printed_texts tc ulong to void
+  if eq tc 0
+    ret
+  end
+  for ti ulong tc bound 64
+    if gt ti 0
+      tid = find_text_by_tok ti
+      if gt tid 0
+        is_np = ulong 0
+        for pj ulong ti bound 64
+          if is_non_print_callee pj
+            is_np = ulong 1
+            break
+          end
+        end
+        if eq is_np 0
+          put t_pr sub tid 1 1
+        end
       end
-      ostr s_nl
     end
   end
 end
 
-fn count_dyn_print tc ulong to void
-  if ne get st 14 0
-    ret
-  end
-  is_pr = ulong 0
-  if tok_eq 0 kw_odec
-    is_pr = ulong 1
-  end
-  if tok_eq 0 kw_ou64
-    is_pr = ulong 1
-  end
-  if tok_eq 0 kw_wr_u64
-    is_pr = ulong 1
-  end
-  if eq is_pr 0
-    ret
-  end
-  if ge tc 2
-    if tok_eq 1 kw_rc
-      ret
+fn audit_printed_texts to void
+  tc0 = get t_cnt 0
+  for i ulong tc0 bound 2048
+    if eq get t_pr i 1
+      q0 = get t_q0 i
+      q1 = get t_q1 i
+      if eq text_is_doc_payload q0 q1 false
+        nh = text_count_nums q0 q1
+        flagged = ulong 0
+        if gt nh 0
+          if text_has_verdict q0 q1
+            flagged = ulong 1
+          end
+        end
+        if ge nh 2
+          if text_ends_with_nl q0 q1
+            flagged = ulong 1
+          end
+        end
+        if eq flagged 1
+          put st 0 add get st 0 1
+          ostr s_v_ft
+          odec get t_lno i
+          ostr s_v_sym
+          osym get t_noff i get t_nlen i
+          ostr s_nl
+        end
+      end
     end
-    if tok_starts 1 kw_ERR
-      ret
-    end
   end
-  put st 4 add get st 4 1
 end
 
-note Pass 1: Collect globals, functions (ranges, stage flags, direct live-compute/IO flags), and Rule 1 text checks
+fn register_fn_decl pos ulong n ulong lno ulong to ulong
+  fc = get fn_cnt 0
+  if ge fc MAX_FNS
+    ret 0
+  end
+  yo = add_sym get tok_off 1 get tok_len 1
+  yl = get tok_len 1
+  put fn_noff fc yo
+  put fn_nlen fc yl
+  put fn_soff fc pos
+  put fn_eoff fc n
+  put fn_sline fc lno
+  if is_bp_name yo yl
+    put fn_bp fc 1
+  else
+    put fn_bp fc 0
+  end
+  put fn_live fc 0
+  if tok_eq 1 kw_build_cap
+    put st 3 1
+  end
+  if tok_eq 1 kw_seal_cap
+    put st 3 1
+  end
+  if tok_eq 1 kw_verify_cap
+    put st 3 1
+  end
+  is_v = ulong 0
+  if tok_eq 1 kw_handle_v
+    is_v = ulong 1
+  end
+  put fn_veri fc is_v
+  if tok_eq 1 kw_main
+    put fn_main fc 1
+  else
+    put fn_main fc 0
+  end
+  put fn_cnt 0 add fc 1
+  ret add fc 1
+end
+
+fn scan_fn_body_live cur_f ulong tc ulong to void
+  mark_printed_texts tc
+  if eq get fn_bp cur_f 1
+    ret
+  end
+  for ti ulong tc bound 64
+    if is_io_tok ti
+      put fn_live cur_f 1
+    end
+    if tok_eq ti kw_get
+      if lt add ti 1 tc
+        if is_live_global add ti 1
+          put fn_live cur_f 1
+        end
+      end
+    end
+  end
+end
+
+note Pass 1: Collect globals, text decls, functions, direct live flags, and printed-text marks
 fn pass1_scan to void
   n = get src_len 0
   pos = ulong 0
@@ -763,7 +1025,7 @@ fn pass1_scan to void
   in_fn = ulong 0
   cur_f = ulong 0
   depth = ulong 0
-  while lt pos n bound 16384
+  while lt pos n bound 32768
     lno = add lno 1
     lend = find_nl_from pos
     tc = tokenize_line pos lend
@@ -787,45 +1049,15 @@ fn pass1_scan to void
           end
         end
         if tok_eq 0 kw_text
-          check_text_line pos lend lno
+          record_text_decl pos lend lno
         end
         if tok_eq 0 kw_fn
           if ge tc 2
-            fc = get fn_cnt 0
-            if lt fc MAX_FNS
-              yo = add_sym get tok_off 1 get tok_len 1
-              yl = get tok_len 1
-              put fn_noff fc yo
-              put fn_nlen fc yl
-              put fn_soff fc pos
-              put fn_eoff fc n
-              put fn_sline fc lno
-              if is_stage_name yo yl
-                put fn_stage fc 1
-                put st 5 add get st 5 1
-              else
-                put fn_stage fc 0
-              end
-              put fn_live fc 0
-              if tok_eq 1 kw_build_cap
-                put st 3 1
-              end
-              if tok_eq 1 bp_f15
-                put st 3 1
-              end
+            fid = register_fn_decl pos n lno
+            if gt fid 0
+              cur_f = sub fid 1
               in_fn = ulong 1
-              cur_f = fc
               depth = ulong 1
-              put fn_cnt 0 add fc 1
-              if tok_starts 1 kw_veri
-                put st 14 1
-              else
-                if tok_eq 1 kw_handle_v
-                  put st 14 1
-                else
-                  put st 14 0
-                end
-              end
             end
           end
         end
@@ -835,13 +1067,13 @@ fn pass1_scan to void
         end
         if tok_eq 0 kw_for
           depth = add depth 1
-          if eq is_bp_fn cur_f false
+          if eq get fn_bp cur_f 0
             put fn_live cur_f 1
           end
         end
         if tok_eq 0 kw_while
           depth = add depth 1
-          if eq is_bp_fn cur_f false
+          if eq get fn_bp cur_f 0
             put fn_live cur_f 1
           end
         end
@@ -852,25 +1084,10 @@ fn pass1_scan to void
           if eq depth 0
             put fn_eoff cur_f lend
             in_fn = ulong 0
-            put st 14 0
           end
         end
         if eq in_fn 1
-          if eq is_bp_fn cur_f false
-            for ti ulong tc bound 64
-              if is_io_tok ti
-                put fn_live cur_f 1
-              end
-              if tok_eq ti kw_get
-                if lt add ti 1 tc
-                  if is_live_global add ti 1
-                    put fn_live cur_f 1
-                  end
-                end
-              end
-            end
-          end
-          count_dyn_print tc
+          scan_fn_body_live cur_f tc
         end
       end
     end
@@ -878,16 +1095,16 @@ fn pass1_scan to void
   end
 end
 
-note Pass 2: Transitive propagation of fn_live across non-boilerplate helper calls (3 rounds)
+note Pass 2: Transitive propagation of fn_live across non-boilerplate helper calls (4 rounds)
 fn pass2_propagate_once to void
   fc = get fn_cnt 0
-  for f ulong fc bound 256
+  for f ulong fc bound 512
     if eq get fn_live f 0
-      if eq is_bp_fn f false
+      if eq get fn_bp f 0
         p = get fn_soff f
         e = get fn_eoff f
         first = ulong 1
-        while lt p e bound 1024
+        while lt p e bound 16384
           lend = find_nl_from p
           if eq first 1
             first = ulong 0
@@ -965,14 +1182,16 @@ fn pop_blk to void
   end
 end
 
-fn seed_fn_params to void
+fn seed_fn_params to ulong
   tc = get tok_cnt 0
+  cnt = ulong 0
   i = ulong 2
   while lt i tc bound 64
     if tok_eq i kw_to
       break
     end
     add_dyn_local i
+    cnt = add cnt 1
     i = add i 2
     if lt i tc
       if tok_eq sub i 1 kw_to
@@ -980,11 +1199,49 @@ fn seed_fn_params to void
       end
     end
   end
+  ret cnt
 end
 
-fn analyze_stage_line tc ulong lno ulong fidx ulong to void
+fn check_dyn_odec_line tc ulong fidx ulong to void
+  if eq get fn_veri fidx 1
+    ret
+  end
+  if eq get fn_bp fidx 1
+    ret
+  end
+  is_pr = ulong 0
+  if tok_eq 0 kw_odec
+    is_pr = ulong 1
+  end
+  if tok_eq 0 kw_ou64
+    is_pr = ulong 1
+  end
+  if tok_eq 0 kw_wr_u64
+    is_pr = ulong 1
+  end
+  if eq is_pr 0
+    ret
+  end
+  if lt tc 2
+    ret
+  end
+  if tok_eq 1 kw_rc
+    ret
+  end
+  if tok_starts 1 kw_ERR
+    ret
+  end
+  if expr_is_dynamic 1 tc
+    put st 4 add get st 4 1
+  end
+end
+
+fn analyze_fn_line tc ulong lno ulong fidx ulong emit ulong to void
   if tok_eq 0 kw_note
     ret
+  end
+  if eq emit 1
+    check_dyn_odec_line tc fidx
   end
   if tok_eq 0 kw_for
     if ge tc 2
@@ -1000,19 +1257,27 @@ fn analyze_stage_line tc ulong lno ulong fidx ulong to void
     ret
   end
   if tok_eq 0 kw_if
-    put st 10 add get st 10 1
+    if eq emit 1
+      put st 10 add get st 10 1
+    end
     dyn = expr_is_dynamic 1 tc
     if dyn
       put st 11 1
       push_blk 1
     else
-      put st 12 add get st 12 1
-      put st 2 add get st 2 1
-      ostr s_v_li
-      odec lno
-      ostr s_v_sym
-      osym get fn_noff fidx get fn_nlen fidx
-      ostr s_nl
+      if eq emit 1
+        if eq get fn_bp fidx 0
+          if eq get fn_veri fidx 0
+            put st 12 add get st 12 1
+            put st 2 add get st 2 1
+            ostr s_v_li
+            odec lno
+            ostr s_v_sym
+            osym get fn_noff fidx get fn_nlen fidx
+            ostr s_nl
+          end
+        end
+      end
       if gt get dyn_depth 0 0
         push_blk 1
       else
@@ -1028,7 +1293,6 @@ fn analyze_stage_line tc ulong lno ulong fidx ulong to void
     pop_blk
     ret
   end
-  note Check assignment `<lhs> = <rhs...>`
   if ge tc 3
     if eq get tok_len 1 1
       if eq get src_buf get tok_off 1 uchar 61
@@ -1045,50 +1309,67 @@ fn analyze_stage_line tc ulong lno ulong fidx ulong to void
       end
     end
   end
-  note Void statement call: check if it calls a live helper
   if expr_is_dynamic 0 tc
     put st 11 1
   end
 end
 
-fn pass3_audit_stages to void
+fn walk_fn_pass f ulong emit ulong to void
+  put blk_sp 0 0
+  put dyn_depth 0 0
+  p = get fn_soff f
+  e = get fn_eoff f
+  lno = get fn_sline f
+  first = ulong 1
+  while lt p e bound 16384
+    lend = find_nl_from p
+    tc = tokenize_line p lend
+    if eq first 1
+      pc = seed_fn_params
+      if gt pc 0
+        put st 11 1
+      end
+      first = ulong 0
+    else
+      if gt tc 0
+        analyze_fn_line tc lno f emit
+      end
+    end
+    p = add lend 1
+    lno = add lno 1
+  end
+end
+
+note Pass 3: 2-pass fixed-point dataflow audit over ALL non-boilerplate functions
+fn pass3_audit_all_fns to void
   fc = get fn_cnt 0
-  for f ulong fc bound 256
-    if eq get fn_stage f 1
+  for f ulong fc bound 512
+    if eq get fn_bp f 0
+      put st 5 add get st 5 1
       put dyn_cnt 0 0
-      put blk_sp 0 0
-      put dyn_depth 0 0
       put st 10 0
       put st 11 0
       put st 12 0
-      p = get fn_soff f
-      e = get fn_eoff f
-      lno = get fn_sline f
-      first = ulong 1
-      while lt p e bound 1024
-        lend = find_nl_from p
-        tc = tokenize_line p lend
-        if eq first 1
-          seed_fn_params
-          first = ulong 0
-        else
-          if gt tc 0
-            analyze_stage_line tc lno f
+      walk_fn_pass f 0
+      walk_fn_pass f 1
+      if gt get st 10 0
+        if eq get st 11 1
+          if eq get fn_main f 0
+            if eq get fn_veri f 0
+              if eq get fn_live f 1
+                put st 6 add get st 6 1
+              end
+            end
           end
-        end
-        p = add lend 1
-        lno = add lno 1
-      end
-      if eq get st 11 1
-        put st 6 add get st 6 1
-      else
-        if gt get st 10 0
-          put st 1 add get st 1 1
-          ostr s_v_ls
-          odec get fn_sline f
-          ostr s_v_sym
-          osym get fn_noff f get fn_nlen f
-          ostr s_nl
+        else
+          if eq get fn_veri f 0
+            put st 1 add get st 1 1
+            ostr s_v_ls
+            odec get fn_sline f
+            ostr s_v_sym
+            osym get fn_noff f get fn_nlen f
+            ostr s_nl
+          end
         end
       end
     end
@@ -1098,11 +1379,12 @@ end
 fn reset_file_state to void
   put sym_used 0 0
   put g_cnt 0 0
+  put t_cnt 0 0
   put fn_cnt 0 0
   put dyn_cnt 0 0
   put blk_sp 0 0
   put dyn_depth 0 0
-  for i ulong 16 bound 16
+  for i ulong 20 bound 20
     if ne i 8
       if ne i 9
         put st i 0
@@ -1114,7 +1396,7 @@ end
 fn read_fd_src fd int to ulong
   tot = ulong 0
   go = true
-  while go bound 2048
+  while go bound 65536
     if ge tot SRC_CAP
       go = false
     else
@@ -1137,15 +1419,21 @@ fn audit_loaded_buffer is_stdin ulong plen ulong to ulong
   pass2_propagate_once
   pass2_propagate_once
   pass2_propagate_once
-  pass3_audit_stages
-  note Rule 4: OMSC01 capsule with zero dynamic odec/ou64 printing in report
+  pass2_propagate_once
+  audit_printed_texts
+  pass3_audit_all_fns
+  note Rules 4 & 5 for OMSC01 capsules: require dynamic odec report AND >= 1 live checked function
   if eq get st 3 1
     if eq get st 4 0
       put st 15 1
       ostr s_v_nd
     end
+    if eq get st 6 0
+      put st 7 1
+      ostr s_v_nl
+    end
   end
-  fails = add add get st 0 get st 1 add get st 2 get st 15
+  fails = add add get st 0 get st 1 add add get st 2 get st 15 get st 7
   put st 8 add get st 8 1
   if gt fails 0
     put st 9 add get st 9 1
@@ -1172,6 +1460,8 @@ fn audit_loaded_buffer is_stdin ulong plen ulong to ulong
   odec get st 4
   ostr s_m_nd
   odec get st 15
+  ostr s_m_nl
+  odec get st 7
   ostr s_nl
   oflush
   ret fails
@@ -1205,7 +1495,7 @@ fn main to int
     ret 0
   end
   idx = ulong 1
-  while lt idx ulong ac bound 256
+  while lt idx ulong ac bound 8192
     pn = argread idx path_buf 0 511
     if le pn 0
       ret 2

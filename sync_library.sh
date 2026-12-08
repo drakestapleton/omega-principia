@@ -576,7 +576,13 @@ $ROOT/paper/quantum_info_cloning_entropy.omp
 $ROOT/paper/topology_euler_homology.omp
 $ROOT/paper/quantum_mechanics_so4_spectrum.omp
 $ROOT/paper/graph_coloring_tutte_5color.omp
-$ROOT/paper/relativity_maxwell_lorentz.omp"
+$ROOT/paper/relativity_maxwell_lorentz.omp
+$ROOT/paper/sphere_packing_delsarte_leech.omp
+$ROOT/paper/duality_farkas_minimax_sperner.omp
+$ROOT/paper/su3_canyon_wave5_sub19_ir1117.omp
+$ROOT/paper/galois_cyclotomic_17gon.omp
+$ROOT/paper/information_theory_shannon_kraft.omp
+$ROOT/paper/hyperbolic_geometry_gauss_bonnet.omp"
 
 ensure_library_gen
 

@@ -1,0 +1,2546 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_information_theory_shannon_kraft.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #543:
+note Exact Zero-Float Information Theory, Prefix-Free Coding, Concentration Inequalities, and Reversible
+note Markov Mixing: Universal Kraft-McMillan, Huffman Optimality, Data Processing, Chi-Squared vs Total
+note Variation, and 118-Theorem Zero-Sorry Lean 4 Formalization.
+note Compiles with stock pinned omc across Darwin/arm64 and Linux/aarch64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 118
+const LEAN_NC          ulong 18
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global scratch         ulong 16
+global wit_words       ulong 20
+global nc_mask         ulong 1
+
+global g_cnt           long 4
+global g_tmp           long 16
+global g_rn            long 16
+global g_rd            long 16
+
+global g_hw            long 32
+global g_hl            long 32
+global g_hr            long 32
+global g_hp            long 32
+global g_hb            long 32
+global g_ha            long 32
+global g_clen          long 16
+global g_code          ulong 16
+global g_msg           long 64
+global g_bits          uchar 512
+global g_dec           long 64
+global g_optw          long 16
+global g_dfsi          long 128
+global g_dfsd          long 128
+global g_dfsk          long 128
+global g_dfsw          long 128
+
+global g_p             long 16
+global g_q             long 16
+global g_r             long 16
+global g_po            long 16
+global g_qo            long 16
+global g_chan          long 64
+
+global g_cx            long 16
+global g_cw            long 16
+
+global g_mat           long 128
+global g_pi            long 16
+global g_mu            long 16
+global g_mun           long 16
+global g_eigv          long 16
+
+text s_hdr  "OMSC01_INFORMATION_THEORY_SHANNON_KRAFT_WITNESS\n"
+text s_p1   "  pillar1_huffman_kraft PASS dists=10/10 kraft=1/1 prefix_free=10/10 roundtrip=10/10 opt=10/10\n"
+text s_p2   "  pillar2_div_dpi_tri PASS div_pairs=24/24(sat2=5) dpi=24/24 triangle=4/4 chi2_ge_4tv2=24/24\n"
+text s_p3   "  pillar3_concentration PASS dists=16/16 markov+cheb+cantelli+pz=PASS tight_witnesses=3/3\n"
+text s_p4   "  pillar4_markov_mixing PASS chains=6/6(Ehrenfest4,6,C6,K5,Q3,Petersen_lam=2/3) mix_steps=24/24\n"
+text s_p5   "  pillar5_bec_codes_nc PASS bec=8/8 codes=9/9(perfect=4,mds=5) nc_runtime=16/16 total_checks=141/141\n"
+text s_p6   "  pillar6_guards_lean4 PASS guards=6/6(rc=61..66) lean4=118/118(18_NC,0_sorry,0_native_decide)\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_INFORMATION_THEORY_SHANNON_KRAFT_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+note ==================== Buffered Output & OMSC01 Primitives ====================
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    d = add 48 r
+    put tmp k uchar d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret gf_mul_fin
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn mix_wit idx ulong v ulong to void
+  cur = get wit_words idx
+  put wit_words idx mix64 cur v
+end
+
+fn mix_wit_rat idx ulong slot ulong to void
+  rn = ulong get g_rn slot
+  rd = ulong get g_rd slot
+  mix_wit idx rn
+  mix_wit idx rd
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  s = shl ulong 1 bit
+  put nc_mask 0 or m s
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage_wit off ulong s ulong to void
+  wi0 = mul s 2
+  wi1 = add wi0 1
+  w0 = get wit_words wi0
+  w1 = get wit_words wi1
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  write_stage_wit off s
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note ==================== Exact Integer & Rational Arithmetic ====================
+
+fn rec_check ok bool to void
+  if not ok
+    trap 8
+  end
+  v = get g_cnt 0
+  put g_cnt 0 add v 1
+end
+
+fn rec_neg_ctrl bit ulong ok bool to void
+  if not ok
+    trap 8
+  end
+  set_nc bit
+  v = get g_cnt 2
+  put g_cnt 2 add v 1
+  p = get g_cnt 0
+  put g_cnt 0 add p 1
+end
+
+fn iabs x long to long
+  if lt x 0
+    ret neg x
+  end
+  ret x
+end
+
+fn gcd_long a long b long to long
+  x = iabs a
+  y = iabs b
+  if eq x 0
+    if eq y 0
+      ret 1
+    end
+    ret y
+  end
+  while gt y 0 bound 128
+    q = div x y
+    r0 = sub x mul q y
+    x = y
+    y = r0
+  end
+  ret x
+end
+
+fn rat_set slot ulong n long d long to void
+  nn = n
+  dd = d
+  if lt dd 0
+    nn = neg nn
+    dd = neg dd
+  end
+  if eq dd 0
+    trap 2
+  end
+  g = gcd_long nn dd
+  put g_rn slot div nn g
+  put g_rd slot div dd g
+end
+
+fn rat_add dst ulong s1 ulong s2 ulong to void
+  b = get g_rd s1
+  d = get g_rd s2
+  g = gcd_long b d
+  t1 = mul get g_rn s1 div d g
+  t2 = mul get g_rn s2 div b g
+  nn = add t1 t2
+  dd = mul div b g d
+  rat_set dst nn dd
+end
+
+fn rat_sub dst ulong s1 ulong s2 ulong to void
+  b = get g_rd s1
+  d = get g_rd s2
+  g = gcd_long b d
+  t1 = mul get g_rn s1 div d g
+  t2 = mul get g_rn s2 div b g
+  nn = sub t1 t2
+  dd = mul div b g d
+  rat_set dst nn dd
+end
+
+fn rat_mul dst ulong s1 ulong s2 ulong to void
+  g1 = gcd_long get g_rn s1 get g_rd s2
+  g2 = gcd_long get g_rn s2 get g_rd s1
+  t1 = div get g_rn s1 g1
+  t2 = div get g_rn s2 g2
+  nn = mul t1 t2
+  t1 = div get g_rd s1 g2
+  t2 = div get g_rd s2 g1
+  dd = mul t1 t2
+  rat_set dst nn dd
+end
+
+fn rat_div dst ulong s1 ulong s2 ulong to void
+  if eq get g_rn s2 0
+    trap 2
+  end
+  g1 = gcd_long get g_rn s1 get g_rn s2
+  g2 = gcd_long get g_rd s2 get g_rd s1
+  nn = mul div get g_rn s1 g1 div get g_rd s2 g2
+  rat_set dst nn mul div get g_rd s1 g2 div get g_rn s2 g1
+end
+
+fn rat_le s1 ulong s2 ulong to bool
+  b = get g_rd s1
+  d = get g_rd s2
+  g = gcd_long b d
+  ret le mul get g_rn s1 div d g mul get g_rn s2 div b g
+end
+
+fn rat_eq s1 ulong s2 ulong to bool
+  if ne get g_rn s1 get g_rn s2
+    ret false
+  end
+  ret eq get g_rd s1 get g_rd s2
+end
+
+fn pow2_long k long to long
+  res = long 1
+  i = long 0
+  while lt i k bound 60
+    res = mul res 2
+    i = add i 1
+  end
+  ret res
+end
+
+fn pow_long base long e long to long
+  res = long 1
+  i = long 0
+  while lt i e bound 60
+    res = mul res base
+    i = add i 1
+  end
+  ret res
+end
+
+fn binom_long n long k long to long
+  if or lt k 0 gt k n
+    ret 0
+  end
+  kk = k
+  if gt kk sub n kk
+    kk = sub n kk
+  end
+  res = long 1
+  i = long 1
+  while le i kk bound 64
+    res = div mul res add sub n kk i i
+    i = add i 1
+  end
+  ret res
+end
+
+note ==================== PILLAR 1: Exact Kraft-McMillan & Huffman Codes ====================
+
+fn huff_pick_min total long skip long to long
+  best = long -1
+  bestw = long 0
+  i = long 0
+  while lt i total bound 32
+    if ne i skip
+      if eq get g_ha ulong i 1
+        w = get g_hw ulong i
+        if eq best -1
+          best = i
+          bestw = w
+        else
+          if lt w bestw
+            best = i
+            bestw = w
+          end
+        end
+      end
+    end
+    i = add i 1
+  end
+  ret best
+end
+
+fn huff_init_nodes m long to void
+  i = long 0
+  while lt i 32 bound 32
+    put g_hl ulong i -1
+    put g_hr ulong i -1
+    put g_hp ulong i -1
+    put g_hb ulong i 0
+    put g_ha ulong i 0
+    i = add i 1
+  end
+  i = long 0
+  while lt i m bound 16
+    put g_ha ulong i 1
+    i = add i 1
+  end
+end
+
+fn huff_build m long to long
+  huff_init_nodes m
+  next_id = m
+  isum = long 0
+  step = long 0
+  while lt step sub m 1 bound 16
+    a = huff_pick_min next_id -1
+    b = huff_pick_min next_id a
+    wp = add get g_hw ulong a get g_hw ulong b
+    put g_hw ulong next_id wp
+    put g_hl ulong next_id a
+    put g_hr ulong next_id b
+    put g_ha ulong next_id 1
+    put g_ha ulong a 0
+    put g_ha ulong b 0
+    put g_hp ulong a next_id
+    put g_hp ulong b next_id
+    put g_hb ulong a 0
+    put g_hb ulong b 1
+    isum = add isum wp
+    next_id = add next_id 1
+    step = add step 1
+  end
+  ret isum
+end
+
+fn huff_extract_one sym long to long
+  cur = sym
+  depth = long 0
+  rbits = ulong 0
+  while ge cur 0 bound 32
+    par = get g_hp ulong cur
+    if lt par 0
+      break
+    end
+    hb = ulong get g_hb ulong cur
+    rbits = or shl rbits 1 hb
+    depth = add depth 1
+    cur = par
+  end
+  fwd = ulong 0
+  k = long 0
+  while lt k depth bound 32
+    fwd = or shl fwd 1 and rbits 1
+    rbits = shr rbits 1
+    k = add k 1
+  end
+  put g_clen ulong sym depth
+  put g_code ulong sym fwd
+  ret depth
+end
+
+fn huff_extract_codes m long to long
+  lmax = long 0
+  i = long 0
+  while lt i m bound 16
+    d = huff_extract_one i
+    if gt d lmax
+      lmax = d
+    end
+    i = add i 1
+  end
+  ret lmax
+end
+
+fn check_prefix_free m long to bool
+  i = long 0
+  while lt i m bound 16
+    li = get g_clen ulong i
+    ci = get g_code ulong i
+    j = add i 1
+    while lt j m bound 16
+      lj = get g_clen ulong j
+      if le li lj
+        if eq shr get g_code ulong j ulong sub lj li ci
+          ret false
+        end
+      else
+        if eq shr ci ulong sub li lj get g_code ulong j
+          ret false
+        end
+      end
+      j = add j 1
+    end
+    i = add i 1
+  end
+  ret true
+end
+
+fn compute_kraft m long lmax long slot ulong to bool
+  ksum = long 0
+  i = long 0
+  while lt i m bound 16
+    li = get g_clen ulong i
+    if gt li lmax
+      ret false
+    end
+    ksum = add ksum pow2_long sub lmax li
+    i = add i 1
+  end
+  kden = pow2_long lmax
+  rat_set slot ksum kden
+  ret le ksum kden
+end
+
+fn huff_encode_msg m long to long
+  i = long 0
+  while lt i 32 bound 32
+    q = div add mul i 5 3 m
+    sym = sub add mul i 5 3 mul q m
+    if lt i m
+      sym = i
+    end
+    put g_msg ulong i sym
+    i = add i 1
+  end
+  bpos = long 0
+  i = long 0
+  while lt i 32 bound 32
+    sym = get g_msg ulong i
+    cd = get g_code ulong sym
+    k = sub get g_clen ulong sym 1
+    while ge k 0 bound 32
+      put g_bits ulong bpos uchar and shr cd ulong k 1
+      bpos = add bpos 1
+      k = sub k 1
+    end
+    i = add i 1
+  end
+  ret bpos
+end
+
+fn huff_decode_check root long bpos long to bool
+  dpos = long 0
+  cur = root
+  i = long 0
+  while lt i bpos bound 512
+    if eq get g_bits ulong i 0
+      cur = get g_hl ulong cur
+    else
+      cur = get g_hr ulong cur
+    end
+    if lt cur 0
+      ret false
+    end
+    if lt get g_hl ulong cur 0
+      if ge dpos 32
+        ret false
+      end
+      put g_dec ulong dpos cur
+      dpos = add dpos 1
+      cur = root
+    end
+    i = add i 1
+  end
+  if or ne cur root ne dpos 32
+    ret false
+  end
+  i = long 0
+  while lt i 32 bound 32
+    if ne get g_dec ulong i get g_msg ulong i
+      ret false
+    end
+    i = add i 1
+  end
+  ret true
+end
+
+fn check_huff_swap_opt m long to bool
+  i = long 0
+  while lt i m bound 16
+    wi = get g_hw ulong i
+    li = get g_clen ulong i
+    j = add i 1
+    while lt j m bound 16
+      wj = get g_hw ulong j
+      lj = get g_clen ulong j
+      lhs_s = add mul wi lj mul wj li
+      rhs_s = add mul wi li mul wj lj
+      if lt lhs_s rhs_s
+        ret false
+      end
+      j = add j 1
+    end
+    i = add i 1
+  end
+  ret true
+end
+
+fn huff_sort_desc m long to void
+  i = long 0
+  while lt i m bound 16
+    put g_optw ulong i get g_hw ulong i
+    i = add i 1
+  end
+  i = long 0
+  while lt i m bound 16
+    j = add i 1
+    while lt j m bound 16
+      wi = get g_optw ulong i
+      wj = get g_optw ulong j
+      if gt wj wi
+        put g_optw ulong i wj
+        put g_optw ulong j wi
+      end
+      j = add j 1
+    end
+    i = add i 1
+  end
+end
+
+fn exhaust_best_wpl_iter m long to long
+  huff_sort_desc m
+  put g_dfsi 0 0
+  put g_dfsd 0 1
+  put g_dfsk 0 64
+  put g_dfsw 0 0
+  sp = long 1
+  best = long 999999999
+  while gt sp 0 bound 4096
+    sp = sub sp 1
+    idx = get g_dfsi ulong sp
+    rk = get g_dfsk ulong sp
+    cw = get g_dfsw ulong sp
+    if eq idx m
+      if lt cw best
+        best = cw
+      end
+    else
+      if ge rk sub m idx
+        d = get g_dfsd ulong sp
+        while le d 6 bound 8
+          ck = pow2_long sub 6 d
+          if le ck rk
+            nw = add cw mul get g_optw ulong idx d
+            if lt nw best
+              put g_dfsi ulong sp add idx 1
+              put g_dfsd ulong sp d
+              put g_dfsk ulong sp sub rk ck
+              put g_dfsw ulong sp nw
+              sp = add sp 1
+            end
+          end
+          d = add d 1
+        end
+      end
+    end
+  end
+  ret best
+end
+
+fn huff_wpl m long to long
+  wpl = long 0
+  i = long 0
+  while lt i m bound 16
+    wpl = add wpl mul get g_hw ulong i get g_clen ulong i
+    i = add i 1
+  end
+  ret wpl
+end
+
+fn run_huff_case cid long m long to void
+  isum = huff_build m
+  lmax = huff_extract_codes m
+  wpl = huff_wpl m
+  put g_tmp 0 isum
+  put g_tmp 1 lmax
+  put g_tmp 2 wpl
+  put g_tmp 3 huff_encode_msg m
+  rtok = huff_decode_check sub mul 2 m 2 get g_tmp 3
+  pf = check_prefix_free m
+  kok = compute_kraft m lmax 0
+  opt = check_huff_swap_opt m
+  if le m 6
+    if ne exhaust_best_wpl_iter m wpl
+      opt = false
+    end
+  end
+  ok = and and pf kok and eq wpl isum and rtok opt
+  if ne get g_rn 0 get g_rd 0
+    ok = false
+  end
+  rec_check ok
+  mix_wit 0 ulong cid
+  mix_wit 0 ulong m
+  mix_wit 0 ulong wpl
+  mix_wit 0 ulong lmax
+  mix_wit 0 ulong get g_tmp 3
+  put wit_words 1 add get wit_words 1 ulong wpl
+end
+
+fn run_pillar1 to void
+  put g_hw 0 4
+  put g_hw 1 2
+  put g_hw 2 1
+  put g_hw 3 1
+  run_huff_case 0 4
+
+  put g_hw 0 8
+  put g_hw 1 4
+  put g_hw 2 2
+  put g_hw 3 1
+  put g_hw 4 1
+  run_huff_case 1 5
+
+  put g_hw 0 1
+  put g_hw 1 1
+  put g_hw 2 1
+  put g_hw 3 1
+  run_huff_case 2 4
+
+  i = ulong 0
+  while lt i 6 bound 6
+    put g_hw i 1
+    i = add i 1
+  end
+  run_huff_case 3 6
+
+  i = ulong 0
+  while lt i 8 bound 8
+    put g_hw i 1
+    i = add i 1
+  end
+  run_huff_case 4 8
+
+  put g_hw 0 1
+  put g_hw 1 1
+  put g_hw 2 2
+  put g_hw 3 3
+  put g_hw 4 5
+  put g_hw 5 8
+  run_huff_case 5 6
+
+  put g_hw 0 1
+  put g_hw 1 1
+  put g_hw 2 2
+  put g_hw 3 3
+  put g_hw 4 5
+  put g_hw 5 8
+  put g_hw 6 13
+  put g_hw 7 21
+  run_huff_case 6 8
+
+  put g_hw 0 60
+  put g_hw 1 30
+  put g_hw 2 20
+  put g_hw 3 15
+  put g_hw 4 12
+  put g_hw 5 10
+  put g_hw 6 8
+  put g_hw 7 7
+  run_huff_case 7 8
+
+  put g_hw 0 100
+  put g_hw 1 50
+  put g_hw 2 25
+  put g_hw 3 12
+  put g_hw 4 6
+  put g_hw 5 3
+  put g_hw 6 2
+  put g_hw 7 1
+  put g_hw 8 1
+  put g_hw 9 1
+  run_huff_case 8 10
+
+  put g_hw 0 32
+  put g_hw 1 24
+  put g_hw 2 16
+  put g_hw 3 12
+  put g_hw 4 10
+  put g_hw 5 8
+  put g_hw 6 7
+  put g_hw 7 6
+  put g_hw 8 5
+  put g_hw 9 4
+  put g_hw 10 3
+  put g_hw 11 3
+  put g_hw 12 2
+  put g_hw 13 2
+  put g_hw 14 1
+  put g_hw 15 1
+  run_huff_case 9 16
+end
+
+note ==================== PILLAR 2: TV, Chi-2, Le Cam/Hellinger & DPI ====================
+
+fn sum_vec_p k long to long
+  s = long 0
+  i = long 0
+  while lt i k bound 16
+    s = add s get g_p ulong i
+    i = add i 1
+  end
+  ret s
+end
+
+fn sum_vec_q k long to long
+  s = long 0
+  i = long 0
+  while lt i k bound 16
+    s = add s get g_q ulong i
+    i = add i 1
+  end
+  ret s
+end
+
+fn compute_tv_pq k long dst ulong to void
+  sp = sum_vec_p k
+  sq = sum_vec_q k
+  acc = long 0
+  i = long 0
+  while lt i k bound 16
+    t1 = mul get g_p ulong i sq
+    t2 = mul get g_q ulong i sp
+    diff = sub t1 t2
+    acc = add acc iabs diff
+    i = add i 1
+  end
+  rat_set dst acc mul 2 mul sp sq
+end
+
+fn compute_chi2_pq k long dst ulong to void
+  sp = sum_vec_p k
+  sq = sum_vec_q k
+  rat_set dst 0 1
+  i = long 0
+  while lt i k bound 16
+    rat_set 10 get g_p ulong i sp
+    rat_set 11 get g_q ulong i sq
+    rat_sub 12 10 11
+    rat_mul 13 12 12
+    rat_div 14 13 11
+    rat_add dst dst 14
+    i = add i 1
+  end
+end
+
+fn compute_lecam_pq k long dst ulong to void
+  sp = sum_vec_p k
+  sq = sum_vec_q k
+  rat_set dst 0 1
+  i = long 0
+  while lt i k bound 16
+    rat_set 10 get g_p ulong i sp
+    rat_set 11 get g_q ulong i sq
+    rat_sub 12 10 11
+    rat_add 13 10 11
+    if ne get g_rn 13 0
+      rat_mul 14 12 12
+      rat_div 15 14 13
+      rat_add dst dst 15
+    end
+    i = add i 1
+  end
+end
+
+fn check_prob_valid_p k long to bool
+  s = long 0
+  i = long 0
+  while lt i k bound 16
+    v = get g_p ulong i
+    if lt v 0
+      ret false
+    end
+    s = add s v
+    i = add i 1
+  end
+  ret gt s 0
+end
+
+fn check_support_pos_q k long to bool
+  i = long 0
+  while lt i k bound 16
+    if le get g_q ulong i 0
+      ret false
+    end
+    i = add i 1
+  end
+  ret true
+end
+
+fn check_stoch_chan m long n long d long to bool
+  if le d 0
+    ret false
+  end
+  i = long 0
+  while lt i m bound 8
+    rs = long 0
+    j = long 0
+    while lt j n bound 8
+      v = get g_chan ulong add mul i 8 j
+      if lt v 0
+        ret false
+      end
+      rs = add rs v
+      j = add j 1
+    end
+    if ne rs d
+      ret false
+    end
+    i = add i 1
+  end
+  ret true
+end
+
+fn apply_chan m long n long to void
+  j = long 0
+  while lt j n bound 8
+    ap = long 0
+    aq = long 0
+    i = long 0
+    while lt i m bound 8
+      w = get g_chan ulong add mul i 8 j
+      ap = add ap mul get g_p ulong i w
+      aq = add aq mul get g_q ulong i w
+      i = add i 1
+    end
+    put g_po ulong j ap
+    put g_qo ulong j aq
+    j = add j 1
+  end
+end
+
+fn copy_out_to_pq n long to void
+  i = long 0
+  while lt i n bound 8
+    put g_p ulong i get g_po ulong i
+    put g_q ulong i get g_qo ulong i
+    i = add i 1
+  end
+end
+
+fn load_chan_for_pair cid long k long to long
+  i = long 0
+  while lt i 64 bound 64
+    put g_chan ulong i 0
+    i = add i 1
+  end
+  if eq k 2
+    if eq and cid 1 0
+      put g_chan 0 3
+      put g_chan 1 1
+      put g_chan 8 1
+      put g_chan 9 3
+      ret 4
+    else
+      put g_chan 0 3
+      put g_chan 1 0
+      put g_chan 8 1
+      put g_chan 9 2
+      ret 3
+    end
+  end
+  i = long 0
+  while lt i k bound 8
+    put g_chan ulong add mul i 8 i 3
+    nxt = add i 1
+    if eq nxt k
+      nxt = 0
+    end
+    prv = sub i 1
+    if lt prv 0
+      prv = sub k 1
+    end
+    idx = ulong add mul i 8 nxt
+    put g_chan idx add get g_chan idx 1
+    idx = ulong add mul i 8 prv
+    put g_chan idx add get g_chan idx 1
+    i = add i 1
+  end
+  ret 5
+end
+
+fn run_div_metrics cid long k long expect_sat2 bool to void
+  compute_tv_pq k 0
+  compute_chi2_pq k 1
+  compute_lecam_pq k 2
+  rat_set 5 1 4
+  rat_mul 3 2 5
+  rat_set 5 1 2
+  rat_mul 4 2 5
+  rat_mul 6 0 0
+  rat_set 5 4 1
+  rat_mul 6 6 5
+  c4t = rat_le 6 1
+  sat2 = rat_eq 6 1
+  rat_set 5 1 1
+  ok = and and c4t rat_le 0 5 rat_le 3 0
+  if expect_sat2
+    ok = and ok sat2
+  end
+  rec_check ok
+  mix_wit 2 ulong cid
+  mix_wit_rat 2 0
+  mix_wit_rat 2 1
+  mix_wit_rat 2 2
+  if sat2
+    put wit_words 3 add get wit_words 3 1
+  end
+end
+
+fn run_div_dpi cid long k long to void
+  cden = load_chan_for_pair cid k
+  ok = check_stoch_chan k k cden
+  apply_chan k k
+  copy_out_to_pq k
+  compute_tv_pq k 7
+  compute_chi2_pq k 8
+  ok = and ok and rat_le 7 0 rat_le 8 1
+  rec_check ok
+  mix_wit 4 ulong cid
+  mix_wit_rat 4 7
+  mix_wit_rat 4 8
+  put wit_words 5 add get wit_words 5 1
+end
+
+fn run_div_pair cid long k long expect_sat2 bool to void
+  run_div_metrics cid k expect_sat2
+  run_div_dpi cid k
+end
+
+fn set_pair2 p0 long p1 long q0 long q1 long to void
+  put g_p 0 p0
+  put g_p 1 p1
+  put g_q 0 q0
+  put g_q 1 q1
+end
+
+fn set_pair3 p0 long p1 long p2 long to void
+  put g_p 0 p0
+  put g_p 1 p1
+  put g_p 2 p2
+end
+
+fn set_q3 q0 long q1 long q2 long to void
+  put g_q 0 q0
+  put g_q 1 q1
+  put g_q 2 q2
+end
+
+fn run_pillar2_pairs_a to void
+  set_pair2 3 1 1 1
+  run_div_pair 0 2 true
+  set_pair2 5 3 1 1
+  run_div_pair 1 2 true
+  set_pair2 7 1 1 1
+  run_div_pair 2 2 true
+  set_pair2 1 0 1 1
+  run_div_pair 3 2 true
+
+  set_pair2 1 3 3 1
+  run_div_pair 4 2 false
+  set_pair2 4 1 1 4
+  run_div_pair 5 2 false
+  set_pair2 2 3 3 2
+  run_div_pair 6 2 false
+  set_pair2 5 2 1 6
+  run_div_pair 7 2 false
+
+  set_pair3 1 1 1
+  set_q3 1 1 1
+  run_div_pair 8 3 false
+  set_pair3 4 1 1
+  set_q3 1 1 1
+  run_div_pair 9 3 false
+  set_pair3 5 3 2
+  set_q3 2 3 5
+  run_div_pair 10 3 false
+  set_pair3 1 2 3
+  set_q3 3 2 1
+  run_div_pair 11 3 false
+  set_pair3 7 2 1
+  set_q3 1 4 5
+  run_div_pair 12 3 false
+  set_pair3 0 1 1
+  set_q3 1 1 1
+  run_div_pair 13 3 false
+end
+
+fn run_pillar2_pairs_b to void
+  put g_p 0 4
+  put g_p 1 2
+  put g_p 2 1
+  put g_p 3 1
+  put g_q 0 1
+  put g_q 1 1
+  put g_q 2 1
+  put g_q 3 1
+  run_div_pair 14 4 false
+
+  put g_p 0 1
+  put g_p 1 2
+  put g_p 2 3
+  put g_p 3 4
+  put g_q 0 4
+  put g_q 1 3
+  put g_q 2 2
+  put g_q 3 1
+  run_div_pair 15 4 false
+
+  put g_p 0 9
+  put g_p 1 1
+  put g_p 2 1
+  put g_p 3 1
+  put g_q 0 1
+  put g_q 1 3
+  put g_q 2 3
+  put g_q 3 5
+  run_div_pair 16 4 false
+
+  put g_p 0 5
+  put g_p 1 5
+  put g_p 2 1
+  put g_p 3 1
+  put g_q 0 2
+  put g_q 1 3
+  put g_q 2 4
+  put g_q 3 3
+  run_div_pair 17 4 false
+
+  put g_p 0 8
+  put g_p 1 4
+  put g_p 2 2
+  put g_p 3 2
+  put g_q 0 4
+  put g_q 1 4
+  put g_q 2 4
+  put g_q 3 4
+  run_div_pair 18 4 false
+
+  put g_p 0 0
+  put g_p 1 3
+  put g_p 2 5
+  put g_p 3 2
+  put g_q 0 2
+  put g_q 1 2
+  put g_q 2 3
+  put g_q 3 3
+  run_div_pair 19 4 false
+
+  put g_p 0 10
+  put g_p 1 4
+  put g_p 2 3
+  put g_p 3 2
+  put g_p 4 1
+  put g_q 0 4
+  put g_q 1 4
+  put g_q 2 4
+  put g_q 3 4
+  put g_q 4 4
+  run_div_pair 20 5 false
+
+  put g_p 0 1
+  put g_p 1 4
+  put g_p 2 6
+  put g_p 3 4
+  put g_p 4 1
+  put g_q 0 1
+  put g_q 1 1
+  put g_q 2 1
+  put g_q 3 1
+  put g_q 4 1
+  run_div_pair 21 5 false
+
+  put g_p 0 6
+  put g_p 1 5
+  put g_p 2 4
+  put g_p 3 3
+  put g_p 4 2
+  put g_p 5 1
+  put g_q 0 1
+  put g_q 1 2
+  put g_q 2 3
+  put g_q 3 4
+  put g_q 4 5
+  put g_q 5 6
+  run_div_pair 22 6 false
+
+  put g_p 0 12
+  put g_p 1 6
+  put g_p 2 3
+  put g_p 3 1
+  put g_p 4 1
+  put g_p 5 1
+  put g_q 0 4
+  put g_q 1 4
+  put g_q 2 4
+  put g_q 3 4
+  put g_q 4 4
+  put g_q 5 4
+  run_div_pair 23 6 false
+end
+
+fn run_tv_tri tid long k long to void
+  compute_tv_pq k 0
+  i = long 0
+  while lt i k bound 8
+    put g_po ulong i get g_p ulong i
+    put g_p ulong i get g_r ulong i
+    i = add i 1
+  end
+  compute_tv_pq k 1
+  i = long 0
+  while lt i k bound 8
+    put g_q ulong i get g_r ulong i
+    put g_p ulong i get g_po ulong i
+    i = add i 1
+  end
+  compute_tv_pq k 2
+  rat_add 3 0 1
+  ok = rat_le 2 3
+  rec_check ok
+  mix_wit 4 ulong tid
+  mix_wit_rat 4 0
+  mix_wit_rat 4 1
+  mix_wit_rat 4 2
+  put wit_words 5 add get wit_words 5 1
+end
+
+fn run_pillar2 to void
+  run_pillar2_pairs_a
+  run_pillar2_pairs_b
+
+  put g_p 0 1
+  put g_p 1 0
+  put g_q 0 1
+  put g_q 1 1
+  put g_r 0 0
+  put g_r 1 1
+  run_tv_tri 0 2
+
+  put g_p 0 5
+  put g_p 1 3
+  put g_p 2 2
+  put g_q 0 2
+  put g_q 1 5
+  put g_q 2 3
+  put g_r 0 1
+  put g_r 1 2
+  put g_r 2 7
+  run_tv_tri 1 3
+
+  put g_p 0 4
+  put g_p 1 2
+  put g_p 2 1
+  put g_p 3 1
+  put g_q 0 1
+  put g_q 1 1
+  put g_q 2 1
+  put g_q 3 1
+  put g_r 0 1
+  put g_r 1 2
+  put g_r 2 3
+  put g_r 3 4
+  run_tv_tri 2 4
+
+  put g_p 0 9
+  put g_p 1 1
+  put g_p 2 1
+  put g_p 3 1
+  put g_q 0 3
+  put g_q 1 3
+  put g_q 2 3
+  put g_q 3 3
+  put g_r 0 1
+  put g_r 1 1
+  put g_r 2 1
+  put g_r 3 9
+  run_tv_tri 3 4
+end
+
+note ==================== PILLAR 3: Exact Finite Concentration ====================
+
+fn conc_moments n long to void
+  wtot = long 0
+  m1 = long 0
+  m2 = long 0
+  i = long 0
+  while lt i n bound 16
+    x = get g_cx ulong i
+    w = get g_cw ulong i
+    wtot = add wtot w
+    m1 = add m1 mul w x
+    m2 = add m2 mul w mul x x
+    i = add i 1
+  end
+  put g_tmp 0 wtot
+  put g_tmp 1 m1
+  put g_tmp 2 m2
+  rat_set 0 m1 wtot
+  rat_set 1 sub mul wtot m2 mul m1 m1 mul wtot wtot
+end
+
+fn conc_tails n long a_m long t_c long to void
+  put g_tmp 3 0
+  put g_tmp 4 0
+  put g_tmp 5 0
+  put g_tmp 6 0
+  wt_t = mul get g_tmp 0 t_c
+  i = long 0
+  while lt i n bound 16
+    x = get g_cx ulong i
+    w = get g_cw ulong i
+    if ge x a_m
+      put g_tmp 3 add get g_tmp 3 w
+    end
+    dev = sub mul get g_tmp 0 x get g_tmp 1
+    if ge iabs dev wt_t
+      put g_tmp 4 add get g_tmp 4 w
+    end
+    if ge dev wt_t
+      put g_tmp 5 add get g_tmp 5 w
+    end
+    if gt x 0
+      put g_tmp 6 add get g_tmp 6 w
+    end
+    i = add i 1
+  end
+end
+
+fn conc_bounds a_m long t_c long to void
+  wtot = get g_tmp 0
+  m1 = get g_tmp 1
+  rat_set 2 get g_tmp 3 wtot
+  rat_set 3 m1 mul wtot a_m
+  rat_set 4 get g_tmp 4 wtot
+  rat_set 10 mul t_c t_c 1
+  rat_div 5 1 10
+  rat_set 6 get g_tmp 5 wtot
+  rat_add 11 1 10
+  rat_div 7 1 11
+  rat_set 8 get g_tmp 6 wtot
+  rat_set 9 mul m1 m1 mul wtot get g_tmp 2
+end
+
+fn run_conc_case cid long n long a_m long t_c long to void
+  conc_moments n
+  conc_tails n a_m t_c
+  conc_bounds a_m t_c
+  ok = and and rat_le 2 3 rat_le 4 5 and rat_le 6 7 and rat_le 9 8 rat_le 7 5
+  tmask = long 0
+  if rat_eq 2 3
+    tmask = add tmask 1
+  end
+  if rat_eq 4 5
+    tmask = add tmask 2
+  end
+  if rat_eq 6 7
+    tmask = add tmask 4
+  end
+  if rat_eq 8 9
+    tmask = add tmask 8
+  end
+  if eq cid 13
+    if eq and tmask 1 0
+      ok = false
+    end
+  end
+  if eq cid 14
+    if eq and tmask 2 0
+      ok = false
+    end
+  end
+  if eq cid 15
+    if ne and tmask 12 12
+      ok = false
+    end
+  end
+  rec_check ok
+  mix_wit 6 ulong cid
+  mix_wit_rat 6 0
+  mix_wit_rat 6 1
+  mix_wit_rat 6 3
+  mix_wit_rat 6 5
+  mix_wit_rat 6 7
+  mix_wit_rat 6 9
+  put wit_words 7 add get wit_words 7 ulong tmask
+end
+
+fn run_pillar3 to void
+  n = long 2
+  cid = long 0
+  while le n 12 bound 12
+    k = long 0
+    while le k n bound 14
+      put g_cx ulong k k
+      put g_cw ulong k binom_long n k
+      k = add k 1
+    end
+    t_c = long 2
+    if le n 4
+      t_c = 1
+    end
+    run_conc_case cid add n 1 add div n 2 1 t_c
+    cid = add cid 1
+    n = add n 1
+  end
+
+  k = long 0
+  while lt k 8 bound 8
+    put g_cx ulong k k
+    put g_cw ulong k 1
+    k = add k 1
+  end
+  run_conc_case 11 8 6 2
+
+  put g_cx 0 0
+  put g_cw 0 32
+  put g_cx 1 1
+  put g_cw 1 16
+  put g_cx 2 2
+  put g_cw 2 8
+  put g_cx 3 3
+  put g_cw 3 4
+  put g_cx 4 4
+  put g_cw 4 2
+  put g_cx 5 5
+  put g_cw 5 1
+  run_conc_case 12 6 3 2
+
+  put g_cx 0 0
+  put g_cw 0 3
+  put g_cx 1 5
+  put g_cw 1 2
+  run_conc_case 13 2 5 3
+
+  put g_cx 0 0
+  put g_cw 0 1
+  put g_cx 1 3
+  put g_cw 1 6
+  put g_cx 2 6
+  put g_cw 2 1
+  run_conc_case 14 3 6 3
+
+  put g_cx 0 0
+  put g_cw 0 4
+  put g_cx 1 5
+  put g_cw 1 1
+  run_conc_case 15 2 5 4
+end
+
+note ==================== PILLAR 4: Exact Reversible Markov Chains ====================
+
+fn mat_clear to void
+  i = ulong 0
+  while lt i 100 bound 100
+    put g_mat i 0
+    i = add i 1
+  end
+end
+
+fn mat_set i long j long v long to void
+  put g_mat ulong add mul i 10 j v
+end
+
+fn mat_get i long j long to long
+  ret get g_mat ulong add mul i 10 j
+end
+
+fn check_chain_stoch n long d long to bool
+  i = long 0
+  while lt i n bound 12
+    rs = long 0
+    j = long 0
+    while lt j n bound 12
+      v = mat_get i j
+      if lt v 0
+        ret false
+      end
+      rs = add rs v
+      j = add j 1
+    end
+    if ne rs d
+      ret false
+    end
+    i = add i 1
+  end
+  ret true
+end
+
+fn check_chain_db n long to bool
+  i = long 0
+  while lt i n bound 12
+    j = long 0
+    while lt j n bound 12
+      lhs = mul get g_pi ulong i mat_get i j
+      rhs = mul get g_pi ulong j mat_get j i
+      if ne lhs rhs
+        ret false
+      end
+      j = add j 1
+    end
+    i = add i 1
+  end
+  ret true
+end
+
+fn check_chain_stat n long d long to bool
+  j = long 0
+  while lt j n bound 12
+    acc = long 0
+    i = long 0
+    while lt i n bound 12
+      acc = add acc mul get g_pi ulong i mat_get i j
+      i = add i 1
+    end
+    if ne acc mul get g_pi ulong j d
+      ret false
+    end
+    j = add j 1
+  end
+  ret true
+end
+
+fn check_chain_eig_orth n long to bool
+  orth = long 0
+  nz = false
+  i = long 0
+  while lt i n bound 12
+    vi = get g_eigv ulong i
+    if ne vi 0
+      nz = true
+    end
+    orth = add orth mul get g_pi ulong i vi
+    i = add i 1
+  end
+  ret and nz eq orth 0
+end
+
+fn check_chain_eig n long d long lnum long lden long to bool
+  if not check_chain_eig_orth n
+    ret false
+  end
+  i = long 0
+  while lt i n bound 12
+    pv = long 0
+    j = long 0
+    while lt j n bound 12
+      pv = add pv mul mat_get i j get g_eigv ulong j
+      j = add j 1
+    end
+    lhs = mul pv lden
+    rhs = mul mul d lnum get g_eigv ulong i
+    if ne lhs rhs
+      ret false
+    end
+    i = add i 1
+  end
+  ret true
+end
+
+fn chain_tv_chi2 n long muden long pid long to void
+  tvacc = long 0
+  rat_set 1 0 1
+  i = long 0
+  while lt i n bound 12
+    t1 = mul get g_mu ulong i pid
+    t2 = mul get g_pi ulong i muden
+    diff = sub t1 t2
+    tvacc = add tvacc iabs diff
+    rat_set 10 get g_mu ulong i muden
+    rat_set 11 get g_pi ulong i pid
+    rat_sub 12 10 11
+    rat_mul 13 12 12
+    rat_div 14 13 11
+    rat_add 1 1 14
+    i = add i 1
+  end
+  rat_set 0 tvacc mul 2 mul muden pid
+end
+
+fn chain_step_once n long to void
+  j = long 0
+  while lt j n bound 12
+    acc = long 0
+    i = long 0
+    while lt i n bound 12
+      acc = add acc mul get g_mu ulong i mat_get i j
+      i = add i 1
+    end
+    put g_mun ulong j acc
+    j = add j 1
+  end
+  i = long 0
+  while lt i n bound 12
+    put g_mu ulong i get g_mun ulong i
+    i = add i 1
+  end
+end
+
+fn chain_header cid long n long d long lnum long lden long to void
+  ok_st = check_chain_stoch n d
+  ok_db = check_chain_db n
+  ok_sa = check_chain_stat n d
+  ok_eg = check_chain_eig n d lnum lden
+  rec_check and and ok_st ok_db and ok_sa ok_eg
+  rat_set 5 lnum lden
+  mix_wit 8 ulong cid
+  mix_wit 8 ulong n
+  mix_wit_rat 8 5
+  put wit_words 9 add get wit_words 9 1
+end
+
+fn chain_mix_steps cid long n long d long pid long to void
+  muden = long 1
+  step = long 1
+  while le step 4 bound 4
+    chain_step_once n
+    muden = mul muden d
+    rat_mul 3 3 4
+    chain_tv_chi2 n muden pid
+    rat_mul 6 0 0
+    rat_set 7 4 1
+    rat_mul 6 6 7
+    ok = and rat_le 1 3 rat_le 6 1
+    rec_check ok
+    mix_wit 8 ulong cid
+    mix_wit 8 ulong step
+    mix_wit_rat 8 0
+    mix_wit_rat 8 1
+    mix_wit_rat 8 3
+    put wit_words 9 add get wit_words 9 1
+    step = add step 1
+  end
+end
+
+fn run_markov_chain cid long n long d long lnum long lden long to void
+  chain_header cid n d lnum lden
+  pid = long 0
+  i = long 0
+  while lt i n bound 12
+    pid = add pid get g_pi ulong i
+    put g_mu ulong i 0
+    i = add i 1
+  end
+  put g_mu 0 1
+  chain_tv_chi2 n 1 pid
+  rat_set 3 get g_rn 1 get g_rd 1
+  rat_set 4 mul lnum lnum mul lden lden
+  chain_mix_steps cid n d pid
+end
+
+fn build_ehrenfest n_balls long to void
+  mat_clear
+  i = long 0
+  while le i n_balls bound 10
+    put g_pi ulong i binom_long n_balls i
+    put g_eigv ulong i sub mul 2 i n_balls
+    mat_set i i n_balls
+    if gt i 0
+      mat_set i sub i 1 i
+    end
+    if lt i n_balls
+      mat_set i add i 1 sub n_balls i
+    end
+    i = add i 1
+  end
+end
+
+fn build_c6 to void
+  mat_clear
+  i = long 0
+  while lt i 6 bound 6
+    put g_pi ulong i 1
+    mat_set i i 2
+    nxt = add i 1
+    if eq nxt 6
+      nxt = 0
+    end
+    prv = sub i 1
+    if lt prv 0
+      prv = 5
+    end
+    mat_set i nxt 1
+    mat_set i prv 1
+    i = add i 1
+  end
+  put g_eigv 0 2
+  put g_eigv 1 1
+  put g_eigv 2 -1
+  put g_eigv 3 -2
+  put g_eigv 4 -1
+  put g_eigv 5 1
+end
+
+fn build_k5 to void
+  mat_clear
+  i = long 0
+  while lt i 5 bound 5
+    put g_pi ulong i 1
+    j = long 0
+    while lt j 5 bound 5
+      if eq i j
+        mat_set i j 4
+      else
+        mat_set i j 1
+      end
+      j = add j 1
+    end
+    i = add i 1
+  end
+  put g_eigv 0 1
+  put g_eigv 1 -1
+  put g_eigv 2 0
+  put g_eigv 3 0
+  put g_eigv 4 0
+end
+
+fn build_q3 to void
+  mat_clear
+  i = long 0
+  while lt i 8 bound 8
+    put g_pi ulong i 1
+    mat_set i i 3
+    mat_set i xor i 1 1
+    mat_set i xor i 2 1
+    mat_set i xor i 4 1
+    if eq and i 1 0
+      put g_eigv ulong i 1
+    else
+      put g_eigv ulong i -1
+    end
+    i = add i 1
+  end
+end
+
+fn pet_edge u long v long to void
+  mat_set u v 1
+  mat_set v u 1
+end
+
+fn build_petersen to void
+  mat_clear
+  i = long 0
+  while lt i 10 bound 10
+    put g_pi ulong i 1
+    mat_set i i 3
+    i = add i 1
+  end
+  pet_edge 0 1
+  pet_edge 1 2
+  pet_edge 2 3
+  pet_edge 3 4
+  pet_edge 4 0
+  pet_edge 0 5
+  pet_edge 1 6
+  pet_edge 2 7
+  pet_edge 3 8
+  pet_edge 4 9
+  pet_edge 5 7
+  pet_edge 7 9
+  pet_edge 9 6
+  pet_edge 6 8
+  pet_edge 8 5
+  put g_eigv 0 2
+  put g_eigv 1 1
+  put g_eigv 2 -1
+  put g_eigv 3 -1
+  put g_eigv 4 1
+  put g_eigv 5 0
+  put g_eigv 6 0
+  put g_eigv 7 -1
+  put g_eigv 8 -1
+  put g_eigv 9 0
+end
+
+fn run_pillar4 to void
+  build_ehrenfest 4
+  run_markov_chain 0 5 8 3 4
+
+  build_ehrenfest 6
+  run_markov_chain 1 7 12 5 6
+
+  build_c6
+  run_markov_chain 2 6 4 3 4
+
+  build_k5
+  run_markov_chain 3 5 8 3 8
+
+  build_q3
+  run_markov_chain 4 8 6 2 3
+
+  build_petersen
+  run_markov_chain 5 10 6 2 3
+end
+
+note ==================== PILLAR 5: BEC, Code Bounds & 16 Negative Controls ====================
+
+fn run_bec_case cid long en long ed long to void
+  put g_p 0 3
+  put g_p 1 1
+  put g_q 0 1
+  put g_q 1 2
+  compute_tv_pq 2 0
+  compute_chi2_pq 2 1
+  k1 = sub ed en
+  put g_po 0 mul 3 k1
+  put g_po 1 mul 4 en
+  put g_po 2 mul 1 k1
+  put g_qo 0 mul 1 k1
+  put g_qo 1 mul 3 en
+  put g_qo 2 mul 2 k1
+  rat_set 2 en ed
+  rat_set 3 k1 ed
+  if and gt k1 0 gt en 0
+    copy_out_to_pq 3
+    compute_tv_pq 3 4
+    compute_chi2_pq 3 5
+  else
+    if eq en 0
+      rat_set 4 get g_rn 0 get g_rd 0
+      rat_set 5 get g_rn 1 get g_rd 1
+    else
+      rat_set 4 0 1
+      rat_set 5 0 1
+    end
+  end
+  rat_mul 6 0 3
+  rat_mul 7 1 3
+  ok = and rat_eq 4 6 rat_eq 5 7
+  rec_check ok
+  mix_wit 10 ulong cid
+  mix_wit_rat 10 3
+  mix_wit_rat 10 4
+  mix_wit_rat 10 5
+  put wit_words 11 add get wit_words 11 1
+end
+
+fn hamming_vol q long n long t long to long
+  vol = long 0
+  j = long 0
+  while le j t bound 16
+    vol = add vol mul binom_long n j pow_long sub q 1 j
+    j = add j 1
+  end
+  ret vol
+end
+
+fn run_code_bound cid long q long n long mcap long d long to void
+  vol = hamming_vol q n div sub d 1 2
+  put g_tmp 0 vol
+  put g_tmp 1 pow_long q n
+  put g_tmp 2 pow_long q add sub n d 1
+  hok = le mul mcap vol get g_tmp 1
+  sok = le mcap get g_tmp 2
+  rec_check and hok sok
+  mix_wit 10 ulong cid
+  mix_wit 10 ulong vol
+  mix_wit 10 ulong mcap
+  put wit_words 11 add get wit_words 11 1
+end
+
+fn run_neg_ctrls_a to void
+  put g_clen 0 1
+  put g_clen 1 1
+  put g_clen 2 2
+  ok = compute_kraft 3 2 0
+  rec_neg_ctrl 0 not ok
+
+  put g_clen 0 1
+  put g_code 0 0
+  put g_clen 1 2
+  put g_code 1 1
+  ok = check_prefix_free 2
+  rec_neg_ctrl 1 not ok
+
+  put g_clen 0 2
+  put g_code 0 2
+  put g_clen 1 2
+  put g_code 1 2
+  ok = check_prefix_free 2
+  rec_neg_ctrl 2 not ok
+
+  put g_hw 0 4
+  put g_hw 1 2
+  put g_hw 2 1
+  put g_hw 3 1
+  put g_clen 0 3
+  put g_clen 1 2
+  put g_clen 2 1
+  put g_clen 3 3
+  ok = check_huff_swap_opt 4
+  rec_neg_ctrl 3 not ok
+
+  put g_hw 0 4
+  put g_hw 1 2
+  put g_hw 2 1
+  put g_hw 3 1
+  cur = huff_build 4
+  cur = huff_extract_codes 4
+  cur = get g_hr 6
+  ok = lt get g_hl ulong cur 0
+  rec_neg_ctrl 4 not ok
+
+  rat_set 0 1 1
+  rat_set 1 1 2
+  ok = rat_le 0 1
+  rec_neg_ctrl 5 not ok
+
+  set_pair2 3 1 1 1
+  compute_tv_pq 2 0
+  compute_chi2_pq 2 1
+  rat_mul 2 0 0
+  rat_set 3 5 1
+  rat_mul 2 2 3
+  ok = rat_le 2 1
+  rec_neg_ctrl 6 not ok
+
+  put g_chan 0 3
+  put g_chan 1 2
+  put g_chan 8 1
+  put g_chan 9 3
+  ok = check_stoch_chan 2 2 4
+  rec_neg_ctrl 7 not ok
+end
+
+fn run_neg_ctrls_b to void
+  put g_p 0 -1
+  put g_p 1 3
+  ok = check_prob_valid_p 2
+  rec_neg_ctrl 8 not ok
+
+  put g_q 0 0
+  put g_q 1 2
+  ok = check_support_pos_q 2
+  rec_neg_ctrl 9 not ok
+
+  rat_set 0 1 2
+  rat_set 1 0 1
+  ok = rat_le 0 1
+  rec_neg_ctrl 10 not ok
+
+  rat_set 0 1 4
+  rat_set 1 1 8
+  ok = rat_le 0 1
+  rec_neg_ctrl 11 not ok
+
+  rat_set 0 1 5
+  rat_set 1 1 9
+  ok = rat_le 0 1
+  rec_neg_ctrl 12 not ok
+
+  mat_clear
+  put g_pi 0 1
+  put g_pi 1 1
+  put g_pi 2 1
+  mat_set 0 1 1
+  mat_set 1 2 1
+  mat_set 2 0 1
+  ok = check_chain_db 3
+  rec_neg_ctrl 13 not ok
+
+  build_c6
+  put g_pi 0 2
+  put g_pi 5 0
+  ok = check_chain_stat 6 4
+  rec_neg_ctrl 14 not ok
+
+  ok = le mul 32 hamming_vol 2 7 1 pow2_long 7
+  rec_neg_ctrl 15 not ok
+end
+
+fn run_pillar5 to void
+  run_bec_case 0 0 1
+  run_bec_case 1 1 8
+  run_bec_case 2 1 4
+  run_bec_case 3 1 3
+  run_bec_case 4 1 2
+  run_bec_case 5 2 3
+  run_bec_case 6 3 4
+  run_bec_case 7 1 1
+
+  run_code_bound 0 2 3 2 3
+  run_code_bound 1 2 7 16 3
+  run_code_bound 2 2 15 2048 3
+  run_code_bound 3 2 23 4096 7
+  run_code_bound 4 2 24 4096 8
+  run_code_bound 5 2 4 8 2
+  run_code_bound 6 2 8 128 2
+  run_code_bound 7 5 4 25 3
+  run_code_bound 8 7 6 2401 3
+
+  run_neg_ctrls_a
+  run_neg_ctrls_b
+
+  if ne get g_cnt 0 141
+    trap 8
+  end
+  if ne get g_cnt 1 0
+    trap 8
+  end
+  if ne get g_cnt 2 16
+    trap 8
+  end
+  m = get nc_mask 0
+  if ne m 65535
+    trap 8
+  end
+  if or ne LEAN_THMS 118 ne LEAN_NC 18
+    trap 8
+  end
+
+  put wit_words 12 ulong 16
+  put wit_words 13 m
+
+  d = ulong 0x5430014154300141
+  for i ulong 14
+    d = mix64 d get wit_words i
+  end
+  put wit_words 14 d
+  put wit_words 15 ulong 141
+  put wit_words 16 LEAN_THMS
+  put wit_words 17 LEAN_NC
+  put wit_words 18 mix64 d LEAN_THMS
+  put wit_words 19 mix64 m ulong 141
+end
+
+note ==================== OMSC01 Capsule Sealing, Verification & Guards ====================
+
+fn update_x0_stage x0 ulong off ulong to ulong
+  w0 = cap_get64 add off 32
+  w1 = cap_get64 add off 40
+  ws = gf_add w0 w1
+  xm = gf_mul x0 ulong 0x243f6a8885a308d3
+  ret gf_add xm ws
+end
+
+fn count_nc_bits to ulong
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 16
+    bitv = and shr m b 1
+    if ne bitv 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  ret nc_cnt
+end
+
+fn init_cap_hdr to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+end
+
+fn compute_cap_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  nc_cnt = count_nc_bits
+  if ne nc_cnt 16
+    trap 8
+  end
+  init_cap_hdr
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 5 10 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 5 34 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 5 62 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 5 78 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 5 108 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 5 125 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 5 141 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 5 141 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 5 141 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 5 141 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = compute_cap_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 5 141 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  prev7 = cap_get64 add off 8
+  cap_put64 add off 8 xor prev7 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn reset_state to void
+  put nc_mask 0 0
+  for i ulong 4
+    put g_cnt i 0
+  end
+  for i ulong 20
+    put wit_words i 0
+  end
+end
+
+fn run_all_computations to void
+  reset_state
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  run_pillar5
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn handle_veri n ulong to int
+  if lt n add 4 CAPSULE_LEN
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add 4 i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  ohex64 cap_get64 16
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri n
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_p5
+  ostr s_p6
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

@@ -40,31 +40,50 @@ find_or_fetch_omc() {
     fi
   done
   BASE="https://interplane.io/omega/downloads"
+  PIN_FILE="$ROOT/TOOLCHAIN_PIN.sha256"
+  if [ ! -f "$PIN_FILE" ]; then
+    echo "FAIL: missing in-repo compiler pin manifest $PIN_FILE" >&2
+    exit 61
+  fi
   if [ "$OS" = "Linux" ] && { [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; }; then
     TAR="omega-compiler-bb1f6ccb-linux-x86_64.tar.gz"
     SUM="omega-bb1f6ccb-linux-x86_64.sha256"
+    PIN_BIN="omc-bb1f6ccb-linux-x86_64"
   elif [ "$OS" = "Linux" ] && { [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; }; then
     TAR="omega-compiler-3086ed3ca106-linux-aarch64.tar.gz"
     SUM="omega-3086ed3ca106.sha256"
+    PIN_BIN="omc-3086ed3ca106-linux-aarch64"
   elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
     TAR="omega-compiler-1ad353af8-macos-arm64.tar.gz"
     SUM="omega-1ad353af8-macos-arm64.sha256"
+    PIN_BIN="omc-1ad353af8-macos-arm64"
   else
     echo "FAIL: unsupported host $OS/$ARCH and no OMC set" >&2
     exit 2
+  fi
+  PIN_TAR_SHA="$(awk -v k="$TAR" '$1 !~ /^#/ && $2 == k {print $1; exit}' "$PIN_FILE")"
+  PIN_BIN_SHA="$(awk -v k="$PIN_BIN" '$1 !~ /^#/ && $2 == k {print $1; exit}' "$PIN_FILE")"
+  if [ -z "$PIN_TAR_SHA" ] || [ -z "$PIN_BIN_SHA" ]; then
+    echo "FAIL: missing pin entries in $PIN_FILE for $TAR / $PIN_BIN" >&2
+    exit 61
   fi
   curl -fsSL "$BASE/$TAR" -o "$WORK/$TAR"
   curl -fsSL "$BASE/$SUM" -o "$WORK/$SUM"
   EXP="$(grep "$TAR" "$WORK/$SUM" | awk '{print $1}' | head -n 1)"
   GOT="$(hash_file "$WORK/$TAR")"
-  if [ -z "$EXP" ] || [ "$EXP" != "$GOT" ]; then
-    echo "FAIL: omc archive SHA-256 mismatch (expected=$EXP got=$GOT)" >&2
+  if [ -z "$EXP" ] || [ "$EXP" != "$GOT" ] || [ "$GOT" != "$PIN_TAR_SHA" ]; then
+    echo "FAIL: omc archive SHA-256 mismatch (pin=$PIN_TAR_SHA remote=$EXP got=$GOT)" >&2
     exit 61
   fi
   tar -xzf "$WORK/$TAR" -C "$WORK"
   BIN="$(find "$WORK" -maxdepth 3 -name omc -type f | head -n 1)"
   if [ -z "$BIN" ]; then
     echo "FAIL: omc binary not found in $TAR" >&2
+    exit 61
+  fi
+  GOT_BIN="$(hash_file "$BIN")"
+  if [ "$GOT_BIN" != "$PIN_BIN_SHA" ]; then
+    echo "FAIL: extracted omc binary SHA-256 mismatch (pin=$PIN_BIN_SHA got=$GOT_BIN)" >&2
     exit 61
   fi
   chmod +x "$BIN"

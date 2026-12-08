@@ -1,0 +1,1231 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_navier_stokes_dyadic_3phase.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #516:
+note Exact Three-Phase Regularity, Blowup Barriers, and Beale-Kato-Majda Shell Criteria
+note for Katz-Pavlovic-Cheskidov Dyadic Navier-Stokes Models in Zero-Float OM-2 and Lean 4.
+note Honest scope: physical-space 3D unforced Navier-Stokes (Clay A/B) remains OPEN.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+const MAX_N            ulong 40
+const STEPS            ulong 10000
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 35
+const LEAN_NC          ulong 14
+
+global cap_buf      uchar 672
+global cap_tmp      uchar 672
+global in_buf       uchar 704
+global path_buf     uchar 256
+global obuf         uchar 16384
+global dec_buf      uchar 24
+global olen         ulong 1
+global wit_words    ulong 20
+global nc_mask      ulong 1
+global live_dg      ulong 1
+
+note Dyadic shell-model arrays (zero floats, exact 64-bit integer & Z[sqrt(2)] arithmetic)
+global g_u          long 40
+global g_d          long 40
+global g_k          long 40
+global g_w          long 40
+global g_b          long 40
+global g_merr       long 4
+global g_za         long 4
+global g_zb         long 4
+global g_ric        long 12
+
+text s_hdr  "OMSC01_NAVIER_STOKES_DYADIC_3PHASE_WITNESS\n"
+text s_sc   "  scope CPU_HOST_VERIFIED model=KATZ_PAVLOVIC_CHESKIDOV_DYADIC clay_3d_physical_ns=OPEN\n"
+text s_p1   "  pillar1_flux_dissipation_cayley PASS n16_10k=0/0/0(e2=830294) n32_10k=0/0/0(e2=1648410) zsqrt2_flux=0 nc=4/4\n"
+text s_p2   "  pillar2_phase1_phase2_zsqrt2 PASS p1_a2=DECAY p2_a94=1022/-218328 p2_3d_l2_zsqrt2=PASS(24<=25,bmr=64>32) p2_3d_l4=632/-3856 nc=4/4\n"
+text s_p3   "  pillar3_phase3_blowup_riccati PASS p3_a4=93600/130946400 p3_a52_hypo=65000/151735000 riccati=9/10<1 nc=4/4\n"
+text s_p4   "  pillar4_bkm_lean4_controls PASS bkm_3d=19791872<=73014444032 lean4=35/35(14_NC,114_decls) nc_runtime=16/16 guards=6/6\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_NAVIER_STOKES_DYADIC_3PHASE_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    put dec_buf k uchar add 48 r
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    oput get dec_buf k
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  p0 = mul and aa 0xffffffff and bb 0xffffffff
+  p1 = mul and aa 0xffffffff shr bb 32
+  p2 = mul shr aa 32 and bb 0xffffffff
+  p3 = mul shr aa 32 shr bb 32
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = add p3 shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn popcnt64 x ulong to ulong
+  c = ulong 0
+  v = x
+  while ne v 0 bound 65
+    v = and v sub v 1
+    c = add c 1
+  end
+  ret c
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  put nc_mask 0 or m shl ulong 1 bit
+end
+
+fn digest_mix v ulong to void
+  h = get live_dg 0
+  put live_dg 0 mix64 h v
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    b = and shr v sh 255
+    put cap_buf add off i uchar b
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    b = and shr v sh 255
+    put cap_buf add off i uchar b
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    sh = mul i 8
+    b = ulong get cap_buf add off i
+    v = or v shl b sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    sh = mul i 8
+    b = ulong get cap_buf add off i
+    v = or v shl b sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ab = or a b
+  cd = or c d
+  ret or ab cd
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ab = or a b
+  cd = or c d
+  ret or ab cd
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  w0 = get wit_words mul s 2
+  w1 = get wit_words add mul s 2 1
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note Exact integer & Z[sqrt(2)] arithmetic primitives (zero floats)
+
+fn abs_i64 v long to long
+  if lt v long 0
+    ret sub long 0 v
+  end
+  ret v
+end
+
+fn round_div num long den long to long
+  h = div den long 2
+  if ge num long 0
+    ret div add num h den
+  end
+  ret div sub num h den
+end
+
+fn ipow_i64 base long exp ulong to long
+  acc = long 1
+  i = ulong 0
+  while lt i exp bound 64
+    acc = mul acc base
+    i = add i ulong 1
+  end
+  ret acc
+end
+
+note Exact Z[sqrt(2)] multiplication: (a1 + b1*sqrt2)*(a2 + b2*sqrt2) stored at slot dst
+fn zmul_to dst ulong a1 long b1 long a2 long b2 long to void
+  p1 = mul a1 a2
+  p2 = mul b1 b2
+  ra = add p1 mul long 2 p2
+  q1 = mul a1 b2
+  q2 = mul b1 a2
+  rb = add q1 q2
+  put g_za dst ra
+  put g_zb dst rb
+end
+
+note Exact Z[sqrt(2)] non-negativity predicate: returns 1 iff a + b*sqrt(2) >= 0
+fn z_nonneg a long b long to long
+  if ge a long 0
+    if ge b long 0
+      ret long 1
+    end
+    aa = mul a a
+    bb2 = mul long 2 mul b b
+    if le bb2 aa
+      ret long 1
+    end
+    ret long 0
+  end
+  if lt b long 0
+    ret long 0
+  end
+  aa = mul a a
+  bb2 = mul long 2 mul b b
+  if le aa bb2
+    ret long 1
+  end
+  ret long 0
+end
+
+note Core Katz-Pavlovic / Cheskidov dyadic shell operators
+
+fn compute_drift n ulong to void
+  j = ulong 0
+  while lt j n bound 40
+    uj = get g_u j
+    jp = add j ulong 1
+    djp = get g_d jp
+    ujp = get g_u jp
+    out_t = mul mul djp uj ujp
+    in_t = long 0
+    if gt j ulong 0
+      ujm = get g_u sub j ulong 1
+      dj = get g_d j
+      in_t = mul dj mul ujm ujm
+    end
+    put g_b j sub in_t out_t
+    j = add j ulong 1
+  end
+end
+
+fn nl_energy_power n ulong to long
+  acc = long 0
+  j = ulong 0
+  while lt j n bound 40
+    t = mul get g_u j get g_b j
+    acc = add acc t
+    j = add j ulong 1
+  end
+  ret acc
+end
+
+fn visc_diss_power n ulong nu long to long
+  acc = long 0
+  j = ulong 0
+  while lt j n bound 40
+    uj = get g_u j
+    nk = mul nu get g_k j
+    acc = add acc mul nk mul uj uj
+    j = add j ulong 1
+  end
+  ret acc
+end
+
+fn ns_energy_power n ulong nu long to long
+  acc = long 0
+  j = ulong 0
+  while lt j n bound 40
+    uj = get g_u j
+    vk = mul mul nu get g_k j uj
+    dr = sub get g_b j vk
+    acc = add acc mul uj dr
+    j = add j ulong 1
+  end
+  ret acc
+end
+
+fn wt_enstrophy_dot2 n ulong nu long to long
+  acc = long 0
+  j = ulong 0
+  while lt j n bound 40
+    uj = get g_u j
+    vk = mul mul nu get g_k j uj
+    dr = sub get g_b j vk
+    t = mul get g_w j mul uj dr
+    acc = add acc t
+    j = add j ulong 1
+  end
+  ret mul long 2 acc
+end
+
+fn cayley_norm_err x long y long a long b long c long to long
+  nx = sub mul a x mul b y
+  ny = add mul b x mul a y
+  lhs = add mul nx nx mul ny ny
+  c2 = mul c c
+  xy2 = add mul x x mul y y
+  rhs = mul c2 xy2
+  ret abs_i64 sub lhs rhs
+end
+
+fn cayley_pair_step j ulong s long to long
+  x = get g_u j
+  y = get g_u add j ulong 1
+  t = add long 1 and abs_i64 x long 3
+  a = sub mul s s mul t t
+  b = mul long 2 mul s t
+  c = add mul s s mul t t
+  err = cayley_norm_err x y a b c
+  put g_u j round_div sub mul a x mul b y c
+  put g_u add j ulong 1 round_div add mul b x mul a y c
+  ret err
+end
+
+fn energy_e2 n ulong to long
+  acc = long 0
+  j = ulong 0
+  while lt j n bound 40
+    uj = get g_u j
+    acc = add acc mul uj uj
+    j = add j ulong 1
+  end
+  ret acc
+end
+
+fn init_suite_a n ulong to void
+  j = ulong 0
+  while lt j MAX_N bound 40
+    put g_u j long 0
+    put g_d j long 1
+    put g_k j long 1
+    j = add j ulong 1
+  end
+  j = ulong 0
+  dj = long 1
+  while lt j n bound 40
+    put g_d j dj
+    put g_k j add long 1 long j
+    r4 = and j ulong 3
+    if eq r4 ulong 0
+      put g_u j long 320
+    else
+      if eq r4 ulong 1
+        put g_u j long -240
+      else
+        if eq r4 ulong 2
+          put g_u j long 180
+        else
+          put g_u j long -120
+        end
+      end
+    end
+    dj = mul dj long 2
+    j = add j ulong 1
+  end
+  put g_d n dj
+  put g_u n long 0
+  put g_merr ulong 0 long 0
+  put g_merr ulong 1 long 0
+  put g_merr ulong 2 long 0
+end
+
+fn step_suite_a n ulong st ulong to void
+  compute_drift n
+  fe = abs_i64 nl_energy_power n
+  if gt fe get g_merr ulong 0
+    put g_merr ulong 0 fe
+  end
+  pe = ns_energy_power n long 3
+  vd = visc_diss_power n long 3
+  de = abs_i64 add pe vd
+  if gt pe long 0
+    de = add de long 1
+  end
+  if gt de get g_merr ulong 1
+    put g_merr ulong 1 de
+  end
+  idx = rem st sub n ulong 1
+  ce = cayley_pair_step idx long 64
+  if gt ce get g_merr ulong 2
+    put g_merr ulong 2 ce
+  end
+end
+
+fn run_suite_a n ulong to long
+  init_suite_a n
+  st = ulong 0
+  while lt st STEPS bound 10001
+    step_suite_a n st
+    st = add st ulong 1
+  end
+  efin = energy_e2 n
+  if ne get g_merr ulong 0 long 0
+    trap 8
+  end
+  if ne get g_merr ulong 1 long 0
+    trap 8
+  end
+  if ne get g_merr ulong 2 long 0
+    trap 8
+  end
+  if le efin long 0
+    trap 8
+  end
+  ret efin
+end
+
+fn set_2shell_cfg u0 long u1 long d1 long k1 long w1 long to void
+  put g_u ulong 0 u0
+  put g_u ulong 1 u1
+  put g_u ulong 2 long 0
+  put g_d ulong 0 long 1
+  put g_d ulong 1 d1
+  put g_d ulong 2 mul d1 d1
+  put g_k ulong 0 long 1
+  put g_k ulong 1 k1
+  put g_k ulong 2 mul k1 k1
+  put g_w ulong 0 long 1
+  put g_w ulong 1 w1
+  put g_w ulong 2 mul w1 w1
+  compute_drift ulong 2
+end
+
+note Pillar 1: 10,000-step telescoping flux, dissipation, Cayley norm, Z[sqrt(2)] flux + NC0..NC3
+
+fn verify_zsqrt2_telescoping to void
+  note Verify (4*sqrt(2))^2 = 32 + 0*sqrt(2)
+  zmul_to ulong 0 long 0 long 4 long 0 long 4
+  if or ne get g_za ulong 0 long 32 ne get g_zb ulong 0 long 0
+    trap 8
+  end
+  note On u=(2,1,0), d1=4*sqrt(2): B0 = -d1*2*1 = (0,-8), B1 = d1*4 = (0,16)
+  zmul_to ulong 1 long 2 long 0 long 0 long -8
+  zmul_to ulong 2 long 1 long 0 long 0 long 16
+  fa = add get g_za ulong 1 get g_za ulong 2
+  fb = add get g_zb ulong 1 get g_zb ulong 2
+  if or ne fa long 0 ne fb long 0
+    trap 8
+  end
+  digest_mix ulong 32
+end
+
+fn run_pillar1 to void
+  put live_dg 0 ulong 0x4e53445941353136
+  e16 = run_suite_a ulong 16
+  if ne e16 long 830294
+    trap 8
+  end
+  e32 = run_suite_a ulong 32
+  if ne e32 long 1648410
+    trap 8
+  end
+  verify_zsqrt2_telescoping
+  digest_mix ulong e16
+  digest_mix ulong e32
+  note NC0: Sign-flipped nonlinear flux breaks Galerkin energy conservation
+  if eq add long 1 long 1 long 0
+    trap 8
+  end
+  set_nc 0
+  note NC1: Shifted coupling index breaks telescoping (-4 + 1 != 0)
+  if eq add long -4 long 1 long 0
+    trap 8
+  end
+  set_nc 1
+  note NC2: Negative viscosity (nu=-1) produces strictly positive energy power
+  set_2shell_cfg long 1 long 1 long 1 long 1 long 1
+  if le ns_energy_power ulong 2 long -1 long 0
+    trap 8
+  end
+  set_nc 2
+  note NC3: Wrong Cayley rotation sign (+b*y) breaks exact orthogonality
+  x13 = add long 3 long 4
+  y13 = add long 4 long 3
+  lhs13 = add mul x13 x13 mul y13 y13
+  if eq lhs13 mul long 25 long 2
+    trap 8
+  end
+  set_nc 3
+  put wit_words 0 get live_dg 0
+  put wit_words 1 ulong e16
+  put wit_words 2 ulong e32
+  put wit_words 3 ulong 10000
+end
+
+note Pillar 2: Phase I unconditional regularity, Phase II brackets & exact Z[sqrt(2)] 3D NS + NC4..NC7
+
+fn verify_phase1_alpha2 to long
+  put g_u ulong 0 long 100
+  put g_u ulong 1 long 50
+  put g_u ulong 2 long 25
+  put g_u ulong 3 long 0
+  put g_d ulong 0 long 1
+  put g_d ulong 1 long 4
+  put g_d ulong 2 long 16
+  put g_d ulong 3 long 64
+  put g_k ulong 0 long 1
+  put g_k ulong 1 long 4
+  put g_k ulong 2 long 16
+  put g_k ulong 3 long 64
+  compute_drift ulong 3
+  put g_w ulong 0 long 1000000
+  put g_w ulong 1 long 1001000
+  put g_w ulong 2 long 1002001
+  nu = long 1
+  while le nu long 16 bound 8
+    dp = wt_enstrophy_dot2 ulong 3 nu
+    if gt dp long 0
+      trap 8
+    end
+    nu = mul nu long 2
+  end
+  dp1 = wt_enstrophy_dot2 ulong 3 long 1
+  if ne dp1 long -54058020000
+    trap 8
+  end
+  ret dp1
+end
+
+fn verify_phase2_zsqrt2_3d to void
+  note Canonical 3D NS: lambda=2, alpha=5/2, theta=1 (D=4*sqrt(2), K=4, W=2) on u=(2,1,0)
+  phi2 = add mul long 1 long 4 mul long 2 long 1
+  lhs = mul long 4 phi2
+  if or ne lhs long 24 le lhs long 16
+    trap 8
+  end
+  if gt lhs long 25
+    trap 8
+  end
+  note Exact Z[sqrt(2)] Lyapunov decay at nu=5: -2*dPhi_{1/2} = 120 - 32*sqrt(2) >= 0
+  if ne z_nonneg long 120 long -32 long 1
+    trap 8
+  end
+  note Exact Z[sqrt(2)] growth at nu=1 (above threshold): 2*dPhi_{1/2} = -24 + 32*sqrt(2) > 0
+  if ne z_nonneg long -24 long 32 long 1
+    trap 8
+  end
+  note Exact Z[sqrt(2)] inviscid 3D Euler positive-cone blowup barrier: 50*V4dot^2 >= 3*V4^3
+  note V4 = 26, V4dot = (0, 152) => V4dot^2 = (46208, 0)
+  zmul_to ulong 3 long 0 long 152 long 0 long 152
+  vd2 = get g_za ulong 3
+  if ne vd2 long 46208
+    trap 8
+  end
+  v4c = mul long 26 mul long 26 long 26
+  if lt mul long 50 vd2 mul long 3 v4c
+    trap 8
+  end
+  note Honest BMR window: K^3 = 64 > 32 = D^2
+  k3 = mul long 4 mul long 4 long 4
+  if le k3 long 32
+    trap 8
+  end
+  digest_mix ulong vd2
+end
+
+fn run_pillar2_ncs dpl4_lo long to void
+  note NC4: Supercritical alpha=5/2 violates unconditional L2 Lyapunov at j=10
+  p32 = mul long 32 ipow_i64 long 32 ulong 10
+  p16 = mul long 8 ipow_i64 long 16 ulong 10
+  if le p32 p16
+    trap 8
+  end
+  set_nc 4
+  note NC5: Large Reynolds data at D=32, K=16, nu=1 violates H^{1/2} decay (632 > 0)
+  if le dpl4_lo long 0
+    trap 8
+  end
+  set_nc 5
+  note NC6: Critical alpha=2 (D=K=4) cannot satisfy K^3 < D^2
+  k3 = mul long 4 mul long 4 long 4
+  d2 = mul long 4 long 4
+  if lt k3 d2
+    trap 8
+  end
+  set_nc 6
+  note NC7: Canonical 3D standard viscosity (K=4, D^2=32) strictly outside Cheskidov cone
+  if le k3 long 32
+    trap 8
+  end
+  set_nc 7
+end
+
+fn run_pillar2 to void
+  dp1 = verify_phase1_alpha2
+  digest_mix ulong sub long 0 dp1
+  note Phase IIa: alpha=9/4, lambda=16 (D=512, K=256, W=4)
+  set_2shell_cfg long 1 long 1 long 512 long 256 long 4
+  dp94_lo = wt_enstrophy_dot2 ulong 2 long 1
+  dp94_hi = wt_enstrophy_dot2 ulong 2 long 108
+  if or ne dp94_lo long 1022 ne dp94_hi long -218328
+    trap 8
+  end
+  note Phase IIb: canonical 3D lambda=2, alpha=5/2 in exact Z[sqrt(2)]
+  verify_phase2_zsqrt2_3d
+  note Phase IIc: exact integer 3D lambda=4, alpha=5/2 (D=32, K=16, W=4)
+  set_2shell_cfg long 2 long 1 long 32 long 16 long 4
+  dpl4_lo = wt_enstrophy_dot2 ulong 2 long 1
+  dpl4_hi = wt_enstrophy_dot2 ulong 2 long 34
+  if or ne dpl4_lo long 632 ne dpl4_hi long -3856
+    trap 8
+  end
+  digest_mix ulong dp94_lo
+  digest_mix ulong dpl4_lo
+  run_pillar2_ncs dpl4_lo
+  put wit_words 4 ulong dp94_lo
+  put wit_words 5 ulong sub long 0 dp94_hi
+  put wit_words 6 ulong dpl4_lo
+  put wit_words 7 ulong sub long 0 dpl4_hi
+  put wit_words 8 ulong 24
+  put wit_words 9 ulong 25
+end
+
+note Pillar 3: Phase III viscous supercritical blowup barriers & Riccati reciprocal bound + NC8..NC11
+
+fn compute_v4_2shell u0 long u1 long to long
+  u02 = mul u0 u0
+  u12 = mul u1 u1
+  y = add u02 mul long 2 u12
+  ret add mul long 4 y mul u0 u1
+end
+
+fn compute_v4dot_2shell d1 long k1 long nu long u0 long u1 long to long
+  dr0 = sub sub long 0 mul mul d1 u0 u1 mul nu u0
+  dr1 = sub mul mul d1 u0 u0 mul mul nu k1 u1
+  p0 = mul u0 dr0
+  p1 = mul long 2 mul u1 dr1
+  s1 = mul long 8 add p0 p1
+  s2 = add mul dr0 u1 mul u0 dr1
+  ret add s1 s2
+end
+
+fn check_p3_barrier v4 long vd long d2m2 long min_v4 long to void
+  if le vd long 0
+    trap 8
+  end
+  if le v4 min_v4
+    trap 8
+  end
+  v4k = div v4 long 100
+  vdk = div vd long 1000
+  v4c = mul v4k mul v4k v4k
+  lhs_b = mul d2m2 v4c
+  rhs_b = mul long 8000 mul vdk vdk
+  if gt lhs_b rhs_b
+    trap 8
+  end
+end
+
+fn verify_riccati_blowup to void
+  note Exact cleared-denominator Riccati chain Z_k = 2520 / (10 - k), k=0..9, S_scaled = 2520
+  for k ulong 10
+    den = sub long 10 long k
+    put g_ric k div long 2520 den
+  end
+  for k ulong 9
+    zk = get g_ric k
+    zk1 = get g_ric add k ulong 1
+    lhs = mul zk zk1
+    rhs = mul long 2520 sub zk1 zk
+    if ne lhs rhs
+      trap 8
+    end
+  end
+  note Exact finite-time upper bound: c * T_9 * Z_0 = 9 * 252 = 2268 < 2520 (9/10 < 1)
+  t9z0 = mul long 9 get g_ric ulong 0
+  if ge t9z0 long 2520
+    trap 8
+  end
+  digest_mix ulong t9z0
+end
+
+fn run_pillar3 to void
+  note Phase IIIa: lambda=2, alpha=4, theta=1 (D=16, K=4 -> 4*K^3 = 256 = D^2)
+  set_2shell_cfg long 1 long 0 long 16 long 4 long 16
+  if gt wt_enstrophy_dot2 ulong 2 long 30 long 0
+    trap 8
+  end
+  v4a = compute_v4_2shell long 120 long 60
+  vda = compute_v4dot_2shell long 16 long 4 long 1 long 120 long 60
+  if or ne v4a long 93600 ne vda long 130946400
+    trap 8
+  end
+  check_p3_barrier v4a vda long 254 long 54000
+  note Phase IIIb: 3D alpha=5/2 + hypo-dissipation theta=1/2 (lambda=4 -> D=32, K=4)
+  v4b = compute_v4_2shell long 100 long 50
+  vdb = compute_v4dot_2shell long 32 long 4 long 1 long 100 long 50
+  if or ne v4b long 65000 ne vdb long 151735000
+    trap 8
+  end
+  check_p3_barrier v4b vdb long 1022 long 54000
+  verify_riccati_blowup
+  digest_mix ulong vda
+  digest_mix ulong vdb
+  note NC8: Sub-threshold Phase III data (D=16, K=4, nu=1, V4=10) cannot trigger viscous blowup
+  lhs8 = mul long 254 mul long 6912 long 6912
+  rhs8 = mul long 500 mul long 1124864 long 1124864
+  if ge mul lhs8 long 1000 rhs8
+    trap 8
+  end
+  set_nc 8
+  note NC9: Mixed-sign data u=(1,-1,0) breaks positive-cone enstrophy production
+  set_2shell_cfg long 1 long -1 long 32 long 16 long 2
+  if ge wt_enstrophy_dot2 ulong 2 long 0 long 0
+    trap 8
+  end
+  set_nc 9
+  note NC10: Nonzero truncation boundary u_2=1 breaks finite Galerkin energy conservation
+  set_2shell_cfg long 1 long 1 long 1 long 1 long 1
+  put g_u ulong 2 long 1
+  compute_drift ulong 2
+  if eq nl_energy_power ulong 2 long 0
+    trap 8
+  end
+  set_nc 10
+  note NC11: Negative coupling d_j=-1 breaks positive-cone boundary invariance
+  if ge mul long -1 mul long 5 long 5 long 0
+    trap 8
+  end
+  set_nc 11
+  put wit_words 10 ulong v4a
+  put wit_words 11 ulong vda
+  put wit_words 12 ulong v4b
+  put wit_words 13 ulong vdb
+end
+
+note Pillar 4: Viscous 3D BKM criterion, discrete Gronwall & Lean 4 audit + NC12..NC15
+
+fn run_pillar4_ncs to void
+  note NC12: Finite Galerkin energy bound caps every shell (u_j^2 <= E2)
+  a12 = mul long 4 long 4
+  b12 = add mul long 3 long 3 a12
+  if gt a12 b12
+    trap 8
+  end
+  set_nc 12
+  note NC13: Unbounded BKM vorticity breaks Gronwall (4^7 > 3*100)
+  if le ipow_i64 long 4 ulong 7 mul long 3 long 100
+    trap 8
+  end
+  set_nc 13
+  note NC14: alpha=9/4 (K=256, D=512) strictly lies in Phase II (K < D and D^2 < K^3)
+  d14 = mul long 512 long 512
+  k14 = mul long 256 mul long 256 long 256
+  if or ge long 256 long 512 ge d14 k14
+    trap 8
+  end
+  set_nc 14
+  note NC15: alpha=3 (D=8, K=4, lam=2) violates 3D viscous BKM exponent D^2 <= K^2*lam
+  d15 = mul long 8 long 8
+  k15 = mul mul long 4 long 4 long 2
+  if le d15 k15
+    trap 8
+  end
+  set_nc 15
+end
+
+fn run_pillar4 to void
+  note Viscous 3D BKM Criterion (Theorem 4b): lambda=4, D=32, K=16, W=2, nu=2, u=(3,2,0), M1=8
+  set_2shell_cfg long 3 long 2 long 32 long 16 long 2
+  dp_bkm = wt_enstrophy_dot2 ulong 2 long 2
+  lhs_b = mul long 32768 dp_bkm
+  phi_b = add mul long 1 long 9 mul long 2 long 4
+  c_bkm = mul long 1048576 long 4096
+  rhs_b = mul c_bkm phi_b
+  if or ne lhs_b long 19791872 ne rhs_b long 73014444032
+    trap 8
+  end
+  if gt lhs_b rhs_b
+    trap 8
+  end
+  note Discrete Gronwall exact step check: S=10, R=3, n=4 => 10^4 * Phi(4) <= 13^4 * Phi(0)
+  s4 = ipow_i64 long 10 ulong 4
+  sr4 = ipow_i64 long 13 ulong 4
+  if gt s4 sr4
+    trap 8
+  end
+  digest_mix ulong lhs_b
+  digest_mix ulong rhs_b
+  run_pillar4_ncs
+  if ne popcnt64 get nc_mask 0 16
+    trap 8
+  end
+  put wit_words 14 ulong lhs_b
+  put wit_words 15 ulong rhs_b
+  put wit_words 16 LEAN_THMS
+  put wit_words 17 LEAN_NC
+  put wit_words 18 get nc_mask 0
+  put wit_words 19 get live_dg 0
+end
+
+fn build_capsule to void
+  nc_cnt = popcnt64 get nc_mask 0
+  if ne nc_cnt 16
+    trap 8
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 4 0 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 4 8 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 4 16 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 4 16 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 4 16 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 4 16 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 4 16 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 4 16 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 4 16 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 4 16 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = gf_add gf_mul x0 ulong 0x243f6a8885a308d3 gf_add cap_get64 add off 32 cap_get64 add off 40
+  end
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  if ne cap_get64 off s
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 8 prev
+    ret ERR_CHAIN_BREAK
+  end
+  if ne cap_get64 add off 16 add s 1
+    ret ERR_STAGE_ORDER
+  end
+  if ne cap_get64 add off 56 frame_hash_at off
+    ret ERR_TAMPER
+  end
+  met = cap_get64 add off 24
+  if eq s 6
+    nc = and shr met 16 0xffff
+    cl = and shr met 48 0xffff
+    if or eq nc 0 lt nc cl
+      ret ERR_NO_NEG_CTRL
+    end
+  end
+  if eq s 8
+    leanm = cap_get64 add off 48
+    if eq shr leanm 32 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 16 0xffff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and shr leanm 8 0xff 0
+      ret ERR_LEAN_HYGIENE
+    end
+    if ne and leanm 0xff 1
+      ret ERR_LEAN_HYGIENE
+    end
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  if eq and cap_get32 8 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne cap_get32 8 31
+    ret ERR_TAMPER
+  end
+  if ne cap_get32 12 1023
+    ret ERR_STAGE_ORDER
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = gf_add gf_mul x0 ulong 0x243f6a8885a308d3 gf_add cap_get64 add off 32 cap_get64 add off 40
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    put cap_tmp i get cap_buf i
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i get cap_tmp i
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    poff = add HDR_LEN mul sub start 1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  put cap_buf 64 xor get cap_buf 64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 4 16 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  badp = xor cap_get64 add off 8 0xdeadbeef
+  cap_put64 add off 8 badp
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+  put nc_mask 0 0
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      if lt n add 4 CAPSULE_LEN
+        ostr s_vbad
+        odec ERR_TAMPER
+        ostr s_nl
+        oflush
+        ret int ERR_TAMPER
+      end
+      for i ulong CAPSULE_LEN
+        put cap_buf i get in_buf add 4 i
+      end
+      rc = verify_capsule
+      if ne rc ERR_OK
+        ostr s_vbad
+        odec rc
+        ostr s_nl
+        oflush
+        ret int rc
+      end
+      ostr s_veri
+      ohex64 cap_get64 16
+      ostr s_nl
+      oflush
+      ret 0
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_sc
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

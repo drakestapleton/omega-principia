@@ -570,7 +570,13 @@ $ROOT/paper/celestial_symplectic_3body.omp
 $ROOT/paper/combinatorial_game_sprague_grundy.omp
 $ROOT/paper/general_relativity_blackholes.omp
 $ROOT/paper/classical_coding_macwilliams.omp
-$ROOT/paper/su3_continuum_os_mass_gap_bridge.omp"
+$ROOT/paper/su3_continuum_os_mass_gap_bridge.omp
+$ROOT/paper/primality_pratt_pell_units.omp
+$ROOT/paper/quantum_info_cloning_entropy.omp
+$ROOT/paper/topology_euler_homology.omp
+$ROOT/paper/quantum_mechanics_so4_spectrum.omp
+$ROOT/paper/graph_coloring_tutte_5color.omp
+$ROOT/paper/relativity_maxwell_lorentz.omp"
 
 ensure_library_gen
 

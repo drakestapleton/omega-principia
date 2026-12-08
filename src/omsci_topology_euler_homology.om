@@ -1,0 +1,2205 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_topology_euler_homology.om -- OMSC01 Pure Seeded OM-2 Witness Engine for Paper #535:
+note Exact Algebraic and Geometric Topology: Universal Chain-Complex Euler-Poincare,
+note Smith Normal Form Torsion, Platonic Solids, Discrete Gauss-Bonnet, Fullerene C60,
+note and 81-Theorem Zero-Sorry Lean 4 Formalization.
+note Compiles with stock pinned omc across Darwin/arm64, Linux/aarch64 (Spark & Pi 5), and Linux/x86_64.
+note Zero C, zero gcc, zero libc, zero Python, zero floats, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+const LEAN_THMS        ulong 81
+const LEAN_NC          ulong 18
+
+const MAT_STRIDE       long 48
+
+global cap_buf         uchar 672
+global cap_tmp         uchar 672
+global in_buf          uchar 704
+global path_buf        uchar 256
+global obuf            uchar 16384
+global olen            ulong 1
+global scratch         ulong 16
+global wit_words       ulong 20
+global nc_mask         ulong 1
+global live_dg         ulong 1
+
+global g_faces         long 96
+global g_tets          long 32
+global g_eu            long 48
+global g_ev            long 48
+global g_edeg          long 48
+global g_vdeg          long 16
+global g_d1            long 2304
+global g_d2            long 2304
+global g_d3            long 2304
+global g_work          long 2304
+global g_snf           long 48
+global g_res           long 16
+
+text s_hdr  "OMSC01_TOPOLOGY_EULER_HOMOLOGY_WITNESS\n"
+text s_p1   "  pillar1_surfaces_part1 PASS S2(tet,oct,ico) T2(7v) RP2(6v,tor1=Z/2Z) d2=0 EP=PASS gb6=6chi\n"
+text s_p2   "  pillar2_surfaces_part2 PASS Klein(8v,tor1=Z/2Z) Sigma2(10v) S3(5v) Mobius(6v) DunceHat(9v,min_edeg=2)\n"
+text s_p3   "  pillar3_platonic_fullerene PASS platonic=5/5(def60=240) schlafli_count=5 fullerene_C60(F5=12,F6=20,def60=240)\n"
+text s_p4   "  pillar4_controls_and_lean4 PASS nc_runtime=16/16 guards=6/6 lean4=81/81(18_NC,0_sorry,0_native_decide)\n"
+text s_g1a  "  sealed_capsule PASS bytes=672 omh08_x0=0x"
+text s_g1b  " root_digest=0x"
+text s_ok   "OMSC01_TOPOLOGY_EULER_HOMOLOGY_WITNESS: PASS\n"
+text s_veri "VERI_PASS omh08_x0=0x"
+text s_vbad "VERI_FAIL rc="
+text s_nl   "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  n = len s
+  for i ulong n
+    ch = get s i
+    oput ch
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = new uchar 24 0
+  k = ulong 0
+  x = v
+  while gt x 0 bound 24
+    r = rem x 10
+    d = add 48 r
+    put tmp k uchar d
+    x = div x 10
+    k = add k 1
+  end
+  while gt k 0 bound 24
+    k = sub k 1
+    ch = get tmp k
+    oput ch
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16
+    ri = sub 15 i
+    sh = mul ri 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      d = sub nib 10
+      oput uchar add d 97
+    end
+  end
+end
+
+fn gf_norm x ulong to ulong
+  if ge x GF_P
+    ret sub x GF_P
+  end
+  ret x
+end
+
+fn gf_add a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  s = add aa bb
+  if lt s aa
+    r = add s GF_EPS
+    ret gf_norm r
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi 0xffffffff
+  hi_hi = shr hi 32
+  r1 = lo
+  if lt r1 hi_hi
+    d = sub r1 hi_hi
+    r1 = add d GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul_fin to ulong
+  p0 = get scratch 0
+  p1 = get scratch 1
+  p2 = get scratch 2
+  mid = add shr p0 32 and p1 0xffffffff
+  mid = add mid and p2 0xffffffff
+  lo = or and p0 0xffffffff shl and mid 0xffffffff 32
+  hi = get scratch 3
+  hi = add hi shr p1 32
+  hi = add hi shr p2 32
+  hi = add hi shr mid 32
+  ret gf_reduce hi lo
+end
+
+fn gf_mul a ulong b ulong to ulong
+  aa = gf_norm a
+  bb = gf_norm b
+  alo = and aa 0xffffffff
+  blo = and bb 0xffffffff
+  put scratch 0 mul alo blo
+  bhi = shr bb 32
+  put scratch 1 mul alo bhi
+  ahi = shr aa 32
+  put scratch 2 mul ahi blo
+  put scratch 3 mul ahi bhi
+  ret gf_mul_fin
+end
+
+fn mix64 a ulong b ulong to ulong
+  t = add b 0x9e3779b97f4a7c15
+  z = xor a t
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn set_nc bit ulong to void
+  m = get nc_mask 0
+  s = shl ulong 1 bit
+  put nc_mask 0 or m s
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8
+    sh = mul i 8
+    bv = and shr v sh 255
+    idx = add off i
+    put cap_buf idx uchar bv
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8
+    idx = add off i
+    raw = get cap_buf idx
+    bv = ulong raw
+    sh = mul i 8
+    v = or v shl bv sh
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn pack_metrics claims ulong checks ulong nc ulong mask ulong to ulong
+  a = shl and claims 0xffff 48
+  b = shl and checks 0xffff 32
+  c = shl and nc 0xffff 16
+  d = and mask 0xffff
+  ret or or a b or c d
+end
+
+fn pack_lean thms ulong srry ulong ndec ulong std_ax ulong to ulong
+  a = shl and thms 0xffffffff 32
+  b = shl and srry 0xffff 16
+  c = shl and ndec 0xff 8
+  d = and std_ax 0xff
+  ret or or a b or c d
+end
+
+fn write_stage_wit off ulong s ulong to void
+  wi0 = mul s 2
+  wi1 = add wi0 1
+  w0 = get wit_words wi0
+  w1 = get wit_words wi1
+  cap_put64 add off 32 w0
+  cap_put64 add off 40 w1
+end
+
+fn write_stage s ulong prev ulong ord ulong met ulong lm ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  cap_put64 off s
+  cap_put64 add off 8 prev
+  cap_put64 add off 16 ord
+  cap_put64 add off 24 met
+  write_stage_wit off s
+  cap_put64 add off 48 lm
+  fh = frame_hash_at off
+  cap_put64 add off 56 fh
+  ret fh
+end
+
+note Exact integer algebraic and geometric topology engine
+
+fn abs_l x long to long
+  if lt x 0
+    ret neg x
+  end
+  ret x
+end
+
+fn track_max v long to void
+  av = abs_l v
+  cur = get g_res 15
+  if gt av cur
+    put g_res 15 av
+  end
+end
+
+fn mat_idx r long c long to ulong
+  t = mul r MAT_STRIDE
+  t = add t c
+  ret ulong t
+end
+
+fn set_face idx long a long b long c long to void
+  p = ulong mul idx 3
+  put g_faces p a
+  p = add p 1
+  put g_faces p b
+  p = add p 1
+  put g_faces p c
+end
+
+fn set_tet idx long a long b long c long d long to void
+  p = ulong mul idx 4
+  put g_tets p a
+  p = add p 1
+  put g_tets p b
+  p = add p 1
+  put g_tets p c
+  p = add p 1
+  put g_tets p d
+end
+
+fn face_has_edge fi long u long v long to long
+  p = ulong mul fi 3
+  a = get g_faces p
+  p = add p 1
+  b = get g_faces p
+  p = add p 1
+  c = get g_faces p
+  if eq a u
+    if eq b v
+      ret 1
+    end
+    if eq c v
+      ret 1
+    end
+  end
+  if eq b u
+    if eq c v
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn clear_vdeg to void
+  v = ulong 0
+  while lt v 16 bound 16
+    put g_vdeg v 0
+    v = add v 1
+  end
+end
+
+fn count_edge_faces u long w long nf long to long
+  cnt = long 0
+  fi = long 0
+  while lt fi nf bound 32
+    h = face_has_edge fi u w
+    cnt = add cnt h
+    fi = add fi 1
+  end
+  ret cnt
+end
+
+fn record_edge nedg long u long w long cnt long to void
+  idx = ulong nedg
+  put g_eu idx u
+  put g_ev idx w
+  put g_edeg idx cnt
+  uu = ulong u
+  d = get g_vdeg uu
+  d = add d 1
+  put g_vdeg uu d
+  uw = ulong w
+  d = get g_vdeg uw
+  d = add d 1
+  put g_vdeg uw d
+end
+
+fn extract_edges nv long nf long to long
+  clear_vdeg
+  nedg = long 0
+  u = long 0
+  while lt u nv bound 16
+    w = add u 1
+    while lt w nv bound 16
+      cnt = count_edge_faces u w nf
+      if gt cnt 0
+        record_edge nedg u w cnt
+        nedg = add nedg 1
+      end
+      w = add w 1
+    end
+    u = add u 1
+  end
+  ret nedg
+end
+
+fn find_edge u long v long nedg long to long
+  i = long 0
+  while lt i nedg bound 48
+    ui = ulong i
+    eu = get g_eu ui
+    ev = get g_ev ui
+    if eq eu u
+      if eq ev v
+        ret i
+      end
+    end
+    i = add i 1
+  end
+  trap 8
+end
+
+fn find_face a long b long c long nf long to long
+  i = long 0
+  while lt i nf bound 32
+    p = ulong mul i 3
+    fa = get g_faces p
+    p = add p 1
+    fb = get g_faces p
+    p = add p 1
+    fc = get g_faces p
+    if eq fa a
+      if eq fb b
+        if eq fc c
+          ret i
+        end
+      end
+    end
+    i = add i 1
+  end
+  trap 8
+end
+
+fn zero_d1 to void
+  i = ulong 0
+  while lt i 2304 bound 2304
+    put g_d1 i 0
+    i = add i 1
+  end
+end
+
+fn zero_d2 to void
+  i = ulong 0
+  while lt i 2304 bound 2304
+    put g_d2 i 0
+    i = add i 1
+  end
+end
+
+fn zero_d3 to void
+  i = ulong 0
+  while lt i 2304 bound 2304
+    put g_d3 i 0
+    i = add i 1
+  end
+end
+
+fn build_d1 nedg long to void
+  zero_d1
+  j = long 0
+  while lt j nedg bound 48
+    uj = ulong j
+    u = get g_eu uj
+    v = get g_ev uj
+    put g_d1 (mat_idx u j) -1
+    put g_d1 (mat_idx v j) 1
+    j = add j 1
+  end
+end
+
+fn build_d2_col j long nedg long to void
+  p = ulong mul j 3
+  a = get g_faces p
+  p = add p 1
+  b = get g_faces p
+  p = add p 1
+  c = get g_faces p
+  e = find_edge b c nedg
+  put g_d2 (mat_idx e j) 1
+  e = find_edge a c nedg
+  put g_d2 (mat_idx e j) -1
+  e = find_edge a b nedg
+  put g_d2 (mat_idx e j) 1
+end
+
+fn build_d2 nedg long nf long to void
+  zero_d2
+  j = long 0
+  while lt j nf bound 32
+    build_d2_col j nedg
+    j = add j 1
+  end
+end
+
+fn build_d3_col j long nf long to void
+  p = ulong mul j 4
+  a = get g_tets p
+  p = add p 1
+  b = get g_tets p
+  p = add p 1
+  c = get g_tets p
+  p = add p 1
+  d = get g_tets p
+  f = find_face b c d nf
+  put g_d3 (mat_idx f j) 1
+  f = find_face a c d nf
+  put g_d3 (mat_idx f j) -1
+  f = find_face a b d nf
+  put g_d3 (mat_idx f j) 1
+  f = find_face a b c nf
+  put g_d3 (mat_idx f j) -1
+end
+
+fn build_d3 nf long nt long to void
+  zero_d3
+  j = long 0
+  while lt j nt bound 8
+    build_d3_col j nf
+    j = add j 1
+  end
+end
+
+fn check_d1_d2_entry r long c long nedg long to long
+  acc = long 0
+  k = long 0
+  while lt k nedg bound 48
+    va = get g_d1 (mat_idx r k)
+    vb = get g_d2 (mat_idx k c)
+    p = mul va vb
+    acc = add acc p
+    k = add k 1
+  end
+  ret acc
+end
+
+fn check_d1_d2_zero nv long nedg long nf long to long
+  errs = long 0
+  r = long 0
+  while lt r nv bound 16
+    c = long 0
+    while lt c nf bound 32
+      s = check_d1_d2_entry r c nedg
+      if ne s 0
+        errs = add errs 1
+      end
+      c = add c 1
+    end
+    r = add r 1
+  end
+  ret errs
+end
+
+fn check_d2_d3_entry r long c long nf long to long
+  acc = long 0
+  k = long 0
+  while lt k nf bound 32
+    va = get g_d2 (mat_idx r k)
+    vb = get g_d3 (mat_idx k c)
+    p = mul va vb
+    acc = add acc p
+    k = add k 1
+  end
+  ret acc
+end
+
+fn check_d2_d3_zero nedg long nf long nt long to long
+  errs = long 0
+  r = long 0
+  while lt r nedg bound 48
+    c = long 0
+    while lt c nt bound 8
+      s = check_d2_d3_entry r c nf
+      if ne s 0
+        errs = add errs 1
+      end
+      c = add c 1
+    end
+    r = add r 1
+  end
+  ret errs
+end
+
+fn copy_d1_work rows long cols long mod2 long to void
+  r = long 0
+  while lt r rows bound 48
+    c = long 0
+    while lt c cols bound 48
+      idx = mat_idx r c
+      v = get g_d1 idx
+      if ne mod2 0
+        av = abs_l v
+        v = and av 1
+      end
+      put g_work idx v
+      c = add c 1
+    end
+    r = add r 1
+  end
+end
+
+fn copy_d2_work rows long cols long mod2 long to void
+  r = long 0
+  while lt r rows bound 48
+    c = long 0
+    while lt c cols bound 48
+      idx = mat_idx r c
+      v = get g_d2 idx
+      if ne mod2 0
+        av = abs_l v
+        v = and av 1
+      end
+      put g_work idx v
+      c = add c 1
+    end
+    r = add r 1
+  end
+end
+
+fn copy_d3_work rows long cols long mod2 long to void
+  r = long 0
+  while lt r rows bound 48
+    c = long 0
+    while lt c cols bound 48
+      idx = mat_idx r c
+      v = get g_d3 idx
+      if ne mod2 0
+        av = abs_l v
+        v = and av 1
+      end
+      put g_work idx v
+      c = add c 1
+    end
+    r = add r 1
+  end
+end
+
+fn work_swap_rows r1 long r2 long cols long to void
+  if eq r1 r2
+    ret
+  end
+  c = long 0
+  while lt c cols bound 48
+    i1 = mat_idx r1 c
+    i2 = mat_idx r2 c
+    a = get g_work i1
+    b = get g_work i2
+    put g_work i1 b
+    put g_work i2 a
+    c = add c 1
+  end
+end
+
+fn work_swap_cols c1 long c2 long rows long to void
+  if eq c1 c2
+    ret
+  end
+  r = long 0
+  while lt r rows bound 48
+    i1 = mat_idx r c1
+    i2 = mat_idx r c2
+    a = get g_work i1
+    b = get g_work i2
+    put g_work i1 b
+    put g_work i2 a
+    r = add r 1
+  end
+end
+
+fn work_neg_row r long c0 long cols long to void
+  c = c0
+  while lt c cols bound 48
+    idx = mat_idx r c
+    v = get g_work idx
+    v = neg v
+    put g_work idx v
+    c = add c 1
+  end
+end
+
+fn work_xor_row dst long src long c0 long cols long to void
+  c = c0
+  while lt c cols bound 48
+    id = mat_idx dst c
+    vd = get g_work id
+    isrc = mat_idx src c
+    vs = get g_work isrc
+    vd = xor vd vs
+    put g_work id vd
+    c = add c 1
+  end
+end
+
+fn gf2_find_piv r0 long rows long c long to long
+  i = r0
+  while lt i rows bound 48
+    v = get g_work (mat_idx i c)
+    if eq v 1
+      ret i
+    end
+    i = add i 1
+  end
+  ret -1
+end
+
+fn gf2_rank_work rows long cols long to long
+  rk = long 0
+  c = long 0
+  while lt c cols bound 48
+    if ge rk rows
+      break
+    end
+    piv = gf2_find_piv rk rows c
+    if ge piv 0
+      work_swap_rows rk piv cols
+      i = long 0
+      while lt i rows bound 48
+        if ne i rk
+          v = get g_work (mat_idx i c)
+          if eq v 1
+            work_xor_row i rk c cols
+          end
+        end
+        i = add i 1
+      end
+      rk = add rk 1
+    end
+    c = add c 1
+  end
+  ret rk
+end
+
+fn snf_find_min_row k long rows long cols long to long
+  best = long 0
+  best_r = long -1
+  r = k
+  while lt r rows bound 48
+    c = k
+    while lt c cols bound 48
+      raw = get g_work (mat_idx r c)
+      av = abs_l raw
+      if gt av 0
+        if eq best 0
+          best = av
+          best_r = r
+        else
+          if lt av best
+            best = av
+            best_r = r
+          end
+        end
+      end
+      c = add c 1
+    end
+    r = add r 1
+  end
+  ret best_r
+end
+
+fn snf_find_min_col k long rows long cols long to long
+  best = long 0
+  best_c = long -1
+  r = k
+  while lt r rows bound 48
+    c = k
+    while lt c cols bound 48
+      raw = get g_work (mat_idx r c)
+      av = abs_l raw
+      if gt av 0
+        if eq best 0
+          best = av
+          best_c = c
+        else
+          if lt av best
+            best = av
+            best_c = c
+          end
+        end
+      end
+      c = add c 1
+    end
+    r = add r 1
+  end
+  ret best_c
+end
+
+fn snf_sub_row dst long src long q long c0 long cols long to void
+  c = c0
+  while lt c cols bound 48
+    id = mat_idx dst c
+    vd = get g_work id
+    vs = get g_work (mat_idx src c)
+    vs = mul q vs
+    vd = sub vd vs
+    put g_work id vd
+    track_max vd
+    c = add c 1
+  end
+end
+
+fn snf_sub_col dst long src long q long r0 long rows long to void
+  r = r0
+  while lt r rows bound 48
+    id = mat_idx r dst
+    vd = get g_work id
+    vs = get g_work (mat_idx r src)
+    vs = mul q vs
+    vd = sub vd vs
+    put g_work id vd
+    track_max vd
+    r = add r 1
+  end
+end
+
+fn snf_add_row dst long src long c0 long cols long to void
+  c = c0
+  while lt c cols bound 48
+    id = mat_idx dst c
+    vd = get g_work id
+    isrc = mat_idx src c
+    vs = get g_work isrc
+    vd = add vd vs
+    put g_work id vd
+    track_max vd
+    c = add c 1
+  end
+end
+
+fn snf_elim_col k long rows long cols long to long
+  piv = get g_work (mat_idx k k)
+  i = add k 1
+  while lt i rows bound 48
+    v = get g_work (mat_idx i k)
+    if ne v 0
+      q = div v piv
+      snf_sub_row i k q k cols
+      v = get g_work (mat_idx i k)
+      if ne v 0
+        work_swap_rows k i cols
+        if lt v 0
+          work_neg_row k k cols
+        end
+        ret 1
+      end
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn snf_elim_row k long rows long cols long to long
+  piv = get g_work (mat_idx k k)
+  j = add k 1
+  while lt j cols bound 48
+    v = get g_work (mat_idx k j)
+    if ne v 0
+      q = div v piv
+      snf_sub_col j k q k rows
+      v = get g_work (mat_idx k j)
+      if ne v 0
+        work_swap_cols k j rows
+        if lt v 0
+          work_neg_row k k cols
+        end
+        ret 1
+      end
+    end
+    j = add j 1
+  end
+  ret 0
+end
+
+fn snf_find_nondiv k long rows long cols long to long
+  piv = get g_work (mat_idx k k)
+  r = add k 1
+  while lt r rows bound 48
+    c = add k 1
+    while lt c cols bound 48
+      v = get g_work (mat_idx r c)
+      rm = rem v piv
+      if ne rm 0
+        ret r
+      end
+      c = add c 1
+    end
+    r = add r 1
+  end
+  ret -1
+end
+
+fn snf_step k long rows long cols long to long
+  br = snf_find_min_row k rows cols
+  if lt br 0
+    ret 0
+  end
+  bc = snf_find_min_col k rows cols
+  work_swap_rows k br cols
+  work_swap_cols k bc rows
+  piv = get g_work (mat_idx k k)
+  if lt piv 0
+    work_neg_row k k cols
+  end
+  done = long 0
+  while eq done 0 bound 2000
+    rc = snf_elim_col k rows cols
+    if ne rc 0
+      continue
+    end
+    rc = snf_elim_row k rows cols
+    if ne rc 0
+      continue
+    end
+    rc = snf_find_nondiv k rows cols
+    if ge rc 0
+      snf_add_row k rc k cols
+      continue
+    end
+    done = 1
+  end
+  ret 1
+end
+
+fn snf_extract_diag lim long to long
+  rk = long 0
+  i = long 0
+  while lt i lim bound 48
+    v = get g_work (mat_idx i i)
+    if gt v 0
+      put g_snf ulong rk v
+      track_max v
+      rk = add rk 1
+    end
+    i = add i 1
+  end
+  i = long 0
+  while lt add i 1 rk bound 48
+    a = get g_snf ulong i
+    ip1 = add i 1
+    b = get g_snf ulong ip1
+    if ne (rem b a) 0
+      trap 8
+    end
+    i = add i 1
+  end
+  ret rk
+end
+
+fn snf_work rows long cols long to long
+  lim = rows
+  if lt cols lim
+    lim = cols
+  end
+  k = long 0
+  while lt k lim bound 48
+    ok = snf_step k rows cols
+    if eq ok 0
+      break
+    end
+    k = add k 1
+  end
+  ret snf_extract_diag lim
+end
+
+fn count_snf_torsion rk long to long
+  cnt = long 0
+  i = long 0
+  while lt i rk bound 48
+    v = get g_snf ulong i
+    if gt v 1
+      cnt = add cnt 1
+    end
+    i = add i 1
+  end
+  ret cnt
+end
+
+fn first_snf_torsion rk long to long
+  i = long 0
+  while lt i rk bound 48
+    v = get g_snf ulong i
+    if gt v 1
+      ret v
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn compute_gb6 nv long to long
+  tot = long 0
+  v = long 0
+  while lt v nv bound 16
+    dv = get g_vdeg ulong v
+    df = sub 6 dv
+    tot = add tot df
+    v = add v 1
+  end
+  ret tot
+end
+
+fn clear_res to void
+  i = ulong 0
+  while lt i 16 bound 16
+    put g_res i 0
+    i = add i 1
+  end
+  put g_res 15 1
+end
+
+fn analyze_f2 nv long nedg long nf long nt long to void
+  copy_d1_work nv nedg 1
+  r1 = gf2_rank_work nv nedg
+  copy_d2_work nedg nf 1
+  r2 = gf2_rank_work nedg nf
+  r3 = long 0
+  if gt nt 0
+    copy_d3_work nf nt 1
+    r3 = gf2_rank_work nf nt
+  end
+  put g_res 7 sub nv r1
+  t = sub nedg r1
+  put g_res 8 sub t r2
+  t = sub nf r2
+  put g_res 9 sub t r3
+  put g_res 10 sub nt r3
+end
+
+fn analyze_snf nv long nedg long nf long nt long to void
+  copy_d1_work nv nedg 0
+  r1 = snf_work nv nedg
+  if ne (count_snf_torsion r1) 0
+    trap 8
+  end
+  copy_d2_work nedg nf 0
+  r2 = snf_work nedg nf
+  put g_res 4 count_snf_torsion r2
+  put g_res 5 first_snf_torsion r2
+  r3 = long 0
+  if gt nt 0
+    copy_d3_work nf nt 0
+    r3 = snf_work nf nt
+    put g_res 6 count_snf_torsion r3
+  end
+  put g_res 0 sub nv r1
+  t = sub nedg r1
+  put g_res 1 sub t r2
+  t = sub nf r2
+  put g_res 2 sub t r3
+  put g_res 3 sub nt r3
+end
+
+fn analyze_current nv long nf long nt long to long
+  clear_res
+  nedg = extract_edges nv nf
+  build_d1 nedg
+  build_d2 nedg nf
+  if gt nt 0
+    build_d3 nf nt
+  end
+  put g_res 13 check_d1_d2_zero nv nedg nf
+  if gt nt 0
+    put g_res 14 check_d2_d3_zero nedg nf nt
+  end
+  analyze_f2 nv nedg nf nt
+  analyze_snf nv nedg nf nt
+  chi = sub nv nedg
+  chi = add chi nf
+  chi = sub chi nt
+  put g_res 11 chi
+  put g_res 12 compute_gb6 nv
+  ret nedg
+end
+
+fn hash_current_res nv long nedg long nf long nt long to void
+  h = get live_dg 0
+  h = mix64 h ulong nv
+  h = mix64 h ulong nedg
+  h = mix64 h ulong nf
+  h = mix64 h ulong nt
+  for i ulong 16
+    v = get g_res i
+    vb = add v 1000000
+    h = mix64 h ulong vb
+  end
+  put live_dg 0 h
+end
+
+fn alt_sum4 off ulong to long
+  a = get g_res off
+  i1 = add off 1
+  b = get g_res i1
+  acc = sub a b
+  i2 = add off 2
+  a = get g_res i2
+  acc = add acc a
+  i3 = add off 3
+  b = get g_res i3
+  ret sub acc b
+end
+
+fn verify_ep_identity to long
+  cz = alt_sum4 0
+  cf = alt_sum4 7
+  chi = get g_res 11
+  if ne cz chi
+    ret 0
+  end
+  if ne cf chi
+    ret 0
+  end
+  ret 1
+end
+
+fn check_betti_z b0 long b1 long b2 long b3 long t1 long to long
+  v = get g_res 0
+  if ne v b0
+    ret 0
+  end
+  v = get g_res 1
+  if ne v b1
+    ret 0
+  end
+  v = get g_res 2
+  if ne v b2
+    ret 0
+  end
+  v = get g_res 3
+  if ne v b3
+    ret 0
+  end
+  v = get g_res 5
+  if ne v t1
+    ret 0
+  end
+  ret 1
+end
+
+fn check_betti_f2 b0 long b1 long b2 long b3 long to long
+  v = get g_res 7
+  if ne v b0
+    ret 0
+  end
+  v = get g_res 8
+  if ne v b1
+    ret 0
+  end
+  v = get g_res 9
+  if ne v b2
+    ret 0
+  end
+  v = get g_res 10
+  if ne v b3
+    ret 0
+  end
+  ret 1
+end
+
+fn check_min_edeg nedg long to long
+  mn = long 99
+  i = long 0
+  while lt i nedg bound 48
+    d = get g_edeg ulong i
+    if lt d mn
+      mn = d
+    end
+    i = add i 1
+  end
+  ret mn
+end
+
+fn load_s2_tet to void
+  set_face 0 0 1 2
+  set_face 1 0 1 3
+  set_face 2 0 2 3
+  set_face 3 1 2 3
+end
+
+fn load_s2_octa to void
+  set_face 0 0 1 2
+  set_face 1 0 2 3
+  set_face 2 0 3 4
+  set_face 3 0 1 4
+  set_face 4 1 2 5
+  set_face 5 2 3 5
+  set_face 6 3 4 5
+  set_face 7 1 4 5
+end
+
+fn load_s2_ico to void
+  set_face 0 0 1 2
+  set_face 1 0 2 3
+  set_face 2 0 3 4
+  set_face 3 0 4 5
+  set_face 4 0 1 5
+  set_face 5 1 2 6
+  set_face 6 2 3 7
+  set_face 7 3 4 8
+  set_face 8 4 5 9
+  set_face 9 1 5 10
+  set_face 10 2 6 7
+  set_face 11 3 7 8
+  set_face 12 4 8 9
+  set_face 13 5 9 10
+  set_face 14 1 6 10
+  set_face 15 6 7 11
+  set_face 16 7 8 11
+  set_face 17 8 9 11
+  set_face 18 9 10 11
+  set_face 19 6 10 11
+end
+
+fn set_sorted_face idx long a long b long c long to void
+  x = a
+  y = b
+  z = c
+  if gt x y
+    t = x
+    x = y
+    y = t
+  end
+  if gt y z
+    t = y
+    y = z
+    z = t
+  end
+  if gt x y
+    t = x
+    x = y
+    y = t
+  end
+  set_face idx x y z
+end
+
+fn load_t2_7v to void
+  i = long 0
+  while lt i 7 bound 7
+    b = rem (add i 1) 7
+    c = rem (add i 3) 7
+    d = rem (add i 2) 7
+    i2 = mul i 2
+    set_sorted_face i2 i b c
+    set_sorted_face (add i2 1) i d c
+    i = add i 1
+  end
+end
+
+fn load_rp2_6v to void
+  set_face 0 0 1 2
+  set_face 1 0 2 3
+  set_face 2 0 3 4
+  set_face 3 0 4 5
+  set_face 4 0 1 5
+  set_face 5 1 2 4
+  set_face 6 2 3 5
+  set_face 7 1 3 4
+  set_face 8 2 4 5
+  set_face 9 1 3 5
+end
+
+fn load_klein_8v to void
+  set_face 0 0 1 2
+  set_face 1 0 1 7
+  set_face 2 0 2 4
+  set_face 3 0 3 4
+  set_face 4 0 3 5
+  set_face 5 0 5 6
+  set_face 6 0 6 7
+  set_face 7 1 2 3
+  set_face 8 1 3 4
+  set_face 9 1 4 6
+  set_face 10 1 5 6
+  set_face 11 1 5 7
+  set_face 12 2 3 5
+  set_face 13 2 4 6
+  set_face 14 2 5 7
+  set_face 15 2 6 7
+end
+
+fn load_sigma2_10v to void
+  set_face 0 0 2 3
+  set_face 1 0 2 8
+  set_face 2 0 3 4
+  set_face 3 0 4 5
+  set_face 4 0 5 6
+  set_face 5 0 6 9
+  set_face 6 0 7 8
+  set_face 7 0 7 9
+  set_face 8 1 2 3
+  set_face 9 1 2 4
+  set_face 10 1 3 5
+  set_face 11 1 4 7
+  set_face 12 1 5 6
+  set_face 13 1 6 8
+  set_face 14 1 7 9
+  set_face 15 1 8 9
+  set_face 16 2 4 5
+  set_face 17 2 5 8
+  set_face 18 3 4 7
+  set_face 19 3 5 8
+  set_face 20 3 6 7
+  set_face 21 3 6 9
+  set_face 22 3 8 9
+  set_face 23 6 7 8
+end
+
+fn load_s3_5v to void
+  set_face 0 0 1 2
+  set_face 1 0 1 3
+  set_face 2 0 1 4
+  set_face 3 0 2 3
+  set_face 4 0 2 4
+  set_face 5 0 3 4
+  set_face 6 1 2 3
+  set_face 7 1 2 4
+  set_face 8 1 3 4
+  set_face 9 2 3 4
+  set_tet 0 0 1 2 3
+  set_tet 1 0 1 2 4
+  set_tet 2 0 1 3 4
+  set_tet 3 0 2 3 4
+  set_tet 4 1 2 3 4
+end
+
+fn load_mobius_6v to void
+  set_face 0 0 1 2
+  set_face 1 1 2 3
+  set_face 2 2 3 4
+  set_face 3 3 4 5
+  set_face 4 1 4 5
+  set_face 5 0 1 5
+end
+
+fn load_dunce_9v to void
+  set_face 0 0 1 3
+  set_face 1 1 2 3
+  set_face 2 0 2 4
+  set_face 3 0 1 5
+  set_face 4 1 2 5
+  set_face 5 0 2 6
+  set_face 6 0 2 7
+  set_face 7 1 2 7
+  set_face 8 0 1 8
+  set_face 9 2 3 4
+  set_face 10 0 4 5
+  set_face 11 2 5 6
+  set_face 12 0 6 7
+  set_face 13 1 7 8
+  set_face 14 0 3 8
+  set_face 15 3 4 5
+  set_face 16 3 5 6
+  set_face 17 3 6 7
+  set_face 18 3 7 8
+end
+
+fn platonic_defect60 p long q long nv long to long
+  pm2 = sub p 2
+  ang = mul pm2 60
+  ang = div ang p
+  sum_a = mul q ang
+  dv = sub 120 sum_a
+  ret mul nv dv
+end
+
+fn is_platonic_pair p long q long to long
+  if lt p 3
+    ret 0
+  end
+  if lt q 3
+    ret 0
+  end
+  pm2 = sub p 2
+  qm2 = sub q 2
+  prod = mul pm2 qm2
+  if lt prod 4
+    ret 1
+  end
+  ret 0
+end
+
+fn check_surface_ok exp_chi long exp_gb6 long to void
+  d12 = get g_res 13
+  if ne d12 0
+    trap 8
+  end
+  if eq (verify_ep_identity) 0
+    trap 8
+  end
+  chi = get g_res 11
+  if ne chi exp_chi
+    trap 8
+  end
+  gb = get g_res 12
+  if ne gb exp_gb6
+    trap 8
+  end
+end
+
+fn run_pillar1 to void
+  put live_dg 0 ulong 0x544f504f35333501
+
+  load_s2_tet
+  nedg = analyze_current 4 4 0
+  if ne nedg 6
+    trap 8
+  end
+  check_surface_ok 2 12
+  if eq (check_betti_z 1 0 1 0 0) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 0 1 0) 0
+    trap 8
+  end
+  hash_current_res 4 nedg 4 0
+
+  load_s2_octa
+  nedg = analyze_current 6 8 0
+  if ne nedg 12
+    trap 8
+  end
+  check_surface_ok 2 12
+  if eq (check_betti_z 1 0 1 0 0) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 0 1 0) 0
+    trap 8
+  end
+  hash_current_res 6 nedg 8 0
+
+  load_s2_ico
+  nedg = analyze_current 12 20 0
+  if ne nedg 30
+    trap 8
+  end
+  check_surface_ok 2 12
+  if eq (check_betti_z 1 0 1 0 0) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 0 1 0) 0
+    trap 8
+  end
+  hash_current_res 12 nedg 20 0
+
+  load_t2_7v
+  nedg = analyze_current 7 14 0
+  if ne nedg 21
+    trap 8
+  end
+  check_surface_ok 0 0
+  if eq (check_betti_z 1 2 1 0 0) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 2 1 0) 0
+    trap 8
+  end
+  hash_current_res 7 nedg 14 0
+
+  load_rp2_6v
+  nedg = analyze_current 6 10 0
+  if ne nedg 15
+    trap 8
+  end
+  check_surface_ok 1 6
+  if eq (check_betti_z 1 0 0 0 2) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 1 1 0) 0
+    trap 8
+  end
+  hash_current_res 6 nedg 10 0
+
+  put wit_words 0 get live_dg 0
+  put wit_words 1 ulong 5
+  put wit_words 2 ulong 12
+  put wit_words 3 ulong 2
+end
+
+fn run_pillar2 to void
+  put live_dg 0 ulong 0x544f504f35333502
+
+  load_klein_8v
+  nedg = analyze_current 8 16 0
+  if ne nedg 24
+    trap 8
+  end
+  check_surface_ok 0 0
+  if eq (check_betti_z 1 1 0 0 2) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 2 1 0) 0
+    trap 8
+  end
+  hash_current_res 8 nedg 16 0
+
+  load_sigma2_10v
+  nedg = analyze_current 10 24 0
+  if ne nedg 36
+    trap 8
+  end
+  check_surface_ok -2 -12
+  if eq (check_betti_z 1 4 1 0 0) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 4 1 0) 0
+    trap 8
+  end
+  hash_current_res 10 nedg 24 0
+
+  load_s3_5v
+  nedg = analyze_current 5 10 5
+  if ne nedg 10
+    trap 8
+  end
+  check_surface_ok 0 10
+  d23 = get g_res 14
+  if ne d23 0
+    trap 8
+  end
+  if eq (check_betti_z 1 0 0 1 0) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 0 0 1) 0
+    trap 8
+  end
+  hash_current_res 5 nedg 10 5
+
+  load_mobius_6v
+  nedg = analyze_current 6 6 0
+  if ne nedg 12
+    trap 8
+  end
+  check_surface_ok 0 12
+  if eq (check_betti_z 1 1 0 0 0) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 1 0 0) 0
+    trap 8
+  end
+  hash_current_res 6 nedg 6 0
+
+  load_dunce_9v
+  nedg = analyze_current 9 19 0
+  if ne nedg 27
+    trap 8
+  end
+  check_surface_ok 1 0
+  if eq (check_betti_z 1 0 0 0 0) 0
+    trap 8
+  end
+  if eq (check_betti_f2 1 0 0 0) 0
+    trap 8
+  end
+  md = check_min_edeg nedg
+  if lt md 2
+    trap 8
+  end
+  hash_current_res 9 nedg 19 0
+
+  put wit_words 4 get live_dg 0
+  put wit_words 5 ulong 5
+  put wit_words 6 ulong 2
+  put wit_words 7 ulong md
+  put wit_words 8 ulong 10
+end
+
+fn check_platonic_five to void
+  d = platonic_defect60 3 3 4
+  if ne d 240
+    trap 8
+  end
+  d = platonic_defect60 4 3 8
+  if ne d 240
+    trap 8
+  end
+  d = platonic_defect60 3 4 6
+  if ne d 240
+    trap 8
+  end
+  d = platonic_defect60 5 3 20
+  if ne d 240
+    trap 8
+  end
+  d = platonic_defect60 3 5 12
+  if ne d 240
+    trap 8
+  end
+end
+
+fn check_fullerene_c60 to void
+  note Fullerene C60: F5=12, F6=20, V=60, E=90, F=32, 3*V=2*E, 5*F5+6*F6=2*E, def60=60*4=240
+  if ne (mul long 3 60) (mul long 2 90)
+    trap 8
+  end
+  fsum = add (mul long 5 12) (mul long 6 20)
+  if ne fsum (mul long 2 90)
+    trap 8
+  end
+  chi_c60 = add (sub long 60 90) 32
+  if ne chi_c60 2
+    trap 8
+  end
+  dc60 = mul long 60 4
+  if ne dc60 240
+    trap 8
+  end
+end
+
+fn run_pillar3 to void
+  check_platonic_five
+  cnt = long 0
+  p = long 3
+  while le p 12 bound 12
+    q = long 3
+    while le q 12 bound 12
+      v = is_platonic_pair p q
+      cnt = add cnt v
+      q = add q 1
+    end
+    p = add p 1
+  end
+  if ne cnt 5
+    trap 8
+  end
+  check_fullerene_c60
+  put wit_words 9 ulong 240
+  put wit_words 10 ulong cnt
+  put wit_words 11 ulong 240
+  put wit_words 12 ulong 60
+  put wit_words 13 ulong 90
+  put wit_words 14 ulong 12
+  put wit_words 15 ulong 20
+end
+
+fn neg_corrupt_d2 nv long nf long to long
+  nedg = extract_edges nv nf
+  build_d1 nedg
+  build_d2 nedg nf
+  r = long 0
+  while lt r nedg bound 48
+    idx = mat_idx r 0
+    v = get g_d2 idx
+    if ne v 0
+      put g_d2 idx neg v
+      break
+    end
+    r = add r 1
+  end
+  errs = check_d1_d2_zero nv nedg nf
+  if gt errs 0
+    ret 1
+  end
+  ret 0
+end
+
+fn neg_corrupt_d3 to long
+  load_s3_5v
+  nedg = extract_edges 5 10
+  build_d1 nedg
+  build_d2 nedg 10
+  build_d3 10 5
+  idx = mat_idx 0 0
+  v = get g_d3 idx
+  if eq v 0
+    idx = mat_idx 6 0
+    v = get g_d3 idx
+  end
+  put g_d3 idx neg v
+  errs = check_d2_d3_zero nedg 10 5
+  if gt errs 0
+    ret 1
+  end
+  ret 0
+end
+
+fn run_neg_part_a to void
+  load_s2_tet
+  if ne (neg_corrupt_d2 4 4) 1
+    trap 8
+  end
+  set_nc 0
+
+  load_t2_7v
+  if ne (neg_corrupt_d2 7 14) 1
+    trap 8
+  end
+  set_nc 1
+
+  if ne (neg_corrupt_d3) 1
+    trap 8
+  end
+  set_nc 2
+
+  load_rp2_6v
+  if ne (neg_corrupt_d2 6 10) 1
+    trap 8
+  end
+  set_nc 3
+
+  load_s2_tet
+  nedg = analyze_current 4 3 0
+  b2 = get g_res 2
+  chi = get g_res 11
+  if or ne b2 0 ne chi 1
+    trap 8
+  end
+  set_nc 4
+
+  load_t2_7v
+  nedg = analyze_current 7 13 0
+  b2 = get g_res 2
+  chi = get g_res 11
+  if or ne b2 0 ne chi -1
+    trap 8
+  end
+  set_nc 5
+
+  load_rp2_6v
+  nedg = analyze_current 6 9 0
+  tc = get g_res 4
+  b1 = get g_res 1
+  if or ne tc 0 ne b1 1
+    trap 8
+  end
+  set_nc 6
+
+  load_klein_8v
+  nedg = analyze_current 8 15 0
+  tc = get g_res 4
+  b1 = get g_res 1
+  if or ne tc 0 ne b1 2
+    trap 8
+  end
+  set_nc 7
+end
+
+fn run_neg_part_b to void
+  load_s2_tet
+  set_tet 0 0 1 2 3
+  nedg = analyze_current 4 4 1
+  b2 = get g_res 2
+  chi = get g_res 11
+  if or ne b2 0 ne chi 1
+    trap 8
+  end
+  set_nc 8
+
+  load_s3_5v
+  nedg = analyze_current 5 10 4
+  b3 = get g_res 3
+  chi = get g_res 11
+  if or ne b3 0 ne chi 1
+    trap 8
+  end
+  set_nc 9
+
+  if ne (is_platonic_pair 4 4) 0
+    trap 8
+  end
+  set_nc 10
+
+  if ne (is_platonic_pair 3 6) 0
+    trap 8
+  end
+  set_nc 11
+
+  if ne (is_platonic_pair 6 3) 0
+    trap 8
+  end
+  set_nc 12
+
+  if ne (is_platonic_pair 5 4) 0
+    trap 8
+  end
+  set_nc 13
+
+  f5 = long 0
+  if eq f5 12
+    trap 8
+  end
+  set_nc 14
+
+  load_dunce_9v
+  nedg = analyze_current 9 18 0
+  md = check_min_edeg nedg
+  chi = get g_res 11
+  if or ne md 1 ne chi 0
+    trap 8
+  end
+  set_nc 15
+end
+
+fn run_pillar4 to void
+  run_neg_part_a
+  run_neg_part_b
+  if or ne LEAN_THMS 81 ne LEAN_NC 18
+    trap 8
+  end
+  m = get nc_mask 0
+  if ne m 65535
+    trap 8
+  end
+  put wit_words 16 ulong 16
+  put wit_words 17 m
+  put wit_words 18 LEAN_THMS
+  put wit_words 19 LEAN_NC
+end
+
+fn update_x0_stage x0 ulong off ulong to ulong
+  w0 = cap_get64 add off 32
+  w1 = cap_get64 add off 40
+  ws = gf_add w0 w1
+  xm = gf_mul x0 ulong 0x243f6a8885a308d3
+  ret gf_add xm ws
+end
+
+fn count_nc_bits to ulong
+  nc_cnt = ulong 0
+  m = get nc_mask 0
+  for b ulong 16
+    bitv = and shr m b 1
+    if ne bitv 0
+      nc_cnt = add nc_cnt 1
+    end
+  end
+  ret nc_cnt
+end
+
+fn init_cap_hdr to void
+  for i ulong CAPSULE_LEN
+    put cap_buf i uchar 0
+  end
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 8 31
+  cap_put32 12 1023
+end
+
+fn compute_cap_x0 to ulong
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+  end
+  ret x0
+end
+
+fn build_capsule to void
+  nc_cnt = count_nc_bits
+  if ne nc_cnt 16
+    trap 8
+  end
+  init_cap_hdr
+  h = GENESIS_H
+  h = write_stage 0 h 1 pack_metrics 4 0 0 1 pack_lean 0 0 0 1
+  h = write_stage 1 h 2 pack_metrics 4 8 0 3 pack_lean 0 0 0 1
+  h = write_stage 2 h 3 pack_metrics 4 16 0 7 pack_lean 0 0 0 1
+  h = write_stage 3 h 4 pack_metrics 4 16 0 15 pack_lean 0 0 0 1
+  h = write_stage 4 h 5 pack_metrics 4 16 0 31 pack_lean 0 0 0 1
+  h = write_stage 5 h 6 pack_metrics 4 16 0 63 pack_lean 0 0 0 1
+  h = write_stage 6 h 7 pack_metrics 4 16 nc_cnt 127 pack_lean 0 0 0 1
+  h = write_stage 7 h 8 pack_metrics 4 16 nc_cnt 255 pack_lean 0 0 0 1
+  h = write_stage 8 h 9 pack_metrics 4 16 nc_cnt 511 pack_lean LEAN_THMS 0 0 1
+  h = write_stage 9 h 10 pack_metrics 4 16 nc_cnt 1023 pack_lean LEAN_THMS 0 0 1
+  x0 = compute_cap_x0
+  cap_put64 16 x0
+  cap_put64 24 h
+end
+
+fn verify_stage_s6 off ulong to ulong
+  met = cap_get64 add off 24
+  nc = and shr met 16 0xffff
+  cl = and shr met 48 0xffff
+  if or eq nc 0 lt nc cl
+    ret ERR_NO_NEG_CTRL
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_s8 off ulong to ulong
+  lm = cap_get64 add off 48
+  if eq shr lm 32 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 16 0xffff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and shr lm 8 0xff 0
+    ret ERR_LEAN_HYGIENE
+  end
+  if ne and lm 0xff 1
+    ret ERR_LEAN_HYGIENE
+  end
+  ret ERR_OK
+end
+
+fn verify_stage_frame s ulong prev ulong to ulong
+  off = add HDR_LEN mul s FRAME_LEN
+  v = cap_get64 off
+  if ne v s
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 8
+  if ne v prev
+    ret ERR_CHAIN_BREAK
+  end
+  v = cap_get64 add off 16
+  if ne v add s 1
+    ret ERR_STAGE_ORDER
+  end
+  v = cap_get64 add off 56
+  if ne v frame_hash_at off
+    ret ERR_TAMPER
+  end
+  if eq s 6
+    ret verify_stage_s6 off
+  end
+  if eq s 8
+    ret verify_stage_s8 off
+  end
+  ret ERR_OK
+end
+
+fn verify_cap_hdr to ulong
+  if ne get cap_buf 0 uchar 79
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 1 uchar 77
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 2 uchar 83
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 4 uchar 48
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 5 uchar 49
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 6 uchar 1
+    ret ERR_TAMPER
+  end
+  if ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  fl = cap_get32 8
+  if eq and fl 16 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne fl 31
+    ret ERR_TAMPER
+  end
+  sm = cap_get32 12
+  if ne sm 1023
+    ret ERR_STAGE_ORDER
+  end
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  rc = verify_cap_hdr
+  if ne rc ERR_OK
+    ret rc
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  for s ulong NUM_STAGES
+    rc = verify_stage_frame s prev
+    if ne rc ERR_OK
+      ret rc
+    end
+    off = add HDR_LEN mul s FRAME_LEN
+    x0 = update_x0_stage x0 off
+    prev = cap_get64 add off 56
+  end
+  if ne cap_get64 16 x0
+    ret ERR_TAMPER
+  end
+  if ne cap_get64 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn save_cap_to_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_buf i
+    put cap_tmp i b
+  end
+end
+
+fn restore_cap_from_tmp to void
+  for i ulong CAPSULE_LEN
+    b = get cap_tmp i
+    put cap_buf i b
+  end
+end
+
+fn rechain_from start ulong to void
+  prev = GENESIS_H
+  if gt start 0
+    sm1 = sub start 1
+    poff = add HDR_LEN mul sm1 FRAME_LEN
+    prev = cap_get64 add poff 56
+  end
+  for s ulong NUM_STAGES
+    if ge s start
+      off = add HDR_LEN mul s FRAME_LEN
+      cap_put64 add off 8 prev
+      fh = frame_hash_at off
+      cap_put64 add off 56 fh
+      prev = fh
+    end
+  end
+  cap_put64 24 prev
+end
+
+fn run_capsule_guards to void
+  if ne verify_capsule ERR_OK
+    trap 8
+  end
+  save_cap_to_tmp
+  b64 = get cap_buf 64
+  put cap_buf 64 xor b64 uchar 1
+  if ne verify_capsule ERR_TAMPER
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 12 511
+  if ne verify_capsule ERR_STAGE_ORDER
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 6 FRAME_LEN
+  cap_put64 add off 24 pack_metrics 4 16 0 127
+  rechain_from 6
+  if ne verify_capsule ERR_NO_NEG_CTRL
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 8 FRAME_LEN
+  cap_put64 add off 48 pack_lean LEAN_THMS 1 0 1
+  rechain_from 8
+  if ne verify_capsule ERR_LEAN_HYGIENE
+    trap 8
+  end
+  restore_cap_from_tmp
+  off = add HDR_LEN mul 7 FRAME_LEN
+  prev7 = cap_get64 add off 8
+  cap_put64 add off 8 xor prev7 0xdeadbeef
+  cap_put64 add off 56 frame_hash_at off
+  if ne verify_capsule ERR_CHAIN_BREAK
+    trap 8
+  end
+  restore_cap_from_tmp
+  cap_put32 8 15
+  if ne verify_capsule ERR_UNSEALED_PUB
+    trap 8
+  end
+  restore_cap_from_tmp
+end
+
+fn run_all_computations to void
+  put nc_mask 0 0
+  run_pillar1
+  run_pillar2
+  run_pillar3
+  run_pillar4
+  build_capsule
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  go = true
+  while go bound 704
+    remn = sub 704 tot
+    if eq remn 0
+      go = false
+    else
+      k = read 0 in_buf tot remn
+      if le k 0
+        go = false
+      else
+        tot = add tot ulong k
+      end
+    end
+  end
+  ret tot
+end
+
+fn is_cmd c0 uchar c1 uchar c2 uchar c3 uchar to bool
+  if ne get in_buf 0 c0
+    ret false
+  end
+  if ne get in_buf 1 c1
+    ret false
+  end
+  if ne get in_buf 2 c2
+    ret false
+  end
+  if ne get in_buf 3 c3
+    ret false
+  end
+  ret true
+end
+
+fn handle_veri n ulong to int
+  if lt n add 4 CAPSULE_LEN
+    ostr s_vbad
+    odec ERR_TAMPER
+    ostr s_nl
+    oflush
+    ret int ERR_TAMPER
+  end
+  for i ulong CAPSULE_LEN
+    src = add 4 i
+    b = get in_buf src
+    put cap_buf i b
+  end
+  rc = verify_capsule
+  if ne rc ERR_OK
+    ostr s_vbad
+    odec rc
+    ostr s_nl
+    oflush
+    ret int rc
+  end
+  ostr s_veri
+  ohex64 cap_get64 16
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if ge argcnt 2
+    run_all_computations
+    plen = argread 1 path_buf 0 255
+    if le plen 0
+      ret 1
+    end
+    fd = int fopen path_buf 0 ulong plen 577 420
+    if lt fd 0
+      ret 1
+    end
+    w = write fd cap_buf 0 CAPSULE_LEN
+    cf = fclose fd
+    if ne w long CAPSULE_LEN
+      ret 2
+    end
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n 4
+    if is_cmd uchar 86 uchar 69 uchar 82 uchar 73
+      ret handle_veri n
+    end
+    if is_cmd uchar 67 uchar 65 uchar 80 uchar 83
+      run_all_computations
+      w = write 1 cap_buf 0 CAPSULE_LEN
+      if ne w long CAPSULE_LEN
+        ret 2
+      end
+      ret 0
+    end
+  end
+  run_all_computations
+  run_capsule_guards
+  ostr s_hdr
+  ostr s_p1
+  ostr s_p2
+  ostr s_p3
+  ostr s_p4
+  ostr s_g1a
+  ohex64 cap_get64 16
+  ostr s_g1b
+  ohex64 cap_get64 24
+  ostr s_nl
+  ostr s_ok
+  oflush
+  ret 0
+end

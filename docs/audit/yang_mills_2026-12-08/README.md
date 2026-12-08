@@ -1,8 +1,7 @@
 # SU(3) Yang–Mills programme audit — 2026-12-08
 
-Status: **IN PROGRESS**. The Lean-proof review and the capsule-provenance review
-have not finished yet. This folder holds the evidence gathered so far. The full
-report (`AUDIT.md`) will be added when the remaining reviews finish.
+Status: **COMPLETE** (static, x86_64 and qemu-aarch64 scope; GB10 programs NOT_RUN).
+The consolidated report is **[`AUDIT.md`](AUDIT.md)**. The independent reviews are in `reviews/`.
 
 Audited source: `drakestapleton/omega-principia` at `491df164ab4a2274e609d1b75028549e35b43b48`.
 Scope: the 430 files in `src/` whose names match

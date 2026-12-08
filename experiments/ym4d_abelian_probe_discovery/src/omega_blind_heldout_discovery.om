@@ -1,0 +1,1061 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note omega_blind_heldout_discovery.om -- Blind noisy-correlator train -> frozen-probe -> held-out
+note discovery in pure seeded OM-2 (Discrete 14-probe, Continuous 3x3 GEVP without H2, Controls A-D).
+note STRICT INFORMATION BARRIER: blind_select_discrete and blind_solve_gevp3 read ONLY
+note noisy correlator arrays (g_chat, g_cerr, g_cmat) on training times; they NEVER access
+note g_rho, g_c2, g_c4, g_c6, g_kind, g_param, or g_bmat.
+
+const N_PANELS  ulong 4000
+const N_PROBES  ulong 14
+const N_TRIALS  ulong 200
+
+global obuf     uchar 16384
+global olen     ulong 1
+global dbuf     uchar 32
+global g_rng    ulong 2
+
+note Hidden physics-generator tables (never read by blind_* functions)
+global g_rho    f64 12
+global g_c2     f64 16
+global g_c4     f64 16
+global g_c6     f64 16
+global g_kind   ulong 16
+global g_param  f64 16
+global g_ctrue  f64 160
+global g_btrue  f64 90
+global g_bc2    f64 4
+global g_bc4    f64 4
+global g_bc6    f64 4
+
+note Blind observable buffers passed to selector/GEVP
+global g_chat   f64 160
+global g_cerr   f64 160
+global g_pool   ulong 16
+global g_cmat   f64 90
+
+global g_vstar  f64 3
+
+text t_hdr    "PROCA4D_BLIND_DISCOVERY n_trials=200 train_disc=[1,2,3] hold_disc=[4,5,8,9] train_gevp=[1,2] hold_gevp=[4..9]\n"
+text t_m1     "MODE1_DISCRETE srel="
+text t_m2     "MODE2_GEVP3 srel="
+text t_ca     "CTRL_A_PURE_NOISE trials=200 rejected="
+text t_cb     "CTRL_B_H2_FREE trials=200 selected_H4="
+text t_cc     "CTRL_C_ADDITIVE_NOISE sigma_abs=5e-8 trials=200 naive_failures="
+text t_cd     "CTRL_D_BROKEN_NONPOSITIVE hankel_bad_rejected="
+text t_r2h    " rate2_hits="
+text t_h2h    " exact_h2_hits="
+text t_val    " valid="
+text t_al     " mean_align="
+text t_me4    " mean_meff4="
+text t_me6    " mean_meff6="
+text t_me8    " mean_meff8="
+text t_fp     " false_positives="
+text t_gr2    " gated_rate2="
+text t_gevp_r " gevp_nonpos_rejected="
+text t_st_ok  " status=PASS\n"
+text t_pass   "BLIND_DISCOVERY_STATUS PASS\n"
+text t_fail   "BLIND_DISCOVERY_STATUS FAIL code="
+text t_nl     "\n"
+text t_dot    "."
+text t_minus  "-"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = ulong 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn ou64 v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  n = ulong 0
+  x = v
+  while gt x 0 bound 32
+    d = rem x 10
+    put dbuf n uchar add 48 d
+    x = div x 10
+    n = add n 1
+  end
+  for i ulong n bound 32
+    oput get dbuf sub sub n 1 i
+  end
+end
+
+fn pf64 v f64 to void
+  x = v
+  if lt x 0.0f64
+    ostr t_minus
+    x = sub 0.0f64 x
+  end
+  sc = ulong add mul x 1000000.0f64 0.5f64
+  ou64 div sc 1000000
+  ostr t_dot
+  f = rem sc 1000000
+  buf = new uchar 6 48
+  p = ulong 6
+  while gt p 0 bound 8
+    p = sub p 1
+    put buf p uchar add 48 rem f 10
+    f = div f 10
+  end
+  for i ulong 6
+    oput get buf i
+  end
+end
+
+fn cLn2 to f64
+  ret bitcast f64 ulong 0x3fe62e42fefa39ef
+end
+
+fn cInvLn2 to f64
+  ret bitcast f64 ulong 0x3ff71547652b82fe
+end
+
+fn cSqrt2 to f64
+  ret bitcast f64 ulong 0x3ff6a09e667f3bcd
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret sub 0.0f64 x
+  end
+  ret x
+end
+
+fn fExp v f64 to f64
+  if gt v 700.0f64
+    ret bitcast f64 ulong 0x7e37e43c8800759c
+  end
+  if lt v neg 700.0f64
+    ret 0.0f64
+  end
+  kf = mul v cInvLn2
+  ki = long 0
+  if ge kf 0.0f64
+    ki = long add kf 0.5f64
+  else
+    ki = long sub kf 0.5f64
+  end
+  r = sub v mul f64 ki cLn2
+  p = f64 1.0f64
+  p = add 1.0f64 mul r div p 12.0f64
+  p = add 1.0f64 mul r div p 11.0f64
+  p = add 1.0f64 mul r div p 10.0f64
+  p = add 1.0f64 mul r div p 9.0f64
+  p = add 1.0f64 mul r div p 8.0f64
+  p = add 1.0f64 mul r div p 7.0f64
+  p = add 1.0f64 mul r div p 6.0f64
+  p = add 1.0f64 mul r div p 5.0f64
+  p = add 1.0f64 mul r div p 4.0f64
+  p = add 1.0f64 mul r div p 3.0f64
+  p = add 1.0f64 mul r div p 2.0f64
+  p = add 1.0f64 mul r p
+  eb = shl ulong add ki 1023 52
+  ret mul p bitcast f64 eb
+end
+
+fn fLog x f64 to f64
+  if le x 0.0f64
+    ret neg 999.0f64
+  end
+  bits = bitcast ulong x
+  eb = shr bits 52
+  k = sub long eb 1023
+  mb = or and bits ulong 0x000fffffffffffff ulong 0x3ff0000000000000
+  m = bitcast f64 mb
+  if ge m cSqrt2
+    m = mul m 0.5f64
+    k = add k 1
+  end
+  t = div sub m 1.0f64 add m 1.0f64
+  t2 = mul t t
+  s = div 1.0f64 17.0f64
+  s = add div 1.0f64 15.0f64 mul t2 s
+  s = add div 1.0f64 13.0f64 mul t2 s
+  s = add div 1.0f64 11.0f64 mul t2 s
+  s = add div 1.0f64 9.0f64 mul t2 s
+  s = add div 1.0f64 7.0f64 mul t2 s
+  s = add div 1.0f64 5.0f64 mul t2 s
+  s = add div 1.0f64 3.0f64 mul t2 s
+  s = add 1.0f64 mul t2 s
+  ret add mul f64 k cLn2 mul 2.0f64 mul t s
+end
+
+fn fSinh x f64 to f64
+  ax = fAbs x
+  if lt ax 0.001f64
+    x2 = mul x x
+    inner = add 1.0f64 div x2 20.0f64
+    poly = add 1.0f64 mul div x2 6.0f64 inner
+    ret mul x poly
+  end
+  ep = fExp x
+  em = fExp sub 0.0f64 x
+  ret mul 0.5f64 sub ep em
+end
+
+fn rng_u64 to ulong
+  x = add get g_rng 0 ulong 0x9e3779b97f4a7c15
+  put g_rng 0 x
+  z = xor x shr x 30
+  z = mul z ulong 0xbf58476d1ce4e5b9
+  z = xor z shr z 27
+  z = mul z ulong 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn rng_u01 to f64
+  r = rng_u64
+  u = shr r 11
+  sc = bitcast f64 ulong 0x3ca0000000000000
+  ret mul f64 u sc
+end
+
+fn rng_gauss to f64
+  for step ulong 64
+    u1 = sub mul 2.0f64 rng_u01 1.0f64
+    u2 = sub mul 2.0f64 rng_u01 1.0f64
+    s = add mul u1 u1 mul u2 u2
+    if lt s 1.0f64
+      if gt s 0.0f64
+        fac = fsqrt div mul neg 2.0f64 fLog s s
+        ret mul u1 fac
+      end
+    end
+  end
+  ret 0.0f64
+end
+
+note =======================================================================
+note HIDDEN PHYSICS DATA GENERATOR (Proca propagator & true probe signals)
+note =======================================================================
+
+fn proca_integrand k f64 t f64 to f64
+  k2 = mul k k
+  om = fsqrt add k2 1.0f64
+  ex = sub sub 0.0f64 k2 mul t om
+  w = fExp ex
+  ret div mul mul k2 k2 w om
+end
+
+fn proca_G t f64 to f64
+  h = div 16.0f64 f64 N_PANELS
+  s = f64 0.0f64
+  n1 = add N_PANELS 1
+  for i ulong n1 bound 4096
+    k = mul f64 i h
+    wt = f64 2.0f64
+    if eq i 0
+      wt = 1.0f64
+    else
+      if eq i N_PANELS
+        wt = 1.0f64
+      else
+        if eq rem i 2 1
+          wt = 4.0f64
+        end
+      end
+    end
+    s = add s mul wt proca_integrand k t
+  end
+  ret div mul s h 3.0f64
+end
+
+fn set_poly idx ulong c2 f64 c4 f64 c6 f64 to void
+  put g_kind idx 0
+  put g_c2 idx c2
+  put g_c4 idx c4
+  put g_c6 idx c6
+  put g_param idx 0.0f64
+end
+
+fn set_nonpoly idx ulong kind ulong param f64 to void
+  put g_kind idx kind
+  put g_c2 idx 0.0f64
+  put g_c4 idx 0.0f64
+  put g_c6 idx 0.0f64
+  put g_param idx param
+end
+
+fn gauss_f eps f64 d f64 to f64
+  d2 = mul d d
+  s = fsqrt sub d2 eps
+  ret div eps mul mul d s add d s
+end
+
+fn coshm1 z f64 to f64
+  s = fSinh mul 0.5f64 z
+  ret mul 2.0f64 mul s s
+end
+
+fn eval_poly_corr idx ulong r f64 to f64
+  c2 = get g_c2 idx
+  c4 = get g_c4 idx
+  c6 = get g_c6 idx
+  w2 = mul 2.0f64 mul c2 c2
+  w4 = mul 24.0f64 mul c4 c4
+  w6 = mul 720.0f64 mul c6 c6
+  r2 = mul r r
+  r4 = mul r2 r2
+  r6 = mul r4 r2
+  num = add add mul w2 r2 mul w4 r4 mul w6 r6
+  ret div num add add w2 w4 w6
+end
+
+fn eval_probe_corr idx ulong r f64 to f64
+  kind = get g_kind idx
+  if eq kind 0
+    ret eval_poly_corr idx r
+  end
+  if eq kind 1
+    a = get g_param idx
+    d = add 1.0f64 mul 2.0f64 a
+    a24 = mul 4.0f64 mul a a
+    ret div gauss_f mul a24 mul r r d gauss_f a24 d
+  end
+  w2 = mul get g_param idx get g_param idx
+  ret div coshm1 mul w2 r coshm1 w2
+end
+
+fn init_generator to void
+  g0 = proca_G 0.0f64
+  put g_rho 0 1.0f64
+  for t ulong 10
+    if gt t 0
+      put g_rho t div proca_G f64 t g0
+    end
+  end
+  set_poly 0 0.0f64 1.0f64 0.0f64
+  set_poly 1 1.0f64 0.0f64 0.0f64
+  set_poly 2 0.0f64 0.0f64 1.0f64
+  set_poly 3 6.0f64 1.0f64 0.0f64
+  set_poly 4 45.0f64 15.0f64 1.0f64
+  set_poly 5 3.0f64 1.0f64 0.0f64
+  set_poly 6 1.0f64 1.0f64 0.0f64
+  set_poly 7 0.1f64 1.0f64 0.0f64
+  set_poly 8 0.01f64 1.0f64 0.0f64
+  set_poly 9 1.0f64 0.0f64 0.5f64
+  set_nonpoly 10 1 0.5f64
+  set_nonpoly 11 1 1.0f64
+  set_nonpoly 12 2 1.0f64
+  set_nonpoly 13 2 2.0f64
+  for p ulong N_PROBES bound 32
+    for t ulong 10
+      idx = add mul p 10 t
+      put g_ctrue idx eval_probe_corr p get g_rho t
+    end
+  end
+  put g_bc2 0 0.0f64
+  put g_bc4 0 1.0f64
+  put g_bc6 0 0.0f64
+  put g_bc2 1 2.0f64
+  put g_bc4 1 1.0f64
+  put g_bc6 1 0.0f64
+  put g_bc2 2 0.5f64
+  put g_bc4 2 1.0f64
+  put g_bc6 2 div 1.0f64 6.0f64
+  for t ulong 10
+    r = get g_rho t
+    r2 = mul r r
+    r4 = mul r2 r2
+    r6 = mul r4 r2
+    for i ulong 3
+      for j ulong 3
+        v2 = mul mul 2.0f64 mul get g_bc2 i get g_bc2 j r2
+        v4 = mul mul 24.0f64 mul get g_bc4 i get g_bc4 j r4
+        v6 = mul mul 720.0f64 mul get g_bc6 i get g_bc6 j r6
+        put g_btrue add mul t 9 add mul i 3 j add add v2 v4 v6
+      end
+    end
+  end
+end
+
+fn emit_disc_sample srel f64 sab f64 to void
+  for p ulong N_PROBES bound 32
+    for t ulong 10
+      idx = add mul p 10 t
+      ct = get g_ctrue idx
+      sig = add mul srel ct sab
+      put g_cerr idx sig
+      put g_chat idx add ct mul sig rng_gauss
+    end
+  end
+end
+
+fn emit_gevp_sample srel f64 to void
+  for t ulong 10
+    if gt t 0
+      base = mul t 9
+      for i ulong 3
+        dii = get g_btrue add base add mul i 3 i
+        for j ulong 3
+          if ge j i
+            djj = get g_btrue add base add mul j 3 j
+            sig = mul srel fsqrt mul dii djj
+            val = add get g_btrue add base add mul i 3 j mul sig rng_gauss
+            put g_cmat add base add mul i 3 j val
+            if ne i j
+              put g_cmat add base add mul j 3 i val
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+note =======================================================================
+note BLIND SELECTORS (ZERO access to g_rho, g_c2/c4/c6, g_ctrue, g_btrue)
+note =======================================================================
+
+fn blind_disc_score p ulong to f64
+  b = mul p 10
+  c1 = get g_chat add b 1
+  c2 = get g_chat add b 2
+  c3 = get g_chat add b 3
+  e1 = get g_cerr add b 1
+  e2 = get g_cerr add b 2
+  e3 = get g_cerr add b 3
+  if le c1 mul 5.0f64 e1
+    ret 1000000.0f64
+  end
+  if le c2 mul 5.0f64 e2
+    ret 1000000.0f64
+  end
+  if le c3 mul 5.0f64 e3
+    ret 1000000.0f64
+  end
+  if le c1 c2
+    ret 1000000.0f64
+  end
+  if le c2 c3
+    ret 1000000.0f64
+  end
+  m1 = sub 0.0f64 fLog div c2 c1
+  m2 = sub 0.0f64 fLog div c3 c2
+  r1 = div e1 c1
+  r2 = div e2 c2
+  r3 = div e3 c3
+  v1 = add mul r1 r1 mul r2 r2
+  v2 = add mul r2 r2 mul r3 r3
+  w1 = div 1.0f64 v1
+  w2 = div 1.0f64 v2
+  wsum = add w1 w2
+  mtr = div add mul w1 m1 mul w2 m2 wsum
+  se = fsqrt div 1.0f64 wsum
+  ret add mtr mul 2.0f64 se
+end
+
+fn blind_select_discrete npool ulong to long
+  best = long -1
+  best_sc = f64 900000.0f64
+  for k ulong npool bound 32
+    p = get g_pool k
+    sc = blind_disc_score p
+    if lt sc best_sc
+      best_sc = sc
+      best = long p
+    end
+  end
+  ret best
+end
+
+fn jacobi3_rot A edit f64 * Q edit f64 * p ulong q ulong to void
+  apq = get A add mul p 3 q
+  if lt fAbs apq 0.000000000000000001f64
+    ret
+  end
+  app = get A add mul p 3 p
+  aqq = get A add mul q 3 q
+  tau = div sub aqq app mul 2.0f64 apq
+  t = f64 0.0f64
+  if ge tau 0.0f64
+    t = div 1.0f64 add tau fsqrt add 1.0f64 mul tau tau
+  else
+    t = div neg 1.0f64 sub fsqrt add 1.0f64 mul tau tau tau
+  end
+  c = div 1.0f64 fsqrt add 1.0f64 mul t t
+  s = mul t c
+  put A add mul p 3 p sub app mul t apq
+  put A add mul q 3 q add aqq mul t apq
+  put A add mul p 3 q 0.0f64
+  put A add mul q 3 p 0.0f64
+  for k ulong 3
+    if ne k p
+      if ne k q
+        akp = get A add mul k 3 p
+        akq = get A add mul k 3 q
+        np = sub mul c akp mul s akq
+        nq = add mul s akp mul c akq
+        put A add mul k 3 p np
+        put A add mul p 3 k np
+        put A add mul k 3 q nq
+        put A add mul q 3 k nq
+      end
+    end
+    qkp = get Q add mul k 3 p
+    qkq = get Q add mul k 3 q
+    put Q add mul k 3 p sub mul c qkp mul s qkq
+    put Q add mul k 3 q add mul s qkp mul c qkq
+  end
+end
+
+fn jacobi3 A edit f64 * Q edit f64 * evals edit f64 * to void
+  for i ulong 3
+    for j ulong 3
+      if eq i j
+        put Q add mul i 3 j 1.0f64
+      else
+        put Q add mul i 3 j 0.0f64
+      end
+    end
+  end
+  for sw ulong 24
+    jacobi3_rot A Q 0 1
+    jacobi3_rot A Q 0 2
+    jacobi3_rot A Q 1 2
+  end
+  for i ulong 3
+    put evals i get A add mul i 3 i
+  end
+end
+
+fn gevp3_build_w s1 view f64 * c2t view f64 * w2 edit f64 * to void
+  t2 = new f64 9 0.0f64
+  for i ulong 3
+    for b ulong 3
+      acc = f64 0.0f64
+      for j ulong 3
+        acc = add acc mul get c2t add mul i 3 j get s1 add mul j 3 b
+      end
+      put t2 add mul i 3 b acc
+    end
+  end
+  for a ulong 3
+    for b ulong 3
+      acc = f64 0.0f64
+      for i ulong 3
+        acc = add acc mul get s1 add mul i 3 a get t2 add mul i 3 b
+      end
+      put w2 add mul a 3 b acc
+    end
+  end
+end
+
+fn blind_solve_gevp3 to ulong
+  a1 = new f64 9 0.0f64
+  q1 = new f64 9 0.0f64
+  d1 = new f64 3 0.0f64
+  s1 = new f64 9 0.0f64
+  w2 = new f64 9 0.0f64
+  q2 = new f64 9 0.0f64
+  lam = new f64 3 0.0f64
+  c2t = new f64 9 0.0f64
+  for idx ulong 9
+    put a1 idx get g_cmat add 9 idx
+    put c2t idx get g_cmat add 18 idx
+  end
+  jacobi3 edit a1 edit q1 edit d1
+  for k ulong 3
+    if le get d1 k 0.000000000001f64
+      ret 0
+    end
+  end
+  for i ulong 3
+    for k ulong 3
+      inv_sd = div 1.0f64 fsqrt get d1 k
+      put s1 add mul i 3 k mul get q1 add mul i 3 k inv_sd
+    end
+  end
+  gevp3_build_w view s1 view c2t edit w2
+  jacobi3 edit w2 edit q2 edit lam
+  kmax = ulong 0
+  lmax = get lam 0
+  for k ulong 3
+    if gt get lam k lmax
+      lmax = get lam k
+      kmax = k
+    end
+  end
+  if le lmax 0.0f64
+    ret 0
+  end
+  n2 = f64 0.0f64
+  for i ulong 3
+    acc = f64 0.0f64
+    for k ulong 3
+      acc = add acc mul get s1 add mul i 3 k get q2 add mul k 3 kmax
+    end
+    put g_vstar i acc
+    n2 = add n2 mul acc acc
+  end
+  nrm = fsqrt n2
+  if le nrm 0.0f64
+    ret 0
+  end
+  for i ulong 3
+    put g_vstar i div get g_vstar i nrm
+  end
+  if lt get g_vstar 1 0.0f64
+    for i ulong 3
+      put g_vstar i sub 0.0f64 get g_vstar i
+    end
+  end
+  ret 1
+end
+
+fn eval_gevp_quad t ulong to f64
+  base = mul t 9
+  acc = f64 0.0f64
+  for i ulong 3
+    vi = get g_vstar i
+    for j ulong 3
+      vj = get g_vstar j
+      acc = add acc mul mul vi vj get g_cmat add base add mul i 3 j
+    end
+  end
+  ret acc
+end
+
+note =======================================================================
+note EXPERIMENTS & ADVERSARIAL CONTROLS
+note =======================================================================
+
+fn is_rate2_probe p ulong to ulong
+  if eq p 0
+    ret 0
+  end
+  if eq p 2
+    ret 0
+  end
+  ret 1
+end
+
+fn run_mode1_tier srel f64 req_h2 ulong to ulong
+  for k ulong N_PROBES bound 32
+    put g_pool k k
+  end
+  r2_cnt = ulong 0
+  h2_cnt = ulong 0
+  sum4 = f64 0.0f64
+  sum8 = f64 0.0f64
+  for tr ulong N_TRIALS bound 256
+    emit_disc_sample srel 0.0f64
+    sel = blind_select_discrete N_PROBES
+    if lt sel 0
+      ret 21
+    end
+    ps = ulong sel
+    if eq is_rate2_probe ps 1
+      r2_cnt = add r2_cnt 1
+    end
+    if eq ps 1
+      h2_cnt = add h2_cnt 1
+    end
+    b = mul ps 10
+    c4 = get g_chat add b 4
+    c5 = get g_chat add b 5
+    c8 = get g_chat add b 8
+    c9 = get g_chat add b 9
+    if le c4 0.0f64
+      ret 22
+    end
+    if le c5 0.0f64
+      ret 22
+    end
+    if le c8 0.0f64
+      ret 22
+    end
+    if le c9 0.0f64
+      ret 22
+    end
+    sum4 = add sum4 sub 0.0f64 fLog div c5 c4
+    sum8 = add sum8 sub 0.0f64 fLog div c9 c8
+  end
+  m4 = div sum4 f64 N_TRIALS
+  m8 = div sum8 f64 N_TRIALS
+  if ne r2_cnt N_TRIALS
+    ret 23
+  end
+  if lt h2_cnt req_h2
+    ret 24
+  end
+  if gt fAbs sub m4 2.728345f64 0.02f64
+    ret 25
+  end
+  if gt fAbs sub m8 2.476199f64 0.03f64
+    ret 26
+  end
+  ostr t_m1
+  pf64 srel
+  ostr t_r2h
+  ou64 r2_cnt
+  ostr t_h2h
+  ou64 h2_cnt
+  ostr t_me4
+  pf64 m4
+  ostr t_me8
+  pf64 m8
+  ostr t_st_ok
+  ret 0
+end
+
+fn run_mode2_tier srel f64 min_val ulong min_al f64 max_d4 f64 to ulong
+  vcnt = ulong 0
+  sum_al = f64 0.0f64
+  sum4 = f64 0.0f64
+  sum6 = f64 0.0f64
+  sum8 = f64 0.0f64
+  inv_rt2 = div 1.0f64 cSqrt2
+  for tr ulong N_TRIALS bound 256
+    emit_gevp_sample srel
+    ok = blind_solve_gevp3
+    if eq ok 1
+      c4 = eval_gevp_quad 4
+      c5 = eval_gevp_quad 5
+      c6 = eval_gevp_quad 6
+      c7 = eval_gevp_quad 7
+      c8 = eval_gevp_quad 8
+      c9 = eval_gevp_quad 9
+      pos_ok = ulong 1
+      if le c4 0.0f64
+        pos_ok = 0
+      end
+      if le c5 0.0f64
+        pos_ok = 0
+      end
+      if le c6 0.0f64
+        pos_ok = 0
+      end
+      if le c7 0.0f64
+        pos_ok = 0
+      end
+      if le c8 0.0f64
+        pos_ok = 0
+      end
+      if le c9 0.0f64
+        pos_ok = 0
+      end
+      if eq pos_ok 1
+        vcnt = add vcnt 1
+        dot = mul inv_rt2 sub get g_vstar 1 get g_vstar 0
+        sum_al = add sum_al fAbs dot
+        sum4 = add sum4 sub 0.0f64 fLog div c5 c4
+        sum6 = add sum6 sub 0.0f64 fLog div c7 c6
+        sum8 = add sum8 sub 0.0f64 fLog div c9 c8
+      end
+    end
+  end
+  if lt vcnt min_val
+    ret 31
+  end
+  al = div sum_al f64 vcnt
+  m4 = div sum4 f64 vcnt
+  m6 = div sum6 f64 vcnt
+  m8 = div sum8 f64 vcnt
+  if lt al min_al
+    ret 32
+  end
+  if gt fAbs sub m4 2.728345f64 max_d4
+    ret 33
+  end
+  ostr t_m2
+  pf64 srel
+  ostr t_val
+  ou64 vcnt
+  ostr t_al
+  pf64 al
+  ostr t_me4
+  pf64 m4
+  ostr t_me6
+  pf64 m6
+  ostr t_me8
+  pf64 m8
+  ostr t_st_ok
+  ret 0
+end
+
+fn run_ctrl_a to ulong
+  for k ulong N_PROBES bound 32
+    put g_pool k k
+  end
+  rej = ulong 0
+  fp = ulong 0
+  for tr ulong N_TRIALS bound 256
+    for p ulong N_PROBES bound 32
+      for t ulong 10
+        idx = add mul p 10 t
+        put g_cerr idx 0.001f64
+        put g_chat idx mul 0.001f64 rng_gauss
+      end
+    end
+    sel = blind_select_discrete N_PROBES
+    if lt sel 0
+      rej = add rej 1
+    else
+      fp = add fp 1
+    end
+  end
+  if ne rej N_TRIALS
+    ret 41
+  end
+  ostr t_ca
+  ou64 rej
+  ostr t_fp
+  ou64 fp
+  ostr t_st_ok
+  ret 0
+end
+
+fn run_ctrl_b to ulong
+  put g_pool 0 0
+  put g_pool 1 2
+  h4_cnt = ulong 0
+  sum4 = f64 0.0f64
+  for tr ulong N_TRIALS bound 256
+    emit_disc_sample 0.001f64 0.0f64
+    sel = blind_select_discrete 2
+    if ne sel 0
+      ret 51
+    end
+    h4_cnt = add h4_cnt 1
+    c4 = get g_chat 4
+    c5 = get g_chat 5
+    sum4 = add sum4 sub 0.0f64 fLog div c5 c4
+  end
+  m4 = div sum4 f64 N_TRIALS
+  if gt fAbs sub m4 5.456691f64 0.02f64
+    ret 52
+  end
+  ostr t_cb
+  ou64 h4_cnt
+  ostr t_me4
+  pf64 m4
+  ostr t_st_ok
+  ret 0
+end
+
+fn blind_naive_select to long
+  best = long -1
+  best_m = f64 900000.0f64
+  for p ulong N_PROBES bound 32
+    b = mul p 10
+    c2 = get g_chat add b 2
+    c3 = get g_chat add b 3
+    if gt c2 0.0f64
+      if gt c3 0.0f64
+        m = sub 0.0f64 fLog div c3 c2
+        if lt m best_m
+          best_m = m
+          best = long p
+        end
+      end
+    end
+  end
+  ret best
+end
+
+fn run_ctrl_c to ulong
+  for k ulong N_PROBES bound 32
+    put g_pool k k
+  end
+  naive_fail = ulong 0
+  gated_ok = ulong 0
+  for tr ulong N_TRIALS bound 256
+    emit_disc_sample 0.0f64 0.00000005f64
+    bn = blind_naive_select
+    if lt bn 0
+      naive_fail = add naive_fail 1
+    else
+      pn = ulong bn
+      if eq is_rate2_probe pn 0
+        naive_fail = add naive_fail 1
+      else
+        b0 = mul pn 10
+        if le get g_chat add b0 4 0.0f64
+          naive_fail = add naive_fail 1
+        else
+          if le get g_chat add b0 5 0.0f64
+            naive_fail = add naive_fail 1
+          end
+        end
+      end
+    end
+    bg = blind_select_discrete N_PROBES
+    if ge bg 0
+      pg = ulong bg
+      if eq is_rate2_probe pg 1
+        b1 = mul pg 10
+        if gt get g_chat add b1 4 0.0f64
+          if gt get g_chat add b1 5 0.0f64
+            gated_ok = add gated_ok 1
+          end
+        end
+      end
+    end
+  end
+  if lt naive_fail 50
+    ret 61
+  end
+  if ne gated_ok N_TRIALS
+    ret 62
+  end
+  ostr t_cc
+  ou64 naive_fail
+  ostr t_gr2
+  ou64 gated_ok
+  ostr t_st_ok
+  ret 0
+end
+
+fn run_ctrl_d to ulong
+  c0 = f64 0.0f64
+  c1 = f64 0.0f64
+  c2 = f64 0.0f64
+  r0 = get g_rho 0
+  r1 = get g_rho 1
+  r2 = get g_rho 2
+  c0 = sub mul r0 r0 mul 1.5f64 mul mul r0 r0 mul r0 r0
+  c1 = sub mul r1 r1 mul 1.5f64 mul mul r1 r1 mul r1 r1
+  c2 = sub mul r2 r2 mul 1.5f64 mul mul r2 r2 mul r2 r2
+  hankel_ok = ulong 1
+  if le c0 0.0f64
+    hankel_ok = 0
+  end
+  if lt mul c0 c2 mul c1 c1
+    hankel_ok = 0
+  end
+  if ne hankel_ok 0
+    ret 71
+  end
+  for idx ulong 9
+    put g_cmat add 9 idx 0.0f64
+    put g_cmat add 18 idx 0.0f64
+  end
+  put g_cmat 9 1.0f64
+  put g_cmat 13 neg 0.25f64
+  put g_cmat 17 0.5f64
+  put g_cmat 18 0.5f64
+  put g_cmat 22 0.1f64
+  put g_cmat 26 0.25f64
+  gevp_ok = blind_solve_gevp3
+  if ne gevp_ok 0
+    ret 72
+  end
+  ostr t_cd
+  ou64 1
+  ostr t_gevp_r
+  ou64 1
+  ostr t_st_ok
+  ret 0
+end
+
+fn main to int
+  put g_rng 0 ulong 0x123456789abcdef1
+  init_generator
+  ostr t_hdr
+  rc = run_mode1_tier 0.0001f64 190
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  rc = run_mode1_tier 0.001f64 150
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  rc = run_mode1_tier 0.01f64 0
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  rc = run_mode2_tier 0.0001f64 200 0.999f64 0.01f64
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  rc = run_mode2_tier 0.001f64 200 0.95f64 0.01f64
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  rc = run_mode2_tier 0.01f64 100 0.50f64 0.05f64
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  rc = run_ctrl_a
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  rc = run_ctrl_b
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  rc = run_ctrl_c
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  rc = run_ctrl_d
+  if ne rc 0
+    ostr t_fail
+    ou64 rc
+    ostr t_nl
+    oflush
+    ret int rc
+  end
+  ostr t_pass
+  oflush
+  ret 0
+end

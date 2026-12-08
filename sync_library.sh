@@ -548,7 +548,8 @@ $ROOT/paper/omega_dsp_execpure_audio.omp
 $ROOT/paper/omega_verdant_pure_studio.omp
 $ROOT/paper/su3_canyon_wave4_sub20_ir1096.omp
 $ROOT/paper/nt_phase8_erdos302_h2_h3.omp
-$ROOT/paper/butson_bh130_bh182_tsplib_exact.omp"
+$ROOT/paper/butson_bh130_bh182_tsplib_exact.omp
+$ROOT/paper/omega_blackbox_gb10_vfio_fhe_stark.omp"
 
 ensure_library_gen
 

@@ -34,6 +34,7 @@ This campaign tested five genuinely distinct structural approaches in **100% Pur
 | 5 | `cwc647_c9_switch_bspace.om`, `cwc647_c9_deep_bspace.om`, `cwc647_c9_pkg_bspace.om` | **Iterated `C_9`-switched non-AB `[32, 11, 12]` linear codes** (`1,120+` codes explored) + exact `dc=0` `1-for-2` MIS + **Shared-Core Package Injection** (`2..5`-cliques per killed core word) | 16 Grace cores (`Gold`, `Kasami`, `Welch` walks) | Verified **`M = 641`** (`567+74`, `dead=5`, `3.38 s`), **`M = 640`** (`567+73`, `dead=5`), **`M = 638`** with **`dead = 0`** (`66` pure `dc=0` words vs `Welch`'s `65`!) | Non-AB `C_9`-switched codes achieve `ndc0 = 370` (vs `Welch` `350`) and `66` zero-kill `B`-space words (`M=638, dead=0`), climbing to verified `M = 641` via shared-core packages. |
 | 6 | `cwc647_z5_deep_escape.om` | **Round-2 Deep `Z_5` Escape + Hybrid Unfreeze** (`100k`+255-polished 129th orbit init, 4-bit barrier jumps, BLS Tabu, pruned `644/645/646` hybrid exports -> `cwc647_word_tabu.om`) | 16 Grace cores (`640k` `Z_5` sweeps + `800k` hybrid word sweeps) | **`M = 647`: `best_C = 2` orbit conflicts** (`10` word conflicts out of `208,981` pairs — `52.5x` below prior balanced PT `C=525`!); hybrid word-space held at `M=647 (C=10)`, `M=645 (C=5)`, `M=644 (C=4)` | Drops `M = 647` to only **2 conflicting `Z_5` orbit pairs** (`10` word conflicts), while confirming single-word 2-bit flips cannot rearrange the `core572` crystal. |
 | 7 | `cwc647_z5_plateau.om` | **Full-hypercube `E = 0` `Z_5`-Orbit Neutral Plateau Walk** (`1-for-1` zero-conflict drift + exact `0-for-1`, `1-for-2`, `2-for-3` augmentation) | 16 Grace cores (`48,000` `E=0` plateau swaps) | `K = 128 -> 128` (`M = 642`, `0` augmentations to `129/647` across `48,000` swaps) | Confirms `Kasami Z_5 642` has a rich connected `E=0` plateau (`48,000` swaps) without `1-for-2` or `2-for-3` full-hypercube `Z_5` openings. |
+| 8 | `cwc647_z5_cavity_bk.om`, `cwc647_word_cavity_bk.om` | **Round-3 Exact Iterative Branch-and-Bound Max Clique Cavity Melt** (`r = 4..12` `Z_5` orbits on `Kasami 642`; `r = 6..20` asymmetric words on `Welch 643` & `Kasami 642`, `250k–300k` `2/4/6/8`-bit probes/cavity) | 16 Grace cores (`480` orbit cavities + `640` word cavities) | Every cavity returned `pool == r`, `best_clq == r` (`M = 642` / `643` unchanged) | Proves `2/4/6/8`-bit local perturbations around `r <= 20` cavities cannot land on compatible codewords outside `U_528 ∪ P(W_16)` (which sit at `d in {12, 16, 20}`). |
 
 ## Independently Verified Witnesses (`verify_cwc32.om`)
 
@@ -48,7 +49,7 @@ All witnesses below were independently verified with `verify_cwc32.om` (direct X
 
 ## Static Audit (`omega-inspector scan --strict --json`)
 
-All `10/10` `.om` files in this directory pass `~/.local/bin/omega-inspector scan <file> --strict --json` with **`rc=0`, `verdict: "CLEAN"`, `reg_over=0`**:
+All `12/12` `.om` files in this directory pass `~/.local/bin/omega-inspector scan <file> --strict --json` with **`rc=0`, `verdict: "CLEAN"`, `reg_over=0`, `call_cycles=0`**:
 - `verify_cwc32.om` (`max_regs=11, spill_regs=0`)
 - `cwc647_orbit_sa.om` (`max_regs=13, spill_regs=0`)
 - `cwc647_core510_bspace.om` (`max_regs=16, spill_regs=1`)
@@ -56,6 +57,8 @@ All `10/10` `.om` files in this directory pass `~/.local/bin/omega-inspector sca
 - `cwc647_z5_full_escape.om` (`max_regs=12, spill_regs=0`)
 - `cwc647_z5_deep_escape.om` (`max_regs=17, spill_regs=1`)
 - `cwc647_z5_plateau.om` (`max_regs=19, spill_regs=1`)
+- `cwc647_z5_cavity_bk.om` (`max_regs=16, spill_regs=1, call_cycles=0`)
+- `cwc647_word_cavity_bk.om` (`max_regs=14, spill_regs=0, call_cycles=0`)
 - `cwc647_c9_switch_bspace.om` (`max_regs=15, spill_regs=0`)
 - `cwc647_c9_deep_bspace.om` (`max_regs=15, spill_regs=0`)
 - `cwc647_c9_pkg_bspace.om` (`max_regs=15, spill_regs=0`)

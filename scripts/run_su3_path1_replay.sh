@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 # scripts/run_su3_path1_replay.sh
 # Single-command deterministic replay for Test 2 (Path 1: beta=6.00, L=16, N=26,000):
-#   1. Resolves omc compiler and compiles pure seeded OM-2 CPU reference & analyzer.
+#   1. Resolves omc compiler and compiles pure seeded OM-2 CPU reference & analyzer
+#      from experiments/su3_4d_b600_L16_path1_26k/test2/src.
 #   2. Runs su3_path1_cpu_ref16 self-test (unitarity, R=1,2,4 16-pass APE gauge inv,
 #      temporal locality, Haar control).
-#   3. Verifies raw_logs/SHA256SUMS.txt across all 26 chains (chain_0..chain_25).
+#   3. Verifies test2/raw_logs/SHA256SUMS.txt across all 26 chains (chain_0..chain_25).
 #   4. Runs su3_path1_analyze and verifies numerical parity via scripts/verify_path1_oracle.py.
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-LOGS="${1:-$ROOT/experiments/su3_4d_b600_L16_path1_26k/raw_logs}"
+LOGS="${1:-$ROOT/experiments/su3_4d_b600_L16_path1_26k/test2/raw_logs}"
 K="${2:-26}"
 L="${3:-16}"
 OS="$(uname -s)"
@@ -54,7 +55,7 @@ compile_om() {
   fi
 }
 
-SRC_DIR="$ROOT/experiments/su3_4d_b600_L16_path1_26k/src"
+SRC_DIR="$ROOT/experiments/su3_4d_b600_L16_path1_26k/test2/src"
 
 echo "[1/5] Compiling pure seeded OM-2 Path-1 CPU reference & analyzer ($OS/$ARCH, omc=$OMC_BIN)..."
 compile_om "$SRC_DIR/su3_path1_cpu_ref16.om" "$ROOT/build/su3_path1_cpu_ref16"

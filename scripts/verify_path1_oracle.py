@@ -786,7 +786,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.chains:
         chain_paths = list(args.chains)
     else:
-        cdir = args.chains_dir or (Path(__file__).resolve().parent.parent / "experiments" / "su3_4d_b600_L16_path1_26k" / "raw_logs")
+        cdir = args.chains_dir or (Path(__file__).resolve().parent.parent / "experiments" / "su3_4d_b600_L16_path1_26k" / "test2" / "raw_logs")
         chain_paths = natural_chain_paths(cdir, args.K)
 
     chains = [load_chain(p, args.L) for p in chain_paths]

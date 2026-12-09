@@ -3,7 +3,7 @@
 """Black-box acceptance & regression test suite for Test 2 (Path 1 26k pre-registration).
 
 Targets:
-  - experiments/su3_4d_b600_L16_path1_26k/src/su3_path1_analyze.om
+  - experiments/su3_4d_b600_L16_path1_26k/test2/src/su3_path1_analyze.om
     (compiled fresh into a temporary directory via omc)
   - scripts/verify_path1_oracle.py
   - Stage 3 baseline anchor:
@@ -51,7 +51,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 PATH1_DIR = ROOT / "experiments" / "su3_4d_b600_L16_path1_26k"
-ANALYZE_OM = PATH1_DIR / "src" / "su3_path1_analyze.om"
+ANALYZE_OM = PATH1_DIR / "test2" / "src" / "su3_path1_analyze.om"
 ORACLE_PY = ROOT / "scripts" / "verify_path1_oracle.py"
 STAGE3_LOGS = ROOT / "experiments" / "su3_4d_b600_L16_matched" / "raw_logs" / "b600_L16"
 STAGE3_SUMMARY = STAGE3_LOGS / "summary_b600_16x120.txt"

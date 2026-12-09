@@ -1,0 +1,576 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_a32_12_15_647/cwc647_alt52_nonlinear.om
+note Pure Seeded OM-2 Nonlinear (32, 2048, 12) Code Finder via 32-Cliques in Alt(5, 2) (RM(2,5)/RM(1,5)).
+note Precomputes exact rank-4 table on all 1,024 5x5 skew-symmetric binary matrices via the five 4x4 Pfaffians,
+note finds 32-cliques {0, A_1..A_31} (32 * 64 = 2,048 codewords, exact min_dist=12), checks F_2-nonlinearity
+note (non-additive spreads in Alt(5,2)!), sweeps 4,032 translates for max weight-15 and weight-16 cross-sections,
+note and runs fast RM(2,5) extension around the best nonlinear weight-15 cross-section!
+note Usage:
+note   cwc647_alt52_nonlinear <seed> <restarts> <out_witness>
+
+const MAX_V ulong 1024
+
+global g_rng      ulong 1
+global g_restarts ulong 1
+global g_t0       long  1
+global g_nr4      ulong 1
+global g_nclq     ulong 1
+global g_nlin_cnt ulong 1
+global g_clq_sz   ulong 1
+global g_best15   ulong 1
+global g_best16   ulong 1
+global g_best_ext ulong 1
+global g_b0_pos   ulong 1
+
+global pop16      uchar 65536
+global is_r4      uchar 1024
+global r4_list    ushort 1024
+global rm15_w     uint  64
+global quad_w     uint  1024
+global clq_v      ushort 64
+global in_clq     uchar 1024
+global blk1_has   uchar 64
+global blk1_v     ushort 64
+global bin_cw     uint  2048
+global ext_cw     uint  1024
+
+global num_dig    ulong 32
+global argbuf     uchar 256
+global outpath    uchar 256
+global outplen    ulong 1
+global wbuf       uchar 131072
+global obuf       uchar 8192
+global opos       ulong 1
+
+text s_init  "ALT52_INIT nr4="
+text s_seed  " seed="
+text s_hit   "ALT52_32CLQ run="
+text s_nlf   " nonlin="
+text s_w15   " max_w15="
+text s_w16   " max_w16="
+text s_ext   " ext_M="
+text s_ms    " ms="
+text s_fin   "ALT52_DONE clq32_found="
+text s_nlc   " nonlin="
+text s_b15   " best_w15="
+text s_b16   " best_w16="
+text s_bext  " best_ext_M="
+text s_nl    "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn parse_u64_arg idx ulong to ulong
+  nr = argread idx argbuf 0 240
+  if le nr 0
+    ret 0
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 32
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn rng_next to ulong
+  z = add get g_rng 0 0x9e3779b97f4a7c15
+  put g_rng 0 z
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      p = ulong get pop16 shr i 1
+      put pop16 i uchar add p and i 1
+    end
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  lo = ulong get pop16 and x 65535
+  hi = ulong get pop16 and shr x 16 65535
+  ret add lo hi
+end
+
+fn pf4 a ulong b ulong c ulong d ulong e ulong f ulong to ulong
+  ret xor xor and a f and b e and c d
+end
+
+fn check_rank4 m ulong to ulong
+  note 10 upper-triangular bits of 5x5 skew-symmetric matrix:
+  note 0:(0,1) 1:(0,2) 2:(0,3) 3:(0,4) 4:(1,2) 5:(1,3) 6:(1,4) 7:(2,3) 8:(2,4) 9:(3,4)
+  m01 = and m 1
+  m02 = and shr m 1 1
+  m03 = and shr m 2 1
+  m04 = and shr m 3 1
+  m12 = and shr m 4 1
+  m13 = and shr m 5 1
+  m14 = and shr m 6 1
+  m23 = and shr m 7 1
+  m24 = and shr m 8 1
+  m34 = and shr m 9 1
+  note Five 4x4 principal Pfaffians (dropping row/col 4, 3, 2, 1, 0):
+  if ne pf4 m01 m02 m03 m12 m13 m23 0
+    ret 1
+  end
+  if ne pf4 m01 m02 m04 m12 m14 m24 0
+    ret 1
+  end
+  if ne pf4 m01 m03 m04 m13 m14 m34 0
+    ret 1
+  end
+  if ne pf4 m02 m03 m04 m23 m24 m34 0
+    ret 1
+  end
+  if ne pf4 m12 m13 m14 m23 m24 m34 0
+    ret 1
+  end
+  ret 0
+end
+
+fn init_alt52_and_rm to void
+  nr = ulong 0
+  for m ulong 1024 bound 1025
+    r = check_rank4 m
+    put is_r4 m uchar r
+    if eq r 1
+      put r4_list nr ushort m
+      nr = add nr 1
+    end
+  end
+  put g_nr4 0 nr
+  note Build RM(1,5) (64 words of length 32)
+  for a ulong 64 bound 65
+    w = ulong 0
+    for x ulong 32 bound 33
+      dot = and popcnt32 and a x 1
+      if ne and shr a 5 1 0
+        dot = xor dot 1
+      end
+      if ne dot 0
+        w = or w shl ulong 1 x
+      end
+    end
+    put rm15_w a uint w
+  end
+  note Precompute quadratic truth table quad_w[m] for each 10-bit m in Alt(5,2)
+  for m ulong 1024 bound 1025
+    w = ulong 0
+    for x ulong 32 bound 33
+      x0 = and x 1
+      x1 = and shr x 1 1
+      x2 = and shr x 2 1
+      x3 = and shr x 3 1
+      x4 = and shr x 4 1
+      v = ulong 0
+      if ne and m 1 0
+        v = xor v and x0 x1
+      end
+      if ne and shr m 1 1 0
+        v = xor v and x0 x2
+      end
+      if ne and shr m 2 1 0
+        v = xor v and x0 x3
+      end
+      if ne and shr m 3 1 0
+        v = xor v and x0 x4
+      end
+      if ne and shr m 4 1 0
+        v = xor v and x1 x2
+      end
+      if ne and shr m 5 1 0
+        v = xor v and x1 x3
+      end
+      if ne and shr m 6 1 0
+        v = xor v and x1 x4
+      end
+      if ne and shr m 7 1 0
+        v = xor v and x2 x3
+      end
+      if ne and shr m 8 1 0
+        v = xor v and x2 x4
+      end
+      if ne and shr m 9 1 0
+        v = xor v and x3 x4
+      end
+      if ne v 0
+        w = or w shl ulong 1 x
+      end
+    end
+    put quad_w m uint w
+  end
+end
+
+fn count_clq_blockers v ulong to ulong
+  sz = get g_clq_sz 0
+  nb = ulong 0
+  for i ulong sz bound 65
+    u = ulong get clq_v i
+    if eq ulong get is_r4 xor u v 0
+      put g_b0_pos 0 i
+      nb = add nb 1
+      if gt nb 1
+        ret nb
+      end
+    end
+  end
+  ret nb
+end
+
+fn reset_clq to void
+  for i ulong 1024 bound 1025
+    put in_clq i uchar 0
+  end
+  put g_clq_sz 0 0
+end
+
+fn add_clq v ulong to void
+  sz = get g_clq_sz 0
+  put clq_v sz ushort v
+  put in_clq v uchar 1
+  put g_clq_sz 0 add sz 1
+end
+
+fn rem_clq_pos pos ulong to void
+  sz = get g_clq_sz 0
+  v = ulong get clq_v pos
+  put in_clq v uchar 0
+  last = sub sz 1
+  if lt pos last
+    put clq_v pos get clq_v last
+  end
+  put g_clq_sz 0 last
+end
+
+fn try_1for2_alt52 to ulong
+  nr = get g_nr4 0
+  sz = get g_clq_sz 0
+  for i ulong sz bound 65
+    put blk1_has i uchar 0
+  end
+  st = rem rng_next nr
+  for step ulong nr bound 1025
+    v = ulong get r4_list rem add st step nr
+    if eq ulong get in_clq v 0
+      nb = count_clq_blockers v
+      if eq nb 0
+        add_clq v
+        ret 1
+      end
+      if eq nb 1
+        bp = get g_b0_pos 0
+        if eq ulong get blk1_has bp 0
+          put blk1_has bp uchar 1
+          put blk1_v bp ushort v
+        else
+          v1 = ulong get blk1_v bp
+          if eq ulong get is_r4 xor v v1 1
+            rem_clq_pos bp
+            add_clq v1
+            add_clq v
+            ret 1
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn find_31_clique to ulong
+  reset_clq
+  for it ulong 120 bound 121
+    for r ulong 40 bound 41
+      if ge get g_clq_sz 0 31
+        ret 1
+      end
+      if eq try_1for2_alt52 0
+        break
+      end
+    end
+    if ge get g_clq_sz 0 31
+      ret 1
+    end
+    sz = get g_clq_sz 0
+    if gt sz 3
+      dk = add 1 rem rng_next 4
+      for d ulong dk bound 8
+        csz = get g_clq_sz 0
+        if gt csz 0
+          rem_clq_pos rem rng_next csz
+        end
+      end
+    end
+  end
+  if ge get g_clq_sz 0 31
+    ret 1
+  end
+  ret 0
+end
+
+fn is_clq_nonlin to ulong
+  note Check if {0} U clq_v[0..30] is NOT closed under XOR
+  for i ulong 31 bound 32
+    vi = ulong get clq_v i
+    j = add i 1
+    while lt j 31 bound 32
+      vj = ulong get clq_v j
+      if eq ulong get in_clq xor vi vj 0
+        ret 1
+      end
+      j = add j 1
+    end
+  end
+  ret 0
+end
+
+fn expand_2048_from_clq to void
+  idx = ulong 0
+  for a ulong 64 bound 65
+    put bin_cw idx get rm15_w a
+    idx = add idx 1
+  end
+  for c ulong 31 bound 32
+    qw = ulong get quad_w ulong get clq_v c
+    for a ulong 64 bound 65
+      put bin_cw idx uint xor qw ulong get rm15_w a
+      idx = add idx 1
+    end
+  end
+end
+
+fn append_word_line w ulong p ulong to ulong
+  cur = p
+  for b ulong 32 bound 33
+    bit = and shr w sub 31 b 1
+    put wbuf cur uchar add 48 bit
+    cur = add cur 1
+  end
+  put wbuf cur uchar 10
+  ret add cur 1
+end
+
+fn save_ext_witness m ulong to void
+  pl = get outplen 0
+  if eq pl 0
+    ret
+  end
+  fd = int fopen outpath 0 pl 577 420
+  if lt fd 0
+    ret
+  end
+  p = ulong 0
+  for i ulong m bound 1025
+    p = append_word_line ulong get ext_cw i p
+    if ge p 120000
+      wr = write fd wbuf 0 p
+      p = ulong 0
+    end
+  end
+  if gt p 0
+    wr = write fd wbuf 0 p
+  end
+  sc = fclose fd
+end
+
+fn compat_ext cand ulong m ulong to ulong
+  for j ulong m bound 1025
+    if ge popcnt32 and cand ulong get ext_cw j 10
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn greedy_ext_rm25 bsh ulong to ulong
+  m = ulong 0
+  for i ulong 2048 bound 2049
+    w = xor ulong get bin_cw i bsh
+    if eq popcnt32 w 15
+      if lt m 1024
+        put ext_cw m uint w
+        m = add m 1
+      end
+    end
+  end
+  for q ulong 1024 bound 1025
+    qw = xor ulong get quad_w q bsh
+    for a ulong 64 bound 65
+      cand = xor qw ulong get rm15_w a
+      if eq popcnt32 cand 15
+        if eq compat_ext cand m 1
+          if lt m 1024
+            put ext_cw m uint cand
+            m = add m 1
+          end
+        end
+      end
+    end
+  end
+  ret m
+end
+
+fn eval_clq_cosets run_id ulong is_nl ulong to void
+  expand_2048_from_clq
+  bw15 = ulong 0
+  bw16 = ulong 0
+  bsh = ulong 0
+  for t ulong 4032 bound 4033
+    sh = ulong 0
+    if lt t 32
+      sh = shl ulong 1 t
+    else
+      sh = and rng_next 0xffffffff
+    end
+    c15 = ulong 0
+    c16 = ulong 0
+    for i ulong 2048 bound 2049
+      wt = popcnt32 xor ulong get bin_cw i sh
+      if eq wt 15
+        c15 = add c15 1
+      else
+        if eq wt 16
+          c16 = add c16 1
+        end
+      end
+    end
+    if gt c15 bw15
+      bw15 = c15
+      bsh = sh
+    end
+    if gt c16 bw16
+      bw16 = c16
+    end
+  end
+  if gt bw15 get g_best15 0
+    put g_best15 0 bw15
+  end
+  if gt bw16 get g_best16 0
+    put g_best16 0 bw16
+  end
+  m = greedy_ext_rm25 bsh
+  if gt m get g_best_ext 0
+    put g_best_ext 0 m
+    save_ext_witness m
+  end
+  now = monons
+  ms = ulong div sub now get g_t0 0 1000000
+  ostr s_hit
+  odec run_id
+  ostr s_nlf
+  odec is_nl
+  ostr s_w15
+  odec bw15
+  ostr s_w16
+  odec bw16
+  ostr s_ext
+  odec m
+  ostr s_ms
+  odec ms
+  ostr s_nl
+  oflush
+end
+
+fn main to int
+  if lt ulong argcnt 4
+    ret 1
+  end
+  seed = parse_u64_arg 1
+  restarts = parse_u64_arg 2
+  pl = argread 3 outpath 0 240
+  if le pl 0
+    ret 2
+  end
+  put outplen 0 ulong pl
+  put g_rng 0 add seed 0x517cc1b727220a95
+  put g_restarts 0 restarts
+  put g_t0 0 monons
+
+  init_pop16
+  init_alt52_and_rm
+
+  ostr s_init
+  odec get g_nr4 0
+  ostr s_seed
+  odec seed
+  ostr s_nl
+  oflush
+
+  for r ulong restarts bound 10001
+    if eq find_31_clique 1
+      put g_nclq 0 add get g_nclq 0 1
+      nl = is_clq_nonlin
+      if eq nl 1
+        put g_nlin_cnt 0 add get g_nlin_cnt 0 1
+      end
+      eval_clq_cosets r nl
+    end
+  end
+
+  now = monons
+  ms = ulong div sub now get g_t0 0 1000000
+  ostr s_fin
+  odec get g_nclq 0
+  ostr s_nlc
+  odec get g_nlin_cnt 0
+  ostr s_b15
+  odec get g_best15 0
+  ostr s_b16
+  odec get g_best16 0
+  ostr s_bext
+  odec get g_best_ext 0
+  ostr s_ms
+  odec ms
+  ostr s_nl
+  oflush
+  ret 0
+end

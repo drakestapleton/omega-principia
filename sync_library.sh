@@ -613,7 +613,8 @@ $ROOT/paper/su3_gb10_dual_cliff_1pflop_gpu.omp
 $ROOT/paper/su3_wave9_canyon_closure.omp
 $ROOT/paper/su3_3grid_phys_matched_gevp_continuum.omp
 $ROOT/paper/su3_path1_b600_L16_26k_prereg.omp
-$ROOT/paper/su3_beta6_chebyshev_chessboard_obstruction.omp"
+$ROOT/paper/su3_beta6_chebyshev_chessboard_obstruction.omp
+$ROOT/paper/su3_os2_stride2_beta6_breakthrough.omp"
 
 ensure_library_gen
 

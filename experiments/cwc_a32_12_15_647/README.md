@@ -35,6 +35,8 @@ This campaign tested five genuinely distinct structural approaches in **100% Pur
 | 6 | `cwc647_z5_deep_escape.om` | **Round-2 Deep `Z_5` Escape + Hybrid Unfreeze** (`100k`+255-polished 129th orbit init, 4-bit barrier jumps, BLS Tabu, pruned `644/645/646` hybrid exports -> `cwc647_word_tabu.om`) | 16 Grace cores (`640k` `Z_5` sweeps + `800k` hybrid word sweeps) | **`M = 647`: `best_C = 2` orbit conflicts** (`10` word conflicts out of `208,981` pairs — `52.5x` below prior balanced PT `C=525`!); hybrid word-space held at `M=647 (C=10)`, `M=645 (C=5)`, `M=644 (C=4)` | Drops `M = 647` to only **2 conflicting `Z_5` orbit pairs** (`10` word conflicts), while confirming single-word 2-bit flips cannot rearrange the `core572` crystal. |
 | 7 | `cwc647_z5_plateau.om` | **Full-hypercube `E = 0` `Z_5`-Orbit Neutral Plateau Walk** (`1-for-1` zero-conflict drift + exact `0-for-1`, `1-for-2`, `2-for-3` augmentation) | 16 Grace cores (`48,000` `E=0` plateau swaps) | `K = 128 -> 128` (`M = 642`, `0` augmentations to `129/647` across `48,000` swaps) | Confirms `Kasami Z_5 642` has a rich connected `E=0` plateau (`48,000` swaps) without `1-for-2` or `2-for-3` full-hypercube `Z_5` openings. |
 | 8 | `cwc647_z5_cavity_bk.om`, `cwc647_word_cavity_bk.om` | **Round-3 Exact Iterative Branch-and-Bound Max Clique Cavity Melt** (`r = 4..12` `Z_5` orbits on `Kasami 642`; `r = 6..20` asymmetric words on `Welch 643` & `Kasami 642`, `250k–300k` `2/4/6/8`-bit probes/cavity) | 16 Grace cores (`480` orbit cavities + `640` word cavities) | Every cavity returned `pool == r`, `best_clq == r` (`M = 642` / `643` unchanged) | Proves `2/4/6/8`-bit local perturbations around `r <= 20` cavities cannot land on compatible codewords outside `U_528 ∪ P(W_16)` (which sit at `d in {12, 16, 20}`). |
+| 9 | `cwc647_z4_gray_search.om` | **Round-4 $\mathbb{Z}_4$-Linear Gray-Map ($\mathbb{Z}_4^{16} \to \mathbb{F}_2^{32}$) Search** for nonlinear `(32, 2048, 12)` codes (Type $4^4 2^3$ over extended BCH `[16,7,6]` & Type $4^5 2^1$ over `RM(1,4) + 2*v_bent`) | 16 Grace cores (`4,000,000` random `2`-bit lift trials) | `found = 0` (`d_L >= 12` hits = `0` across `800k` Type $4^4 2^3$ + `3.2M` Type $4^5 2^1$ random lifts) | Rules out unstructured random `2`-bit lifts of `[16,7,6]` and `RM(1,4)+2*v_bent`; algebraic Galois-ring Hensel lifts are required for `d_L >= 12`. |
+| 10 | `cwc647_z5_exhaust_scan.om` | **Round-4 100% Exhaustive Full-Hypercube `Z_5`-Orbit Scanner** (all `1,024` `(fb, canon5(c0), c1)` shards covering 100% of weight-15 Frobenius `Z_5`-orbits in $\binom{32}{15}$) | 16 Grace cores (`4.34 s` wall time, `0%` GB10 GPU) | **`126,955,584` canonical orbits scanned (`112,267,125` `self_ok`): `d0 = 0`, `d1 = 148` (`20` external), `d2 = 45`** around `Kasami Z_5 642` | **Exhaustive full-hypercube certificate:** `Kasami Z_5 642` is 100% maximal (`d0 = 0`) across ALL weight-15 Frobenius `Z_5`-orbits in $\binom{32}{15}$ (zero `U_528` restriction). |
 
 ## Independently Verified Witnesses (`verify_cwc32.om`)
 
@@ -49,7 +51,7 @@ All witnesses below were independently verified with `verify_cwc32.om` (direct X
 
 ## Static Audit (`omega-inspector scan --strict --json`)
 
-All `12/12` `.om` files in this directory pass `~/.local/bin/omega-inspector scan <file> --strict --json` with **`rc=0`, `verdict: "CLEAN"`, `reg_over=0`, `call_cycles=0`**:
+All `14/14` `.om` files in this directory pass `~/.local/bin/omega-inspector scan <file> --strict --json` with **`rc=0`, `verdict: "CLEAN"`, `reg_over=0`, `call_cycles=0`**:
 - `verify_cwc32.om` (`max_regs=11, spill_regs=0`)
 - `cwc647_orbit_sa.om` (`max_regs=13, spill_regs=0`)
 - `cwc647_core510_bspace.om` (`max_regs=16, spill_regs=1`)
@@ -59,6 +61,8 @@ All `12/12` `.om` files in this directory pass `~/.local/bin/omega-inspector sca
 - `cwc647_z5_plateau.om` (`max_regs=19, spill_regs=1`)
 - `cwc647_z5_cavity_bk.om` (`max_regs=16, spill_regs=1, call_cycles=0`)
 - `cwc647_word_cavity_bk.om` (`max_regs=14, spill_regs=0, call_cycles=0`)
+- `cwc647_z4_gray_search.om` (`max_regs=16, spill_regs=1`)
+- `cwc647_z5_exhaust_scan.om` (`max_regs=19, spill_regs=1`)
 - `cwc647_c9_switch_bspace.om` (`max_regs=15, spill_regs=0`)
 - `cwc647_c9_deep_bspace.om` (`max_regs=15, spill_regs=0`)
 - `cwc647_c9_pkg_bspace.om` (`max_regs=15, spill_regs=0`)

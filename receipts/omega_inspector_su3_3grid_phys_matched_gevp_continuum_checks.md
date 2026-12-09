@@ -31,7 +31,7 @@ audit_metadata:
 # Omega Inspector & Lean 4 Audit Receipt: `su3_3grid_phys_matched_gevp_continuum` (Paper #574)
 
 - **Date:** 2026-12-09
-- **Publication Status:** `PRE_PUBLISH_AUDIT` (awaiting `@verifier` approval before minting live Zenodo DOI via `publish_bundle.sh --zenodo-only`)
+- **Live Zenodo DOI:** `10.5281/zenodo.25010566` (Concept `10.5281/zenodo.25010565`, https://zenodo.org/records/25010566, HTTP `200 OK`)
 - **Author:** M. Drake Stapleton (`ORCID: 0009-0002-6890-7111`, sole human author; AI tooling disclosed via provenance notes)
 - **License:** `Apache-2.0 WITH LLVM-exception` (code & proofs); `CC-BY-4.0` (manuscript)
 - **Cited Predecessor DOIs (HTTP `200 OK`):**

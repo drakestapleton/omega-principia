@@ -610,7 +610,8 @@ $ROOT/paper/cern_nextgen.omp
 $ROOT/paper/su3_sub17_quartic_chain_fiber_uv.omp
 $ROOT/paper/sds_2026_3924_frontier.omp
 $ROOT/paper/su3_gb10_dual_cliff_1pflop_gpu.omp
-$ROOT/paper/su3_wave9_canyon_closure.omp"
+$ROOT/paper/su3_wave9_canyon_closure.omp
+$ROOT/paper/su3_3grid_phys_matched_gevp_continuum.omp"
 
 ensure_library_gen
 

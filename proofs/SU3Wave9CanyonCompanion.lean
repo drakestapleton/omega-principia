@@ -5,7 +5,7 @@ Author: M. Drake Stapleton (sole human author; AI tooling disclosed via provenan
 License: Apache-2.0 WITH LLVM-exception.
 
 Exact integer-scaled and algebraic proofs with ZERO Mathlib imports, ZERO `sorry`,
-ZERO `native_decide`, and ZERO `Classical.choice` (`[]` / `[propext]` only),
+ZERO `native_decide`, and ZERO `Classical.choice` (`[]` / `[propext, Quot.sound]` only),
 bit-exact verified across macOS ARM64 (`lean`) and DGX Spark AArch64 (`lean`).
 -/
 

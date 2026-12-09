@@ -1,0 +1,555 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_a32_12_15_647/cwc647_z5_exhaust_scan.om
+note Pure Seeded OM-2 Exhaustive Full-Hypercube (100% of all 113,144,544 weight-15 Z_5-orbits)
+note Exact Scanner around any Z_5-invariant witness (e.g. Kasami Z_5 M=642 = 128*5 + 2).
+note Enumerates all (b0, b1, c0..c5) with wt=15, prunes internally invalid orbits (ov1>=10 or ov2>=10)
+note BEFORE inner-loop checks, early-exits on deg > max_deg, and reports exact counts of deg=0,1,2
+note orbits across ALL C(32,15) (NOT restricted to U_528!) plus saves any deg<=2 orbit witnesses!
+note Usage:
+note   cwc647_z5_exhaust_scan <z5_witness> <max_deg:0..2> <shard_id> <num_shards> <out_orbits>
+
+const MAX_K  ulong 160
+const MAX_FX ulong 16
+
+global g_k       ulong 1
+global g_nfx     ulong 1
+global g_maxd    ulong 1
+global g_sid     ulong 1
+global g_nsh     ulong 1
+global g_t0      long  1
+global g_scanned ulong 1
+global g_selfok  ulong 1
+global g_d0      ulong 1
+global g_d1      ulong 1
+global g_d2      ulong 1
+global g_b0      ulong 1
+global g_b1      ulong 1
+
+global pop16     uchar 65536
+global gf_exp    uchar 64
+global gf_log    uchar 32
+global frob_p    uchar 32
+global perm_t    uchar 160
+
+note 6 Frobenius 5-cycles: cyc_bit[c * 5 + j] = bit index in 0..31
+global cyc_bit   uchar 30
+note Precomputed 32-bit mask for each cycle c (0..5) and 5-bit pattern p (0..31)
+global cyc_mask  uint  192
+global pat_wt    uchar 32
+global pat_ov1   uchar 32
+global pat_ov2   uchar 32
+global canon5    uchar 8
+global pat_is_c  uchar 32
+
+global raw_cw    uint  1024
+global raw_used  uchar 1024
+global raw_m     ulong 1
+global fix_w     uint  16
+global orb_rep   uint  160
+global orb_w     uint  800
+
+global num_dig   ulong 32
+global argbuf    uchar 256
+global inpath    uchar 256
+global inplen    ulong 1
+global outpath   uchar 256
+global outplen   ulong 1
+global fbuf      uchar 262144
+global obuf      uchar 8192
+global opos      ulong 1
+global out_fd    int   1
+
+text s_init  "Z5_EXH_INIT K="
+text s_fx    " nfix="
+text s_sh    " shard="
+text s_of    "/"
+text s_md    " max_deg="
+text s_hit   "Z5_EXH_HIT deg="
+text s_x     " x=0x"
+text s_b0    " b0="
+text s_b1    " b1="
+text s_fin   "Z5_EXH_DONE shard="
+text s_sc    " scanned="
+text s_ok    " self_ok="
+text s_c0    " d0="
+text s_c1    " d1="
+text s_c2    " d2="
+text s_ms    " ms="
+text s_nl    "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn ohex32 v ulong to void
+  for i ulong 8 bound 9
+    sh = mul sub 7 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add 48 nib
+    else
+      oput uchar add 87 nib
+    end
+  end
+end
+
+fn parse_u64_arg idx ulong to ulong
+  nr = argread idx argbuf 0 240
+  if le nr 0
+    ret 0
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 32
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      p = ulong get pop16 shr i 1
+      put pop16 i uchar add p and i 1
+    end
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  lo = ulong get pop16 and x 65535
+  hi = ulong get pop16 and shr x 16 65535
+  ret add lo hi
+end
+
+fn init_frob_cycles to void
+  x = ulong 1
+  for i ulong 31 bound 32
+    put gf_exp i uchar x
+    put gf_exp add i 31 uchar x
+    put gf_log x uchar i
+    x = shl x 1
+    if ne and x 32 0
+      x = xor x 37
+    end
+  end
+  put frob_p 0 uchar 0
+  for v ulong 32 bound 33
+    if gt v 0
+      lv = ulong get gf_log v
+      put frob_p v get gf_exp add lv lv
+    end
+  end
+  for b ulong 32 bound 33
+    cur = b
+    for s ulong 5 bound 6
+      put perm_t add mul s 32 b uchar cur
+      cur = ulong get frob_p cur
+    end
+  end
+  note Extract the 6 disjoint Frobenius 5-cycles on {2..31}
+  vis = ulong 3
+  nc = ulong 0
+  for b ulong 32 bound 33
+    if eq and shr vis b 1 0
+      cur = b
+      for j ulong 5 bound 6
+        put cyc_bit add mul nc 5 j uchar cur
+        vis = or vis shl ulong 1 cur
+        cur = ulong get frob_p cur
+      end
+      nc = add nc 1
+    end
+  end
+  note Precompute 32-bit masks for each cycle c=0..5 and 5-bit pattern p=0..31
+  for c ulong 6 bound 7
+    for p ulong 32 bound 33
+      m = ulong 0
+      for j ulong 5 bound 6
+        if ne and shr p j 1 0
+          bit = ulong get cyc_bit add mul c 5 j
+          m = or m shl ulong 1 bit
+        end
+      end
+      put cyc_mask add mul c 32 p uint m
+    end
+  end
+  note Precompute wt, ov1, ov2 for 5-bit patterns
+  for p ulong 32 bound 33
+    put pat_wt p uchar popcnt32 p
+    r1 = and or shl p 1 shr p 4 31
+    r2 = and or shl p 2 shr p 3 31
+    put pat_ov1 p uchar popcnt32 and p r1
+    put pat_ov2 p uchar popcnt32 and p r2
+  end
+  note 8 canonical 5-bit patterns: 0, 1, 3, 5, 7, 11, 15, 31
+  put canon5 0 uchar 0
+  put canon5 1 uchar 1
+  put canon5 2 uchar 3
+  put canon5 3 uchar 5
+  put canon5 4 uchar 7
+  put canon5 5 uchar 11
+  put canon5 6 uchar 15
+  put canon5 7 uchar 31
+end
+
+fn apply_s s ulong x ulong to ulong
+  res = ulong 0
+  base = mul s 32
+  for b ulong 32 bound 33
+    if ne and shr x b 1 0
+      dst = ulong get perm_t add base b
+      res = or res shl ulong 1 dst
+    end
+  end
+  ret res
+end
+
+fn expand_orb idx ulong x ulong to void
+  base = mul idx 5
+  for s ulong 5 bound 6
+    put orb_w add base s uint apply_s s x
+  end
+end
+
+fn mark_orbit_used w0 ulong m ulong to void
+  for s ulong 5 bound 6
+    ws = apply_s s w0
+    for j ulong m bound 1025
+      if eq ulong get raw_cw j ws
+        put raw_used j uchar 1
+      end
+    end
+  end
+end
+
+fn decompose_z5 to void
+  m = get raw_m 0
+  k = ulong 0
+  nfx = ulong 0
+  for i ulong m bound 1025
+    if eq ulong get raw_used i 0
+      w0 = ulong get raw_cw i
+      w1 = apply_s 1 w0
+      if eq w1 w0
+        put raw_used i uchar 1
+        if lt nfx MAX_FX
+          put fix_w nfx uint w0
+          nfx = add nfx 1
+        end
+      else
+        if lt k MAX_K
+          put orb_rep k uint w0
+          expand_orb k w0
+          k = add k 1
+        end
+        mark_orbit_used w0 m
+      end
+    end
+  end
+  put g_k 0 k
+  put g_nfx 0 nfx
+end
+
+fn load_and_decompose to int
+  pl = get inplen 0
+  if eq pl 0
+    ret 1
+  end
+  fd = int fopen inpath 0 pl 0 0
+  if lt fd 0
+    ret 2
+  end
+  nr = read fd fbuf 0 262000
+  sc = fclose fd
+  if le nr 0
+    ret 3
+  end
+  cur = ulong 0
+  bc = ulong 0
+  m = ulong 0
+  for pos ulong ulong nr bound 262145
+    ch = ulong get fbuf pos
+    if eq ch 10
+      if eq bc 32
+        if lt m 1024
+          put raw_cw m uint and cur 0xffffffff
+          m = add m 1
+        end
+      end
+      cur = ulong 0
+      bc = ulong 0
+    else
+      if eq ch 48
+        cur = shl cur 1
+        bc = add bc 1
+      else
+        if eq ch 49
+          cur = or shl cur 1 1
+          bc = add bc 1
+        end
+      end
+    end
+  end
+  put raw_m 0 m
+  decompose_z5
+  ret 0
+end
+
+fn check_cand_word x ulong to void
+  put g_selfok 0 add get g_selfok 0 1
+  nfx = get g_nfx 0
+  for f ulong nfx bound 17
+    if ge popcnt32 and x ulong get fix_w f 10
+      ret
+    end
+  end
+  k = get g_k 0
+  md = get g_maxd 0
+  nb = ulong 0
+  for j ulong k bound 161
+    bj = mul j 5
+    hit = ulong 0
+    for s ulong 5 bound 6
+      if ge popcnt32 and x ulong get orb_w add bj s 10
+        hit = ulong 1
+        break
+      end
+    end
+    if eq hit 1
+      if eq nb 0
+        put g_b0 0 j
+      else
+        if eq nb 1
+          put g_b1 0 j
+        end
+      end
+      nb = add nb 1
+      if gt nb md
+        ret
+      end
+    end
+  end
+  if eq nb 0
+    put g_d0 0 add get g_d0 0 1
+    ostr s_hit
+    odec 0
+    ostr s_x
+    ohex32 x
+    ostr s_nl
+    oflush
+  else
+    if eq nb 1
+      put g_d1 0 add get g_d1 0 1
+    else
+      put g_d2 0 add get g_d2 0 1
+    end
+  end
+end
+
+fn scan_c5 need5 ulong m4 ulong o1_4 ulong o2_4 ulong to void
+  for p5 ulong 32 bound 33
+    if eq ulong get pat_wt p5 need5
+      put g_scanned 0 add get g_scanned 0 1
+      if lt add o1_4 ulong get pat_ov1 p5 10
+        if lt add o2_4 ulong get pat_ov2 p5 10
+          check_cand_word or m4 ulong get cyc_mask add 160 p5
+        end
+      end
+    end
+  end
+end
+
+fn scan_c4_c5 w3 ulong m3 ulong o1_3 ulong o2_3 ulong to void
+  for p4 ulong 32 bound 33
+    w4 = add w3 ulong get pat_wt p4
+    if le w4 15
+      need5 = sub 15 w4
+      if le need5 5
+        o1_4 = add o1_3 ulong get pat_ov1 p4
+        o2_4 = add o2_3 ulong get pat_ov2 p4
+        if lt o1_4 10
+          if lt o2_4 10
+            m4 = or m3 ulong get cyc_mask add 128 p4
+            scan_c5 need5 m4 o1_4 o2_4
+          end
+        end
+      end
+    end
+  end
+end
+
+fn scan_c3 w2 ulong m2 ulong o1_2 ulong o2_2 ulong to void
+  for p3 ulong 32 bound 33
+    w3 = add w2 ulong get pat_wt p3
+    if le w3 15
+      if ge add w3 10 15
+        o1_3 = add o1_2 ulong get pat_ov1 p3
+        o2_3 = add o2_2 ulong get pat_ov2 p3
+        if lt o1_3 10
+          if lt o2_3 10
+            m3 = or m2 ulong get cyc_mask add 96 p3
+            scan_c4_c5 w3 m3 o1_3 o2_3
+          end
+        end
+      end
+    end
+  end
+end
+
+fn scan_c2_c3 w1 ulong m1 ulong o1_1 ulong o2_1 ulong to void
+  for p2 ulong 32 bound 33
+    w2 = add w1 ulong get pat_wt p2
+    if le w2 15
+      o1_2 = add o1_1 ulong get pat_ov1 p2
+      o2_2 = add o2_1 ulong get pat_ov2 p2
+      if lt o1_2 10
+        if lt o2_2 10
+          m2 = or m1 ulong get cyc_mask add 64 p2
+          scan_c3 w2 m2 o1_2 o2_2
+        end
+      end
+    end
+  end
+end
+
+fn scan_c1 w0 ulong m0 ulong o1_0 ulong o2_0 ulong p1 ulong to void
+  w1 = add w0 ulong get pat_wt p1
+  if le w1 15
+    m1 = or m0 ulong get cyc_mask add 32 p1
+    o1_1 = add o1_0 ulong get pat_ov1 p1
+    o2_1 = add o2_0 ulong get pat_ov2 p1
+    if lt o1_1 10
+      if lt o2_1 10
+        scan_c2_c3 w1 m1 o1_1 o2_1
+      end
+    end
+  end
+end
+
+fn run_one_task task ulong to void
+  fb = div task 256
+  rem1 = rem task 256
+  ci0 = div rem1 32
+  p1 = rem rem1 32
+  wf = popcnt32 fb
+  p0 = ulong get canon5 ci0
+  w0 = add wf ulong get pat_wt p0
+  m0 = or fb ulong get cyc_mask p0
+  o1_0 = add wf ulong get pat_ov1 p0
+  o2_0 = add wf ulong get pat_ov2 p0
+  scan_c1 w0 m0 o1_0 o2_0 p1
+end
+
+fn run_sharded_scan to void
+  sid = get g_sid 0
+  nsh = get g_nsh 0
+  for task ulong 1024 bound 1025
+    if eq rem task nsh sid
+      run_one_task task
+    end
+  end
+end
+
+fn main to int
+  if lt ulong argcnt 5
+    ret 1
+  end
+  pl1 = argread 1 inpath 0 240
+  if le pl1 0
+    ret 2
+  end
+  put inplen 0 ulong pl1
+  md = parse_u64_arg 2
+  sid = parse_u64_arg 3
+  nsh = parse_u64_arg 4
+  put g_maxd 0 md
+  put g_sid 0 sid
+  put g_nsh 0 nsh
+  put g_t0 0 monons
+
+  init_pop16
+  init_frob_cycles
+  rc = load_and_decompose
+  if ne rc 0
+    ret rc
+  end
+
+  ostr s_init
+  odec get g_k 0
+  ostr s_fx
+  odec get g_nfx 0
+  ostr s_sh
+  odec sid
+  ostr s_of
+  odec nsh
+  ostr s_md
+  odec md
+  ostr s_nl
+  oflush
+
+  run_sharded_scan
+
+  now = monons
+  ms = ulong div sub now get g_t0 0 1000000
+  ostr s_fin
+  odec sid
+  ostr s_sc
+  odec get g_scanned 0
+  ostr s_ok
+  odec get g_selfok 0
+  ostr s_c0
+  odec get g_d0 0
+  ostr s_c1
+  odec get g_d1 0
+  ostr s_c2
+  odec get g_d2 0
+  ostr s_ms
+  odec ms
+  ostr s_nl
+  oflush
+  ret 0
+end

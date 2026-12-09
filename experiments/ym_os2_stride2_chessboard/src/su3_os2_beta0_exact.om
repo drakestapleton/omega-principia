@@ -1,0 +1,994 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/ym_os2_stride2_chessboard/src/su3_os2_beta0_exact.om
+note Pure Seeded OM-2 Exact beta=0 Haar Independence & Stride-2 Geometry Certifier
+note 1. Computes exact single-plaquette Haar tail q_0 = mu_Haar(D >= 1.25), F_0 = ln(q_0),
+note    and exact conditional mean E_Haar[D | D >= 1.25] (giving exact beta=0 integrand
+note    Delta s_M(0) = E_Haar[D | D >= 1.25] - 1) via smooth Weyl quadrature (N128 vs N256).
+note 2. Exhaustively verifies QUAD-2 and ISOL-2 combinatorics on L = 4 and L = 8:
+note    exact cardinality M = (L/2)^4, 1/16 density, exact reflection-group closure,
+note    ISOL-2 zero shared links & zero shared vertices, QUAD-2 isolated 2x2 patches
+note    with 2 unique perimeter links per plaquette (proving exact beta=0 independence!).
+note 3. Direct brute-force 12-link Haar MC on a single 2x2 QUAD-2 patch (1,000,000 draws)
+note    confirming Z_{quad-2}^{2x2}(0) = q_0^4 directly with zero finite-size correction.
+
+global gTh    f64   3
+global gOut   f64   16
+global gRng   ulong 1
+global gM     f64   288
+global gMask  ulong 4096
+global gLinkC ulong 8192
+global gVertC ulong 4096
+global gCStat ulong 16
+
+global obuf   uchar 16384
+global olen   ulong 1
+
+text tHdr     "=== SU3_OS2_BETA0_EXACT (PURE OM-2, WEYL HAAR + STRIDE-2 COMBINATORICS + 2x2 QUAD HAAR MC) ===\n"
+text tOrtho   "WEYL_ORTHO_CHECK: int_1="
+text tO2      " int_absTr2="
+text tConv    "WEYL_GRID_CONV: q0_N128="
+text tC256    " q0_N256="
+text tCdiff   " abs_diff="
+text tBase    "BETA0_HAAR_EXACT: q0="
+text tF0      " F0=ln(q0)="
+text tED      " E_D_cond="
+text tDs0     " Delta_sM_0="
+text tQuad4   " q0_pow4="
+text tGeomQ   "GEOM_CERT: geom=QUAD2 L="
+text tGeomI   "GEOM_CERT: geom=ISOL2 L="
+text tM       " M="
+text tRefl    " refl_err="
+text tIntL    " internal_links="
+text tPerL    " unique_links="
+text tShV     " shared_patch_verts="
+text tUpp     " min_unique_per_plaq="
+text tMcChk   "BRUTE_FORCE_QUAD2_PATCH_HAAR_MC: nDraw="
+text tMcHit   " hits="
+text tMcZ     " Z_mc="
+text tMcSe    " +/-"
+text tMcEx    " Z_exact_q0_4="
+text tMcZsc   " z_vs_exact="
+text tPass    "OS2_BETA0_EXACT_PASS=1\n"
+text tFail    "OS2_BETA0_EXACT_PASS=0\n"
+text tNl      "\n"
+text tMinus   "-"
+text tDot     "."
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16376
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn pStr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn pU64 x ulong to void
+  b = new uchar 24 0
+  pos = ulong 24
+  v = x
+  while true bound 24
+    pos = sub pos 1
+    put b pos uchar add 48 rem v 10
+    v = div v 10
+    if eq v 0
+      break
+    end
+  end
+  while lt pos 24 bound 24
+    oput get b pos
+    pos = add pos 1
+  end
+end
+
+fn pF64_10 v f64 to void
+  buf = new uchar 10 48
+  x = v
+  if lt x 0.0f64
+    pStr tMinus
+    x = sub 0.0f64 x
+  end
+  ip = ulong x
+  frac = sub x f64 ip
+  sc = ulong add mul frac 10000000000.0f64 0.5f64
+  if ge sc 10000000000
+    ip = add ip 1
+    sc = sub sc 10000000000
+  end
+  pU64 ip
+  pStr tDot
+  p = ulong 10
+  f = sc
+  while gt p 0 bound 12
+    p = sub p 1
+    put buf p uchar add 48 rem f 10
+    f = div f 10
+  end
+  for i ulong 10
+    oput get buf i
+  end
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret sub 0.0f64 x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  ret fsqrt x
+end
+
+fn cPi to f64
+  ret bitcast f64 ulong 0x400921fb54442d18
+end
+
+fn cTwoPi to f64
+  ret bitcast f64 ulong 0x401921fb54442d18
+end
+
+fn cHalfPi to f64
+  ret bitcast f64 ulong 0x3ff921fb54442d18
+end
+
+fn cLn2 to f64
+  ret bitcast f64 ulong 0x3fe62e42fefa39ef
+end
+
+fn fSin theta f64 to f64
+  pi = cPi
+  tp = cTwoPi
+  hp = cHalfPi
+  k = long div theta tp
+  x = sub theta mul f64 k tp
+  while gt x pi bound 8
+    x = sub x tp
+  end
+  while lt x neg pi bound 8
+    x = add x tp
+  end
+  if gt x hp
+    x = sub pi x
+  end
+  if lt x neg hp
+    x = sub neg pi x
+  end
+  x2 = mul x x
+  s = f64 1.0f64
+  s = sub 1.0f64 div mul x2 s 210.0f64
+  s = sub 1.0f64 div mul x2 s 156.0f64
+  s = sub 1.0f64 div mul x2 s 110.0f64
+  s = sub 1.0f64 div mul x2 s 72.0f64
+  s = sub 1.0f64 div mul x2 s 42.0f64
+  s = sub 1.0f64 div mul x2 s 20.0f64
+  s = sub 1.0f64 div mul x2 s 6.0f64
+  ret mul x s
+end
+
+fn fCos theta f64 to f64
+  ret fSin add theta cHalfPi
+end
+
+fn fAcos x f64 to f64
+  if ge x 1.0f64
+    ret 0.0f64
+  end
+  if le x neg 1.0f64
+    ret cPi
+  end
+  y = f64 1.5707963267948966f64
+  if gt x 0.5f64
+    y = fSqrt mul 2.0f64 sub 1.0f64 x
+  end
+  if lt x neg 0.5f64
+    y = sub cPi fSqrt mul 2.0f64 add 1.0f64 x
+  end
+  for it ulong 14
+    sy = fSin y
+    if gt fAbs sy 1.0e-15f64
+      y = add y div sub fCos y x sy
+    end
+  end
+  ret y
+end
+
+fn fLog x f64 to f64
+  if le x 0.0f64
+    ret neg 700.0f64
+  end
+  bits = bitcast ulong x
+  e = sub long and shr bits 52 2047 1023
+  mbits = or and bits 0x000fffffffffffff 0x3ff0000000000000
+  m = bitcast f64 mbits
+  if gt m 1.4142135623730951f64
+    m = mul m 0.5f64
+    e = add e 1
+  end
+  t = div sub m 1.0f64 add m 1.0f64
+  t2 = mul t t
+  s = div 1.0f64 15.0f64
+  s = add div 1.0f64 13.0f64 mul t2 s
+  s = add div 1.0f64 11.0f64 mul t2 s
+  s = add div 1.0f64 9.0f64 mul t2 s
+  s = add div 1.0f64 7.0f64 mul t2 s
+  s = add div 1.0f64 5.0f64 mul t2 s
+  s = add div 1.0f64 3.0f64 mul t2 s
+  s = add 1.0f64 mul t2 s
+  ret add mul f64 e cLn2 mul 2.0f64 mul t s
+end
+
+note =========================================================================
+note Exact Weyl Measure Quadrature for q_0 = mu_Haar(D >= 1.25) & E[D | D >= 1.25]
+note =========================================================================
+fn evalDeltaSq to f64
+  t0 = get gTh 0
+  t1 = get gTh 1
+  t2 = get gTh 2
+  a = add mul 2.0f64 t0 t1
+  sr = fCos a
+  si = fSin a
+  a = add mul 2.0f64 t1 t2
+  sr = add sr fCos a
+  si = add si fSin a
+  a = add mul 2.0f64 t2 t0
+  sr = add sr fCos a
+  si = add si fSin a
+  a = add mul 2.0f64 t0 t2
+  sr = sub sr fCos a
+  si = sub si fSin a
+  a = add mul 2.0f64 t1 t0
+  sr = sub sr fCos a
+  si = sub si fSin a
+  a = add mul 2.0f64 t2 t1
+  sr = sub sr fCos a
+  si = sub si fSin a
+  ret add mul sr sr mul si si
+end
+
+fn accumPoint wt f64 to void
+  d2 = evalDeltaSq
+  t0 = get gTh 0
+  t1 = get gTh 1
+  t2 = get gTh 2
+  reTr = add add fCos t0 fCos t1 fCos t2
+  defD = sub 1.0f64 div reTr 3.0f64
+  w = mul wt d2
+  put gOut 0 add get gOut 0 w
+  put gOut 1 add get gOut 1 mul w defD
+end
+
+fn simpsonWt i ulong n ulong to f64
+  if or eq i 0 eq i n
+    ret 1.0f64
+  end
+  if eq and i 1 1
+    ret 4.0f64
+  end
+  ret 2.0f64
+end
+
+fn intSegALoop N2 ulong t1 f64 phi0 f64 h2 f64 wBase f64 to void
+  halfT1 = mul 0.5f64 t1
+  h2d3 = div h2 3.0f64
+  for j ulong add N2 1 bound 513
+    t2 = sub add phi0 mul f64 j h2 halfT1
+    put gTh 0 t1
+    put gTh 1 t2
+    put gTh 2 neg add t1 t2
+    accumPoint mul wBase mul h2d3 simpsonWt j N2
+  end
+end
+
+fn intSegAInner N2 ulong t1 f64 wBase f64 to void
+  gam = div sub neg 0.75f64 fCos t1 mul 2.0f64 fCos mul 0.5f64 t1
+  phi0 = fAcos gam
+  h2 = div sub cPi phi0 f64 N2
+  intSegALoop N2 t1 phi0 h2 wBase
+end
+
+fn intSegA N1 ulong N2 ulong tKink f64 symFac f64 to void
+  sMax = fSqrt tKink
+  hs = div sMax f64 N1
+  hs2d3 = mul mul 2.0f64 symFac div hs 3.0f64
+  for i ulong add N1 1 bound 513
+    sv = mul f64 i hs
+    t1 = sub tKink mul sv sv
+    if lt t1 0.0f64
+      t1 = f64 0.0f64
+    end
+    wBase = mul mul sv hs2d3 simpsonWt i N1
+    intSegAInner N2 t1 wBase
+  end
+end
+
+fn intSegBInner N2 ulong t1b f64 wBase f64 to void
+  h2b = div cPi f64 N2
+  h2bd3 = div h2b 3.0f64
+  halfT1 = mul 0.5f64 t1b
+  for j2 ulong add N2 1 bound 513
+    t2b = sub mul f64 j2 h2b halfT1
+    put gTh 0 t1b
+    put gTh 1 t2b
+    put gTh 2 neg add t1b t2b
+    accumPoint mul wBase mul h2bd3 simpsonWt j2 N2
+  end
+end
+
+fn intSegB N1 ulong N2 ulong tKink f64 symFac f64 to void
+  h1b = div sub cPi tKink f64 N1
+  h1bd3 = mul symFac div h1b 3.0f64
+  for i2 ulong add N1 1 bound 513
+    t1b = add tKink mul f64 i2 h1b
+    wBase = mul h1bd3 simpsonWt i2 N1
+    intSegBInner N2 t1b wBase
+  end
+end
+
+fn integrateHaarTail N1 ulong N2 ulong to void
+  put gOut 0 0.0f64
+  put gOut 1 0.0f64
+  pi = cPi
+  cKink = div sub fSqrt 6.0f64 2.0f64 4.0f64
+  tKink = mul 2.0f64 fAcos cKink
+  norm = div 1.0f64 mul 6.0f64 mul 4.0f64 mul pi pi
+  symFac = mul 4.0f64 norm
+  intSegA N1 N2 tKink symFac
+  intSegB N1 N2 tKink symFac
+end
+
+fn checkOrthoCell t1 f64 t2 f64 w f64 to void
+  t3 = neg add t1 t2
+  put gTh 0 t1
+  put gTh 1 t2
+  put gTh 2 t3
+  d2 = evalDeltaSq
+  trr = add add fCos t1 fCos t2 fCos t3
+  tri = add add fSin t1 fSin t2 fSin t3
+  t2n = add mul trr trr mul tri tri
+  put gOut 4 add get gOut 4 mul w d2
+  put gOut 5 add get gOut 5 mul w mul d2 t2n
+end
+
+fn checkOrtho N ulong to void
+  pi = cPi
+  h = div mul 2.0f64 pi f64 N
+  norm = div 1.0f64 mul 6.0f64 mul 4.0f64 mul pi pi
+  w = mul norm mul h h
+  put gOut 4 0.0f64
+  put gOut 5 0.0f64
+  for i ulong N bound 256
+    t1 = add neg pi mul add f64 i 0.5f64 h
+    for j ulong N bound 256
+      t2 = add neg pi mul add f64 j 0.5f64 h
+      checkOrthoCell t1 t2 w
+    end
+  end
+end
+
+note =========================================================================
+note Deterministic Stride-2 Combinatorial & Reflection-Closure Certifier
+note =========================================================================
+fn cIdx c0 ulong c1 ulong c2 ulong c3 ulong L ulong to ulong
+  r = add mul c0 L c1
+  r = add mul r L c2
+  ret add mul r L c3
+end
+
+fn inQuad2 c0 ulong c1 ulong c2 ulong c3 ulong to ulong
+  r0 = rem c0 4
+  r1 = rem c1 4
+  if and or eq r0 0 eq r0 3 or eq r1 0 eq r1 3
+    if and eq rem c2 2 1 eq rem c3 2 1
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn inIsol2 c0 ulong c1 ulong c2 ulong c3 ulong to ulong
+  if and eq rem c0 2 0 eq rem c1 2 0
+    if and eq rem c2 2 0 eq rem c3 2 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn fillGeomMask geom ulong L ulong to ulong
+  N = mul mul L L mul L L
+  cnt = ulong 0
+  for s ulong N bound 4096
+    c3 = rem s L
+    t = div s L
+    c2 = rem t L
+    t = div t L
+    c1 = rem t L
+    c0 = div t L
+    m = ulong 0
+    if eq geom 1
+      m = inQuad2 c0 c1 c2 c3
+    else
+      m = inIsol2 c0 c1 c2 c3
+    end
+    put gMask s m
+    cnt = add cnt m
+  end
+  ret cnt
+end
+
+fn checkReflAt c0 ulong c1 ulong c2 ulong c3 ulong L ulong m ulong to ulong
+  if ne get gMask cIdx c0 c1 c2 c3 L m
+    ret 1
+  end
+  ret 0
+end
+
+fn checkQuad2ReflSite c0 ulong c1 ulong c2 ulong c3 ulong L ulong m ulong to ulong
+  err = ulong 0
+  err = add err checkReflAt rem sub sub L 1 c0 L c1 c2 c3 L m
+  err = add err checkReflAt c0 rem sub sub L 1 c1 L c2 c3 L m
+  err = add err checkReflAt c0 c1 rem sub L c2 L c3 L m
+  err = add err checkReflAt c0 c1 c2 rem sub L c3 L L m
+  err = add err checkReflAt rem sub add L 3 c0 L c1 c2 c3 L m
+  err = add err checkReflAt c0 rem sub add L 3 c1 L c2 c3 L m
+  err = add err checkReflAt c0 c1 rem sub add L 4 c2 L c3 L m
+  err = add err checkReflAt c0 c1 c2 rem sub add L 4 c3 L L m
+  ret err
+end
+
+fn checkIsol2ReflSite c0 ulong c1 ulong c2 ulong c3 ulong L ulong m ulong to ulong
+  err = ulong 0
+  err = add err checkReflAt rem sub add L 2 c0 L c1 c2 c3 L m
+  err = add err checkReflAt c0 rem sub add L 2 c1 L c2 c3 L m
+  err = add err checkReflAt c0 c1 rem sub add L 2 c2 L c3 L m
+  err = add err checkReflAt c0 c1 c2 rem sub add L 2 c3 L L m
+  err = add err checkReflAt rem sub add L 6 c0 L c1 c2 c3 L m
+  err = add err checkReflAt c0 rem sub add L 6 c1 L c2 c3 L m
+  err = add err checkReflAt c0 c1 rem sub add L 6 c2 L c3 L m
+  err = add err checkReflAt c0 c1 c2 rem sub add L 6 c3 L L m
+  ret err
+end
+
+note Check reflection invariance of gMask under all 4 generating reflections
+fn checkGeomRefl geom ulong L ulong to ulong
+  N = mul mul L L mul L L
+  err = ulong 0
+  for s ulong N bound 4096
+    c3 = rem s L
+    t = div s L
+    c2 = rem t L
+    t = div t L
+    c1 = rem t L
+    c0 = div t L
+    m = get gMask s
+    if eq geom 1
+      err = add err checkQuad2ReflSite c0 c1 c2 c3 L m
+    else
+      err = add err checkIsol2ReflSite c0 c1 c2 c3 L m
+    end
+  end
+  ret err
+end
+
+fn incLink idx ulong to void
+  put gLinkC idx add get gLinkC idx 1
+end
+
+fn incVert idx ulong to void
+  put gVertC idx add get gVertC idx 1
+end
+
+fn addPlaqIncidences s ulong L ulong to void
+  c3 = rem s L
+  t = div s L
+  c2 = rem t L
+  t = div t L
+  c1 = rem t L
+  c0 = div t L
+  c0p = rem add c0 1 L
+  c1p = rem add c1 1 L
+  s10 = cIdx c0p c1 c2 c3 L
+  s02 = cIdx c0 c1p c2 c3 L
+  s11 = cIdx c0p c1p c2 c3 L
+  incLink mul s 2
+  incLink mul s02 2
+  incLink add mul s 2 1
+  incLink add mul s10 2 1
+  incVert s
+  incVert s10
+  incVert s02
+  incVert s11
+end
+
+fn plaqUniqueLinkCount s ulong L ulong to ulong
+  c3 = rem s L
+  t = div s L
+  c2 = rem t L
+  t = div t L
+  c1 = rem t L
+  c0 = div t L
+  s10 = cIdx rem add c0 1 L c1 c2 c3 L
+  s02 = cIdx c0 rem add c1 1 L c2 c3 L
+  u = ulong 0
+  if eq get gLinkC mul s 2 1
+    u = add u 1
+  end
+  if eq get gLinkC mul s02 2 1
+    u = add u 1
+  end
+  if eq get gLinkC add mul s 2 1 1
+    u = add u 1
+  end
+  if eq get gLinkC add mul s10 2 1 1
+    u = add u 1
+  end
+  ret u
+end
+
+fn isQuad2GapVert v2 ulong L ulong to ulong
+  t = div div v2 L L
+  c1 = rem t L
+  c0 = div t L
+  if eq rem c0 4 2
+    ret 1
+  end
+  if eq rem c1 4 2
+    ret 1
+  end
+  ret 0
+end
+
+fn countSharedPatchVerts geom ulong L ulong to ulong
+  N = mul mul L L mul L L
+  shV = ulong 0
+  for v2 ulong N bound 4096
+    vc = get gVertC v2
+    if eq geom 1
+      if gt vc 0
+        if eq isQuad2GapVert v2 L 1
+          shV = add shV 1
+        end
+      end
+    else
+      if ge vc 2
+        shV = add shV 1
+      end
+    end
+  end
+  ret shV
+end
+
+fn buildIncidences N ulong L ulong to void
+  for i ulong mul N 2 bound 8192
+    put gLinkC i 0
+  end
+  for v ulong N bound 4096
+    put gVertC v 0
+  end
+  for s ulong N bound 4096
+    if eq get gMask s 1
+      addPlaqIncidences s L
+    end
+  end
+end
+
+fn countLinkClasses N ulong to void
+  intL = ulong 0
+  perL = ulong 0
+  for i2 ulong mul N 2 bound 8192
+    c = get gLinkC i2
+    if eq c 1
+      perL = add perL 1
+    end
+    if ge c 2
+      intL = add intL 1
+    end
+  end
+  put gCStat 0 intL
+  put gCStat 1 perL
+end
+
+fn findMinUnique N ulong L ulong to ulong
+  minU = ulong 9
+  for s2 ulong N bound 4096
+    if eq get gMask s2 1
+      u = plaqUniqueLinkCount s2 L
+      if lt u minU
+        minU = u
+      end
+    end
+  end
+  ret minU
+end
+
+fn emitGeomCert geom ulong L ulong M ulong reflErr ulong to void
+  if eq geom 1
+    pStr tGeomQ
+  else
+    pStr tGeomI
+  end
+  pU64 L
+  pStr tM
+  pU64 M
+  pStr tRefl
+  pU64 reflErr
+  pStr tIntL
+  pU64 get gCStat 0
+  pStr tPerL
+  pU64 get gCStat 1
+  pStr tShV
+  pU64 get gCStat 2
+  pStr tUpp
+  pU64 get gCStat 3
+  pStr tNl
+end
+
+fn certifyGeom geom ulong L ulong to ulong
+  N = mul mul L L mul L L
+  M = fillGeomMask geom L
+  reflErr = checkGeomRefl geom L
+  buildIncidences N L
+  countLinkClasses N
+  put gCStat 2 countSharedPatchVerts geom L
+  put gCStat 3 findMinUnique N L
+  emitGeomCert geom L M reflErr
+  expM = div N 16
+  ok = ulong 1
+  if ne M expM
+    ok = ulong 0
+  end
+  if ne reflErr 0
+    ok = ulong 0
+  end
+  if ne get gCStat 2 0
+    ok = ulong 0
+  end
+  if eq geom 1
+    if ne get gCStat 0 expM
+      ok = ulong 0
+    end
+    if ne get gCStat 1 mul 2 expM
+      ok = ulong 0
+    end
+    if ne get gCStat 3 2
+      ok = ulong 0
+    end
+  else
+    if ne get gCStat 0 0
+      ok = ulong 0
+    end
+    if ne get gCStat 1 mul 4 expM
+      ok = ulong 0
+    end
+    if ne get gCStat 3 4
+      ok = ulong 0
+    end
+  end
+  ret ok
+end
+
+note =========================================================================
+note Direct 12-Link Brute-Force Haar MC on a Single 2x2 QUAD-2 Patch
+note =========================================================================
+fn rngSeed s ulong to void
+  put gRng 0 s
+end
+
+fn rngNext to ulong
+  z = add get gRng 0 0x9e3779b97f4a7c15
+  put gRng 0 z
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn rngUnit to f64
+  r = shr rngNext 11
+  inv53 = bitcast f64 ulong 0x3ca0000000000000
+  ret mul f64 r inv53
+end
+
+fn su3CrossRe base ulong a ulong b ulong to f64
+  s = mul get gM add base a get gM add base add 6 b
+  s = sub s mul get gM add base add a 1 get gM add base add 7 b
+  s = sub s mul get gM add base b get gM add base add 6 a
+  s = add s mul get gM add base add b 1 get gM add base add 7 a
+  ret s
+end
+
+fn su3CrossIm base ulong a ulong b ulong to f64
+  s = mul get gM add base b get gM add base add 7 a
+  s = add s mul get gM add base add b 1 get gM add base add 6 a
+  s = sub s mul get gM add base a get gM add base add 7 b
+  s = sub s mul get gM add base add a 1 get gM add base add 6 b
+  ret s
+end
+
+fn su3HaarRow base ulong off ulong to void
+  for k ulong 3
+    u1 = rngUnit
+    if lt u1 1.0e-15f64
+      u1 = f64 1.0e-15f64
+    end
+    rad = fSqrt mul neg 2.0f64 fLog u1
+    ang = mul cTwoPi rngUnit
+    put gM add base add off mul k 2 mul rad fCos ang
+    put gM add base add off add mul k 2 1 mul rad fSin ang
+  end
+end
+
+fn su3NormRow base ulong off ulong to void
+  n2 = f64 0.0f64
+  for i ulong 6
+    v = get gM add base add off i
+    n2 = add n2 mul v v
+  end
+  inv = div 1.0f64 fSqrt n2
+  for i2 ulong 6
+    idx = add base add off i2
+    put gM idx mul get gM idx inv
+  end
+end
+
+fn su3OrthoSubCol i0 ulong dr f64 di f64 to void
+  i1 = add i0 6
+  r0 = get gM i0
+  m0 = get gM add i0 1
+  re = sub get gM i1 sub mul dr r0 mul di m0
+  im = sub get gM add i1 1 add mul dr m0 mul di r0
+  put gM i1 re
+  put gM add i1 1 im
+end
+
+fn su3OrthoRow1 base ulong to void
+  dr = f64 0.0f64
+  di = f64 0.0f64
+  for c ulong 3
+    i0 = add base mul c 2
+    i1 = add i0 6
+    r0 = get gM i0
+    m0 = get gM add i0 1
+    r1 = get gM i1
+    m1 = get gM add i1 1
+    dr = add dr mul r0 r1
+    dr = add dr mul m0 m1
+    di = add di mul r0 m1
+    di = sub di mul m0 r1
+  end
+  su3OrthoSubCol base dr di
+  su3OrthoSubCol add base 2 dr di
+  su3OrthoSubCol add base 4 dr di
+end
+
+fn su3Haar slot ulong to void
+  base = mul slot 18
+  su3HaarRow base 0
+  su3NormRow base 0
+  su3HaarRow base 6
+  su3OrthoRow1 base
+  su3NormRow base 6
+  put gM add base 12 su3CrossRe base 2 4
+  put gM add base 13 su3CrossIm base 2 4
+  put gM add base 14 su3CrossRe base 4 0
+  put gM add base 15 su3CrossIm base 4 0
+  put gM add base 16 su3CrossRe base 0 2
+  put gM add base 17 su3CrossIm base 0 2
+end
+
+fn matMulCell ra ulong cb ulong di ulong to void
+  sr = f64 0.0f64
+  si = f64 0.0f64
+  for k ulong 3
+    ia = add ra mul k 2
+    ib = add cb mul k 6
+    ar = get gM ia
+    ai = get gM add ia 1
+    br = get gM ib
+    bi = get gM add ib 1
+    sr = add sr sub mul ar br mul ai bi
+    si = add si add mul ar bi mul ai br
+  end
+  put gM di sr
+  put gM add di 1 si
+end
+
+fn matMul sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for r ulong 3
+    ra = add ba mul r 6
+    rd = add bd mul r 6
+    for c ulong 3
+      matMulCell ra add bb mul c 2 add rd mul c 2
+    end
+  end
+end
+
+fn matMulDagCell ra ulong rb ulong di ulong to void
+  sr = f64 0.0f64
+  si = f64 0.0f64
+  for k ulong 3
+    ia = add ra mul k 2
+    ib = add rb mul k 2
+    ar = get gM ia
+    ai = get gM add ia 1
+    br = get gM ib
+    bi = get gM add ib 1
+    sr = add sr add mul ar br mul ai bi
+    si = add si sub mul ai br mul ar bi
+  end
+  put gM di sr
+  put gM add di 1 si
+end
+
+fn matMulDag sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for r ulong 3
+    ra = add ba mul r 6
+    rd = add bd mul r 6
+    for c ulong 3
+      matMulDagCell ra add bb mul c 6 add rd mul c 2
+    end
+  end
+end
+
+fn matReTr slot ulong to f64
+  b = mul slot 18
+  ret add add get gM b get gM add b 8 get gM add b 16
+end
+
+fn plaqDefectSlots a ulong b ulong c ulong d ulong to f64
+  matMul a b 12
+  matMulDag 12 c 13
+  matMulDag 13 d 14
+  ret sub 1.0f64 div matReTr 14 3.0f64
+end
+
+note 2x2 QUAD-2 patch has 12 SU(3) links (slots 0..11):
+note h(0,0)=0 h(1,0)=1 h(0,1)=2(int) h(1,1)=3(int) h(0,2)=4 h(1,2)=5
+note v(0,0)=6 v(1,0)=7(int) v(2,0)=8 v(0,1)=9 v(1,1)=10(int) v(2,1)=11
+fn runQuad2HaarMc nDraw ulong to ulong
+  rngSeed 2026120988
+  hits = ulong 0
+  for it ulong nDraw bound 2000000
+    for s ulong 12
+      su3Haar s
+    end
+    d0 = plaqDefectSlots 0 7 2 6
+    if ge d0 1.25f64
+      d1 = plaqDefectSlots 1 8 3 7
+      if ge d1 1.25f64
+        d2 = plaqDefectSlots 2 10 4 9
+        if ge d2 1.25f64
+          d3 = plaqDefectSlots 3 11 5 10
+          if ge d3 1.25f64
+            hits = add hits 1
+          end
+        end
+      end
+    end
+  end
+  ret hits
+end
+
+fn runMcCheck q0_4 f64 to ulong
+  nDraw = ulong 1000000
+  hits = runQuad2HaarMc nDraw
+  zMc = div f64 hits f64 nDraw
+  seMc = fSqrt div mul zMc sub 1.0f64 zMc f64 nDraw
+  zSc = div sub zMc q0_4 seMc
+  pStr tMcChk
+  pU64 nDraw
+  pStr tMcHit
+  pU64 hits
+  pStr tMcZ
+  pF64_10 zMc
+  pStr tMcSe
+  pF64_10 seMc
+  pStr tMcEx
+  pF64_10 q0_4
+  pStr tMcZsc
+  pF64_10 zSc
+  pStr tNl
+  if gt fAbs zSc 3.5f64
+    ret 0
+  end
+  ret 1
+end
+
+fn runWeylSection to ulong
+  checkOrtho 128
+  o1 = get gOut 4
+  o2 = get gOut 5
+  pStr tOrtho
+  pF64_10 o1
+  pStr tO2
+  pF64_10 o2
+  pStr tNl
+  integrateHaarTail 128 128
+  q128 = get gOut 0
+  integrateHaarTail 256 256
+  q256 = get gOut 0
+  edCond = div get gOut 1 q256
+  put gOut 8 mul mul q256 q256 mul q256 q256
+  pStr tConv
+  pF64_10 q128
+  pStr tC256
+  pF64_10 q256
+  pStr tCdiff
+  pF64_10 fAbs sub q256 q128
+  pStr tNl
+  pStr tBase
+  pF64_10 q256
+  pStr tF0
+  pF64_10 fLog q256
+  pStr tED
+  pF64_10 edCond
+  pStr tDs0
+  pF64_10 sub edCond 1.0f64
+  pStr tQuad4
+  pF64_10 get gOut 8
+  pStr tNl
+  ok = ulong 1
+  if gt fAbs sub o1 1.0f64 1.0e-9f64
+    ok = ulong 0
+  end
+  if gt fAbs sub o2 1.0f64 1.0e-9f64
+    ok = ulong 0
+  end
+  if gt fAbs sub q256 q128 1.0e-9f64
+    ok = ulong 0
+  end
+  ret ok
+end
+
+fn main to int
+  pStr tHdr
+  ok = runWeylSection
+  if eq certifyGeom 1 4 0
+    ok = ulong 0
+  end
+  if eq certifyGeom 1 8 0
+    ok = ulong 0
+  end
+  if eq certifyGeom 2 4 0
+    ok = ulong 0
+  end
+  if eq certifyGeom 2 8 0
+    ok = ulong 0
+  end
+  if eq runMcCheck get gOut 8 0
+    ok = ulong 0
+  end
+  if eq ok 1
+    pStr tPass
+    oflush
+    ret 0
+  end
+  pStr tFail
+  oflush
+  ret 1
+end

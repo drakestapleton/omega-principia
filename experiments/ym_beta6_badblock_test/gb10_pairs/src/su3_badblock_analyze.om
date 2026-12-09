@@ -153,6 +153,14 @@ text tStJkZ   " hc_z="
 text tStTau   " tau_int="
 text tStPass  "ANALYZE_SELFTEST_PASS\n"
 text tStFail  "ANALYZE_SELFTEST_FAIL code="
+text tRegFoot "BADBLOCK_CHAIN_DONE status=OK total_gpu_us=7427093"
+text tRegC    "C 0 0.5940 0.5940 1.3500 1"
+text tRegB    "B 0:0:3fa02ed8"
+text tRegB1   "B"
+text tRegC1   "C"
+text tStReg   "ST_FOOTER_REGRESSION ch0_nbad="
+text tStReg2  " ch1_nbad="
+text tStReg3  " flg0="
 text tKHot    "start=HOT"
 text tKP3     "P3_spatial="
 text tKUerr   "unit_err="
@@ -924,26 +932,53 @@ fn startNewConfig lenL ulong ch ulong to void
   put gCfgStat 15 1
 end
 
+fn isMetaPrefix lenL ulong to bool
+  if lt lenL 5
+    ret false
+  end
+  if ne get lbuf 0 uchar 77
+    ret false
+  end
+  if ne get lbuf 1 uchar 69
+    ret false
+  end
+  if ne get lbuf 2 uchar 84
+    ret false
+  end
+  if ne get lbuf 3 uchar 65
+    ret false
+  end
+  if ne get lbuf 4 uchar 32
+    ret false
+  end
+  ret true
+end
+
+fn processCLine lenL ulong ch ulong L ulong to void
+  if eq get gCfgStat 15 1
+    finalizeConfig ch get gCfgStat 13 get gCfgStat 12 L
+    put gCfgStat 15 0
+    put gCfgCnt ch add get gCfgCnt ch 1
+  end
+  startNewConfig lenL ch
+  if eq get gCfgStat 14 0
+    finalizeConfig ch get gCfgStat 13 0 L
+    put gCfgStat 15 0
+    put gCfgCnt ch add get gCfgCnt ch 1
+  end
+end
+
 fn processOneLine lenL ulong ch ulong L ulong to void
-  if eq lenL 0
+  if lt lenL 2
     ret
   end
   c0 = get lbuf 0
-  if eq c0 uchar 67
-    if eq get gCfgStat 15 1
-      finalizeConfig ch get gCfgStat 13 get gCfgStat 12 L
-      put gCfgStat 15 0
-      put gCfgCnt ch add get gCfgCnt ch 1
-    end
-    startNewConfig lenL ch
-    if eq get gCfgStat 14 0
-      finalizeConfig ch get gCfgStat 13 0 L
-      put gCfgStat 15 0
-      put gCfgCnt ch add get gCfgCnt ch 1
-    end
+  c1 = get lbuf 1
+  if and eq c0 uchar 67 eq c1 uchar 32
+    processCLine lenL ch L
     ret
   end
-  if eq c0 uchar 66
+  if and eq c0 uchar 66 eq c1 uchar 32
     handleBLine lenL L
     if eq get gCfgStat 12 get gCfgStat 14
       finalizeConfig ch get gCfgStat 13 get gCfgStat 12 L
@@ -952,12 +987,8 @@ fn processOneLine lenL ulong ch ulong L ulong to void
     end
     ret
   end
-  if eq c0 uchar 77
-    if ge lenL 5
-      if eq get lbuf 4 uchar 32
-        handleMetaLine lenL ch
-      end
-    end
+  if isMetaPrefix lenL
+    handleMetaLine lenL ch
   end
 end
 
@@ -970,6 +1001,12 @@ fn readChainFile ch ulong argIdx ulong L ulong to int
   if lt fd 0
     ret 2
   end
+  initWorkState
+  put gCfgStat 10 0
+  put gCfgStat 11 0
+  put gCfgStat 12 0
+  put gCfgStat 13 0
+  put gCfgStat 14 0
   put gCfgStat 15 0
   ll = ulong 0
   for blk ulong 100000 bound 100001
@@ -1798,6 +1835,54 @@ fn testStatsAndTau to int
   ret 0
 end
 
+fn copyPatToLbuf pat view uchar * to ulong
+  n = len pat
+  for i ulong n bound 256
+    put lbuf i get pat i
+  end
+  ret n
+end
+
+fn testFooterAndMultiChainReset to int
+  L = ulong 8
+  initWorkState
+  resetAllChStats 2
+  put gCfgStat 15 0
+  processOneLine copyPatToLbuf tRegFoot 0 L
+  processOneLine copyPatToLbuf tRegB1 0 L
+  processOneLine copyPatToLbuf tRegC1 0 L
+  if or ne ulong get gBlk96Flg 0 0 ne ulong get gBlkClFlg 0 0
+    ret 5
+  end
+  if ne get gCfgCnt 0 0
+    ret 5
+  end
+  processOneLine copyPatToLbuf tRegC 0 L
+  processOneLine copyPatToLbuf tRegB 0 L
+  processOneLine copyPatToLbuf tRegFoot 0 L
+  initWorkState
+  put gCfgStat 15 0
+  processOneLine copyPatToLbuf tRegC 1 L
+  processOneLine copyPatToLbuf tRegB 1 L
+  nb0 = get gChStat 8
+  nb1 = get gChStat 28
+  flg0 = ulong get gBlk96Flg 0
+  pStr tStReg
+  pU64 nb0
+  pStr tStReg2
+  pU64 nb1
+  pStr tStReg3
+  pU64 flg0
+  pStr tNl
+  if or or ne nb0 1 ne nb1 1 ne flg0 0
+    ret 6
+  end
+  if or ne get gCfgCnt 0 1 ne get gCfgCnt 1 1
+    ret 6
+  end
+  ret 0
+end
+
 fn runSelfTest to int
   pStr tStHdr
   oflush
@@ -1826,6 +1911,14 @@ fn runSelfTest to int
     ret rc
   end
   rc = testStatsAndTau
+  if ne rc 0
+    pStr tStFail
+    pU64 ulong rc
+    pStr tNl
+    oflush
+    ret rc
+  end
+  rc = testFooterAndMultiChainReset
   if ne rc 0
     pStr tStFail
     pU64 ulong rc

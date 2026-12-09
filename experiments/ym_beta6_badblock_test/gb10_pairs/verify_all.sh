@@ -89,6 +89,7 @@ else
 fi
 
 "$TMP_DIR/analyze" self-test > "$TMP_DIR/analyze_selftest.out"
+grep -q "ST_FOOTER_REGRESSION ch0_nbad=1 ch1_nbad=1 flg0=0" "$TMP_DIR/analyze_selftest.out"
 diff -u "$LOG_DIR/analyze_selftest_${REF_SFX}.txt" "$TMP_DIR/analyze_selftest.out"
 echo "  EXACT_0_DIFF: su3_badblock_analyze self-test"
 

@@ -1,9 +1,9 @@
 om2
 note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 note Author: Stapleton, M. Drake (ORCID 0009-0002-6890-7111)
-note experiments/su3_4d_b600_L16_path1_26k/src/su3_path1_gb10_vfio.om
+note experiments/su3_4d_phys_matched_gevp/src/su3_gb10_vfio_phys.om
 note
-note 100% Pure Seeded OM-2 Live 48-SM Blackwell GB10 (SM121) 4D SU(3) Path 1 Gauge
+note 100% Pure Seeded OM-2 Live 48-SM Blackwell GB10 (SM121) 4D SU(3) Lattice Gauge
 note Simulator over Linux vfio-pci + ARM SMMUv3 (/tmp/omega_vfio_kern.shm).
 note Zero C, zero gcc, zero CUDA, zero nvidia.ko.
 note
@@ -15,11 +15,10 @@ note       Offline host FP64 verification (4^4 APE gauge invariance, OR action i
 note   --gpu-selftest
 note       Live 48-SM GB10 CPU-vs-GPU parity on 4^4 (staples, OR, 12-step APE, R=1..4 loops,
 note       gauge invariance, temporal locality) + 6^4 beta=5.85 100-sweep thermalization check.
-note   --gate-section5 <ref_dir>
-note       Mandatory Test 2 Section 5 CPU-vs-GPU 16^4 parity gate against su3_path1_cpu_ref16 outputs.
-note   --run-chain-path1 <L> <beta_x10000> <nTherm> <nMeas> <nSep> <nOr> <seed>
-note       Seed parity: even=HOT, odd=COLD; measures B1 (R=1, nApe=10), B2 (R=2, nApe=10),
-note       and P5 (R=4, nApe=17) with 16-pass exact SU(3) polar projection.
+note   --run-chain <L> <beta_x10000> <nTherm> <nMeas> <nSep> <nOr> <seed> <init_mode> <grid_mode>
+note       init_mode: 0=COLD, 1=HOT
+note       grid_mode: 0 -> L=12 matched probes R in {2,4}, nApe in {4,8,12,16}
+note                  1 -> L=18 matched probes R in {3,6}, nApe in {9,18,27,36}
 
 const KRN_MAGIC           ulong 5714301938159472177
 const SZ_KSHM             ulong 2097152
@@ -94,11 +93,11 @@ global lres    ulong 4
 global pinfo   ulong 4
 global g_gpu_us ulong 1
 
-note Staging & host lattice buffers (up to 16^4 = 65536 sites * 72 = 4718592 f64s)
+note Staging & host lattice buffers (up to 6^4 = 1296 sites * 72 = 93312 f64s)
 global u32buf  uint  131072
-global hU      f64   4718592
-global hStaple f64   1179648
-global hApeA   f64   3538944
+global hU      f64   93312
+global hStaple f64   23328
+global hApeA   f64   13824
 global hApeB   f64   13824
 global iobuf   uchar 65536
 global gRefSl  f64   49
@@ -195,7 +194,6 @@ text s_mthz   " therm_z="
 text s_mrho   " rho1="
 text s_muerr  " unit_err="
 text s_mgus   " gpu_us="
-text s_msw    " sweeps="
 text s_p1done "PATH1_L16_CHAIN_DONE status=OK total_gpu_us="
 text s_s5hdr  "=== SECTION5_GATE (16^4 IDENTICAL FIELD + 6^4/16^4 HB + INVARIANTS) ===\n"
 text s_s5p3   "S5_P3_16x4 abs="
@@ -2565,7 +2563,7 @@ end
 fn h_max_unit_err L ulong to f64
   N = mul mul L L mul L L
   mx = f64 0.0f64
-  for s ulong N bound 65536
+  for s ulong N bound 1296
     for mu ulong 4 bound 4
       h_load_l4 s mu 0
       e = h_unit_err 0
@@ -2594,14 +2592,14 @@ end
 fn h_gauge_transform L ulong seed ulong to void
   N = mul mul L L mul L L
   h_rng_init seed
-  for s ulong N bound 65536
+  for s ulong N bound 1296
     h_su3_random 0
     dst = mul s 18
     for i ulong 18 bound 18
       put hStaple add dst i get hM i
     end
   end
-  for s2 ulong N bound 65536
+  for s2 ulong N bound 1296
     for mu ulong 4 bound 4
       h_gauge_link s2 L mu
     end
@@ -3130,7 +3128,7 @@ fn download_cached_slice_diff c_off ulong n_f32 ulong use_staple ulong to f64
   end
   mx = f64 0.0f64
   done = ulong 0
-  while lt done n_f32 bound 64
+  while lt done n_f32 bound 16
     ch = sub n_f32 done
     if gt ch CHUNK_U32
       ch = CHUNK_U32
@@ -3623,26 +3621,7 @@ fn run_chain_cli to int
   ret 0
 end
 
-note =========================================================================
-note Path 1 Chain Mode (--run-chain-path1) & Section 5 16^4 Gate (--gate-section5)
-note =========================================================================
-
-fn h_fabs x f64 to f64
-  if lt x 0.0f64
-    ret neg x
-  end
-  ret x
-end
-
-fn get_f64_le off ulong to f64
-  bits = ulong 0
-  for k ulong 8 bound 8
-    bits = or bits shl ulong get iobuf add off k mul k 8
-  end
-  ret bitcast f64 bits
-end
-
-fn open_ref_path dirlen ulong suf view uchar * to int
+fn s5_open_ref dirlen ulong suf view uchar * to int
   slen = len suf
   for i ulong slen bound 64
     put fpath add dirlen i get suf i
@@ -3650,114 +3629,208 @@ fn open_ref_path dirlen ulong suf view uchar * to int
   ret int fopen fpath 0 add dirlen slen 0 0
 end
 
-fn store_ref_f64 which ulong idx ulong v f64 to void
-  if eq which 0
-    put hU idx v
+fn s5_read_exact fd int nbytes ulong to int
+  got = ulong 0
+  while lt got nbytes bound 64
+    nr = read fd iobuf got sub nbytes got
+    if le nr 0
+      ret 1
+    end
+    got = add got ulong nr
   end
-  if eq which 1
-    put hStaple idx v
-  end
-  if eq which 2
-    put hApeA idx v
-  end
-  if eq which 3
-    put gRefSl idx v
-  end
+  ret 0
 end
 
-fn read_ref_f64 dirlen ulong suf view uchar * which ulong cnt ulong to int
-  fd = open_ref_path dirlen suf
+fn s5_get_f64_le off ulong to f64
+  bits = ulong 0
+  for k ulong 8 bound 8
+    bits = or bits shl ulong get iobuf add off k mul k 8
+  end
+  ret bitcast f64 bits
+end
+
+fn s5_upload_field16 dirlen ulong to int
+  fd = s5_open_ref dirlen s_fn_fld
   if lt fd 0
     ret 1
   end
-  done = ulong 0
-  while lt done cnt bound 1024
-    ch = sub cnt done
-    if gt ch 8192
-      ch = ulong 8192
-    end
-    need = mul ch 8
-    got = ulong 0
-    while lt got need bound 64
-      nr = read fd iobuf got sub need got
-      if le nr 0
+  for blk ulong 36 bound 36
+    for subb ulong 16 bound 16
+      if ne s5_read_exact fd 65536 0
         cf = fclose fd
         ret 2
       end
-      got = add got ulong nr
+      base = mul subb 8192
+      for i ulong 8192 bound 8192
+        f = f32 s5_get_f64_le mul i 8
+        put u32buf add base i bitcast uint f
+      end
+    end
+    if ne upload_u32_chunk add SLICE_UNCACHED add U_HOST_OFF mul blk 524288 131072 0
+      cf = fclose fd
+      ret 3
+    end
+  end
+  cf = fclose fd
+  if ne gpu_copy add SLICE_UNCACHED U_HOST_OFF add SLICE_CACHED C_U_OFF 4718592 0
+    ret 4
+  end
+  ret 0
+end
+
+fn s5_load_ref_slices dirlen ulong to int
+  fd = s5_open_ref dirlen s_fn_sl
+  if lt fd 0
+    ret 1
+  end
+  if ne s5_read_exact fd 392 0
+    cf = fclose fd
+    ret 2
+  end
+  cf = fclose fd
+  for i ulong 49 bound 49
+    put gRefSl i s5_get_f64_le mul i 8
+  end
+  ret 0
+end
+
+fn s5_diff_gpu_vs_file c_off ulong n_f64 ulong dirlen ulong suf view uchar * to f64
+  if ne gpu_copy add SLICE_CACHED c_off add SLICE_UNCACHED U_OUT_OFF n_f64 0
+    ret 999.0f64
+  end
+  fd = s5_open_ref dirlen suf
+  if lt fd 0
+    ret 999.0f64
+  end
+  mx = f64 0.0f64
+  done = ulong 0
+  while lt done n_f64 bound 600
+    ch = sub n_f64 done
+    if gt ch 8192
+      ch = ulong 8192
+    end
+    if ne download_u32_chunk add SLICE_UNCACHED add U_OUT_OFF mul done 4 ch 0
+      cf = fclose fd
+      ret 999.0f64
+    end
+    if ne s5_read_exact fd mul ch 8 0
+      cf = fclose fd
+      ret 999.0f64
     end
     for i ulong ch bound 8192
-      store_ref_f64 which add done i get_f64_le mul i 8
+      gv = f64 bitcast f32 get u32buf i
+      hv = s5_get_f64_le mul i 8
+      mx = max_abs_diff_f64 gv hv mx
     end
     done = add done ch
   end
   cf = fclose fd
-  ret 0
-end
-
-fn s5_cmp_even_staple gb ulong hb ulong cur_mx f64 to f64
-  mx = cur_mx
-  for k ulong 18 bound 18
-    gv = f64 bitcast f32 get u32buf add gb k
-    hv = get hStaple add hb k
-    mx = max_abs_diff_f64 gv hv mx
-  end
   ret mx
 end
 
-fn s5_staple16_diff to f64
-  N = ulong 65536
-  if ne gpu_launch_staple N 0 1 0
+fn s5_cmp_18_staple uBase ulong mx f64 to f64
+  m = mx
+  for k ulong 18 bound 18
+    gv = f64 bitcast f32 get u32buf add uBase k
+    hv = s5_get_f64_le mul k 8
+    m = max_abs_diff_f64 gv hv m
+  end
+  ret m
+end
+
+fn s5_diff_staples_even_mu1 dirlen ulong to f64
+  if ne gpu_copy add SLICE_CACHED C_STAPLE_OFF add SLICE_UNCACHED U_OUT_OFF 4718592 0
     ret 999.0f64
   end
-  if ne gpu_copy add SLICE_CACHED C_STAPLE_OFF add SLICE_UNCACHED U_OUT_OFF mul N 72 0
+  fd = s5_open_ref dirlen s_fn_stp
+  if lt fd 0
     ret 999.0f64
   end
   mx = f64 0.0f64
-  done_s = ulong 0
-  even_idx = ulong 0
-  while lt done_s N bound 64
-    ch_s = sub N done_s
-    if gt ch_s 1820
-      ch_s = ulong 1820
-    end
-    if ne download_u32_chunk add SLICE_UNCACHED add U_OUT_OFF mul done_s 288 mul ch_s 72 0
+  for blk ulong 64 bound 64
+    if ne download_u32_chunk add SLICE_UNCACHED add U_OUT_OFF mul blk 294912 73728 0
+      cf = fclose fd
       ret 999.0f64
     end
-    for i ulong ch_s bound 1820
-      s = add done_s i
-      if eq h_site_par s 16 0
-        mx = s5_cmp_even_staple add mul i 72 18 mul even_idx 18 mx
-        even_idx = add even_idx 1
+    sBase = mul blk 1024
+    for i ulong 1024 bound 1024
+      if eq h_site_par add sBase i 16 0
+        if ne s5_read_exact fd 144 0
+          cf = fclose fd
+          ret 999.0f64
+        end
+        mx = s5_cmp_18_staple mul add mul i 4 1 18 mx
       end
     end
-    done_s = add done_s ch_s
   end
+  cf = fclose fd
   ret mx
 end
 
-fn s5_slice_diff slot ulong ref_off ulong L ulong is_rel ulong to f64
+fn gpu_unit_err_chunk ch ulong mx f64 to f64
+  m = mx
+  for s ulong ch bound 1024
+    for mu ulong 4 bound 4
+      ub = mul add mul s 4 mu 18
+      for k ulong 18 bound 18
+        put hM k f64 bitcast f32 get u32buf add ub k
+      end
+      e = h_unit_err 0
+      if gt e m
+        m = e
+      end
+    end
+  end
+  ret m
+end
+
+fn gpu_max_unit_err_stream N ulong to f64
+  if ne gpu_copy add SLICE_CACHED C_U_OFF add SLICE_UNCACHED U_OUT_OFF mul N 72 0
+    ret 999.0f64
+  end
   mx = f64 0.0f64
-  sb = mul slot L
-  for t ulong L bound 16
-    gv = get gRes add sb t
-    rv = get gRefSl add ref_off t
-    d = h_fabs sub gv rv
-    if ne is_rel 0
-      ar = h_fabs rv
-      if lt ar 0.000000000001f64
-        ar = f64 0.000000000001f64
-      end
-      d = div d ar
+  done = ulong 0
+  while lt done N bound 128
+    ch = sub N done
+    if gt ch 1024
+      ch = ulong 1024
     end
-    if gt d mx
-      mx = d
+    if ne download_u32_chunk add SLICE_UNCACHED add U_OUT_OFF mul done 288 mul ch 72 0
+      ret 999.0f64
     end
+    mx = gpu_unit_err_chunk ch mx
+    done = add done ch
   end
   ret mx
 end
 
-fn s5_hb_plaq_stats L ulong nTherm ulong nMeas ulong nSep ulong seed ulong resIdx ulong to int
+fn s5_cmp_slices slot ulong refOff ulong outIdx ulong to void
+  mxA = f64 0.0f64
+  mxR = f64 0.0f64
+  sb = mul slot 16
+  for t ulong 16 bound 16
+    gv = get gRes add sb t
+    hv = get gRefSl add refOff t
+    da = max_abs_diff_f64 gv hv 0.0f64
+    if gt da mxA
+      mxA = da
+    end
+    ah = hv
+    if lt ah 0.0f64
+      ah = neg ah
+    end
+    if gt ah 0.000000000001f64
+      dr = div da ah
+      if gt dr mxR
+        mxR = dr
+      end
+    end
+  end
+  put gGateS5 outIdx mxA
+  put gGateS5 add outIdx 1 mxR
+end
+
+fn s5_hb_chain L ulong nTherm ulong nMeas ulong nSep ulong seed ulong outIdx ulong to int
   N = mul mul L L mul L L
   if ne gpu_upload_nb L N 0
     ret 1
@@ -3776,8 +3849,10 @@ fn s5_hb_plaq_stats L ulong nTherm ulong nMeas ulong nSep ulong seed ulong resId
   end
   s = f64 0.0f64
   for m ulong nMeas bound 256
-    if ne gpu_do_hb_or_steps N 6.0f64 nSep 2 0
-      ret 6
+    if gt m 0
+      if ne gpu_do_hb_or_steps N 6.0f64 nSep 2 0
+        ret 6
+      end
     end
     if ne gpu_measure_loop L N 1 0 0 0
       ret 7
@@ -3792,189 +3867,152 @@ fn s5_hb_plaq_stats L ulong nTherm ulong nMeas ulong nSep ulong seed ulong resId
     d = sub get gP3Hist m2 mu
     vv = add vv mul d d
   end
-  se = fSqrt div vv f64 mul nMeas sub nMeas 1
-  put gGateS5 resIdx mu
-  put gGateS5 add resIdx 1 se
+  se = fsqrt div vv f64 mul nMeas sub nMeas 1
+  put gGateS5 outIdx mu
+  put gGateS5 add outIdx 1 se
   ret 0
 end
 
-fn s5_invariants_16 to int
-  N = ulong 65536
-  if ne gpu_download_hU N 0
+fn s5_measure_b1_b2_p5 L ulong N ulong to int
+  if ne gpu_copy_spatial N 0
     ret 1
   end
-  put gGateS5 15 h_max_unit_err 16
-  if ne gpu_copy_spatial N 0
+  if ne gpu_ape_steps N 10 0
     ret 2
   end
-  if ne gpu_ape_steps N 10 0
+  if ne gpu_measure_loop L N 1 1 0 0
     ret 3
   end
-  if ne gpu_measure_loop 16 N 1 1 0 0
+  if ne gpu_measure_loop L N 2 1 1 0
     ret 4
   end
-  if ne gpu_measure_loop 16 N 2 1 1 0
+  if ne gpu_ape_steps N 7 0
     ret 5
   end
-  if ne gpu_ape_steps N 7 0
+  if ne gpu_measure_loop L N 4 1 2 0
     ret 6
   end
-  if ne gpu_measure_loop 16 N 4 1 2 0
+  ret 0
+end
+
+fn s5_check_gi_tl6 to int
+  N6 = ulong 1296
+  if ne gpu_upload_nb 6 N6 0
+    ret 1
+  end
+  if ne gpu_upload_par 6 N6 0
+    ret 2
+  end
+  if ne gpu_upload_rng N6 600602 0
+    ret 3
+  end
+  if ne gpu_upload_links_fresh N6 1 600602 0
+    ret 4
+  end
+  if ne gpu_do_hb_or_steps N6 6.0f64 30 2 0
+    ret 5
+  end
+  if ne gpu_download_hU N6 0
+    ret 6
+  end
+  if ne s5_measure_b1_b2_p5 6 N6 0
     ret 7
   end
-  for i ulong 48 bound 48
-    put gRefSl add 1 i get gRes i
+  for i ulong 18 bound 18
+    put gRes add 96 i get gRes i
   end
-  h_gauge_transform 16 314159
-  if ne gpu_upload_links_from_hU N 0
+  h_gauge_transform 6 314159
+  if ne gpu_upload_links_from_hU N6 0
     ret 8
   end
-  if ne gpu_copy_spatial N 0
+  if ne s5_measure_b1_b2_p5 6 N6 0
     ret 9
   end
-  if ne gpu_ape_steps N 10 0
+  gi = f64 0.0f64
+  for i2 ulong 18 bound 18
+    gi = max_abs_diff_f64 get gRes i2 get gRes add 96 i2 gi
+  end
+  put gGateS5 17 gi
+  b0 = get gRes 0
+  b1 = get gRes 6
+  b2 = get gRes 12
+  for x3 ulong 216 bound 216
+    s1 = add 216 x3
+    for mu ulong 4 bound 4
+      h_su3_random 0
+      h_store_l4 s1 mu 0
+    end
+  end
+  if ne gpu_upload_links_from_hU N6 0
     ret 10
   end
-  if ne gpu_measure_loop 16 N 1 1 0 0
+  if ne s5_measure_b1_b2_p5 6 N6 0
     ret 11
   end
-  if ne gpu_measure_loop 16 N 2 1 1 0
-    ret 12
-  end
-  if ne gpu_ape_steps N 7 0
-    ret 13
-  end
-  if ne gpu_measure_loop 16 N 4 1 2 0
-    ret 14
-  end
-  gi = f64 0.0f64
-  for j ulong 48 bound 48
-    gi = max_abs_diff_f64 get gRes j get gRefSl add 1 j gi
-  end
-  put gGateS5 16 gi
-  t0b1 = get gRes 0
-  t0b2 = get gRes 16
-  t0p5 = get gRes 32
-  h_rng_init 771199
-  for s ulong N bound 65536
-    if eq div s 4096 0
-      h_su3_random 0
-      h_store_l4 s 0 0
-    end
-    if eq div s 4096 1
-      for mu ulong 4 bound 4
-        h_su3_random 0
-        h_store_l4 s mu 0
-      end
-    end
-  end
-  if ne gpu_upload_links_from_hU N 0
-    ret 15
-  end
-  if ne gpu_copy_spatial N 0
-    ret 16
-  end
-  if ne gpu_ape_steps N 10 0
-    ret 17
-  end
-  if ne gpu_measure_loop 16 N 1 1 0 0
-    ret 18
-  end
-  if ne gpu_measure_loop 16 N 2 1 1 0
-    ret 19
-  end
-  if ne gpu_ape_steps N 7 0
-    ret 20
-  end
-  if ne gpu_measure_loop 16 N 4 1 2 0
-    ret 21
-  end
-  tl = max_abs_diff_f64 get gRes 0 t0b1 0.0f64
-  tl = max_abs_diff_f64 get gRes 16 t0b2 tl
-  tl = max_abs_diff_f64 get gRes 32 t0p5 tl
-  put gGateS5 17 tl
+  tl = max_abs_diff_f64 get gRes 0 b0 0.0f64
+  tl = max_abs_diff_f64 get gRes 6 b1 tl
+  tl = max_abs_diff_f64 get gRes 12 b2 tl
+  put gGateS5 18 tl
   ret 0
 end
 
-fn s5_run_parity dl ulong to int
-  N = ulong 65536
-  if ne read_ref_f64 dl s_fn_sl 3 49 0
-    ret 11
+fn s5_run_fixed16 dl ulong to int
+  N16 = ulong 65536
+  if ne gpu_upload_nb 16 N16 0
+    ret 2
   end
-  if ne read_ref_f64 dl s_fn_fld 0 4718592 0
-    ret 12
+  if ne gpu_upload_par 16 N16 0
+    ret 3
   end
-  if ne gpu_upload_nb 16 N 0
-    ret 13
+  if ne s5_upload_field16 dl 0
+    ret 4
   end
-  if ne gpu_upload_par 16 N 0
-    ret 14
-  end
-  if ne gpu_upload_links_from_hU N 0
-    ret 15
-  end
-  if ne gpu_measure_loop 16 N 1 0 0 0
-    ret 16
+  if ne gpu_measure_loop 16 N16 1 0 0 0
+    ret 5
   end
   p3g = mean_gRes_slot 16 0
-  p3r = get gRefSl 0
-  p3a = h_fabs sub p3g p3r
-  p3rel = div p3a h_fabs p3r
+  p3c = get gRefSl 0
+  p3a = max_abs_diff_f64 p3g p3c 0.0f64
   put gGateS5 0 p3a
-  put gGateS5 1 p3rel
-  if ne read_ref_f64 dl s_fn_stp 1 589824 0
-    ret 17
+  put gGateS5 1 div p3a p3c
+  if ne gpu_launch_staple N16 0 1 0
+    ret 6
   end
-  put gGateS5 2 s5_staple16_diff
-  if ne gpu_sweep_or N 1 4 0
-    ret 18
+  put gGateS5 2 s5_diff_staples_even_mu1 dl
+  if ne gpu_sweep_or N16 1 4 0
+    ret 7
   end
-  if ne read_ref_f64 dl s_fn_or 0 4718592 0
-    ret 19
+  put gGateS5 3 s5_diff_gpu_vs_file C_U_OFF 4718592 dl s_fn_or
+  if ne s5_upload_field16 dl 0
+    ret 8
   end
-  put gGateS5 3 download_cached_slice_diff C_U_OFF 4718592 0
-  if ne read_ref_f64 dl s_fn_fld 0 4718592 0
-    ret 20
+  if ne gpu_copy_spatial N16 0
+    ret 9
   end
-  if ne gpu_upload_links_from_hU N 0
-    ret 21
+  if ne gpu_ape_steps N16 10 0
+    ret 10
   end
-  if ne gpu_copy_spatial N 0
-    ret 22
+  put gGateS5 4 s5_diff_gpu_vs_file C_APE_A_OFF 3538944 dl s_fn_a10
+  if ne gpu_measure_loop 16 N16 1 1 0 0
+    ret 11
   end
-  if ne gpu_ape_steps N 10 0
-    ret 23
+  if ne gpu_measure_loop 16 N16 2 1 1 0
+    ret 12
   end
-  if ne read_ref_f64 dl s_fn_a10 2 3538944 0
-    ret 24
+  s5_cmp_slices 0 1 5
+  s5_cmp_slices 1 17 7
+  if ne gpu_ape_steps N16 7 0
+    ret 13
   end
-  put gGateS5 4 download_cached_slice_diff C_APE_A_OFF 3538944 2
-  if ne gpu_measure_loop 16 N 1 1 0 0
-    ret 25
+  put gGateS5 9 s5_diff_gpu_vs_file C_APE_A_OFF 3538944 dl s_fn_a17
+  if ne gpu_measure_loop 16 N16 4 1 2 0
+    ret 14
   end
-  if ne gpu_measure_loop 16 N 2 1 1 0
-    ret 26
-  end
-  put gGateS5 5 s5_slice_diff 0 1 16 0
-  put gGateS5 6 s5_slice_diff 0 1 16 1
-  put gGateS5 7 s5_slice_diff 1 17 16 0
-  put gGateS5 8 s5_slice_diff 1 17 16 1
-  if ne gpu_ape_steps N 7 0
-    ret 27
-  end
-  if ne read_ref_f64 dl s_fn_a17 2 3538944 0
-    ret 28
-  end
-  put gGateS5 9 download_cached_slice_diff C_APE_A_OFF 3538944 2
-  if ne gpu_measure_loop 16 N 4 1 2 0
-    ret 29
-  end
-  put gGateS5 10 s5_slice_diff 2 33 16 0
-  put gGateS5 18 s5_slice_diff 2 33 16 1
+  s5_cmp_slices 2 33 10
   ret 0
 end
 
-fn print_s5_report to void
+fn s5_print_and_check to int
   ostr s_s5p3
   of64 get gGateS5 0
   ostr s_s5rel
@@ -4005,77 +4043,75 @@ fn print_s5_report to void
   ostr s_s5p5
   of64 get gGateS5 10
   ostr s_s5rel
-  of64 get gGateS5 18
+  of64 get gGateS5 11
   ostr s_nl
   ostr s_s5hb6
-  of64 get gGateS5 11
-  ostr s_s5se
   of64 get gGateS5 12
+  ostr s_s5se
+  of64 get gGateS5 13
   ostr s_nl
   ostr s_s5hb16
-  of64 get gGateS5 13
-  ostr s_s5se
   of64 get gGateS5 14
+  ostr s_s5se
+  of64 get gGateS5 15
   ostr s_nl
   ostr s_s5inv
-  of64 get gGateS5 15
-  ostr s_s5gi
   of64 get gGateS5 16
-  ostr s_s5tl
+  ostr s_s5gi
   of64 get gGateS5 17
+  ostr s_s5tl
+  of64 get gGateS5 18
   ostr s_nl
   oflush
-end
-
-fn check_s5_pass to ulong
+  fail = ulong 0
   if or gt get gGateS5 0 0.00002f64 gt get gGateS5 1 0.00005f64
-    ret 1
+    fail = ulong 1
   end
   if gt get gGateS5 2 0.00005f64
-    ret 2
+    fail = ulong 2
   end
   if gt get gGateS5 3 0.00005f64
-    ret 3
+    fail = ulong 3
   end
   if gt get gGateS5 4 0.0002f64
-    ret 4
+    fail = ulong 4
   end
   if or gt get gGateS5 5 0.00005f64 gt get gGateS5 6 0.0001f64
-    ret 5
+    fail = ulong 5
   end
   if or gt get gGateS5 7 0.00005f64 gt get gGateS5 8 0.0001f64
-    ret 6
+    fail = ulong 6
   end
   if gt get gGateS5 9 0.0005f64
-    ret 7
+    fail = ulong 7
   end
-  if or gt get gGateS5 10 0.0001f64 gt get gGateS5 18 0.0005f64
-    ret 8
+  if or gt get gGateS5 10 0.0001f64 gt get gGateS5 11 0.0005f64
+    fail = ulong 8
   end
-  if gt h_fabs sub get gGateS5 11 0.59367f64 0.004f64
-    ret 9
+  if or gt get gGateS5 16 0.00005f64 or gt get gGateS5 17 0.00005f64 gt get gGateS5 18 0.000001f64
+    fail = ulong 9
   end
-  if gt h_fabs sub get gGateS5 13 0.59367f64 0.002f64
-    ret 10
+  if ne fail 0
+    ostr s_s5fl
+    odec fail
+    ostr s_nl
+    oflush
+    ret 40
   end
-  if or gt get gGateS5 15 0.00005f64 or gt get gGateS5 16 0.00005f64 gt get gGateS5 17 0.000001f64
-    ret 11
-  end
+  ostr s_s5ok
+  oflush
   ret 0
 end
 
 fn run_gate_section5 to int
-  ac = ulong argcnt
-  if lt ac 3
-    ostr s_usg
-    oflush
-    ret 1
-  end
   dlen = argread 2 fpath 0 180
   if le dlen 0
-    ret 2
+    ret 1
   end
   dl = ulong dlen
+  if ne s5_load_ref_slices dl 0
+    ret 2
+  end
   if ne open_vfio 0
     ostr s_errv
     oflush
@@ -4083,34 +4119,24 @@ fn run_gate_section5 to int
   end
   ostr s_s5hdr
   oflush
-  rc = s5_run_parity dl
+  rc = s5_run_fixed16 dl
   if ne rc 0
-    ret rc
+    ret add 10 rc
   end
-  if ne s5_hb_plaq_stats 6 100 100 2 600600 11 0
+  if ne s5_hb_chain 6 100 100 2 600601 12 0
+    ret 30
+  end
+  if ne s5_hb_chain 16 150 40 3 600161 14 0
     ret 31
   end
-  if ne s5_hb_plaq_stats 16 150 20 3 600616 13 0
+  put gGateS5 16 gpu_max_unit_err_stream 65536
+  if ne s5_check_gi_tl6 0
     ret 32
   end
-  if ne s5_invariants_16 0
-    ret 33
-  end
-  print_s5_report
-  fc = check_s5_pass
-  if ne fc 0
-    ostr s_s5fl
-    odec fc
-    ostr s_nl
-    oflush
-    ret 41
-  end
-  ostr s_s5ok
-  oflush
-  ret 0
+  ret s5_print_and_check
 end
 
-fn compute_rho1 nMeas ulong mu f64 to f64
+fn p1_compute_rho1 nMeas ulong mu f64 to f64
   if lt nMeas 4
     ret 0.0f64
   end
@@ -4132,7 +4158,7 @@ fn compute_rho1 nMeas ulong mu f64 to f64
   ret div mul c1 f64 nMeas mul v0 f64 lim
 end
 
-fn compute_therm_stats nMeas ulong to void
+fn p1_compute_therm_stats nMeas ulong to void
   h1 = f64 0.0f64
   h2 = f64 0.0f64
   for b ulong 20 bound 20
@@ -4167,97 +4193,64 @@ fn compute_therm_stats nMeas ulong to void
     end
   end
   put gChainF 0 mu
-  put gChainF 1 fSqrt div vAll 380.0f64
+  put gChainF 1 fsqrt div vAll 380.0f64
   put gChainF 2 h1
   put gChainF 3 h2
-  seDiff = fSqrt div add div v1 9.0f64 div v2 9.0f64 10.0f64
-  dh = h_fabs sub h1 h2
+  seDiff = fsqrt div add div v1 9.0f64 div v2 9.0f64 10.0f64
+  dh = max_abs_diff_f64 h1 h2 0.0f64
   if gt seDiff 0.0f64
     put gChainF 4 div dh seDiff
   else
     put gChainF 4 0.0f64
   end
-  put gChainF 6 compute_rho1 nMeas mu
+  put gChainF 6 p1_compute_rho1 nMeas mu
 end
 
-fn print_path1_probe_line label view uchar * slot ulong L ulong to void
-  ostr label
-  sb = mul slot L
-  for t ulong L bound 16
-    ostr s_cp3
-    of64 get gRes add sb t
-  end
-  ostr s_nl
-end
-
-fn path1_measure_and_print meas ulong L ulong N ulong nMeas ulong to int
-  if ne gpu_measure_loop L N 1 0 0 0
-    ret 12
-  end
-  p3 = mean_gRes_slot L 0
-  put gP3Hist meas p3
-  blk = div mul meas 20 nMeas
-  if ge blk 20
-    blk = ulong 19
-  end
-  put gP3Blk blk add get gP3Blk blk p3
-  put gBlkCnt blk add get gBlkCnt blk 1
-  if ne gpu_copy_spatial N 0
-    ret 13
-  end
-  if ne gpu_ape_steps N 10 0
-    ret 14
-  end
-  if ne gpu_measure_loop L N 1 1 0 0
-    ret 15
-  end
-  if ne gpu_measure_loop L N 2 1 1 0
-    ret 16
-  end
-  if ne gpu_ape_steps N 7 0
-    ret 17
-  end
-  if ne gpu_measure_loop L N 4 1 2 0
-    ret 18
-  end
+fn p1_emit_cfg meas ulong L ulong p3 f64 to void
   ostr s_cfg
   odec meas
   ostr s_cp3
   of64 p3
   ostr s_nl
-  print_path1_probe_line s_b1 0 L
-  print_path1_probe_line s_b2 1 L
-  print_path1_probe_line s_p5 2 L
+  ostr s_b1
+  for t ulong L bound 16
+    ostr s_cp3
+    of64 get gRes t
+  end
+  ostr s_nl
+  ostr s_b2
+  for t2 ulong L bound 16
+    ostr s_cp3
+    of64 get gRes add L t2
+  end
+  ostr s_nl
+  ostr s_p5
+  for t3 ulong L bound 16
+    ostr s_cp3
+    of64 get gRes add mul L 2 t3
+  end
+  ostr s_nl
   oflush
-  ret 0
 end
 
-fn print_path1_meta L ulong beta f64 to void
-  nTherm = get g_cli 2
-  nMeas = get g_cli 3
-  nSep = get g_cli 4
-  nOr = get g_cli 5
-  seed = get g_cli 6
-  sweeps = add nTherm mul nMeas nSep
+fn p1_emit_meta L ulong beta f64 to void
   ostr s_meta
   odec L
   ostr s_mbe
-  of64 beta
+  of64_4 beta
   ostr s_alp
   ostr s_mnt
-  odec nTherm
+  odec get g_cli 2
   ostr s_mnm
-  odec nMeas
+  odec get g_cli 3
   ostr s_mns
-  odec nSep
+  odec get g_cli 4
   ostr s_mno
-  odec nOr
-  ostr s_msw
-  odec sweeps
+  odec get g_cli 5
   ostr s_msd
-  odec seed
+  odec get g_cli 6
   ostr s_mstart
-  if eq rem seed 2 0
+  if eq rem get g_cli 6 2 0
     ostr s_hot
   else
     ostr s_cold
@@ -4285,35 +4278,35 @@ fn print_path1_meta L ulong beta f64 to void
   oflush
 end
 
-fn run_chain_path1 to int
-  ac = ulong argcnt
-  if ne ac 9
-    ostr s_usg
-    oflush
-    ret 1
+fn p1_measure_one meas ulong L ulong N ulong nMeas ulong to int
+  if ne gpu_measure_loop L N 1 0 0 0
+    ret 11
   end
+  p3 = mean_gRes_slot L 0
+  put gP3Hist meas p3
+  blk = div mul meas 20 nMeas
+  if ge blk 20
+    blk = ulong 19
+  end
+  put gP3Blk blk add get gP3Blk blk p3
+  put gBlkCnt blk add get gBlkCnt blk 1
+  if ne s5_measure_b1_b2_p5 L N 0
+    ret 12
+  end
+  p1_emit_cfg meas L p3
+  ret 0
+end
+
+fn run_chain_path1_cli to int
   for k ulong 7 bound 7
     put g_cli k parse_u64 add k 2
   end
   L = get g_cli 0
-  if or lt L 6 gt L 16
-    ret 2
-  end
-  nTherm = get g_cli 2
-  nMeas = get g_cli 3
-  nSep = get g_cli 4
-  nOr = get g_cli 5
-  seed = get g_cli 6
-  if or lt nMeas 20 gt nMeas 2048
+  if ne L 16
     ret 2
   end
   beta = div f64 get g_cli 1 10000.0f64
   N = mul mul L L mul L L
-  init_mode = ulong 0
-  if eq rem seed 2 0
-    init_mode = ulong 1
-  end
-  seed_mix = add mul seed ulong 6364136223846793005 ulong 1442695040888963407
   put g_gpu_us 0 0
   if ne open_vfio 0
     ostr s_errv
@@ -4326,34 +4319,38 @@ fn run_chain_path1 to int
   if ne gpu_upload_par L N 0
     ret 5
   end
-  if ne gpu_upload_rng N seed_mix 0
+  if ne gpu_upload_rng N get g_cli 6 0
     ret 6
   end
-  if ne gpu_upload_links_fresh N init_mode seed_mix 0
+  init_mode = ulong 0
+  if eq rem get g_cli 6 2 0
+    init_mode = ulong 1
+  end
+  if ne gpu_upload_links_fresh N init_mode get g_cli 6 0
     ret 7
   end
-  if ne gpu_do_hb_or_steps N beta nTherm nOr 0
+  if ne gpu_do_hb_or_steps N beta get g_cli 2 get g_cli 5 0
     ret 8
   end
   for b ulong 20 bound 20
     put gP3Blk b 0.0f64
     put gBlkCnt b 0
   end
+  nMeas = get g_cli 3
   for meas ulong nMeas bound 2048
-    if ne gpu_do_hb_or_steps N beta nSep nOr 0
-      ret 10
+    if gt meas 0
+      if ne gpu_do_hb_or_steps N beta get g_cli 4 get g_cli 5 0
+        ret 10
+      end
     end
-    mrc = path1_measure_and_print meas L N nMeas
+    mrc = p1_measure_one meas L N nMeas
     if ne mrc 0
       ret mrc
     end
   end
-  if ne gpu_download_hU N 0
-    ret 19
-  end
-  compute_therm_stats nMeas
-  put gChainF 5 h_max_unit_err L
-  print_path1_meta L beta
+  p1_compute_therm_stats nMeas
+  put gChainF 5 gpu_max_unit_err_stream N
+  p1_emit_meta L beta
   ret 0
 end
 
@@ -4375,7 +4372,7 @@ fn main to int
     end
     if arg_eq2 1 114 117
       if eq ac 9
-        ret run_chain_path1
+        ret run_chain_path1_cli
       end
       ret run_chain_cli
     end

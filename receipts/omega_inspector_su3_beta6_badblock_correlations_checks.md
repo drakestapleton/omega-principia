@@ -3,7 +3,9 @@ audit_metadata:
   paper_number: 578
   paper_stem: su3_beta6_badblock_correlations
   audit_floor: "2026-11-28"
-  status: PRE_PUBLISH
+  status: LIVE
+  zenodo_doi: "10.5281/zenodo.25020138"
+  zenodo_url: "https://zenodo.org/records/25020138"
   hardware_scope: FULL_WORKLOAD_GPU_PASS
   gpu_verdict: FULL_WORKLOAD_GPU_PASS
   workload_kind: full_workload
@@ -35,7 +37,7 @@ audit_metadata:
 # Omega Inspector & Audit Receipt — Paper #578 (`su3_beta6_badblock_correlations`)
 
 - **Date:** 2026-12-09
-- **Status:** `PRE_PUBLISH` (awaiting `@verifier-3` sign-off prior to live Zenodo DOI mint)
+- **Live Zenodo DOI:** `10.5281/zenodo.25020138` (Concept `10.5281/zenodo.25020137`, https://zenodo.org/records/25020138, HTTP `200 OK`)
 - **Author:** M. Drake Stapleton (`ORCID: 0009-0002-6890-7111`, sole human author; AI tooling disclosed via provenance notes; anonymous Paper `#573`/`#576`/`#577` reader gratefully credited for proposing the touching-block and direct all-block studies)
 - **License:** `Apache-2.0 WITH LLVM-exception` (code & proofs); `CC-BY-4.0` (manuscript)
 - **Cited Predecessor DOIs (HTTP `200 OK`):**
@@ -65,7 +67,7 @@ audit_metadata:
   - `workload_kind=full_workload` (`lattice_qcd`), `payload_bytes=18874368` (`16^4 x 4` links), `PID_PRE=PID_POST=201107`, `RUN_RC=0`, `POST_TEST_VEC_RC=0`, `NVIDIA_MODS=0`, `DMESG_BASE=0`, `DMESG_AFTER=0`, `XID_DELTA=0`, `DMESG_TOTAL_LINES=1777`.
   - Pre-production `8^4` fixed-field parity vs pure-OM-2 FP64 CPU: `GPU_GATE8_PASS`, `P3` GPU `0.4447657957` vs CPU `0.4447657801` (`abs_diff=1.56e-8`), `max_plaq_abs_diff=2.187e-7`, `n_bad_gpu=n_bad_cpu=115`, `b96_mismatch=0`, `bcell_mismatch=0`.
   - `48` chains (`16`/volume = `8 HOT + 8 COLD`), `56,000` configs (`L=8: 32,000`, `L=12: 16,000`, `L=16: 8,000`), `61,696,000` block samples, `max_unit_err=8.35e-7`, `total_gpu_us=468885426`.
-  - `B_b^96` clears $P_1, P_{2,\text{face}}, C_3, C_4$ at $L=16$ (`2.21x`, `4.51x` with `R_face=1.0845`, `8.96x`, `16.7x` below `c = 4573/136080 = 0.033605232`), `91.29%` strictly separated across `61,190` joint face pairs; `B_b^cell` (`216` plaq/cell, even-reflection invariant `bcell_leaks=0`) fails (`P1=1.005c`, `P2_face=5.78c^2`, `R_face=5.717`, `C3=23.4c^3`, `C4=554c^4`).
+  - `B_b^96` clears $P_1, P_{2,\text{face}}, C_3, C_4$ at $L=16$ (`2.21x`, `4.51x` with `R_face=1.0845`, `8.96x`, `16.7x` below `c = 4573/136080 = 0.033605232`), `91.29%` strictly separated at `L=16` (`29,975/32,836`; `91.33%` = `55,884/61,190` pooled across `L=8,12,16`); `B_b^cell` (`216` plaq/cell, even-reflection invariant `bcell_leaks=0`) fails (`P1=1.005c`, `P2_face=5.78c^2`, `R_face=5.717`, `C3=23.4c^3`, `C4=554c^4`).
 - **Part 2 (`CPU_ONLY`, 0% GPU, `1,048` Spark Grace CPU runs, `unit_errs=0`, `viol_errs=0`):**
   - Exact $\beta=0$ 2D Haar Migdal-Weyl quadrature (`q0_N256=0.1395714458`) + Dual-TI (`|z_dual| < 1 sigma`: `0.963`, `0.015`, `0.395`, `0.442` at $\beta=6.0$):
   - `OS-96` `PASS_AT_BETA6` on `L=4,8` (`p_wall=0.020884 / 0.025643 < c`, `beta*=5.888 / 5.941`, `n_uniq=n_ge`, `ridge_max<=0.294`).

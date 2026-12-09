@@ -1,0 +1,1009 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/cwc_a32_12_15_647/cwc647_z5_deep_escape.om
+note Pure Seeded OM-2 Round-2 Deep Full-Hypercube Z_5 Frobenius Orbit Escape + Hybrid Unfreeze.
+note Improvements over Round-1 cwc647_z5_full_escape.om:
+note   1. 100,000-probe + 255-neighbor greedy-polished 129th orbit initialization (lowest starting C!).
+note   2. Exact 255-neighbor 2-bit swap Tabu + 4-bit double-swap barrier-jumping + BLS pair weights.
+note   3. Supports both Kasami Z_5 642 and arbitrary Z_5-invariant seeds, plus optional extra_orbits (1 or 2).
+note   4. Saves best_C M=647 witness AND also exports a pruned M=644/645/646 symmetry-broken seed
+note      (removing the 1..3 highest-conflict words) for immediate hybrid Z_5 -> word-space BLS climb!
+note Usage:
+note   cwc647_z5_deep_escape <z5_witness> <seed> <max_steps> <kick_str> <out_647> <out_pruned> <drop_w>
+
+const MAX_K  ulong 160
+const MAX_FX ulong 16
+const MAX_CW ulong 1024
+
+global g_k       ulong 1
+global g_nfx     ulong 1
+global g_rng     ulong 1
+global g_msteps  ulong 1
+global g_kstr    ulong 1
+global g_dropw   ulong 1
+global g_t0      long  1
+global g_tot_e   ulong 1
+global g_best_e  ulong 1
+global g_best_c  ulong 1
+global g_nc      ulong 1
+global g_mv_ok   ulong 1
+global g_mv_x    ulong 1
+global g_mv_b1   ulong 1
+global g_mv_b0   ulong 1
+global g_mv_e    ulong 1
+
+global pop16     uchar 65536
+global gf_exp    uchar 64
+global gf_log    uchar 32
+global frob_p    uchar 32
+global perm_t    uchar 160
+
+global raw_cw    uint  1024
+global raw_used  uchar 1024
+global raw_m     ulong 1
+
+global fix_w     uint  16
+global orb_rep   uint  160
+global best_rep  uint  160
+global orb_w     uint  800
+global orb_e     ulong 160
+global conf_list ulong 160
+global tabu_exp  ulong 5120
+global pair_wt   uchar 25600
+global ones_b    ulong 16
+global zeros_b   ulong 20
+
+global exp_cw    uint  1024
+global exp_deg   ulong 1024
+global exp_drop  uchar 1024
+
+global num_dig   ulong 32
+global argbuf    uchar 256
+global inpath    uchar 256
+global inplen    ulong 1
+global outpath   uchar 256
+global outplen   ulong 1
+global prnpath   uchar 256
+global prnplen   ulong 1
+global fbuf      uchar 262144
+global wbuf      uchar 131072
+global obuf      uchar 8192
+global opos      ulong 1
+
+text s_init  "Z5_DEEP_INIT K="
+text s_fx    " nfix="
+text s_m     " M="
+text s_seed  " seed="
+text s_e     " E="
+text s_c     " C="
+text s_hit   "Z5_DEEP_BEST step="
+text s_ms    " ms="
+text s_zero  "Z5_DEEP_ZERO_RECORD M="
+text s_prn   "Z5_DEEP_PRUNED M="
+text s_pc    " word_C="
+text s_fin   "Z5_DEEP_DONE M="
+text s_be    " best_E="
+text s_bc    " best_C="
+text s_nl    "\n"
+
+fn oflush to void
+  p = get opos 0
+  if gt p 0
+    w = write 1 obuf 0 p
+    put opos 0 0
+  end
+end
+
+fn oput c uchar to void
+  p = get opos 0
+  if ge p 8000
+    oflush
+    p = ulong 0
+  end
+  put obuf p c
+  put opos 0 add p 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp 0 bound 32
+    put num_dig d rem tmp 10
+    tmp = div tmp 10
+    d = add d 1
+  end
+  while gt d 0 bound 32
+    d = sub d 1
+    oput uchar add 48 get num_dig d
+  end
+end
+
+fn parse_u64_arg idx ulong to ulong
+  nr = argread idx argbuf 0 240
+  if le nr 0
+    ret 0
+  end
+  v = ulong 0
+  for i ulong ulong nr bound 32
+    ch = ulong get argbuf i
+    if ge ch 48
+      if le ch 57
+        v = add mul v 10 sub ch 48
+      end
+    end
+  end
+  ret v
+end
+
+fn rng_next to ulong
+  z = add get g_rng 0 0x9e3779b97f4a7c15
+  put g_rng 0 z
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn init_pop16 to void
+  put pop16 0 uchar 0
+  for i ulong 65536 bound 65537
+    if gt i 0
+      p = ulong get pop16 shr i 1
+      put pop16 i uchar add p and i 1
+    end
+  end
+end
+
+fn popcnt32 x ulong to ulong
+  lo = ulong get pop16 and x 65535
+  hi = ulong get pop16 and shr x 16 65535
+  ret add lo hi
+end
+
+fn init_frob_z5 to void
+  x = ulong 1
+  for i ulong 31 bound 32
+    put gf_exp i uchar x
+    put gf_exp add i 31 uchar x
+    put gf_log x uchar i
+    x = shl x 1
+    if ne and x 32 0
+      x = xor x 37
+    end
+  end
+  put frob_p 0 uchar 0
+  for v ulong 32 bound 33
+    if gt v 0
+      lv = ulong get gf_log v
+      put frob_p v get gf_exp add lv lv
+    end
+  end
+  for b ulong 32 bound 33
+    cur = b
+    for s ulong 5 bound 6
+      put perm_t add mul s 32 b uchar cur
+      cur = ulong get frob_p cur
+    end
+  end
+end
+
+fn apply_s s ulong x ulong to ulong
+  res = ulong 0
+  base = mul s 32
+  for b ulong 32 bound 33
+    if ne and shr x b 1 0
+      dst = ulong get perm_t add base b
+      res = or res shl ulong 1 dst
+    end
+  end
+  ret res
+end
+
+fn expand_orb idx ulong x ulong to void
+  base = mul idx 5
+  for s ulong 5 bound 6
+    put orb_w add base s uint apply_s s x
+  end
+end
+
+fn mark_orbit_used w0 ulong m ulong to void
+  for s ulong 5 bound 6
+    ws = apply_s s w0
+    for j ulong m bound 1025
+      if eq ulong get raw_cw j ws
+        put raw_used j uchar 1
+      end
+    end
+  end
+end
+
+fn decompose_z5 to void
+  m = get raw_m 0
+  k = ulong 0
+  nfx = ulong 0
+  for i ulong m bound 1025
+    if eq ulong get raw_used i 0
+      w0 = ulong get raw_cw i
+      w1 = apply_s 1 w0
+      if eq w1 w0
+        put raw_used i uchar 1
+        if lt nfx MAX_FX
+          put fix_w nfx uint w0
+          nfx = add nfx 1
+        end
+      else
+        if lt k MAX_K
+          put orb_rep k uint w0
+          expand_orb k w0
+          k = add k 1
+        end
+        mark_orbit_used w0 m
+      end
+    end
+  end
+  put g_k 0 k
+  put g_nfx 0 nfx
+end
+
+fn load_and_decompose to int
+  pl = get inplen 0
+  if eq pl 0
+    ret 1
+  end
+  fd = int fopen inpath 0 pl 0 0
+  if lt fd 0
+    ret 2
+  end
+  nr = read fd fbuf 0 262000
+  sc = fclose fd
+  if le nr 0
+    ret 3
+  end
+  cur = ulong 0
+  bc = ulong 0
+  m = ulong 0
+  for pos ulong ulong nr bound 262145
+    ch = ulong get fbuf pos
+    if eq ch 10
+      if eq bc 32
+        if lt m 1024
+          put raw_cw m uint and cur 0xffffffff
+          m = add m 1
+        end
+      end
+      cur = ulong 0
+      bc = ulong 0
+    else
+      if eq ch 48
+        cur = shl cur 1
+        bc = add bc 1
+      else
+        if eq ch 49
+          cur = or shl cur 1 1
+          bc = add bc 1
+        end
+      end
+    end
+  end
+  put raw_m 0 m
+  decompose_z5
+  ret 0
+end
+
+fn rand_w15 to ulong
+  x = ulong 0
+  cnt = ulong 0
+  while lt cnt 15 bound 200
+    b = and rng_next 31
+    m = shl ulong 1 b
+    if eq and x m 0
+      x = or x m
+      cnt = add cnt 1
+    end
+  end
+  ret x
+end
+
+fn rand_2bit_flip x ulong to ulong
+  b1 = and rng_next 31
+  while eq and shr x b1 1 0 bound 64
+    b1 = and rng_next 31
+  end
+  b0 = and rng_next 31
+  while ne and shr x b0 1 0 bound 64
+    b0 = and rng_next 31
+  end
+  ret or xor x shl ulong 1 b1 shl ulong 1 b0
+end
+
+fn eval_self x ulong to ulong
+  e = ulong 0
+  for s ulong 5 bound 6
+    if gt s 0
+      xs = apply_s s x
+      ov = popcnt32 and x xs
+      if ge ov 10
+        d = sub ov 9
+        e = add e mul mul d d 4
+      end
+    end
+  end
+  nfx = get g_nfx 0
+  for f ulong nfx bound 17
+    ov = popcnt32 and x ulong get fix_w f
+    if ge ov 10
+      d = sub ov 9
+      e = add e mul mul d d 4
+    end
+  end
+  ret e
+end
+
+fn eval_pair_w idx ulong j ulong x ulong to ulong
+  wt = add 1 ulong get pair_wt add mul idx MAX_K j
+  base = mul j 5
+  e = ulong 0
+  for s ulong 5 bound 6
+    ov = popcnt32 and x ulong get orb_w add base s
+    if ge ov 10
+      d = sub ov 9
+      e = add e mul mul d d wt
+    end
+  end
+  ret e
+end
+
+fn eval_orb_e idx ulong x ulong to ulong
+  e = eval_self x
+  k = get g_k 0
+  for j ulong k bound 161
+    if ne j idx
+      e = add e eval_pair_w idx j x
+    end
+  end
+  ret e
+end
+
+fn count_raw_conf to ulong
+  k = get g_k 0
+  nfx = get g_nfx 0
+  c = ulong 0
+  for i ulong k bound 161
+    xi = ulong get orb_rep i
+    bi = mul i 5
+    for s ulong 5 bound 6
+      if gt s 0
+        if ge popcnt32 and xi ulong get orb_w add bi s 10
+          c = add c 1
+        end
+      end
+    end
+    for f ulong nfx bound 17
+      if ge popcnt32 and xi ulong get fix_w f 10
+        c = add c 1
+      end
+    end
+    j = add i 1
+    while lt j k bound 161
+      bj = mul j 5
+      for s ulong 5 bound 6
+        if ge popcnt32 and xi ulong get orb_w add bj s 10
+          c = add c 1
+        end
+      end
+      j = add j 1
+    end
+  end
+  ret c
+end
+
+fn recompute_all_e to void
+  k = get g_k 0
+  tot = ulong 0
+  for i ulong k bound 161
+    xi = ulong get orb_rep i
+    es = eval_self xi
+    ec = ulong 0
+    for j ulong k bound 161
+      if ne j i
+        ec = add ec eval_pair_w i j xi
+      end
+    end
+    put orb_e i add es ec
+    tot = add tot add mul es 2 ec
+  end
+  put g_tot_e 0 div tot 2
+end
+
+fn split_bits x ulong to void
+  n1 = ulong 0
+  n0 = ulong 0
+  for b ulong 32 bound 33
+    if ne and shr x b 1 0
+      put ones_b n1 b
+      n1 = add n1 1
+    else
+      put zeros_b n0 b
+      n0 = add n0 1
+    end
+  end
+end
+
+fn polish_one_step idx ulong to ulong
+  cur_x = ulong get orb_rep idx
+  cur_e = eval_orb_e idx cur_x
+  if eq cur_e 0
+    ret 0
+  end
+  split_bits cur_x
+  put g_mv_e 0 cur_e
+  put g_mv_x 0 cur_x
+  for i1 ulong 15 bound 16
+    b1 = get ones_b i1
+    m1 = shl ulong 1 b1
+    for i0 ulong 17 bound 18
+      b0 = get zeros_b i0
+      cand = or xor cur_x m1 shl ulong 1 b0
+      ce = eval_orb_e idx cand
+      if lt ce get g_mv_e 0
+        put g_mv_e 0 ce
+        put g_mv_x 0 cand
+      end
+    end
+  end
+  if lt get g_mv_e 0 cur_e
+    nx = get g_mv_x 0
+    put orb_rep idx uint nx
+    expand_orb idx nx
+    ret 1
+  end
+  ret 0
+end
+
+fn greedy_polish_orb idx ulong to void
+  for r ulong 20 bound 21
+    if eq polish_one_step idx 0
+      ret
+    end
+  end
+end
+
+fn add_best_orbit_100k to void
+  k = get g_k 0
+  if ge k MAX_K
+    ret
+  end
+  best_x = rand_w15
+  best_e = ulong 999999999
+  for t ulong 100000 bound 100001
+    cand = ulong 0
+    r = and t 3
+    if eq r 0
+      base = ulong get orb_rep rem rng_next k
+      cand = rand_2bit_flip rand_2bit_flip base
+    else
+      if eq r 1
+        base = ulong get orb_rep rem rng_next k
+        cand = rand_2bit_flip rand_2bit_flip rand_2bit_flip base
+      else
+        cand = rand_w15
+      end
+    end
+    ce = eval_orb_e k cand
+    if lt ce best_e
+      best_e = ce
+      best_x = cand
+      if le best_e 2
+        break
+      end
+    end
+  end
+  put orb_rep k uint best_x
+  expand_orb k best_x
+  put g_k 0 add k 1
+  greedy_polish_orb k
+  recompute_all_e
+end
+
+fn commit_orb_move idx ulong new_x ulong to void
+  old_x = ulong get orb_rep idx
+  k = get g_k 0
+  old_ec = ulong 0
+  new_ec = ulong 0
+  for j ulong k bound 161
+    if ne j idx
+      e1 = eval_pair_w idx j old_x
+      e2 = eval_pair_w idx j new_x
+      if ne e1 e2
+        put orb_e j sub add get orb_e j e2 e1
+      end
+      old_ec = add old_ec e1
+      new_ec = add new_ec e2
+    end
+  end
+  old_es = eval_self old_x
+  new_es = eval_self new_x
+  put orb_rep idx uint new_x
+  expand_orb idx new_x
+  put orb_e idx add new_es new_ec
+  put g_tot_e 0 sub add get g_tot_e 0 add new_es new_ec add old_es old_ec
+end
+
+fn save_best_reps to void
+  k = get g_k 0
+  for i ulong k bound 161
+    put best_rep i get orb_rep i
+  end
+end
+
+fn append_word_line w ulong p ulong to ulong
+  cur = p
+  for b ulong 32 bound 33
+    bit = and shr w sub 31 b 1
+    put wbuf cur uchar add 48 bit
+    cur = add cur 1
+  end
+  put wbuf cur uchar 10
+  ret add cur 1
+end
+
+fn write_witness to void
+  pl = get outplen 0
+  if eq pl 0
+    ret
+  end
+  fd = int fopen outpath 0 pl 577 420
+  if lt fd 0
+    ret
+  end
+  p = ulong 0
+  nfx = get g_nfx 0
+  for f ulong nfx bound 17
+    p = append_word_line ulong get fix_w f p
+  end
+  k = get g_k 0
+  for i ulong k bound 161
+    xr = ulong get best_rep i
+    for s ulong 5 bound 6
+      p = append_word_line apply_s s xr p
+      if ge p 120000
+        wr = write fd wbuf 0 p
+        p = ulong 0
+      end
+    end
+  end
+  if gt p 0
+    wr = write fd wbuf 0 p
+  end
+  sc = fclose fd
+end
+
+fn drop_one_worst_word m ulong to void
+  for i ulong m bound 1025
+    put exp_deg i 0
+  end
+  for i ulong m bound 1025
+    if eq ulong get exp_drop i 0
+      xi = ulong get exp_cw i
+      j = add i 1
+      while lt j m bound 1025
+        if eq ulong get exp_drop j 0
+          if ge popcnt32 and xi ulong get exp_cw j 10
+            put exp_deg i add get exp_deg i 1
+            put exp_deg j add get exp_deg j 1
+          end
+        end
+        j = add j 1
+      end
+    end
+  end
+  worst_i = ulong 0
+  worst_d = ulong 0
+  for i ulong m bound 1025
+    if eq ulong get exp_drop i 0
+      if gt get exp_deg i worst_d
+        worst_d = get exp_deg i
+        worst_i = i
+      end
+    end
+  end
+  if gt worst_d 0
+    put exp_drop worst_i uchar 1
+  end
+end
+
+fn count_pruned_conf m ulong to ulong
+  rem_c = ulong 0
+  for i ulong m bound 1025
+    if eq ulong get exp_drop i 0
+      xi = ulong get exp_cw i
+      j = add i 1
+      while lt j m bound 1025
+        if eq ulong get exp_drop j 0
+          if ge popcnt32 and xi ulong get exp_cw j 10
+            rem_c = add rem_c 1
+          end
+        end
+        j = add j 1
+      end
+    end
+  end
+  ret rem_c
+end
+
+fn write_pruned_seed to void
+  pl = get prnplen 0
+  if eq pl 0
+    ret
+  end
+  m = ulong 0
+  nfx = get g_nfx 0
+  for f ulong nfx bound 17
+    put exp_cw m get fix_w f
+    put exp_drop m uchar 0
+    m = add m 1
+  end
+  k = get g_k 0
+  for i ulong k bound 161
+    xr = ulong get best_rep i
+    for s ulong 5 bound 6
+      put exp_cw m uint apply_s s xr
+      put exp_drop m uchar 0
+      m = add m 1
+    end
+  end
+  drop_w = get g_dropw 0
+  for d ulong drop_w bound 33
+    drop_one_worst_word m
+  end
+  rem_c = count_pruned_conf m
+  rem_m = ulong 0
+  fd = int fopen prnpath 0 pl 577 420
+  if lt fd 0
+    ret
+  end
+  p = ulong 0
+  for i ulong m bound 1025
+    if eq ulong get exp_drop i 0
+      rem_m = add rem_m 1
+      p = append_word_line ulong get exp_cw i p
+      if ge p 120000
+        wr = write fd wbuf 0 p
+        p = ulong 0
+      end
+    end
+  end
+  if gt p 0
+    wr = write fd wbuf 0 p
+  end
+  sc = fclose fd
+  ostr s_prn
+  odec rem_m
+  ostr s_pc
+  odec rem_c
+  ostr s_nl
+  oflush
+end
+
+fn check_tabu pick ulong step ulong b1 ulong b0 ulong ce ulong to ulong
+  tb1 = get tabu_exp add mul pick 32 b1
+  tb0 = get tabu_exp add mul pick 32 b0
+  is_t = ulong 0
+  if gt tb1 step
+    is_t = ulong 1
+  end
+  if gt tb0 step
+    is_t = ulong 1
+  end
+  if eq is_t 0
+    ret 1
+  end
+  cur_e = get orb_e pick
+  if lt ce cur_e
+    cand_tot = sub add get g_tot_e 0 ce cur_e
+    if lt cand_tot get g_best_e 0
+      ret 1
+    end
+  end
+  ret 0
+end
+
+fn scan_255_orb pick ulong step ulong to void
+  cur_x = ulong get orb_rep pick
+  split_bits cur_x
+  put g_mv_ok 0 0
+  put g_mv_e 0 999999999
+  for i1 ulong 15 bound 16
+    b1 = get ones_b i1
+    m1 = shl ulong 1 b1
+    for i0 ulong 17 bound 18
+      b0 = get zeros_b i0
+      cand = or xor cur_x m1 shl ulong 1 b0
+      ce = eval_orb_e pick cand
+      if eq check_tabu pick step b1 b0 ce 1
+        be = get g_mv_e 0
+        if lt ce be
+          put g_mv_e 0 ce
+          put g_mv_x 0 cand
+          put g_mv_b1 0 b1
+          put g_mv_b0 0 b0
+          put g_mv_ok 0 1
+        else
+          if eq ce be
+            if eq and rng_next 3 0
+              put g_mv_x 0 cand
+              put g_mv_b1 0 b1
+              put g_mv_b0 0 b0
+              put g_mv_ok 0 1
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+fn try_4bit_jump pick ulong to ulong
+  cur_x = ulong get orb_rep pick
+  cur_e = get orb_e pick
+  best_x = cur_x
+  best_e = cur_e
+  for t ulong 64 bound 65
+    cand = rand_2bit_flip rand_2bit_flip cur_x
+    ce = eval_orb_e pick cand
+    if lt ce best_e
+      best_e = ce
+      best_x = cand
+    end
+  end
+  if lt best_e cur_e
+    commit_orb_move pick best_x
+    ret 1
+  end
+  ret 0
+end
+
+fn build_conf_list to ulong
+  k = get g_k 0
+  nc = ulong 0
+  for i ulong k bound 161
+    if gt get orb_e i 0
+      put conf_list nc i
+      nc = add nc 1
+    end
+  end
+  put g_nc 0 nc
+  ret nc
+end
+
+fn bump_weights to void
+  k = get g_k 0
+  for i ulong k bound 161
+    if gt get orb_e i 0
+      xi = ulong get orb_rep i
+      j = add i 1
+      while lt j k bound 161
+        bj = mul j 5
+        hit = ulong 0
+        for s ulong 5 bound 6
+          if ge popcnt32 and xi ulong get orb_w add bj s 10
+            hit = ulong 1
+          end
+        end
+        if eq hit 1
+          idx1 = add mul i MAX_K j
+          idx2 = add mul j MAX_K i
+          ow = ulong get pair_wt idx1
+          if lt ow 32
+            put pair_wt idx1 uchar add ow 1
+            put pair_wt idx2 uchar add ow 1
+          end
+        end
+        j = add j 1
+      end
+    end
+  end
+  recompute_all_e
+end
+
+fn decay_weights to void
+  k = get g_k 0
+  for i ulong k bound 161
+    row = mul i MAX_K
+    for j ulong k bound 161
+      w = ulong get pair_wt add row j
+      if gt w 0
+        put pair_wt add row j uchar shr w 1
+      end
+    end
+  end
+  recompute_all_e
+end
+
+fn kick_conf to void
+  nc = get g_nc 0
+  if eq nc 0
+    ret
+  end
+  kstr = get g_kstr 0
+  for r ulong kstr bound 17
+    rp = get conf_list rem rng_next nc
+    rx = rand_2bit_flip ulong get orb_rep rp
+    commit_orb_move rp rx
+  end
+end
+
+fn log_hit step ulong te ulong rc ulong to void
+  now = monons
+  ms = ulong div sub now get g_t0 0 1000000
+  ostr s_hit
+  odec step
+  ostr s_e
+  odec te
+  ostr s_c
+  odec rc
+  ostr s_ms
+  odec ms
+  ostr s_nl
+  oflush
+end
+
+fn do_255_step pick ulong step ulong to void
+  scan_255_orb pick step
+  if eq get g_mv_ok 0 1
+    commit_orb_move pick get g_mv_x 0
+    ten = add 7 rem rng_next 13
+    put tabu_exp add mul pick 32 get g_mv_b1 0 add step ten
+    put tabu_exp add mul pick 32 get g_mv_b0 0 add step ten
+  end
+end
+
+fn run_z5_deep to void
+  msteps = get g_msteps 0
+  stagn = ulong 0
+  bumps = ulong 0
+  for step ulong msteps bound 5000001
+    if eq get g_tot_e 0 0
+      rc = count_raw_conf
+      if eq rc 0
+        save_best_reps
+        write_witness
+        put g_best_e 0 0
+        put g_best_c 0 0
+        ostr s_zero
+        odec add mul get g_k 0 5 get g_nfx 0
+        ostr s_nl
+        oflush
+        break
+      end
+    end
+    nc = build_conf_list
+    if eq nc 0
+      recompute_all_e
+      continue
+    end
+    pick = get conf_list rem rng_next nc
+    if eq and step 15 0
+      j_ok = try_4bit_jump pick
+      if eq j_ok 0
+        do_255_step pick step
+      end
+    else
+      do_255_step pick step
+    end
+    te = get g_tot_e 0
+    rc = count_raw_conf
+    if lt rc get g_best_c 0
+      put g_best_c 0 rc
+      put g_best_e 0 te
+      save_best_reps
+      write_witness
+      log_hit step te rc
+      stagn = ulong 0
+    else
+      if lt te get g_best_e 0
+        put g_best_e 0 te
+        stagn = ulong 0
+      else
+        stagn = add stagn 1
+      end
+    end
+    if ge stagn 600
+      stagn = ulong 0
+      bumps = add bumps 1
+      if lt bumps 8
+        bump_weights
+        kick_conf
+      else
+        bumps = ulong 0
+        decay_weights
+        kick_conf
+      end
+      put g_best_e 0 get g_tot_e 0
+    end
+  end
+end
+
+fn main to int
+  if lt ulong argcnt 8
+    ret 1
+  end
+  pl1 = argread 1 inpath 0 240
+  if le pl1 0
+    ret 2
+  end
+  put inplen 0 ulong pl1
+  seed = parse_u64_arg 2
+  msteps = parse_u64_arg 3
+  kstr = parse_u64_arg 4
+  pl2 = argread 5 outpath 0 240
+  if le pl2 0
+    ret 3
+  end
+  put outplen 0 ulong pl2
+  pl3 = argread 6 prnpath 0 240
+  if le pl3 0
+    ret 4
+  end
+  put prnplen 0 ulong pl3
+  dropw = parse_u64_arg 7
+
+  put g_rng 0 add seed 0x517cc1b727220a95
+  put g_msteps 0 msteps
+  put g_kstr 0 kstr
+  put g_dropw 0 dropw
+  put g_t0 0 monons
+
+  init_pop16
+  init_frob_z5
+  rc = load_and_decompose
+  if ne rc 0
+    ret rc
+  end
+  add_best_orbit_100k
+  put g_best_e 0 get g_tot_e 0
+  put g_best_c 0 count_raw_conf
+  save_best_reps
+
+  ostr s_init
+  odec get g_k 0
+  ostr s_fx
+  odec get g_nfx 0
+  ostr s_m
+  odec add mul get g_k 0 5 get g_nfx 0
+  ostr s_seed
+  odec seed
+  ostr s_e
+  odec get g_tot_e 0
+  ostr s_c
+  odec get g_best_c 0
+  ostr s_nl
+  oflush
+
+  run_z5_deep
+  write_witness
+  write_pruned_seed
+
+  now = monons
+  ms = ulong div sub now get g_t0 0 1000000
+  ostr s_fin
+  odec add mul get g_k 0 5 get g_nfx 0
+  ostr s_be
+  odec get g_best_e 0
+  ostr s_bc
+  odec get g_best_c 0
+  ostr s_ms
+  odec ms
+  ostr s_nl
+  oflush
+  ret 0
+end

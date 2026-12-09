@@ -1,0 +1,1899 @@
+om2
+note =========================================================================
+note Pure Seeded OM-2 Analyzer for All-Block OS-96 & OS-CELL Dual-TI
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note
+note Computes:
+note   1. Beta-TI free energy F_L(beta) = (1/M) ln(Z_constr/Z_free) with exact
+note      M = (L/2)^4 = L^4 / 16 normalization, Haar beta=0 baseline, and
+note      both quadratic-panel and trapezoidal quadrature + exact quadratic SEs.
+note   2. Start-state ergodicity z-scores across UNCON (HOT vs COLD) and
+note      CON_HARD (init=0 CONSTRAINED_START vs init=1 RANDOM_FEAS vs
+note      init=2 ORDERED_SHARED), explicitly separating beta <= 6.5 vs >= 7.0.
+note   3. Direct lambda-wall TI at beta=6.0 (L=4, 8) and beta=8.5 (L=4),
+note      both COLD (0 -> lam_max) and CON (lam_max -> 0) hysteresis, exact
+note      (1/M) ln P_feas(lam_max) tail at lam_max=2000 & 3000, and dual-TI z.
+note   4. Boundary/ridge localization diagnostics and Paper #573 cutoff
+note      c = 4573/136080 = 0.033605232 crossings beta*.
+note =========================================================================
+
+const MAX_IN  ulong 1048576
+const NBETA   ulong 33
+const NLAM    ulong 37
+const NWALL   ulong 8
+const SZ_B    ulong 640
+const SZ_W    ulong 640
+const SZ_WORK ulong 40
+const SZ_FRES ulong 132
+
+global gIn       uchar 1048576
+global gInLen    ulong 1
+global obuf      uchar 32768
+global olen      ulong 1
+global gBM       ulong 33
+global gLM       ulong 37
+
+global gPRes     f64 4
+global gPInt     ulong 4
+
+note Beta-TI tables: slot = (((li*3 + geom)*3 + init)*33 + k)
+global gBCnt     ulong 640
+global gBSumW    f64 640
+global gBVal     f64 640
+global gBSe      f64 640
+global gBMaxD    f64 640
+global gBNge     f64 640
+global gBNun     f64 640
+global gBBm      f64 640
+global gBRm      f64 640
+global gBBa      f64 640
+global gBP1_96   f64 640
+global gBP1_96E  f64 640
+global gBP1_Cl   f64 640
+global gBP1_ClE  f64 640
+global gBAcc     f64 640
+global gBRho     f64 640
+
+note Wall-TI tables: slot = ((wi*2 + mode)*37 + k)
+global gWCnt     ulong 640
+global gWSumW    f64 640
+global gWV       f64 640
+global gWVe      f64 640
+global gWPf      f64 640
+global gWPc      f64 640
+global gWUn      f64 640
+global gWBm      f64 640
+global gWRm      f64 640
+global gWBa      f64 640
+global gWNm      f64 640
+global gWSm      f64 640
+
+note Beta-0 Haar baseline
+global gF0Ind    f64 4
+global gF0Got    ulong 4
+
+note Integrity counters: [0]=lines, [1]=unit_errs, [2]=viol_errs, [3]=norm_errs
+global gInteg    ulong 8
+
+note Quadrature & F_beta result cache
+global gWX       f64 40
+global gWY       f64 40
+global gWSe      f64 40
+global gWTrap    f64 40
+global gWQuad    f64 40
+global gWTErr    f64 40
+global gWQErr    f64 40
+global gWwt      f64 40
+global gWCurveA  f64 40
+global gWCurveB  f64 40
+global gFRes     f64 132
+global gFResE    f64 132
+global gFResI0   f64 132
+global gFResI1   f64 132
+global gFResI2   f64 132
+
+note Text constants
+text tHdr     "=== SU3_OSBLOCK_ANALYZE (PURE OM-2, ALL-BLOCK DUAL-TI VERIFIER) ===\n"
+text tStOk    "ANALYZE_SELF_TEST PASS\n"
+text tStFail  "ANALYZE_SELF_TEST FAIL\n"
+text tPreMode "MODE="
+text tPreB0   "BETA0_HAAR_INDEP:"
+text tKUncon  "UNCON"
+text tKConH   "CON_HARD"
+text tKWall   "WALL_TI"
+text tGFree   "geom=FREE"
+text tG96     "geom=OS96"
+text tGCell   "geom=OSCELL"
+text tKL      " L="
+text tKM      " M="
+text tKBeta   " beta="
+text tKLam    " lam="
+text tKInit   " init="
+text tKNmeas  " nMeas="
+text tKMaxD   " mean_maxD="
+text tKSM     " s_M="
+text tKNge    " n_ge="
+text tKNun    " n_uniq="
+text tKBm     " bdry_max="
+text tKRm     " ridge_max="
+text tKBa     " bdry_any="
+text tKP1_96  " P1_96="
+text tKP1_Cl  " P1_cell="
+text tKWallV  " wall_V="
+text tKPfeas  " P_feas="
+text tKPcell  " P_cell="
+text tKRho    " rho1="
+text tKAcc    " acc="
+text tKUerr   " unit_err="
+text tKViol   " viol="
+text tKF096   " F0_indep_96="
+text tKF0Cl   " F0_indep_cell="
+text tPlusMinus " +/-"
+text tMinus   "-"
+text tDot     "."
+text tNl      "\n"
+
+text tSecInt  "\n--- INTEGRITY & NORMALIZATION CHECK ---\n"
+text tIntFmt1 "INTEGRITY lines="
+text tIntFmt2 " unit_errs="
+text tIntFmt3 " viol_errs="
+text tIntFmt4 " norm_errs="
+text tIntFmt5 " F0_96="
+text tIntFmt6 " F0_cell="
+text tSecB0   "\n--- SECTION 1: TARGET & HAAR BASELINE ---\n"
+text tTgtFmt  "PAPER573_TARGET c="
+text tTgtF    " F_tgt="
+text tSecErg  "\n--- SECTION 2: START-STATE ERGODICITY (UNCON & CON_HARD) ---\n"
+text tErgU    "ERG_UNCON L="
+text tErgC    "ERG_CON_ROW L="
+text tErgSum  "ERG_CON_SUMMARY L="
+text tGeom96  " OS96"
+text tGeomCl  " OSCELL"
+text tMaxZ65  " max_z01_le6.5="
+text tMaxZHi  " max_z01_gt6.5="
+text tMaxZ02  " max_z02_gt6.5="
+text tMaxZAll " max_z_all="
+text tKStat   " status="
+text tSErg    "ERGODIC"
+text tSMeta   "HIGH_BETA_METASTABILITY"
+text tKSm0    " s0="
+text tKSm1    " s1="
+text tKSm2    " s2="
+text tKZ01    " z01="
+text tKZ02    " z02="
+
+text tSecBTI  "\n--- SECTION 3: BETA-TI CURVES (M = L^4 / 16 NORMALIZATION) ---\n"
+text tBTIHdr  "BETA_TI_CURVE L="
+text tBTIRow  "BETA_TI L="
+text tKdS     " dS_M="
+text tKFq     " F_quad="
+text tKFt     " F_trap="
+text tKPq     " p_L="
+text tKPC     " p/c="
+text tKFi0    " F_init0="
+text tKFi1    " F_init1="
+text tKFi2    " F_init2="
+
+text tSecWTI  "\n--- SECTION 4: LAMBDA-WALL TI (PATH 1) ---\n"
+text tWTIRow  "WALL_TI_ROW L="
+text tWTISum  "WALL_TI_SUM L="
+text tKVc     " V_cold="
+text tKVh     " V_con="
+text tKZh     " z_hyst="
+text tKF2000  " F_2000="
+text tKF3000  " F_3000="
+text tKFc     " F_cold="
+text tKFcon   " F_con="
+text tKHyst3k " hyst_z="
+text tKPw     " p_wall="
+
+text tSecDual "\n--- SECTION 5: DUAL-TI CROSS-CHECK (WALL vs BETA-TI) ---\n"
+text tDualRow "DUAL_TI L="
+text tKFw     " F_wall="
+text tKFb     " F_beta="
+text tKDiff   " diff="
+text tKZdual  " z_dual="
+
+text tSecLoc  "\n--- SECTION 6: BETA=6.0 LOCALIZATION & CUTOFF COMPARISON ---\n"
+text tLocRow  "DIAG_B6 L="
+text tKP1     " P1_uncon="
+text tKpl     " p_L_con="
+text tKbmax   " bdry_max="
+text tKrmax   " ridge_max="
+text tKbany   " bdry_any="
+
+text tSecCr   "\n--- SECTION 7: CROSSINGS BETA* AGAINST c = 4573/136080 ---\n"
+text tCrRow   "CROSSING L="
+text tKBstar  " beta_star="
+text tKNoCr   " NO_CROSSING_IN_0_8.5 p_at_8.5="
+text tKVer    " verdict="
+text tVPass   "PASS_AT_BETA6"
+text tVObs    "OBSTRUCTED_AT_BETA6"
+
+text tSyn1    "BAD_IGNORED_LINE beta=6.000000000\n"
+text tSyn2    "MODE=UNCON geom=FREE L=4 M=16 beta=6.000000000 lam=0.000000000 init=0 seed=1 nMeas=100 plaq_D=0.400000000 +/-0.001000000 s_M=38.500000000 +/-0.050000000 P1_96=0.012000000 +/-0.001000000 P1_cell=0.025000000 +/-0.002000000 rho1=0.0 acc=1.0 or_acc=1.0 eps=0.0 min_blk_maxD=9.0 unit_err=0.0 viol=0 us=1\n"
+text tSyn3    "OSBLOCK_RUN_DONE status=OK\n"
+
+note =========================================================================
+note Output & Math Primitives (each <= 8 locals)
+note =========================================================================
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 32752
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn pStr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn pU64 x ulong to void
+  b = new uchar 24 0
+  pos = ulong 24
+  v = x
+  while true bound 24
+    pos = sub pos 1
+    put b pos uchar add 48 rem v 10
+    v = div v 10
+    if eq v 0
+      break
+    end
+  end
+  while lt pos 24 bound 24
+    oput get b pos
+    pos = add pos 1
+  end
+end
+
+fn pF64_9 v f64 to void
+  buf = new uchar 9 48
+  x = v
+  if lt x 0.0f64
+    pStr tMinus
+    x = sub 0.0f64 x
+  end
+  ip = ulong x
+  frac = sub x f64 ip
+  sc = ulong add mul frac 1000000000.0f64 0.5f64
+  if ge sc 1000000000
+    ip = add ip 1
+    sc = sub sc 1000000000
+  end
+  pU64 ip
+  pStr tDot
+  p = ulong 9
+  f = sc
+  while gt p 0 bound 10
+    p = sub p 1
+    put buf p uchar add 48 rem f 10
+    f = div f 10
+  end
+  for i ulong 9
+    oput get buf i
+  end
+end
+
+fn pValSe v f64 se f64 to void
+  pF64_9 v
+  pStr tPlusMinus
+  pF64_9 se
+end
+
+fn pGeomTag geom ulong to void
+  if eq geom 1
+    pStr tGeom96
+  else
+    pStr tGeomCl
+  end
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret sub 0.0f64 x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  ret fsqrt x
+end
+
+fn fExp x f64 to f64
+  if lt x neg 700.0f64
+    ret 0.0f64
+  end
+  if gt x 700.0f64
+    ret 1.0e300f64
+  end
+  ln2 = bitcast f64 ulong 0x3fe62e42fefa39ef
+  invLn2 = bitcast f64 ulong 0x3ff71547652b82fe
+  kf = mul x invLn2
+  k = long 0
+  if ge kf 0.0f64
+    k = long add kf 0.5f64
+  else
+    k = long sub kf 0.5f64
+  end
+  r = sub x mul f64 k ln2
+  s = f64 1.0f64
+  t = f64 1.0f64
+  for i ulong 15
+    t = div mul t r f64 add i 1
+    s = add s t
+  end
+  ret mul s bitcast f64 shl ulong add k long 1023 52
+end
+
+fn fLnSeries m f64 to f64
+  y = div sub m 1.0f64 add m 1.0f64
+  y2 = mul y y
+  s = y
+  p = y
+  for i ulong 14
+    p = mul p y2
+    s = add s div p f64 add mul add i 1 2 1
+  end
+  ret mul 2.0f64 s
+end
+
+fn fLn x f64 to f64
+  if le x 0.0f64
+    ret neg 1.0e30f64
+  end
+  bits = bitcast ulong x
+  e = sub long shr bits 52 long 1023
+  m = bitcast f64 or and bits ulong 0x000fffffffffffff ulong 0x3ff0000000000000
+  if gt m 1.4142135623730951f64
+    m = mul m 0.5f64
+    e = add e long 1
+  end
+  ln2 = bitcast f64 ulong 0x3fe62e42fefa39ef
+  ret add fLnSeries m mul f64 e ln2
+end
+
+note =========================================================================
+note Grid & Slot Helpers
+note =========================================================================
+fn initBetaGrid to void
+  put gBM 0  0
+  put gBM 1  500
+  put gBM 2  1000
+  put gBM 3  1500
+  put gBM 4  2000
+  put gBM 5  2500
+  put gBM 6  3000
+  put gBM 7  3500
+  put gBM 8  4000
+  put gBM 9  4250
+  put gBM 10 4500
+  put gBM 11 4750
+  put gBM 12 5000
+  put gBM 13 5125
+  put gBM 14 5250
+  put gBM 15 5375
+  put gBM 16 5500
+  put gBM 17 5625
+  put gBM 18 5750
+  put gBM 19 5875
+  put gBM 20 6000
+  put gBM 21 6125
+  put gBM 22 6250
+  put gBM 23 6375
+  put gBM 24 6500
+  put gBM 25 6750
+  put gBM 26 7000
+  put gBM 27 7250
+  put gBM 28 7500
+  put gBM 29 7750
+  put gBM 30 8000
+  put gBM 31 8250
+  put gBM 32 8500
+end
+
+fn initLamGrid to void
+  put gLM 0  0
+  put gLM 1  250
+  put gLM 2  500
+  put gLM 3  750
+  put gLM 4  1000
+  put gLM 5  1500
+  put gLM 6  2000
+  put gLM 7  2500
+  put gLM 8  3000
+  put gLM 9  4000
+  put gLM 10 5000
+  put gLM 11 6000
+  put gLM 12 7000
+  put gLM 13 9000
+  put gLM 14 11000
+  put gLM 15 13000
+  put gLM 16 15000
+  put gLM 17 20000
+  put gLM 18 25000
+  put gLM 19 32500
+  put gLM 20 40000
+  put gLM 21 55000
+  put gLM 22 70000
+  put gLM 23 85000
+  put gLM 24 100000
+  put gLM 25 150000
+  put gLM 26 200000
+  put gLM 27 250000
+  put gLM 28 300000
+  put gLM 29 500000
+  put gLM 30 700000
+  put gLM 31 1000000
+  put gLM 32 1300000
+  put gLM 33 1650000
+  put gLM 34 2000000
+  put gLM 35 2500000
+  put gLM 36 3000000
+end
+
+fn resetAllState to void
+  for i ulong SZ_B
+    put gBCnt i 0
+    put gBSumW i 0.0f64
+    put gBVal i 0.0f64
+    put gBSe i 0.0f64
+    put gBMaxD i 0.0f64
+    put gBNge i 0.0f64
+    put gBNun i 0.0f64
+    put gBBm i 0.0f64
+    put gBRm i 0.0f64
+    put gBBa i 0.0f64
+    put gBP1_96 i 0.0f64
+    put gBP1_96E i 0.0f64
+    put gBP1_Cl i 0.0f64
+    put gBP1_ClE i 0.0f64
+    put gBAcc i 0.0f64
+    put gBRho i 0.0f64
+  end
+  for i ulong SZ_W
+    put gWCnt i 0
+    put gWSumW i 0.0f64
+    put gWV i 0.0f64
+    put gWVe i 0.0f64
+    put gWPf i 0.0f64
+    put gWPc i 0.0f64
+    put gWUn i 0.0f64
+    put gWBm i 0.0f64
+    put gWRm i 0.0f64
+    put gWBa i 0.0f64
+    put gWNm i 0.0f64
+    put gWSm i 0.0f64
+  end
+  put gF0Ind 0 neg 0.0000005403f64
+  put gF0Ind 1 0.0f64
+  put gF0Got 0 0
+  put gF0Got 1 0
+  for i ulong 8
+    put gInteg i 0
+  end
+  for i ulong SZ_FRES
+    put gFRes i 0.0f64
+    put gFResE i 0.0f64
+    put gFResI0 i 0.0f64
+    put gFResI1 i 0.0f64
+    put gFResI2 i 0.0f64
+  end
+end
+
+fn lToIdx L ulong to ulong
+  if eq L 4
+    ret 0
+  end
+  if eq L 8
+    ret 1
+  end
+  ret 99
+end
+
+fn idxToL li ulong to ulong
+  if eq li 0
+    ret 4
+  end
+  ret 8
+end
+
+fn idxToM li ulong to ulong
+  if eq li 0
+    ret 16
+  end
+  ret 256
+end
+
+fn findBetaIdx b f64 to ulong
+  bm = ulong add mul b 1000.0f64 0.5f64
+  for k ulong NBETA
+    if eq get gBM k bm
+      ret k
+    end
+  end
+  ret 99
+end
+
+fn findLamIdx lam f64 to ulong
+  lm = ulong add mul lam 1000.0f64 0.5f64
+  for k ulong NLAM
+    if eq get gLM k lm
+      ret k
+    end
+  end
+  ret 99
+end
+
+fn bSlot li ulong geom ulong init ulong k ulong to ulong
+  ret add mul add mul add mul li 3 geom 3 init NBETA k
+end
+
+fn wSlot wi ulong mode ulong k ulong to ulong
+  ret add mul add mul wi 2 mode NLAM k
+end
+
+fn wallIdx li ulong geom ulong btag ulong to ulong
+  ret add mul add mul btag 2 li 2 sub geom 1
+end
+
+note =========================================================================
+note Stdin Reader & Exact Token Parsing (each <= 8 locals)
+note =========================================================================
+fn readAllStdin to void
+  off = ulong 0
+  while lt off MAX_IN bound 4096
+    remN = sub MAX_IN off
+    if gt remN 16384
+      remN = ulong 16384
+    end
+    k = read 0 gIn off remN
+    if le k 0
+      break
+    end
+    off = add off ulong k
+  end
+  put gInLen 0 off
+end
+
+fn matchAt pos ulong lend ulong pat view uchar * to bool
+  plen = len pat
+  if gt add pos plen lend
+    ret false
+  end
+  for i ulong plen bound 64
+    if ne get gIn add pos i get pat i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn findAfter ls ulong lend ulong pat view uchar * to ulong
+  plen = len pat
+  if gt add ls plen lend
+    ret MAX_IN
+  end
+  lim = sub lend plen
+  p = ls
+  while le p lim bound 1024
+    if matchAt p lend pat
+      ret add p plen
+    end
+    p = add p 1
+  end
+  ret MAX_IN
+end
+
+fn parseIntPart pos ulong lend ulong to ulong
+  p = pos
+  ip = f64 0.0f64
+  while lt p lend bound 32
+    c = get gIn p
+    if ge c 48
+      if le c 57
+        ip = add mul ip 10.0f64 f64 sub c 48
+        p = add p 1
+      else
+        break
+      end
+    else
+      break
+    end
+  end
+  put gPRes 2 ip
+  ret p
+end
+
+fn parseF64Range pos ulong lend ulong to ulong
+  p = pos
+  negS = ulong 0
+  if lt p lend
+    if eq get gIn p 45
+      negS = ulong 1
+      p = add p 1
+    else
+      if eq get gIn p 43
+        p = add p 1
+      end
+    end
+  end
+  p = parseIntPart p lend
+  fp = f64 0.0f64
+  sc = f64 1.0f64
+  if lt p lend
+    if eq get gIn p 46
+      p = add p 1
+      while lt p lend bound 32
+        c2 = get gIn p
+        if ge c2 48
+          if le c2 57
+            sc = mul sc 0.1f64
+            fp = add fp mul f64 sub c2 48 sc
+            p = add p 1
+          else
+            break
+          end
+        else
+          break
+        end
+      end
+    end
+  end
+  v = add get gPRes 2 fp
+  if eq negS 1
+    v = neg v
+  end
+  put gPRes 0 v
+  put gPInt 0 p
+  ret p
+end
+
+fn parseKeyF64 ls ulong lend ulong pat view uchar * to bool
+  p = findAfter ls lend pat
+  if ge p lend
+    ret false
+  end
+  dummy = parseF64Range p lend
+  ret true
+end
+
+fn parseKeyValSe ls ulong lend ulong pat view uchar * to bool
+  p = findAfter ls lend pat
+  if ge p lend
+    ret false
+  end
+  p2 = parseF64Range p lend
+  v = get gPRes 0
+  se = f64 0.0f64
+  if matchAt p2 lend tPlusMinus
+    p3 = parseF64Range add p2 4 lend
+    se = get gPRes 0
+  end
+  put gPRes 1 v
+  put gPRes 0 se
+  ret true
+end
+
+note =========================================================================
+note Line Handlers & Weighted Blending Helpers
+note =========================================================================
+fn checkIntegrity ls ulong lend ulong L ulong M ulong to void
+  put gInteg 0 add get gInteg 0 1
+  expectM = div mul mul mul L L L L 16
+  if ne M expectM
+    put gInteg 3 add get gInteg 3 1
+  end
+  if parseKeyF64 ls lend tKUerr
+    if gt fAbs get gPRes 0 1.0e-5f64
+      put gInteg 1 add get gInteg 1 1
+    end
+  end
+  if parseKeyF64 ls lend tKViol
+    if gt get gPRes 0 0.5f64
+      put gInteg 2 add get gInteg 2 1
+    end
+  end
+end
+
+fn handleBeta0Line ls ulong lend ulong to void
+  if parseKeyF64 ls lend tKF096
+    put gF0Ind 0 get gPRes 0
+    put gF0Got 0 1
+  end
+  if parseKeyF64 ls lend tKF0Cl
+    put gF0Ind 1 get gPRes 0
+    put gF0Got 1 1
+  end
+end
+
+fn detectGeom ls ulong lend ulong to ulong
+  if lt findAfter ls lend tGFree lend
+    ret 0
+  end
+  if lt findAfter ls lend tG96 lend
+    ret 1
+  end
+  if lt findAfter ls lend tGCell lend
+    ret 2
+  end
+  ret 99
+end
+
+fn calcWeight se f64 to f64
+  if gt se 1.0e-12f64
+    ret div 1.0f64 mul se se
+  end
+  ret 1.0f64
+end
+
+fn blendV prev f64 val f64 swPrev f64 w f64 to f64
+  tot = add swPrev w
+  if lt tot 1.0e-30f64
+    ret val
+  end
+  if le swPrev 0.0f64
+    ret val
+  end
+  ret div add mul prev swPrev mul val w tot
+end
+
+fn updateBetaSlot s ulong val f64 se f64 to void
+  cnt = get gBCnt s
+  w = calcWeight se
+  sw = get gBSumW s
+  nw = add sw w
+  if eq cnt 0
+    put gBVal s val
+    put gBSe s se
+  else
+    put gBVal s div add mul get gBVal s sw mul val w nw
+    if and gt sw 1.0f64 gt nw 1.0f64
+      put gBSe s fSqrt div 1.0f64 nw
+    end
+  end
+  put gBSumW s nw
+  put gBCnt s add cnt 1
+end
+
+fn parseBetaObs s ulong ls ulong lend ulong swPrev f64 w f64 to void
+  if parseKeyF64 ls lend tKMaxD
+    put gBMaxD s blendV get gBMaxD s get gPRes 0 swPrev w
+  end
+  if parseKeyValSe ls lend tKNge
+    put gBNge s blendV get gBNge s get gPRes 1 swPrev w
+  end
+  if parseKeyF64 ls lend tKNun
+    put gBNun s blendV get gBNun s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKBm
+    put gBBm s blendV get gBBm s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKRm
+    put gBRm s blendV get gBRm s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKBa
+    put gBBa s blendV get gBBa s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKRho
+    put gBRho s blendV get gBRho s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKAcc
+    put gBAcc s blendV get gBAcc s get gPRes 0 swPrev w
+  end
+end
+
+fn parseUnconP1 s ulong ls ulong lend ulong swPrev f64 w f64 to void
+  if parseKeyValSe ls lend tKP1_96
+    put gBP1_96 s blendV get gBP1_96 s get gPRes 1 swPrev w
+    if eq get gBCnt s 1
+      put gBP1_96E s get gPRes 0
+    else
+      if gt add swPrev w 0.0f64
+        put gBP1_96E s mul get gBP1_96E s fSqrt div swPrev add swPrev w
+      end
+    end
+  end
+  if parseKeyValSe ls lend tKP1_Cl
+    put gBP1_Cl s blendV get gBP1_Cl s get gPRes 1 swPrev w
+    if eq get gBCnt s 1
+      put gBP1_ClE s get gPRes 0
+    else
+      if gt add swPrev w 0.0f64
+        put gBP1_ClE s mul get gBP1_ClE s fSqrt div swPrev add swPrev w
+      end
+    end
+  end
+end
+
+fn handleBetaTILine ls ulong lend ulong isCon ulong to void
+  if not parseKeyF64 ls lend tKL
+    ret
+  end
+  li = lToIdx ulong add get gPRes 0 0.5f64
+  if ge li 2
+    ret
+  end
+  if not parseKeyF64 ls lend tKM
+    ret
+  end
+  checkIntegrity ls lend idxToL li ulong add get gPRes 0 0.5f64
+  if not parseKeyF64 ls lend tKBeta
+    ret
+  end
+  k = findBetaIdx get gPRes 0
+  if ge k NBETA
+    ret
+  end
+  if not parseKeyF64 ls lend tKInit
+    ret
+  end
+  init = ulong add get gPRes 0 0.5f64
+  geom = detectGeom ls lend
+  if gt geom 2
+    ret
+  end
+  if not parseKeyValSe ls lend tKSM
+    ret
+  end
+  s = bSlot li geom init k
+  swPrev = get gBSumW s
+  w = calcWeight get gPRes 0
+  updateBetaSlot s get gPRes 1 get gPRes 0
+  parseBetaObs s ls lend swPrev w
+  if eq isCon 0
+    parseUnconP1 s ls lend swPrev w
+  end
+end
+
+fn parseWallObs s ulong ls ulong lend ulong swPrev f64 w f64 to void
+  if parseKeyF64 ls lend tKPfeas
+    put gWPf s blendV get gWPf s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKPcell
+    put gWPc s blendV get gWPc s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKNun
+    put gWUn s blendV get gWUn s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKBm
+    put gWBm s blendV get gWBm s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKRm
+    put gWRm s blendV get gWRm s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKBa
+    put gWBa s blendV get gWBa s get gPRes 0 swPrev w
+  end
+  if parseKeyF64 ls lend tKNmeas
+    put gWNm s add get gWNm s get gPRes 0
+  end
+  if parseKeyValSe ls lend tKSM
+    put gWSm s blendV get gWSm s get gPRes 1 swPrev w
+  end
+end
+
+fn updateWallSlot s ulong ls ulong lend ulong to void
+  if not parseKeyValSe ls lend tKWallV
+    ret
+  end
+  val = get gPRes 1
+  se = get gPRes 0
+  cnt = get gWCnt s
+  w = calcWeight se
+  swPrev = get gWSumW s
+  if eq cnt 0
+    put gWV s val
+    put gWVe s se
+  else
+    put gWV s div add mul get gWV s swPrev mul val w add swPrev w
+    if gt add swPrev w 1.0f64
+      put gWVe s fSqrt div 1.0f64 add swPrev w
+    end
+  end
+  put gWSumW s add swPrev w
+  put gWCnt s add cnt 1
+  parseWallObs s ls lend swPrev w
+end
+
+fn handleWallLine ls ulong lend ulong to void
+  if not parseKeyF64 ls lend tKL
+    ret
+  end
+  li = lToIdx ulong add get gPRes 0 0.5f64
+  if ge li 2
+    ret
+  end
+  if not parseKeyF64 ls lend tKM
+    ret
+  end
+  checkIntegrity ls lend idxToL li ulong add get gPRes 0 0.5f64
+  geom = detectGeom ls lend
+  if or lt geom 1 gt geom 2
+    ret
+  end
+  if not parseKeyF64 ls lend tKBeta
+    ret
+  end
+  bm = ulong add mul get gPRes 0 1000.0f64 0.5f64
+  btag = ulong 99
+  if eq bm 6000
+    btag = ulong 0
+  end
+  if eq bm 8500
+    btag = ulong 1
+  end
+  if ge btag 2
+    ret
+  end
+  if not parseKeyF64 ls lend tKLam
+    ret
+  end
+  k = findLamIdx get gPRes 0
+  if ge k NLAM
+    ret
+  end
+  if not parseKeyF64 ls lend tKInit
+    ret
+  end
+  init = ulong add get gPRes 0 0.5f64
+  mode = ulong 99
+  if eq init 0
+    mode = ulong 0
+  end
+  if eq init 2
+    mode = ulong 1
+  end
+  if ge mode 2
+    ret
+  end
+  updateWallSlot wSlot wallIdx li geom btag mode k ls lend
+end
+
+fn processLine ls ulong lend ulong to void
+  if matchAt ls lend tPreB0
+    handleBeta0Line ls lend
+    ret
+  end
+  if not matchAt ls lend tPreMode
+    ret
+  end
+  p = add ls 5
+  if matchAt p lend tKUncon
+    handleBetaTILine ls lend 0
+    ret
+  end
+  if matchAt p lend tKConH
+    handleBetaTILine ls lend 1
+    ret
+  end
+  if matchAt p lend tKWall
+    handleWallLine ls lend
+  end
+end
+
+fn parseAllLines to void
+  tot = get gInLen 0
+  pos = ulong 0
+  while lt pos tot bound 20000
+    e = pos
+    while lt e tot bound 1024
+      c = get gIn e
+      if or eq c 10 eq c 13
+        break
+      end
+      e = add e 1
+    end
+    if gt e pos
+      processLine pos e
+    end
+    pos = add e 1
+    if lt pos tot
+      if eq get gIn pos 10
+        pos = add pos 1
+      end
+    end
+  end
+end
+
+note =========================================================================
+note Quadrature Engine (Exact Quadratic + Trapezoidal + Exact Quadratic SE)
+note =========================================================================
+fn addPanelWeights k2 ulong to void
+  k0 = sub k2 2
+  k1 = sub k2 1
+  h0 = sub get gWX k1 get gWX k0
+  h1 = sub get gWX k2 get gWX k1
+  H = add h0 h1
+  w0 = mul div H 6.0f64 sub 2.0f64 div h1 h0
+  w1 = mul div H 6.0f64 div mul H H mul h0 h1
+  w2 = mul div H 6.0f64 sub 2.0f64 div h0 h1
+  put gWwt k0 add get gWwt k0 w0
+  put gWwt k1 add get gWwt k1 w1
+  put gWwt k2 add get gWwt k2 w2
+end
+
+fn subRightWeights k2 ulong to void
+  k0 = sub k2 2
+  k1 = sub k2 1
+  h0 = sub get gWX k1 get gWX k0
+  h1 = sub get gWX k2 get gWX k1
+  H = add h0 h1
+  r0 = neg mul div h1 6.0f64 div mul h1 h1 mul h0 H
+  r1 = mul div h1 6.0f64 div add h1 mul 3.0f64 h0 h0
+  r2 = mul div h1 6.0f64 div add mul 2.0f64 h1 mul 3.0f64 h0 H
+  put gWwt k0 sub get gWwt k0 r0
+  put gWwt k1 sub get gWwt k1 r1
+  put gWwt k2 sub get gWwt k2 r2
+end
+
+fn computeQuadSEAt kk ulong n ulong to f64
+  if eq kk 0
+    ret 0.0f64
+  end
+  for j ulong n bound 40
+    put gWwt j 0.0f64
+  end
+  if eq kk 1
+    addPanelWeights 2
+    subRightWeights 2
+  else
+    lim = kk
+    if eq rem kk 2 1
+      lim = sub kk 1
+    end
+    p = ulong 2
+    while le p lim bound 40
+      addPanelWeights p
+      p = add p 2
+    end
+    if eq rem kk 2 1
+      addPanelWeights add lim 2
+      subRightWeights add lim 2
+    end
+  end
+  vs = f64 0.0f64
+  for j ulong n bound 40
+    s = mul get gWwt j get gWSe j
+    vs = add vs mul s s
+  end
+  ret fSqrt vs
+end
+
+fn integrateTrapSEAt kk ulong to f64
+  vsum = f64 0.0f64
+  for j ulong add kk 1 bound 40
+    w = f64 0.0f64
+    if eq j 0
+      w = mul 0.5f64 sub get gWX 1 get gWX 0
+    else
+      if eq j kk
+        w = mul 0.5f64 sub get gWX kk get gWX sub kk 1
+      else
+        w = mul 0.5f64 sub get gWX add j 1 get gWX sub j 1
+      end
+    end
+    s = mul w get gWSe j
+    vsum = add vsum mul s s
+  end
+  ret fSqrt vsum
+end
+
+fn quadPairAt k ulong to f64
+  k0 = sub k 2
+  k1 = sub k 1
+  h0 = sub get gWX k1 get gWX k0
+  h1 = sub get gWX k get gWX k1
+  H = add h0 h1
+  t0 = mul sub 2.0f64 div h1 h0 get gWY k0
+  t1 = mul div mul H H mul h0 h1 get gWY k1
+  t2 = mul sub 2.0f64 div h0 h1 get gWY k
+  ret mul div H 6.0f64 add add t0 t1 t2
+end
+
+fn quadRightAt k ulong to f64
+  k0 = sub k 2
+  k1 = sub k 1
+  h0 = sub get gWX k1 get gWX k0
+  h1 = sub get gWX k get gWX k1
+  H = add h0 h1
+  t0 = neg mul div mul h1 h1 mul h0 H get gWY k0
+  t1 = mul div add h1 mul 3.0f64 h0 h0 get gWY k1
+  t2 = mul div add mul 2.0f64 h1 mul 3.0f64 h0 H get gWY k
+  ret mul div h1 6.0f64 add add t0 t1 t2
+end
+
+fn integrateWork n ulong to void
+  put gWTrap 0 0.0f64
+  put gWQuad 0 0.0f64
+  put gWTErr 0 0.0f64
+  put gWQErr 0 0.0f64
+  for i ulong sub n 1 bound 40
+    ip1 = add i 1
+    dx = sub get gWX ip1 get gWX i
+    ys = add get gWY i get gWY ip1
+    tr = mul mul 0.5f64 dx ys
+    put gWTrap ip1 add get gWTrap i tr
+  end
+  if ge n 3
+    f02 = quadPairAt 2
+    r12 = quadRightAt 2
+    put gWQuad 1 sub f02 r12
+    put gWQuad 2 f02
+    k = ulong 3
+    while lt k n bound 40
+      if eq rem k 2 0
+        put gWQuad k add get gWQuad sub k 2 quadPairAt k
+      else
+        put gWQuad k add get gWQuad sub k 1 quadRightAt k
+      end
+      k = add k 1
+    end
+  end
+  for k ulong sub n 1 bound 40
+    kk = add k 1
+    put gWTErr kk integrateTrapSEAt kk
+    put gWQErr kk computeQuadSEAt kk n
+  end
+end
+
+note =========================================================================
+note Beta-TI & Ergodicity Loaders
+note =========================================================================
+fn poolPairVal sA ulong sB ulong outSlot ulong to bool
+  cA = get gBCnt sA
+  cB = get gBCnt sB
+  if and eq cA 0 eq cB 0
+    ret false
+  end
+  if eq cB 0
+    put gWCurveA outSlot get gBVal sA
+    put gWCurveB outSlot get gBSe sA
+    ret true
+  end
+  if eq cA 0
+    put gWCurveA outSlot get gBVal sB
+    put gWCurveB outSlot get gBSe sB
+    ret true
+  end
+  vA = get gBVal sA
+  eA = get gBSe sA
+  vB = get gBVal sB
+  eB = get gBSe sB
+  put gWCurveA outSlot mul 0.5f64 add vA vB
+  put gWCurveB outSlot mul 0.5f64 fSqrt add mul eA eA mul eB eB
+  ret true
+end
+
+fn loadBetaCurve li ulong geom ulong mode ulong to bool
+  for k ulong NBETA
+    put gWX k div f64 get gBM k 1000.0f64
+    if not poolPairVal bSlot li 0 0 k bSlot li 0 1 k k
+      ret false
+    end
+    uVal = get gWCurveA k
+    uSe = get gWCurveB k
+    ok = false
+    if eq mode 0
+      ok = poolPairVal bSlot li geom 0 k bSlot li geom 1 k k
+    end
+    if eq mode 1
+      ok = poolPairVal bSlot li geom 0 k bSlot li geom 0 k k
+    end
+    if eq mode 2
+      ok = poolPairVal bSlot li geom 1 k bSlot li geom 1 k k
+    end
+    if eq mode 3
+      ok = poolPairVal bSlot li geom 2 k bSlot li geom 2 k k
+    end
+    if not ok
+      ret false
+    end
+    put gWY k sub get gWCurveA k uVal
+    put gWSe k fSqrt add mul get gWCurveB k get gWCurveB k mul uSe uSe
+  end
+  ret true
+end
+
+fn pairZ sA ulong sB ulong to f64
+  if or eq get gBCnt sA 0 eq get gBCnt sB 0
+    ret neg 1.0f64
+  end
+  d = fAbs sub get gBVal sA get gBVal sB
+  den = fSqrt add mul get gBSe sA get gBSe sA mul get gBSe sB get gBSe sB
+  if le den 1.0e-12f64
+    ret 0.0f64
+  end
+  ret div d den
+end
+
+fn reportErgUncon li ulong to void
+  mz = f64 0.0f64
+  for k ulong NBETA
+    z = pairZ bSlot li 0 0 k bSlot li 0 1 k
+    if gt z mz
+      mz = z
+    end
+  end
+  pStr tErgU
+  pU64 idxToL li
+  pStr tMaxZAll
+  pF64_9 mz
+  pStr tKStat
+  if le mz 3.0f64
+    pStr tSErg
+  else
+    pStr tSMeta
+  end
+  pStr tNl
+end
+
+fn printErgRow li ulong geom ulong k ulong z01 f64 z02 f64 to void
+  s0 = bSlot li geom 0 k
+  s1 = bSlot li geom 1 k
+  s2 = bSlot li geom 2 k
+  pStr tErgC
+  pU64 idxToL li
+  pGeomTag geom
+  pStr tKBeta
+  pF64_9 div f64 get gBM k 1000.0f64
+  pStr tKSm0
+  pValSe get gBVal s0 get gBSe s0
+  pStr tKSm1
+  pValSe get gBVal s1 get gBSe s1
+  pStr tKSm2
+  pValSe get gBVal s2 get gBSe s2
+  pStr tKZ01
+  pF64_9 z01
+  pStr tKZ02
+  pF64_9 z02
+  pStr tNl
+end
+
+fn reportErgConOne li ulong geom ulong to void
+  mzLo = f64 0.0f64
+  mzHi = f64 0.0f64
+  mz02 = f64 0.0f64
+  for k ulong NBETA
+    z01 = pairZ bSlot li geom 0 k bSlot li geom 1 k
+    z02 = pairZ bSlot li geom 0 k bSlot li geom 2 k
+    if le get gBM k 6500
+      if gt z01 mzLo
+        mzLo = z01
+      end
+    else
+      if gt z01 mzHi
+        mzHi = z01
+      end
+      if gt z02 mz02
+        mz02 = z02
+      end
+    end
+    bm = get gBM k
+    if eq bm 6000
+      printErgRow li geom k z01 z02
+    end
+    if eq bm 7000
+      printErgRow li geom k z01 z02
+    end
+    if eq bm 8000
+      printErgRow li geom k z01 z02
+    end
+    if eq bm 8500
+      printErgRow li geom k z01 z02
+    end
+  end
+  pStr tErgSum
+  pU64 idxToL li
+  pGeomTag geom
+  pStr tMaxZ65
+  pF64_9 mzLo
+  pStr tMaxZHi
+  pF64_9 mzHi
+  pStr tMaxZ02
+  pF64_9 mz02
+  pStr tKStat
+  if and le mzHi 3.0f64 le mz02 3.0f64
+    pStr tSErg
+  else
+    pStr tSMeta
+  end
+  pStr tNl
+end
+
+fn fResSlot li ulong geom ulong k ulong to ulong
+  ret add mul add mul li 2 sub geom 1 NBETA k
+end
+
+fn computeFResAux li ulong geom ulong to void
+  f0 = get gF0Ind sub geom 1
+  if loadBetaCurve li geom 1
+    integrateWork NBETA
+    for k ulong NBETA
+      put gFResI0 fResSlot li geom k sub f0 get gWQuad k
+    end
+  end
+  if loadBetaCurve li geom 2
+    integrateWork NBETA
+    for k ulong NBETA
+      put gFResI1 fResSlot li geom k sub f0 get gWQuad k
+    end
+  end
+  if loadBetaCurve li geom 3
+    integrateWork NBETA
+    for k ulong NBETA
+      put gFResI2 fResSlot li geom k sub f0 get gWQuad k
+    end
+  end
+end
+
+fn printBetaTIRow li ulong geom ulong k ulong cTgt f64 to void
+  fs = fResSlot li geom k
+  fq = get gFRes fs
+  fe = get gFResE fs
+  pL = fExp fq
+  pStr tBTIRow
+  pU64 idxToL li
+  pGeomTag geom
+  pStr tKBeta
+  pF64_9 get gWX k
+  pStr tKdS
+  pValSe get gWY k get gWSe k
+  pStr tKFq
+  pValSe fq fe
+  pStr tKFt
+  pValSe get gWCurveA k get gWCurveB k
+  pStr tKPq
+  pValSe pL mul pL fe
+  pStr tKPC
+  pF64_9 div pL cTgt
+  pStr tKFi0
+  pF64_9 get gFResI0 fs
+  pStr tKFi1
+  pF64_9 get gFResI1 fs
+  pStr tKFi2
+  pF64_9 get gFResI2 fs
+  pStr tNl
+end
+
+fn runBetaTIOne li ulong geom ulong to void
+  if not loadBetaCurve li geom 0
+    ret
+  end
+  computeFResAux li geom
+  if not loadBetaCurve li geom 0
+    ret
+  end
+  integrateWork NBETA
+  f0 = get gF0Ind sub geom 1
+  cTgt = div 4573.0f64 136080.0f64
+  for k ulong NBETA
+    fs = fResSlot li geom k
+    put gFRes fs sub f0 get gWQuad k
+    put gFResE fs get gWQErr k
+    put gWCurveA k sub f0 get gWTrap k
+    put gWCurveB k get gWTErr k
+  end
+  pStr tBTIHdr
+  pU64 idxToL li
+  pGeomTag geom
+  pStr tNl
+  for k ulong NBETA
+    printBetaTIRow li geom k cTgt
+  end
+end
+
+note =========================================================================
+note Lambda-Wall TI & Dual-TI Cross-Check
+note =========================================================================
+fn loadWallMode wi ulong mode ulong to bool
+  for k ulong NLAM
+    s = wSlot wi mode k
+    if eq get gWCnt s 0
+      ret false
+    end
+    put gWX k div f64 get gLM k 1000.0f64
+    put gWY k get gWV s
+    put gWSe k get gWVe s
+  end
+  ret true
+end
+
+fn wallTailTerm wi ulong mode ulong kEnd ulong M ulong to f64
+  pf = get gWPf wSlot wi mode kEnd
+  if le pf 0.0f64
+    ret neg 10.0f64
+  end
+  ret div fLn pf f64 M
+end
+
+fn wallTailSE wi ulong mode ulong kEnd ulong M ulong to f64
+  s = wSlot wi mode kEnd
+  pf = get gWPf s
+  nm = get gWNm s
+  if or le pf 0.0f64 le nm 0.0f64
+    ret 0.5f64
+  end
+  if ge pf 1.0f64
+    ret 0.0f64
+  end
+  ret div fSqrt div sub 1.0f64 pf mul pf nm f64 M
+end
+
+fn computeWallMaxHyst wi ulong to f64
+  mh = f64 0.0f64
+  for k ulong NLAM
+    s0 = wSlot wi 0 k
+    s1 = wSlot wi 1 k
+    d = fAbs sub get gWV s0 get gWV s1
+    e0 = get gWVe s0
+  e1 = get gWVe s1
+  den = fSqrt add mul e0 e0 mul e1 e1
+    if gt den 1.0e-12f64
+      z = div d den
+      if gt z mh
+        mh = z
+      end
+    end
+  end
+  ret mh
+end
+
+fn wallModeTotal wi ulong mode ulong kMax ulong M ulong to f64
+  if not loadWallMode wi mode
+    ret neg 99.0f64
+  end
+  integrateWork NLAM
+  qe = get gWQErr kMax
+  te = wallTailSE wi mode kMax M
+  put gPRes 0 fSqrt add mul qe qe mul te te
+  ret add neg get gWQuad kMax wallTailTerm wi mode kMax M
+end
+
+fn printWallTailSummary li ulong geom ulong btag ulong kMax ulong to void
+  wi = wallIdx li geom btag
+  M = idxToM li
+  fc = wallModeTotal wi 0 kMax M
+  fce = get gPRes 0
+  if lt fc neg 50.0f64
+    ret
+  end
+  fcon = wallModeTotal wi 1 kMax M
+  fcone = get gPRes 0
+  if lt fcon neg 50.0f64
+    ret
+  end
+  fp = mul 0.5f64 add fc fcon
+  fpe = mul 0.5f64 fSqrt add mul fce fce mul fcone fcone
+  pStr tWTISum
+  pU64 idxToL li
+  pGeomTag geom
+  if eq btag 0
+    pStr tKBeta
+    pF64_9 6.0f64
+  else
+    pStr tKBeta
+    pF64_9 8.5f64
+  end
+  if eq kMax 34
+    pStr tKF2000
+  else
+    pStr tKF3000
+  end
+  pValSe fp fpe
+  pStr tKFc
+  pValSe fc fce
+  pStr tKFcon
+  pValSe fcon fcone
+  pStr tKHyst3k
+  pF64_9 computeWallMaxHyst wi
+  pStr tKPw
+  pw = fExp fp
+  pValSe pw mul pw fpe
+  pStr tNl
+  if eq kMax 36
+    put gWCurveA wi fp
+    put gWCurveB wi fpe
+  end
+end
+
+fn wallZPair s0 ulong s1 ulong to f64
+  d = fAbs sub get gWV s0 get gWV s1
+  e0 = get gWVe s0
+  e1 = get gWVe s1
+  den = fSqrt add mul e0 e0 mul e1 e1
+  if gt den 1.0e-12f64
+    ret div d den
+  end
+  ret 0.0f64
+end
+
+fn printWallOneTail s0 ulong s1 ulong to void
+  pStr tKVc
+  pValSe get gWV s0 get gWVe s0
+  pStr tKVh
+  pValSe get gWV s1 get gWVe s1
+  pStr tKZh
+  pF64_9 wallZPair s0 s1
+  pStr tKPfeas
+  pF64_9 mul 0.5f64 add get gWPf s0 get gWPf s1
+  pStr tKPcell
+  pF64_9 mul 0.5f64 add get gWPc s0 get gWPc s1
+  pStr tNl
+end
+
+fn printWallOneRow li ulong geom ulong btag ulong k ulong to void
+  wi = wallIdx li geom btag
+  s0 = wSlot wi 0 k
+  s1 = wSlot wi 1 k
+  pStr tWTIRow
+  pU64 idxToL li
+  pGeomTag geom
+  if eq btag 0
+    pStr tKBeta
+    pF64_9 6.0f64
+  else
+    pStr tKBeta
+    pF64_9 8.5f64
+  end
+  pStr tKLam
+  pF64_9 div f64 get gLM k 1000.0f64
+  printWallOneTail s0 s1
+end
+
+fn printWallRowsOne li ulong geom ulong btag ulong to void
+  wi = wallIdx li geom btag
+  if eq get gWCnt wSlot wi 0 0 0
+    ret
+  end
+  for k ulong NLAM
+    s0 = wSlot wi 0 k
+    s1 = wSlot wi 1 k
+    if eq get gWCnt s0 0
+      ret
+    end
+    if eq get gWCnt s1 0
+      ret
+    end
+    printWallOneRow li geom btag k
+  end
+  printWallTailSummary li geom btag 34
+  printWallTailSummary li geom btag 36
+end
+
+fn printDualOne li ulong geom ulong btag ulong kBeta ulong to void
+  wi = wallIdx li geom btag
+  sFirst = wSlot wi 0 0
+  if eq get gWCnt sFirst 0
+    ret
+  end
+  pStr tDualRow
+  pU64 idxToL li
+  pGeomTag geom
+  pStr tKBeta
+  pF64_9 div f64 get gBM kBeta 1000.0f64
+  fw = get gWCurveA wi
+  fwe = get gWCurveB wi
+  pStr tKFw
+  pValSe fw fwe
+  fs = fResSlot li geom kBeta
+  fb = get gFRes fs
+  fbe = get gFResE fs
+  pStr tKFb
+  pValSe fb fbe
+  diff = sub fw fb
+  pStr tKDiff
+  pF64_9 diff
+  den = fSqrt add mul fwe fwe mul fbe fbe
+  pStr tKZdual
+  pF64_9 div fAbs diff den
+  pStr tNl
+end
+
+note =========================================================================
+note Beta=6.0 Localization & Crossings beta*
+note =========================================================================
+fn reportLocP1 li ulong geom ulong k ulong to void
+  sU = bSlot li 0 0 k
+  sU1 = bSlot li 0 1 k
+  pStr tKP1
+  if eq geom 1
+    p1 = mul 0.5f64 add get gBP1_96 sU get gBP1_96 sU1
+    e0 = get gBP1_96E sU
+    e1 = get gBP1_96E sU1
+    pValSe p1 mul 0.5f64 fSqrt add mul e0 e0 mul e1 e1
+  else
+    p1 = mul 0.5f64 add get gBP1_Cl sU get gBP1_Cl sU1
+    e0 = get gBP1_ClE sU
+    e1 = get gBP1_ClE sU1
+    pValSe p1 mul 0.5f64 fSqrt add mul e0 e0 mul e1 e1
+  end
+end
+
+fn reportLocOne li ulong geom ulong to void
+  k = ulong 20
+  s0 = bSlot li geom 0 k
+  s1 = bSlot li geom 1 k
+  if eq get gBCnt s0 0
+    ret
+  end
+  pStr tLocRow
+  pU64 idxToL li
+  pGeomTag geom
+  reportLocP1 li geom k
+  fs = fResSlot li geom k
+  pl = fExp get gFRes fs
+  pStr tKpl
+  pValSe pl mul pl get gFResE fs
+  pStr tKNge
+  pF64_9 mul 0.5f64 add get gBNge s0 get gBNge s1
+  pStr tKNun
+  pF64_9 mul 0.5f64 add get gBNun s0 get gBNun s1
+  pStr tKbmax
+  pF64_9 mul 0.5f64 add get gBBm s0 get gBBm s1
+  pStr tKrmax
+  pF64_9 mul 0.5f64 add get gBRm s0 get gBRm s1
+  pStr tKbany
+  pF64_9 mul 0.5f64 add get gBBa s0 get gBBa s1
+  pStr tNl
+end
+
+fn findCrossing li ulong geom ulong tgtF f64 to f64
+  for k ulong sub NBETA 1 bound 33
+    fA = get gFRes fResSlot li geom k
+    fB = get gFRes fResSlot li geom add k 1
+    if and ge fA tgtF le fB tgtF
+      bA = div f64 get gBM k 1000.0f64
+      bB = div f64 get gBM add k 1 1000.0f64
+      frac = div sub tgtF fA sub fB fA
+      ret add bA mul frac sub bB bA
+    end
+  end
+  ret neg 1.0f64
+end
+
+fn crossingSeAt li ulong geom ulong k ulong to f64
+  sA = fResSlot li geom k
+  sB = fResSlot li geom add k 1
+  db = div f64 sub get gBM add k 1 get gBM k 1000.0f64
+  df = sub get gFRes sB get gFRes sA
+  se = mul 0.5f64 add get gFResE sA get gFResE sB
+  ret div mul se db fAbs df
+end
+
+fn crossingSE li ulong geom ulong tgtF f64 to f64
+  for k ulong sub NBETA 1 bound 33
+    sA = fResSlot li geom k
+    sB = fResSlot li geom add k 1
+    if and ge get gFRes sA tgtF le get gFRes sB tgtF
+      ret crossingSeAt li geom k
+    end
+  end
+  ret 0.0f64
+end
+
+fn reportCrossingOne li ulong geom ulong tgtF f64 to void
+  if eq get gBCnt bSlot li geom 0 20 0
+    ret
+  end
+  bs = findCrossing li geom tgtF
+  bse = crossingSE li geom tgtF
+  f6 = get gFRes fResSlot li geom 20
+  f85 = get gFRes fResSlot li geom 32
+  pStr tCrRow
+  pU64 idxToL li
+  pGeomTag geom
+  if ge bs 0.0f64
+    pStr tKBstar
+    pValSe bs bse
+  else
+    pStr tKNoCr
+    pF64_9 fExp f85
+  end
+  pStr tKVer
+  if le f6 tgtF
+    pStr tVPass
+  else
+    pStr tVObs
+  end
+  pStr tKpl
+  pF64_9 fExp f6
+  pStr tNl
+end
+
+note =========================================================================
+note Self-Test (Math + Uneven Quadrature + Exact SE + Footer Immunity)
+note =========================================================================
+fn testQuadAndSE to bool
+  for k ulong 9
+    x = mul f64 k 0.5f64
+    if eq k 4
+      x = 2.1f64
+    end
+    put gWX k x
+    put gWY k mul 3.0f64 mul x x
+    put gWSe k 0.1f64
+  end
+  integrateWork 9
+  if gt fAbs sub get gWQuad 8 64.0f64 1.0e-11f64
+    ret false
+  end
+  if gt fAbs sub get gWQuad 3 3.375f64 1.0e-11f64
+    ret false
+  end
+  for k ulong 9
+    x = mul f64 k 0.5f64
+    put gWX k x
+    put gWY k mul 4.0f64 mul mul x x x
+    put gWSe k 0.3f64
+  end
+  integrateWork 9
+  if gt fAbs sub get gWQuad 8 256.0f64 1.0e-11f64
+    ret false
+  end
+  for k ulong 5
+    put gWX k f64 k
+    put gWY k 1.0f64
+    put gWSe k 0.3f64
+  end
+  integrateWork 5
+  exSE = mul 0.3f64 fSqrt div 38.0f64 9.0f64
+  if gt fAbs sub get gWQErr 4 exSE 1.0e-12f64
+    ret false
+  end
+  ret true
+end
+
+fn putSyntheticBytes s view uchar * off ulong to ulong
+  for i ulong len s
+    put gIn add off i get s i
+  end
+  ret add off len s
+end
+
+fn testParser to bool
+  resetAllState
+  p = ulong 0
+  p = putSyntheticBytes tSyn1 p
+  p = putSyntheticBytes tSyn2 p
+  p = putSyntheticBytes tSyn3 p
+  put gInLen 0 p
+  parseAllLines
+  if ne get gInteg 0 1
+    ret false
+  end
+  if ne get gInteg 3 0
+    ret false
+  end
+  s = bSlot 0 0 0 20
+  if ne get gBCnt s 1
+    ret false
+  end
+  if gt fAbs sub get gBVal s 38.5f64 1.0e-9f64
+    ret false
+  end
+  ret true
+end
+
+fn runSelfTest to int
+  pStr tHdr
+  initBetaGrid
+  initLamGrid
+  if gt fAbs sub fLn fExp 1.23456789f64 1.23456789f64 1.0e-10f64
+    pStr tStFail
+    oflush
+    ret 1
+  end
+  if not testQuadAndSE
+    pStr tStFail
+    oflush
+    ret 2
+  end
+  if not testParser
+    pStr tStFail
+    oflush
+    ret 3
+  end
+  pStr tStOk
+  oflush
+  ret 0
+end
+
+note =========================================================================
+note Main Driver
+note =========================================================================
+fn printAllReports to void
+  cTgt = div 4573.0f64 136080.0f64
+  tgtF = fLn cTgt
+  pStr tSecInt
+  pStr tIntFmt1
+  pU64 get gInteg 0
+  pStr tIntFmt2
+  pU64 get gInteg 1
+  pStr tIntFmt3
+  pU64 get gInteg 2
+  pStr tIntFmt4
+  pU64 get gInteg 3
+  pStr tIntFmt5
+  pF64_9 get gF0Ind 0
+  pStr tIntFmt6
+  pF64_9 get gF0Ind 1
+  pStr tNl
+  pStr tSecB0
+  pStr tTgtFmt
+  pF64_9 cTgt
+  pStr tTgtF
+  pF64_9 tgtF
+  pStr tNl
+  pStr tSecErg
+  for li ulong 2
+    reportErgUncon li
+    reportErgConOne li 1
+    reportErgConOne li 2
+  end
+  pStr tSecBTI
+  for li ulong 2
+    runBetaTIOne li 1
+    runBetaTIOne li 2
+  end
+  pStr tSecWTI
+  for li ulong 2
+    printWallRowsOne li 1 0
+    printWallRowsOne li 2 0
+    printWallRowsOne li 1 1
+    printWallRowsOne li 2 1
+  end
+  pStr tSecDual
+  for li ulong 2
+    printDualOne li 1 0 20
+    printDualOne li 2 0 20
+    printDualOne li 1 1 32
+    printDualOne li 2 1 32
+  end
+  pStr tSecLoc
+  for li ulong 2
+    reportLocOne li 1
+    reportLocOne li 2
+  end
+  pStr tSecCr
+  for li ulong 2
+    reportCrossingOne li 1 tgtF
+    reportCrossingOne li 2 tgtF
+  end
+end
+
+fn main to int
+  put olen 0 0
+  arg1 = new uchar 16 0
+  ac = argcnt
+  if ge ac 2
+    n1 = argread 1 arg1 0 16
+    if eq get arg1 0 115
+      ret runSelfTest
+    end
+  end
+  pStr tHdr
+  initBetaGrid
+  initLamGrid
+  resetAllState
+  readAllStdin
+  parseAllLines
+  printAllReports
+  oflush
+  ret 0
+end

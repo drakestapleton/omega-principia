@@ -1,0 +1,953 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note experiments/ym_beta6_chessboard_test/src/chebyshev_majorant_cert.om
+note Pure Seeded OM-2 Exact Multi-Limb Integer Bernstein Certifier for Degree-40 Chebyshev Majorant P(D)
+note Author: M. Drake Stapleton | Zero C, zero GCC, zero Python, ZERO FLOATS in exact certificate.
+note
+note Exact setup:
+note   x = 4D/3 - 1 in [-1, 1], D in [0, 3/2], delta = 5/4 <-> x = 2/3 <-> u = (x+1)/2 = 5/6
+note   Q(x) = 10^8 * P(D) = sum_{j=0}^{40} c_j * T_j(x)
+note   Exact Chebyshev-to-Bernstein identity on u in [0, 1] (x = 2u - 1):
+note     T_j(2u - 1) = sum_{m=0}^j (-1)^(j-m) * C(2j, 2m) * u^m * (1-u)^(j-m)
+note     Q(2u - 1)   = sum_{k=0}^{40} W_k * u^k * (1-u)^(40-k) = sum_{k=0}^{40} B_k * C(40, k) * u^k * (1-u)^(40-k)
+note   Exact floor-rounded de Casteljau subdivision (base 2^24, 12 limbs = 288 bits, SCALE = 10^12):
+note     Preserves L_k <= SCALE * B_k monotonically under every convex split (at u=5/6 and u=1/2).
+note     When all 41 lower bounds L_k >= 0 on a subinterval, Q(x) >= 0 (or Q(x) - 10^8 >= 0) holds EVERYWHERE on it.
+
+const DEG    ulong 40
+const NPTS   ulong 41
+const NL     ulong 12
+const BASE   ulong 16777216
+const MASK24 ulong 16777215
+const SCALE  ulong 1000000000000
+
+note Sign+magnitude 12-limb big integers stored in global pool gBig (stride 16: slot*16 + 0..11 limbs, +12 sign: 0=nonneg, 1=neg)
+note Slots 0..40: W_k (unweighted Bernstein coeffs on [-1,1])
+note Slots 41..81: B_lo on [-1,1] (SCALE * W_k / C(40,k), floor)
+note Slots 82..122: B_hi on [-1,1] (SCALE * W_k / C(40,k), ceil)
+note Slots 123..163: Left interval [-1, 2/3] lower bounds L_k
+note Slots 164..204: Right interval [2/3, 1] lower bounds R_k for Q(x) - 10^8
+note Slots 205..255: scratch big-ints
+note Slots 256..4095: subdivision stack (each frame = 41 big-ints, max stack depth 64 -> 64*41 = 2624 slots -> 256..2880)
+global gBig   ulong 65536
+global gC     long  41
+note Binomial table C(n, k) for n <= 80, k <= 80 stored as 12-limb big-ints? No, C(80,40) < 2^77 -> 4 limbs suffice!
+note Store C(n,k) for n=0..80, k=0..80 in gBin (81*81*4 = 26244 ulongs, base 2^24)
+global gBin   ulong 28000
+note C(40, k) fits in single ulong (max 137846528820 < 2^38)
+global gC40   ulong 41
+note Stack metadata: depth, left_num, right_num, denom (all scaled by 2^depth)
+global gStkD  ulong 64
+global gStkA  ulong 64
+global gStkB  ulong 64
+note Leaf interval log for Lean 4 certificate export (max 512 leaves)
+global gLeafCnt ulong 2
+global gLeafD   ulong 1024
+global gLeafA   ulong 1024
+global gLeafB   ulong 1024
+global gStats   ulong 16
+
+global obuf   uchar 16384
+global olen   ulong 1
+
+text tHdr     "=== CHEBYSHEV_DEG40_MAJORANT_EXACT_CERT (PURE OM-2, 288-BIT EXACT INT BERNSTEIN, ZERO FLOATS) ===\n"
+text tNl      "\n"
+text tMinus   "-"
+text tSp      " "
+text tComma   ","
+text tTab     "\t"
+text tC40Chk  "BINOM_CHECK: C(40,20)="
+text tC80Chk  " C(80,40)_limbs="
+text tEval    "POINT_CHECK: "
+text tEq      "="
+text tValM1   "Q(-1)"
+text tVal0    "Q(0)"
+text tVal23   "Q(2/3)"
+text tVal1    "Q(1)"
+text tVal23m  "Q(2/3)-1e8"
+text tLeftRes "INTERVAL_LEFT_[-1,2/3]_Q>=0: "
+text tRightRes "INTERVAL_RIGHT_[2/3,1]_Q>=1e8: "
+text tPass    "PASS"
+text tFail    "FAIL"
+text tLeaves  " leaves="
+text tMaxDep  " max_depth="
+text tMinB    " min_leaf_bernstein_scaled="
+text tFloor   "PAPER573_FLOOR_CHECK: 96*exp(-7.5) > 0.053 > 0.0336052 (exact int: 53^2*e^15 < 96000^2, 336052/1e7 < 53/1000) status="
+text tP3ch    "EXACT_3CH_THRESHOLD_BETA6: e3_num=14867 e3_den=19440 p_block_max=4573/136080 (~0.0336052322) q_plaq_max=4573/13063680 (~0.0003500545)\n"
+text tLeafLst "LEAN_SUBDIV_TREE region="
+text tLeafIt  "  LEAF depth="
+text tLeafIdx " idx="
+text tFailAt  "  FAIL_SUBINT dep="
+text tFailVal " min_B_lo="
+text tFailMid " mid_B_lo="
+text tEpChk   "BERNSTEIN_ENDPOINT_CHECK: B0_ok="
+text tEp40    " B40_ok="
+text tNc1     "NEG_CTRL_1_SHIFT_LEFT_1000: fail_as_expected="
+text tNc2     "NEG_CTRL_2_SHIFT_RIGHT_100: fail_as_expected="
+text tDone    "CHEBYSHEV_MAJORANT_EXACT_VERDICT="
+text tAllPass "EXACT_MAJORANT_CERT_PASS\n"
+text tAllFail "EXACT_MAJORANT_CERT_FAIL\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16376
+    oflush
+    n = get olen 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn pStr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn pU64 x ulong to void
+  b = new uchar 24 0
+  pos = ulong 24
+  v = x
+  while true bound 24
+    pos = sub pos 1
+    put b pos uchar add 48 rem v 10
+    v = div v 10
+    if eq v 0
+      break
+    end
+  end
+  while lt pos 24 bound 24
+    oput get b pos
+    pos = add pos 1
+  end
+end
+
+fn pI64 x long to void
+  if lt x 0
+    pStr tMinus
+    pU64 ulong neg x
+  else
+    pU64 ulong x
+  end
+end
+
+note =========================================================================
+note 288-bit Sign+Magnitude BigInt (12 limbs x 24 bits)
+note =========================================================================
+fn bZero s ulong to void
+  b = mul s 16
+  for i ulong 13
+    put gBig add b i 0
+  end
+end
+
+fn bCopy src ulong dst ulong to void
+  sb = mul src 16
+  db = mul dst 16
+  for i ulong 13
+    put gBig add db i get gBig add sb i
+  end
+end
+
+fn bIsZero s ulong to bool
+  b = mul s 16
+  for i ulong NL
+    if ne get gBig add b i 0
+      ret false
+    end
+  end
+  ret true
+end
+
+fn bFixSign s ulong to void
+  if bIsZero s
+    put gBig add mul s 16 12 0
+  end
+end
+
+fn bSetU64 s ulong v ulong to void
+  bZero s
+  b = mul s 16
+  x = v
+  for i ulong 3
+    put gBig add b i and x MASK24
+    x = shr x 24
+  end
+end
+
+fn bSetI64 s ulong v long to void
+  if lt v 0
+    bSetU64 s ulong neg v
+    put gBig add mul s 16 12 1
+  else
+    bSetU64 s ulong v
+  end
+  bFixSign s
+end
+
+fn bNeg s ulong to void
+  if not bIsZero s
+    sg = get gBig add mul s 16 12
+    put gBig add mul s 16 12 xor sg 1
+  end
+end
+
+note Compare magnitudes of a and b: returns 0 (eq), 1 (|a| < |b|), 2 (|a| > |b|)
+fn bCmpMag a ulong b ulong to ulong
+  ba = mul a 16
+  bb = mul b 16
+  i = ulong NL
+  while gt i 0 bound 16
+    i = sub i 1
+    va = get gBig add ba i
+    vb = get gBig add bb i
+    if lt va vb
+      ret 1
+    end
+    if gt va vb
+      ret 2
+    end
+  end
+  ret 0
+end
+
+note Compare signed a and b: returns 0 (eq), 1 (a < b), 2 (a > b)
+fn bCmp a ulong b ulong to ulong
+  sa = get gBig add mul a 16 12
+  sb = get gBig add mul b 16 12
+  if ne sa sb
+    if eq sa 1
+      ret 1
+    end
+    ret 2
+  end
+  cm = bCmpMag a b
+  if eq cm 0
+    ret 0
+  end
+  if eq sa 0
+    ret cm
+  end
+  if eq cm 1
+    ret 2
+  end
+  ret 1
+end
+
+note |dst| = |a| + |b|
+fn bAddMag a ulong b ulong dst ulong to void
+  ba = mul a 16
+  bb = mul b 16
+  bd = mul dst 16
+  c = ulong 0
+  for i ulong NL
+    t = add add get gBig add ba i get gBig add bb i c
+    put gBig add bd i and t MASK24
+    c = shr t 24
+  end
+  if ne c 0
+    trap 8
+  end
+end
+
+note |dst| = |a| - |b|, assumes |a| >= |b|
+fn bSubMag a ulong b ulong dst ulong to void
+  ba = mul a 16
+  bb = mul b 16
+  bd = mul dst 16
+  brw = ulong 0
+  for i ulong NL
+    va = get gBig add ba i
+    vb = add get gBig add bb i brw
+    if ge va vb
+      put gBig add bd i sub va vb
+      brw = ulong 0
+    else
+      put gBig add bd i sub add va BASE vb
+      brw = ulong 1
+    end
+  end
+end
+
+note Signed dst = a + b (dst may alias a or b)
+fn bAdd a ulong b ulong dst ulong to void
+  sa = get gBig add mul a 16 12
+  sb = get gBig add mul b 16 12
+  if eq sa sb
+    bAddMag a b dst
+    put gBig add mul dst 16 12 sa
+  else
+    cm = bCmpMag a b
+    if eq cm 0
+      bZero dst
+      ret
+    end
+    if eq cm 2
+      bSubMag a b dst
+      put gBig add mul dst 16 12 sa
+    else
+      bSubMag b a dst
+      put gBig add mul dst 16 12 sb
+    end
+  end
+  bFixSign dst
+end
+
+note Signed dst = a - b
+fn bSub a ulong b ulong dst ulong to void
+  bCopy b 250
+  bNeg 250
+  bAdd a 250 dst
+end
+
+note Multiply |dst| = |a| * m (m < 2^38), keeps sign of a
+fn bMulU64 a ulong m ulong dst ulong to void
+  if eq m 0
+    bZero dst
+    ret
+  end
+  sa = get gBig add mul a 16 12
+  ba = mul a 16
+  bd = mul dst 16
+  c = ulong 0
+  for i ulong NL
+    t = add mul get gBig add ba i m c
+    put gBig add bd i and t MASK24
+    c = shr t 24
+  end
+  if ne c 0
+    trap 8
+  end
+  put gBig add bd 12 sa
+  bFixSign dst
+end
+
+fn bMulRow ai ulong bb ulong bd ulong i ulong to void
+  c = ulong 0
+  for j ulong NL
+    ij = add i j
+    if lt ij NL
+      vb = get gBig add bb j
+      vd = get gBig add bd ij
+      t = add add vd mul ai vb c
+      put gBig add bd ij and t MASK24
+      c = shr t 24
+    else
+      if ne get gBig add bb j 0
+        trap 8
+      end
+    end
+  end
+  if ne c 0
+    trap 8
+  end
+end
+
+note Full big-int multiply dst = a * b (uses scratch 249)
+fn bMul a ulong b ulong dst ulong to void
+  bZero 249
+  ba = mul a 16
+  bb = mul b 16
+  bd = mul ulong 249 16
+  for i ulong NL
+    ai = get gBig add ba i
+    if ne ai 0
+      bMulRow ai bb bd i
+    end
+  end
+  sa = get gBig add ba 12
+  sb = get gBig add bb 12
+  put gBig add bd 12 xor sa sb
+  bFixSign 249
+  bCopy 249 dst
+end
+
+note Unsigned magnitude division by d (1 <= d < 2^39): q = floor(|a| / d), returns rem
+fn bDivMagU64 a ulong d ulong q ulong to ulong
+  ba = mul a 16
+  bq = mul q 16
+  r = ulong 0
+  i = ulong NL
+  while gt i 0 bound 16
+    i = sub i 1
+    cur = add shl r 24 get gBig add ba i
+    put gBig add bq i div cur d
+    r = rem cur d
+  end
+  ret r
+end
+
+note Exact MATHEMATICAL FLOOR division of signed a by positive d < 2^39
+fn bDivFloorU64 a ulong d ulong q ulong to void
+  sa = get gBig add mul a 16 12
+  r = bDivMagU64 a d q
+  put gBig add mul q 16 12 sa
+  if and eq sa 1 ne r 0
+    note a < 0 and remainder != 0: subtract 1 (add 1 to magnitude)
+    bSetU64 248 1
+    bAddMag q 248 q
+    put gBig add mul q 16 12 1
+  end
+  bFixSign q
+end
+
+note Exact MATHEMATICAL CEIL division of signed a by positive d < 2^39
+fn bDivCeilU64 a ulong d ulong q ulong to void
+  sa = get gBig add mul a 16 12
+  r = bDivMagU64 a d q
+  put gBig add mul q 16 12 sa
+  if and eq sa 0 ne r 0
+    bSetU64 248 1
+    bAddMag q 248 q
+    put gBig add mul q 16 12 0
+  end
+  bFixSign q
+end
+
+note Print big-int in base 10
+fn pBig s ulong to void
+  bCopy s 247
+  if eq get gBig add mul ulong 247 16 12 1
+    pStr tMinus
+    put gBig add mul ulong 247 16 12 0
+  end
+  if bIsZero 247
+    oput 48
+    ret
+  end
+  dig = new uchar 100 0
+  cnt = ulong 0
+  while not bIsZero 247 bound 100
+    r = bDivMagU64 247 10 247
+    put dig cnt uchar add 48 r
+    cnt = add cnt 1
+  end
+  while gt cnt 0 bound 100
+    cnt = sub cnt 1
+    oput get dig cnt
+  end
+end
+
+note =========================================================================
+note Binomial table C(n, k) for n <= 80 in 4-limb base-2^24
+note =========================================================================
+fn binIdx n ulong k ulong to ulong
+  ret mul add mul n 81 k 4
+end
+
+fn initBinom to void
+  for n ulong 81
+    b0 = binIdx n 0
+    put gBin b0 1
+    put gBin add b0 1 0
+    put gBin add b0 2 0
+    put gBin add b0 3 0
+    if gt n 0
+      for k ulong n bound 81
+        kk = add k 1
+        bk = binIdx n kk
+        if eq kk n
+          put gBin bk 1
+          put gBin add bk 1 0
+          put gBin add bk 2 0
+          put gBin add bk 3 0
+        else
+          ba = binIdx sub n 1 sub kk 1
+          bb = binIdx sub n 1 kk
+          c = ulong 0
+          for l ulong 4
+            t = add add get gBin add ba l get gBin add bb l c
+            put gBin add bk l and t MASK24
+            c = shr t 24
+          end
+        end
+      end
+    end
+  end
+  for k ulong NPTS
+    bk = binIdx 40 k
+    v = add get gBin bk add shl get gBin add bk 1 24 shl get gBin add bk 2 48
+    put gC40 k v
+  end
+end
+
+fn loadBin s ulong n ulong k ulong to void
+  bZero s
+  bs = mul s 16
+  bk = binIdx n k
+  for l ulong 4
+    put gBig add bs l get gBin add bk l
+  end
+end
+
+note =========================================================================
+note Exact Chebyshev coefficients c_0 .. c_40
+note =========================================================================
+fn initCoeffs to void
+  put gC 0 56716039
+  put gC 1 102014623
+  put gC 2 74444472
+  put gC 3 38817533
+  put gC 4 9332935
+  put gC 5 -8728866
+  put gC 6 -12170782
+  put gC 7 -8236180
+  put gC 8 -1701284
+  put gC 9 335929
+  put gC 10 -844482
+  put gC 11 -4524426
+  put gC 12 -5295839
+  put gC 13 -3197566
+  put gC 14 2339405
+  put gC 15 6803997
+  put gC 16 8929074
+  put gC 17 6579500
+  put gC 18 2394558
+  put gC 19 -2308996
+  put gC 20 -4659993
+  put gC 21 -5334346
+  put gC 22 -4618370
+  put gC 23 -4575934
+  put gC 24 -4909501
+  put gC 25 -5195044
+  put gC 26 -3255793
+  put gC 27 1634811
+  put gC 28 9516531
+  put gC 29 18211214
+  put gC 30 25386224
+  put gC 31 28739241
+  put gC 32 27746683
+  put gC 33 23115826
+  put gC 34 16762586
+  put gC 35 10487145
+  put gC 36 5613121
+  put gC 37 2490334
+  put gC 38 884568
+  put gC 39 225832
+  put gC 40 35250
+end
+
+note Compute exact W_k in slots 0..40, then B_lo (slots 41..81) and B_hi (slots 82..122) at SCALE=10^12
+fn buildBernsteinM1P1 to void
+  for k ulong NPTS
+    bZero k
+  end
+  for j ulong NPTS
+    cj = get gC j
+    bSetI64 210 cj
+    dj = sub DEG j
+    for m ulong add j 1 bound 42
+      loadBin 211 mul 2 j mul 2 m
+      bMul 210 211 212
+      if eq and sub j m 1 1
+        bNeg 212
+      end
+      for r ulong add dj 1 bound 42
+        k = add m r
+        loadBin 213 dj r
+        bMul 212 213 214
+        bAdd k 214 k
+      end
+    end
+  end
+  bSetU64 215 SCALE
+  for k ulong NPTS
+    bMul k 215 216
+    c40k = get gC40 k
+    bDivFloorU64 216 c40k add 41 k
+    bDivCeilU64  216 c40k add 82 k
+  end
+end
+
+note Exact floor-rounded de Casteljau split of 41 coeffs at baseIn at t = p/q
+note Writes left half [0, p/q] into baseL, right half [p/q, 1] into baseR
+note Uses scratch slots 205..245? Wait: 205..245 is 41 slots -> fits right below 247!
+fn deCasteljauFloor baseIn ulong p ulong q ulong baseL ulong baseR ulong to void
+  qm = sub q p
+  for i ulong NPTS
+    bCopy add baseIn i add 205 i
+  end
+  bCopy 205 baseL
+  bCopy add 205 DEG add baseR DEG
+  for r ulong DEG
+    lim = sub DEG r
+    for i ulong lim bound 41
+      bMulU64 add 205 i qm 246
+      bMulU64 add 205 add i 1 p 251
+      bAdd 246 251 246
+      bDivFloorU64 246 q add 205 i
+    end
+    bCopy 205 add baseL add r 1
+    bCopy add 205 sub lim 1 add baseR sub lim 1
+  end
+end
+
+note Check if all 41 slots starting at base are >= 0; return 1 if yes, 0 if any < 0
+fn allNonneg base ulong to ulong
+  for i ulong NPTS
+    if eq get gBig add mul add base i 16 12 1
+      ret 0
+    end
+  end
+  ret 1
+end
+
+note Find minimum of 41 slots starting at base -> stores into slot 252
+fn minSlot41 base ulong to void
+  bCopy base 252
+  for i ulong DEG
+    s = add base add i 1
+    if eq bCmp s 252 1
+      bCopy s 252
+    end
+  end
+end
+
+fn pushSplitChildren sp ulong frm ulong dep ulong ia ulong ib ulong to void
+  for k ulong NPTS
+    bCopy add frm k add 2798 k
+  end
+  frmR = add 256 mul sp 41
+  frmL = add 256 mul add sp 1 41
+  deCasteljauFloor 2798 1 2 frmL frmR
+  nd = add dep 1
+  put gStkD sp nd
+  put gStkA sp add mul ia 2 1
+  put gStkB sp mul ib 2
+  put gStkD add sp 1 nd
+  put gStkA add sp 1 mul ia 2
+  put gStkB add sp 1 add mul ia 2 1
+end
+
+fn logFailSubint dep ulong ia ulong frm ulong region ulong leaves ulong to void
+  pStr tFailAt
+  pU64 dep
+  pStr tLeafIdx
+  pU64 ia
+  pStr tFailVal
+  minSlot41 frm
+  pBig 252
+  pStr tFailMid
+  pBig add frm 20
+  pStr tNl
+  put gStats mul region 4 0
+  put gStats add mul region 4 1 leaves
+  put gStats add mul region 4 2 dep
+end
+
+note Adaptive BFS/DFS subdivision certifying nonnegativity on [0, 1]
+note region: 0 = left [-1, 2/3], 1 = right [2/3, 1]; baseInit = 123 or 164
+note Returns 1 if CERTIFIED everywhere, 0 if failed (exceeded maxDepth)
+fn certifyInterval baseInit ulong region ulong maxDepth ulong to ulong
+  for i ulong NPTS
+    bCopy add baseInit i add 256 i
+  end
+  put gStkD 0 0
+  put gStkA 0 0
+  put gStkB 0 1
+  sp = ulong 1
+  leaves = ulong 0
+  mdep = ulong 0
+  hasMin = ulong 0
+  while gt sp 0 bound 4096
+    sp = sub sp 1
+    dep = get gStkD sp
+    ia = get gStkA sp
+    ib = get gStkB sp
+    frm = add 256 mul sp 41
+    if eq allNonneg frm 1
+      leaves = add leaves 1
+      if gt dep mdep
+        mdep = dep
+      end
+      if lt leaves 512
+        idx = add mul region 512 sub leaves 1
+        put gLeafD idx dep
+        put gLeafA idx ia
+        put gLeafB idx ib
+      end
+      minSlot41 frm
+      if eq hasMin 0
+        bCopy 252 253
+        hasMin = ulong 1
+      else
+        if eq bCmp 252 253 1
+          bCopy 252 253
+        end
+      end
+    else
+      if ge dep maxDepth
+        logFailSubint dep ia frm region leaves
+        ret 0
+      end
+      if ge add sp 2 62
+        put gStats mul region 4 0
+        put gStats add mul region 4 1 leaves
+        put gStats add mul region 4 2 dep
+        ret 0
+      end
+      pushSplitChildren sp frm dep ia ib
+      sp = add sp 2
+    end
+  end
+  put gStats mul region 4 1
+  put gStats add mul region 4 1 leaves
+  put gStats add mul region 4 2 mdep
+  put gLeafCnt region leaves
+  bCopy 253 add 254 region
+  ret 1
+end
+
+note Direct exact Chebyshev evaluation at x = num / den (small |num| <= den <= 6)
+note Computes den^40 * Q(num/den) in slot 246
+fn evalQExact num long den ulong to void
+  note T_0 = 1, T_1 = num/den; store scaled S_j = den^j * T_j(num/den)
+  note S_0 = 1, S_1 = num, S_{j+1} = 2*num*S_j - den^2 * S_{j-1}
+  note Accumulate sum c_j * den^(40-j) * S_j
+  bZero 246
+  bSetU64 210 1
+  bSetI64 211 num
+  d2 = mul den den
+  for j ulong NPTS
+    note current S_j is in 210 (for j=0) or 211 (for j=1) or computed
+    if eq j 0
+      bCopy 210 212
+    else
+      if eq j 1
+        bCopy 211 212
+      else
+        note S_j = 2*num*S_{j-1} - d2*S_{j-2}
+        bSetI64 213 mul 2 num
+        bMul 211 213 212
+        bMulU64 210 d2 214
+        bSub 212 214 212
+        bCopy 211 210
+        bCopy 212 211
+      end
+    end
+    note Multiply S_j by c_j * den^(40-j)
+    bSetI64 213 get gC j
+    bMul 212 213 214
+    remPow = sub DEG j
+    for pw ulong remPow bound 41
+      bMulU64 214 den 214
+    end
+    bAdd 246 214 246
+  end
+end
+
+fn runPointAndEpChecks to ulong
+  pStr tC40Chk
+  pU64 get gC40 20
+  pStr tC80Chk
+  loadBin 246 80 40
+  pBig 246
+  pStr tNl
+
+  evalQExact -1 1
+  pStr tEval
+  pStr tValM1
+  pStr tEq
+  pBig 246
+  pStr tSp
+
+  evalQExact 0 1
+  pStr tVal0
+  pStr tEq
+  pBig 246
+  pStr tSp
+
+  evalQExact 1 1
+  pStr tVal1
+  pStr tEq
+  pBig 246
+  pStr tNl
+
+  evalQExact 2 3
+  bSetU64 215 1
+  for p3 ulong 40
+    bMulU64 215 3 215
+  end
+  pStr tEval
+  pStr tVal23
+  pStr tEq
+  bSetU64 216 100000000
+  bMul 215 216 217
+  bSub 246 217 218
+  pStr tVal23m
+  pStr tEq
+  pBig 218
+  pStr tSp
+  pBig 215
+  pStr tNl
+
+  buildBernsteinM1P1
+
+  bSetU64 215 SCALE
+  evalQExact -1 1
+  bMul 246 215 216
+  ep0Ok = ulong 0
+  if eq bCmp 41 216 0
+    ep0Ok = ulong 1
+  end
+  evalQExact 1 1
+  bMul 246 215 216
+  ep40Ok = ulong 0
+  if eq bCmp 81 216 0
+    ep40Ok = ulong 1
+  end
+  pStr tEpChk
+  pU64 ep0Ok
+  pStr tEp40
+  pU64 ep40Ok
+  pStr tNl
+  ret mul ep0Ok ep40Ok
+end
+
+fn runFloorCheck to ulong
+  bSetU64 220 1
+  for pe ulong 15
+    bMulU64 220 27183 220
+  end
+  bMulU64 220 2809 220
+  bSetU64 221 9216000000
+  for pe2 ulong 15
+    bMulU64 221 10000 221
+  end
+  okFloor = ulong 0
+  if eq bCmp 220 221 1
+    if gt mul ulong 53 10000 mul ulong 336052 1
+      okFloor = ulong 1
+    end
+  end
+  pStr tFloor
+  if eq okFloor 1
+    pStr tPass
+  else
+    pStr tFail
+  end
+  pStr tNl
+  pStr tP3ch
+  ret okFloor
+end
+
+fn runNegControls to ulong
+  bSetU64 215 SCALE
+  bMulU64 215 1000 216
+  for k ulong NPTS
+    bSub add 123 k 216 add 123 k
+  end
+  nc1Bad = certifyInterval 123 0 12
+  nc1Ok = ulong 0
+  if eq nc1Bad 0
+    nc1Ok = ulong 1
+  end
+  pStr tNc1
+  pU64 nc1Ok
+  pStr tNl
+
+  bSetU64 215 SCALE
+  bMulU64 215 100 216
+  for k2 ulong NPTS
+    bSub add 164 k2 216 add 164 k2
+  end
+  nc2Bad = certifyInterval 164 1 14
+  nc2Ok = ulong 0
+  if eq nc2Bad 0
+    nc2Ok = ulong 1
+  end
+  pStr tNc2
+  pU64 nc2Ok
+  pStr tNl
+  ret mul nc1Ok nc2Ok
+end
+
+fn printLeafTrees to void
+  for reg ulong 2
+    pStr tLeafLst
+    pU64 reg
+    pStr tLeaves
+    cnt = get gLeafCnt reg
+    pU64 cnt
+    pStr tNl
+    lOff = mul reg 512
+    for li ulong cnt bound 512
+      idx = add lOff li
+      pStr tLeafIt
+      pU64 get gLeafD idx
+      pStr tLeafIdx
+      pU64 get gLeafA idx
+      pStr tNl
+    end
+  end
+end
+
+fn main to int
+  pStr tHdr
+  initBinom
+  initCoeffs
+
+  okEp = runPointAndEpChecks
+
+  note Split [-1, 1] at u = 5/6 (x = 2/3) into Left (slots 123..163) and Right (slots 164..204)
+  deCasteljauFloor 41 5 6 123 164
+
+  bSetU64 215 SCALE
+  bMulU64 215 100000000 216
+  for k ulong NPTS
+    bSub add 164 k 216 add 164 k
+  end
+
+  okL = certifyInterval 123 0 12
+  pStr tLeftRes
+  if eq okL 1
+    pStr tPass
+  else
+    pStr tFail
+  end
+  pStr tLeaves
+  pU64 get gStats 1
+  pStr tMaxDep
+  pU64 get gStats 2
+  pStr tMinB
+  pBig 254
+  pStr tNl
+
+  okR = certifyInterval 164 1 20
+  pStr tRightRes
+  if eq okR 1
+    pStr tPass
+  else
+    pStr tFail
+  end
+  pStr tLeaves
+  pU64 get gStats 5
+  pStr tMaxDep
+  pU64 get gStats 6
+  pStr tMinB
+  pBig 255
+  pStr tNl
+
+  okFloor = runFloorCheck
+  printLeafTrees
+  okNc = runNegControls
+
+  allOk = mul mul okEp okL mul mul okR okFloor okNc
+  pStr tDone
+  if eq allOk 1
+    pStr tAllPass
+    oflush
+    ret 0
+  end
+  pStr tAllFail
+  oflush
+  ret 1
+end

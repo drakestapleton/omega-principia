@@ -1,0 +1,1854 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Author: Stapleton, M. Drake (ORCID 0009-0002-6890-7111)
+note experiments/ym_beta6_badblock_test/gb10_pairs/src/su3_badblock_analyze.om
+note
+note 100% Pure Seeded OM-2 Bit-Exact Replay Analyzer for the
+note 4D SU(3) Beta=6.0 Bad-Block Touching-Correlation & Cluster Test.
+note Zero C, zero GCC, zero Python, zero CUDA.
+note
+note Modes:
+note   self-test
+note       Deterministic synthetic planted-config unit tests verifying B_b^96 vs B_b^cell,
+note       touching-boundary (max vs any, link vs vertex vs separated), pair distance bins,
+note       3-block straight+L clusters, 4-block 2x2 squares, jackknife SE, HOT/COLD z, tau_int.
+note   analyze <L> <K> <chain_0.txt> ... <chain_{K-1}.txt>
+note       Streams all K chain files and emits full statistical scorecard for L in {8,12,16}.
+
+const MAX_K    ulong 16
+const MAX_CFG  ulong 2048
+const MAX_M    ulong 4096
+const MAX_BAD  ulong 8192
+const NONE_IDX ulong 999999
+
+note Per-config working state
+global gBadS      ulong 8192
+global gBadPl     uchar 8192
+global gBadDp     f64   8192
+global gBadNext   ulong 8192
+
+global gBlk96Flg  uchar 4096
+global gBlk96Hd   ulong 4096
+global gBlk96MxD  f64   4096
+global gBlk96MxI  ulong 4096
+global gBad96Lst  ulong 4096
+
+global gBlkClFlg  uchar 4096
+global gBadClLst  ulong 4096
+
+note Per-chain time series (16 * 2048 = 32768)
+global gSerP3     f64   32768
+global gSerB96    f64   32768
+global gSerBCl    f64   32768
+
+note Per-chain metadata & counts (K <= 16)
+global gCfgCnt    ulong 16
+global gStartHot  ulong 16
+global gMetaUerr  f64   16
+global gMetaGpuUs ulong 16
+global gMetaP3    f64   16
+global gSumP3     f64   16
+global gSumP4     f64   16
+global gMaxDpCh   f64   16
+global gTotBadPl  ulong 16
+
+note Per-chain block observable sums: idx = (k * 2 + isCell) * 10 + metric
+note metrics: 0=face, 1=edge, 2=diag3, 3=diag4, 4=dist, 5=c3str, 6=c3L, 7=c4sq, 8=nbad, 9=diagtot
+global gChStat    ulong 320
+
+note Per-chain touching decomposition (k * 8 + m)
+note 0=joint96, 1=maxLnk, 2=maxVrt, 3=maxSep, 4=anyLnk, 5=anyVrt, 6=anySep, 7=cfgCnt
+global gChTch     ulong 128
+
+note Scratch & jackknife arrays
+global gCfgStat   ulong 16
+global gCfgTch    ulong 8
+global gTmpVal    f64   32
+global gTmpJk     f64   32
+global gNbrB      ulong 8
+global gCurB      ulong 4
+global gCurPar    ulong 8
+global gResF      f64   8
+
+note File I/O & output buffers
+global fbuf       uchar 65536
+global lbuf       uchar 4096
+global fpath      uchar 512
+global argbuf     uchar 256
+global obuf       uchar 16384
+global olen       ulong 1
+global digbuf     uchar 32
+global gLineLen   ulong 1
+global gParsePos  ulong 1
+global gParseVal  f64   1
+global gFilePos   ulong 1
+global gFileLen   ulong 1
+
+text tHdr     "=== SU3_BADBLOCK_ANALYZE (PURE OM-2 BIT-EXACT REPLAY) ===\n"
+text tUsage   "Usage: su3_badblock_analyze self-test | analyze <L> <K> <chain_0.txt> ... <chain_{K-1}.txt>\n"
+text tEns     "ENSEMBLE L="
+text tMBlk    " M_blocks="
+text tChains  " K_chains="
+text tTotCfg  " total_cfgs="
+text tBlkSamp " block_samples="
+text tBadPl   " total_bad_plaq="
+text tP3      "P3_spatial="
+text tP4      " P4_full="
+text tPm      " +/- "
+text tHC      " HOT_VS_COLD_z="
+text tThAud   "THERM_AUDIT pass_z3="
+text tSlash   "/"
+text tMaxThZ  " max_therm_z="
+text tTauP3   " mean_tau_P3="
+text tTau96   " mean_tau_B96="
+text tTauCl   " mean_tau_Bcell="
+text tMaxU    " max_unit_err="
+text tGpuUs   " total_gpu_us="
+text tSec96   "\n--- [1] CANONICAL 96-PLAQUETTE DISJOINT BLOCKS B_b^96 (c=0.033605232, c^2=0.001129312, c^3=3.795078e-5, c^4=1.275345e-6) ---\n"
+text tSecCl   "\n--- [2] CLOSED 216-PLAQUETTE REFLECTION CELLS B_b^cell (216 plaq/cell, B_b^96 subset B_b^cell) ---\n"
+text tCol1    "obs\tvalue\tSE\ttarget\tratio_to_tgt\tR_corr\tR_SE\tz_HC\n"
+text tSecTch  "\n--- [3] TOUCHING-BOUNDARY VS INTERIOR DECOMPOSITION ON JOINT FACE-ADJACENT B_b^96 PAIRS ---\n"
+text tTchTot  "JOINT_FACE96_EVENTS="
+text tTchCol  "mode\tn_link\tfrac_link\tSE_link\tn_vert_only\tfrac_vonly\tSE_vonly\tn_touch\tfrac_touch\tSE_touch\tn_sep\tfrac_sep\tSE_sep\n"
+text tMaxMode "MAX_DEFECT_PAIR"
+text tAnyMode "ANY_BAD_PAIR"
+text tObsP1   "P1"
+text tObsFa   "P2_face_d1"
+text tObsEd   "P2_edge_d2"
+text tObsDg   "P2_diag_d34"
+text tObsD3   "P2_diag_d3"
+text tObsD4   "P2_diag_d4"
+text tObsDs   "P2_dist_inf2"
+text tObs3S   "C3_straight"
+text tObs3L   "C3_L_shape"
+text tObs3C   "C3_connected"
+text tObs4Q   "C4_2x2_sq"
+text tTab     "\t"
+text tNl      "\n"
+text tSp      " "
+text tMinus   "-"
+text tDot     "."
+text tErrOpen "ERROR: cannot open chain file\n"
+text tStHdr   "=== SU3_BADBLOCK_ANALYZE SELF-TEST ===\n"
+text tSt1     "ST_SINGLE_PLAQ bad96="
+text tSt2     " badcell_1="
+text tSt3     " badcell_2="
+text tSt4     " badcell_4="
+text tStTch   "ST_TOUCHING_DECOMP max_lnk="
+text tStTch2  " max_vrt="
+text tStTch3  " max_sep="
+text tStTch4  " any_lnk="
+text tStTch5  " any_sep="
+text tStClu   "ST_CLUSTERS face="
+text tStClu2  " edge="
+text tStClu3  " d3="
+text tStClu4  " d4="
+text tStClu5  " dist="
+text tStClu6  " c3_str="
+text tStClu7  " c3_L="
+text tStClu8  " c4_sq="
+text tStJk    "ST_JACKKNIFE mean="
+text tStJkSe  " se="
+text tStJkZ   " hc_z="
+text tStTau   " tau_int="
+text tStPass  "ANALYZE_SELFTEST_PASS\n"
+text tStFail  "ANALYZE_SELFTEST_FAIL code="
+text tKHot    "start=HOT"
+text tKP3     "P3_spatial="
+text tKUerr   "unit_err="
+text tKGpu    "gpu_us="
+
+note =========================================================================
+note Output & String Helpers
+note =========================================================================
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn pStr s view uchar * to void
+  for i ulong len s bound 512
+    oput get s i
+  end
+end
+
+fn pU64 v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  x = v
+  cnt = ulong 0
+  while gt x 0 bound 24
+    put digbuf cnt uchar add rem x 10 48
+    x = div x 10
+    cnt = add cnt 1
+  end
+  while gt cnt 0 bound 24
+    cnt = sub cnt 1
+    oput get digbuf cnt
+  end
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret neg x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  ret fsqrt x
+end
+
+fn pF64_d x f64 ndig ulong to void
+  v = x
+  if lt v 0.0f64
+    pStr tMinus
+    v = neg v
+  end
+  rnd = f64 0.5f64
+  for r ulong ndig bound 16
+    rnd = div rnd 10.0f64
+  end
+  v = add v rnd
+  whole = ulong v
+  frac = sub v f64 whole
+  pU64 whole
+  pStr tDot
+  for d ulong ndig bound 16
+    frac = mul frac 10.0f64
+    dig = ulong frac
+    if gt dig 9
+      dig = ulong 9
+    end
+    oput uchar add dig 48
+    frac = sub frac f64 dig
+  end
+end
+
+fn pF64_9 x f64 to void
+  pF64_d x 9
+end
+
+fn pF64_6 x f64 to void
+  pF64_d x 6
+end
+
+fn pF64_4 x f64 to void
+  pF64_d x 4
+end
+
+fn argEq1 idx ulong ch uchar to bool
+  n = argread idx argbuf 0 64
+  if le n 0
+    ret false
+  end
+  if eq get argbuf 0 ch
+    ret true
+  end
+  ret false
+end
+
+fn parseU64Arg idx ulong to ulong
+  n = argread idx argbuf 0 64
+  if le n 0
+    ret 0
+  end
+  v = ulong 0
+  for i ulong ulong n bound 64
+    c = get argbuf i
+    if and ge c uchar 48 le c uchar 57
+      v = add mul v 10 ulong sub c uchar 48
+    end
+  end
+  ret v
+end
+
+note =========================================================================
+note Geometry, Distance & Plaquette Touching Helpers (Arbitrary Even L<=16)
+note =========================================================================
+
+fn planeMu pl ulong to ulong
+  if lt pl 3
+    ret 0
+  end
+  if lt pl 5
+    ret 1
+  end
+  ret 2
+end
+
+fn planeNu pl ulong to ulong
+  if eq pl 0
+    ret 1
+  end
+  if or eq pl 1 eq pl 3
+    ret 2
+  end
+  ret 3
+end
+
+fn coordAxis idx ulong axis ulong dim ulong to ulong
+  if eq axis 3
+    ret rem idx dim
+  end
+  t = div idx dim
+  if eq axis 2
+    ret rem t dim
+  end
+  t = div t dim
+  if eq axis 1
+    ret rem t dim
+  end
+  ret div t dim
+end
+
+fn idx4 c0 ulong c1 ulong c2 ulong c3 ulong dim ulong to ulong
+  r = add mul c0 dim c1
+  r = add mul r dim c2
+  ret add mul r dim c3
+end
+
+fn stepIdx idx ulong axis ulong delta ulong dim ulong to ulong
+  c0 = coordAxis idx 0 dim
+  c1 = coordAxis idx 1 dim
+  c2 = coordAxis idx 2 dim
+  c3 = coordAxis idx 3 dim
+  if eq axis 0
+    c0 = rem add c0 delta dim
+  end
+  if eq axis 1
+    c1 = rem add c1 delta dim
+  end
+  if eq axis 2
+    c2 = rem add c2 delta dim
+  end
+  if eq axis 3
+    c3 = rem add c3 delta dim
+  end
+  ret idx4 c0 c1 c2 c3 dim
+end
+
+fn siteBlk96 s ulong L ulong to ulong
+  K = div L 2
+  b0 = div coordAxis s 0 L 2
+  b1 = div coordAxis s 1 L 2
+  b2 = div coordAxis s 2 L 2
+  b3 = div coordAxis s 3 L 2
+  ret idx4 b0 b1 b2 b3 K
+end
+
+fn cellAxisMask s ulong pl ulong ax ulong L ulong to bool
+  mu = planeMu pl
+  nu = planeNu pl
+  if eq mu ax
+    ret false
+  end
+  if eq nu ax
+    ret false
+  end
+  if eq rem coordAxis s ax L 2 0
+    ret true
+  end
+  ret false
+end
+
+fn cellAxisBlk s ulong ax ulong m4 ulong L ulong to ulong
+  K = div L 2
+  b = div coordAxis s ax L 2
+  if eq and shr m4 ax 1 1
+    ret rem add b sub K 1 K
+  end
+  ret b
+end
+
+fn cellBlkForM4 s ulong pl ulong m4 ulong L ulong to ulong
+  for ax ulong 4 bound 4
+    if eq and shr m4 ax 1 1
+      if not cellAxisMask s pl ax L
+        ret NONE_IDX
+      end
+    end
+  end
+  K = div L 2
+  c0 = cellAxisBlk s 0 m4 L
+  c1 = cellAxisBlk s 1 m4 L
+  c2 = cellAxisBlk s 2 m4 L
+  c3 = cellAxisBlk s 3 m4 L
+  ret idx4 c0 c1 c2 c3 K
+end
+
+fn torusDist a ulong b ulong K ulong to ulong
+  d = rem sub add b K a K
+  if gt d sub K d
+    ret sub K d
+  end
+  ret d
+end
+
+fn blockPairClass b1 ulong b2 ulong K ulong to ulong
+  note returns 0=face, 1=edge, 2=diag3, 3=diag4, 4=dist
+  d0 = torusDist coordAxis b1 0 K coordAxis b2 0 K K
+  d1 = torusDist coordAxis b1 1 K coordAxis b2 1 K K
+  d2 = torusDist coordAxis b1 2 K coordAxis b2 2 K K
+  d3 = torusDist coordAxis b1 3 K coordAxis b2 3 K K
+  if or or ge d0 2 ge d1 2 or ge d2 2 ge d3 2
+    ret 4
+  end
+  l1 = add add d0 d1 add d2 d3
+  if eq l1 1
+    ret 0
+  end
+  if eq l1 2
+    ret 1
+  end
+  if eq l1 3
+    ret 2
+  end
+  ret 3
+end
+
+fn plaqVert s ulong pl ulong k ulong L ulong to ulong
+  mu = planeMu pl
+  nu = planeNu pl
+  cur = s
+  if or eq k 1 eq k 3
+    cur = stepIdx cur mu 1 L
+  end
+  if or eq k 2 eq k 3
+    cur = stepIdx cur nu 1 L
+  end
+  ret cur
+end
+
+fn plaqLink s ulong pl ulong k ulong L ulong to ulong
+  mu = planeMu pl
+  nu = planeNu pl
+  if eq k 0
+    ret add mul s 4 mu
+  end
+  if eq k 1
+    ret add mul stepIdx s mu 1 L 4 nu
+  end
+  if eq k 2
+    ret add mul stepIdx s nu 1 L 4 mu
+  end
+  ret add mul s 4 nu
+end
+
+fn plaqPairCornerTouch l1 ulong v1 ulong p2idx ulong L ulong to ulong
+  s2 = get gBadS p2idx
+  pl2 = ulong get gBadPl p2idx
+  fl = ulong 0
+  for j ulong 4 bound 4
+    l2 = plaqLink s2 pl2 j L
+    v2 = plaqVert s2 pl2 j L
+    if eq l1 l2
+      fl = or fl 1
+    end
+    if eq v1 v2
+      fl = or fl 2
+    end
+  end
+  ret fl
+end
+
+fn plaqPairTouchFlags p1idx ulong p2idx ulong L ulong to ulong
+  note bit0=share_link, bit1=share_vert
+  s1 = get gBadS p1idx
+  pl1 = ulong get gBadPl p1idx
+  fl = ulong 0
+  for i ulong 4 bound 4
+    l1 = plaqLink s1 pl1 i L
+    v1 = plaqVert s1 pl1 i L
+    fl = or fl plaqPairCornerTouch l1 v1 p2idx L
+  end
+  ret fl
+end
+
+note =========================================================================
+note Per-Config Accumulation & Sparse Reset
+note =========================================================================
+
+fn initWorkState to void
+  for b ulong MAX_M bound 4096
+    put gBlk96Flg b uchar 0
+    put gBlk96Hd b NONE_IDX
+    put gBlkClFlg b uchar 0
+  end
+  for i ulong MAX_BAD bound 8192
+    put gBadNext i NONE_IDX
+  end
+end
+
+fn addBadPlaqToConfig idx ulong s ulong pl ulong dp f64 L ulong to void
+  M = mul mul div L 2 div L 2 mul div L 2 div L 2
+  put gBadS idx s
+  put gBadPl idx uchar pl
+  put gBadDp idx dp
+  b96 = siteBlk96 s L
+  if eq ulong get gBlk96Flg b96 0
+    put gBlk96Flg b96 uchar 1
+    put gBlk96Hd b96 idx
+    put gBadNext idx NONE_IDX
+    put gBlk96MxD b96 dp
+    put gBlk96MxI b96 idx
+    nb = get gCfgStat 10
+    put gBad96Lst nb b96
+    put gCfgStat 10 add nb 1
+  else
+    put gBadNext idx get gBlk96Hd b96
+    put gBlk96Hd b96 idx
+    if gt dp get gBlk96MxD b96
+      put gBlk96MxD b96 dp
+      put gBlk96MxI b96 idx
+    end
+  end
+  for m4 ulong 16 bound 16
+    bc = cellBlkForM4 s pl m4 L
+    if lt bc M
+      if eq ulong get gBlkClFlg bc 0
+        put gBlkClFlg bc uchar 1
+        nc = get gCfgStat 11
+        put gBadClLst nc bc
+        put gCfgStat 11 add nc 1
+      end
+    end
+  end
+end
+
+fn checkAnyTouchPair b1 ulong b2 ulong L ulong to ulong
+  fl = ulong 0
+  p1 = get gBlk96Hd b1
+  while lt p1 MAX_BAD bound 128
+    p2 = get gBlk96Hd b2
+    while lt p2 MAX_BAD bound 128
+      fl = or fl plaqPairTouchFlags p1 p2 L
+      if eq fl 3
+        ret 3
+      end
+      p2 = get gBadNext p2
+    end
+    p1 = get gBadNext p1
+  end
+  ret fl
+end
+
+fn recordTouchPair b1 ulong b2 ulong L ulong to void
+  put gCfgTch 0 add get gCfgTch 0 1
+  mfl = plaqPairTouchFlags get gBlk96MxI b1 get gBlk96MxI b2 L
+  if ne and mfl 1 0
+    put gCfgTch 1 add get gCfgTch 1 1
+  end
+  if ne and mfl 2 0
+    put gCfgTch 2 add get gCfgTch 2 1
+  else
+    put gCfgTch 3 add get gCfgTch 3 1
+  end
+  afl = checkAnyTouchPair b1 b2 L
+  if ne and afl 1 0
+    put gCfgTch 4 add get gCfgTch 4 1
+  end
+  if ne and afl 2 0
+    put gCfgTch 5 add get gCfgTch 5 1
+  else
+    put gCfgTch 6 add get gCfgTch 6 1
+  end
+end
+
+fn countPairsGeneric isCell ulong L ulong to void
+  K = div L 2
+  nb = get gCfgStat 10
+  if ne isCell 0
+    nb = get gCfgStat 11
+  end
+  for i ulong nb bound 4096
+    b1 = get gBad96Lst i
+    if ne isCell 0
+      b1 = get gBadClLst i
+    end
+    j = add i 1
+    while lt j nb bound 4096
+      b2 = get gBad96Lst j
+      if ne isCell 0
+        b2 = get gBadClLst j
+      end
+      cls = blockPairClass b1 b2 K
+      put gCfgStat cls add get gCfgStat cls 1
+      if and eq isCell 0 eq cls 0
+        recordTouchPair b1 b2 L
+      end
+      j = add j 1
+    end
+  end
+end
+
+fn blkIsBad isCell ulong bi ulong to ulong
+  if ne isCell 0
+    ret ulong get gBlkClFlg bi
+  end
+  ret ulong get gBlk96Flg bi
+end
+
+fn countClustersOneBlk b ulong K ulong isCell ulong to void
+  for ax ulong 4 bound 4
+    put gNbrB ax blkIsBad isCell stepIdx b ax 1 K
+    put gNbrB add ax 4 blkIsBad isCell stepIdx b ax sub K 1 K
+  end
+  for ax2 ulong 4 bound 4
+    if eq get gNbrB ax2 1
+      if eq get gNbrB add ax2 4 1
+        put gCfgStat 5 add get gCfgStat 5 1
+      end
+    end
+  end
+  for pl ulong 6 bound 6
+    mu = planeMu pl
+    nu = planeNu pl
+    w1 = add get gNbrB mu get gNbrB add mu 4
+    w2 = add get gNbrB nu get gNbrB add nu 4
+    put gCfgStat 6 add get gCfgStat 6 mul w1 w2
+    if and eq get gNbrB mu 1 eq get gNbrB nu 1
+      db = stepIdx stepIdx b mu 1 K nu 1 K
+      if eq blkIsBad isCell db 1
+        put gCfgStat 7 add get gCfgStat 7 1
+      end
+    end
+  end
+end
+
+fn countClustersGeneric isCell ulong L ulong to void
+  K = div L 2
+  nb = get gCfgStat 10
+  if ne isCell 0
+    nb = get gCfgStat 11
+  end
+  for i ulong nb bound 4096
+    b = get gBad96Lst i
+    if ne isCell 0
+      b = get gBadClLst i
+    end
+    countClustersOneBlk b K isCell
+  end
+end
+
+fn resetCurrentConfig nbad ulong to void
+  nb96 = get gCfgStat 10
+  for i ulong nb96 bound 4096
+    b96 = get gBad96Lst i
+    put gBlk96Flg b96 uchar 0
+    put gBlk96Hd b96 NONE_IDX
+  end
+  nbCl = get gCfgStat 11
+  for j ulong nbCl bound 4096
+    bc = get gBadClLst j
+    put gBlkClFlg bc uchar 0
+  end
+  for k ulong nbad bound 8192
+    put gBadNext k NONE_IDX
+  end
+end
+
+fn accumChainStats ch ulong t ulong to void
+  base = mul add mul ch 2 t 10
+  for m2 ulong 8 bound 8
+    idx = add base m2
+    put gChStat idx add get gChStat idx get gCfgStat m2
+  end
+  addBad = get gCfgStat 10
+  if ne t 0
+    addBad = get gCfgStat 11
+  end
+  idx8 = add base 8
+  put gChStat idx8 add get gChStat idx8 addBad
+  dTot = add get gCfgStat 2 get gCfgStat 3
+  idx9 = add base 9
+  put gChStat idx9 add get gChStat idx9 dTot
+end
+
+fn accumChainTch ch ulong to void
+  tb = mul ch 8
+  for u2 ulong 7 bound 7
+    idx = add tb u2
+    put gChTch idx add get gChTch idx get gCfgTch u2
+  end
+  idx7 = add tb 7
+  put gChTch idx7 add get gChTch idx7 1
+end
+
+fn finalizeOneType ch ulong t ulong L ulong to void
+  for m ulong 8 bound 8
+    put gCfgStat m 0
+  end
+  if eq t 0
+    for u ulong 8 bound 8
+      put gCfgTch u 0
+    end
+  end
+  countPairsGeneric t L
+  countClustersGeneric t L
+  accumChainStats ch t
+  if eq t 0
+    accumChainTch ch
+  end
+end
+
+fn finalizeConfig ch ulong cfgIdx ulong nbad ulong L ulong to void
+  M = mul mul div L 2 div L 2 mul div L 2 div L 2
+  put gSerB96 add mul ch MAX_CFG cfgIdx div f64 get gCfgStat 10 f64 M
+  put gSerBCl add mul ch MAX_CFG cfgIdx div f64 get gCfgStat 11 f64 M
+  finalizeOneType ch 0 L
+  finalizeOneType ch 1 L
+  resetCurrentConfig nbad
+end
+
+note =========================================================================
+note File Parsing Helpers
+note =========================================================================
+
+fn skipSpaces lenL ulong to void
+  pos = get gParsePos 0
+  while lt pos lenL bound 4096
+    c = get lbuf pos
+    if and ne c uchar 32 ne c uchar 9
+      put gParsePos 0 pos
+      ret
+    end
+    pos = add pos 1
+  end
+  put gParsePos 0 pos
+end
+
+fn parseNextU64 lenL ulong to ulong
+  skipSpaces lenL
+  pos = get gParsePos 0
+  v = ulong 0
+  while lt pos lenL bound 4096
+    c = get lbuf pos
+    if and ge c uchar 48 le c uchar 57
+      v = add mul v 10 ulong sub c uchar 48
+      pos = add pos 1
+    else
+      break
+    end
+  end
+  put gParsePos 0 pos
+  ret v
+end
+
+fn parseNextHex32 lenL ulong to uint
+  skipSpaces lenL
+  pos = get gParsePos 0
+  v = ulong 0
+  while lt pos lenL bound 4096
+    c = get lbuf pos
+    dig = ulong 99
+    if and ge c uchar 48 le c uchar 57
+      dig = ulong sub c uchar 48
+    end
+    if and ge c uchar 97 le c uchar 102
+      dig = add 10 ulong sub c uchar 97
+    end
+    if lt dig 16
+      v = or shl v 4 dig
+      pos = add pos 1
+    else
+      break
+    end
+  end
+  put gParsePos 0 pos
+  ret uint v
+end
+
+fn parseNextF64 lenL ulong to f64
+  skipSpaces lenL
+  pos = get gParsePos 0
+  negv = false
+  if lt pos lenL
+    if eq get lbuf pos uchar 45
+      negv = true
+      pos = add pos 1
+    end
+  end
+  val = f64 0.0f64
+  while lt pos lenL bound 4096
+    c = get lbuf pos
+    if and ge c uchar 48 le c uchar 57
+      val = add mul val 10.0f64 f64 sub c uchar 48
+      pos = add pos 1
+    else
+      break
+    end
+  end
+  if lt pos lenL
+    if eq get lbuf pos uchar 46
+      pos = add pos 1
+      sc = f64 0.1f64
+      while lt pos lenL bound 4096
+        c2 = get lbuf pos
+        if and ge c2 uchar 48 le c2 uchar 57
+          val = add val mul f64 sub c2 uchar 48 sc
+          sc = mul sc 0.1f64
+          pos = add pos 1
+        else
+          break
+        end
+      end
+    end
+  end
+  if negv
+    val = neg val
+  end
+  put gParsePos 0 pos
+  ret val
+end
+
+fn findStrInLine pat view uchar * lenL ulong to long
+  plen = len pat
+  if gt plen lenL
+    ret neg long 1
+  end
+  lim = sub add lenL 1 plen
+  for i ulong lim bound 4096
+    ok = true
+    for j ulong plen bound 64
+      if ne get lbuf add i j get pat j
+        ok = false
+        break
+      end
+    end
+    if ok
+      ret long i
+    end
+  end
+  ret neg long 1
+end
+
+note Meta lines parsed by handleMetaLine below
+
+note =========================================================================
+note Streaming Chain Reader
+note =========================================================================
+
+note Key markers declared at top of file
+
+fn handleMetaLine lenL ulong ch ulong to void
+  if ge findStrInLine tKHot lenL 0
+    put gStartHot ch 1
+  end
+  p3pos = findStrInLine tKP3 lenL
+  if ge p3pos 0
+    put gParsePos 0 add ulong p3pos len tKP3
+    put gMetaP3 ch parseNextF64 lenL
+  end
+  upos = findStrInLine tKUerr lenL
+  if ge upos 0
+    put gParsePos 0 add ulong upos len tKUerr
+    put gMetaUerr ch parseNextF64 lenL
+  end
+  gpos = findStrInLine tKGpu lenL
+  if ge gpos 0
+    put gParsePos 0 add ulong gpos len tKGpu
+    put gMetaGpuUs ch parseNextU64 lenL
+  end
+end
+
+fn handleBLine lenL ulong L ulong to void
+  put gParsePos 0 1
+  nb = get gCfgStat 12
+  for tok ulong 16 bound 16
+    skipSpaces lenL
+    pos = get gParsePos 0
+    if ge pos lenL
+      ret
+    end
+    s = parseNextU64 lenL
+    if lt get gParsePos 0 lenL
+      if eq get lbuf get gParsePos 0 uchar 58
+        put gParsePos 0 add get gParsePos 0 1
+      end
+    end
+    pl = parseNextU64 lenL
+    if lt get gParsePos 0 lenL
+      if eq get lbuf get gParsePos 0 uchar 58
+        put gParsePos 0 add get gParsePos 0 1
+      end
+    end
+    dpU = parseNextHex32 lenL
+    dp = f64 bitcast f32 dpU
+    if lt nb MAX_BAD
+      addBadPlaqToConfig nb s pl dp L
+      put gCfgStat 12 add nb 1
+      nb = add nb 1
+    end
+  end
+end
+
+fn startNewConfig lenL ulong ch ulong to void
+  put gParsePos 0 1
+  meas = parseNextU64 lenL
+  p3 = parseNextF64 lenL
+  p4 = parseNextF64 lenL
+  mxdp = parseNextF64 lenL
+  expBad = parseNextU64 lenL
+  put gSerP3 add mul ch MAX_CFG meas p3
+  put gSumP3 ch add get gSumP3 ch p3
+  put gSumP4 ch add get gSumP4 ch p4
+  if gt mxdp get gMaxDpCh ch
+    put gMaxDpCh ch mxdp
+  end
+  put gTotBadPl ch add get gTotBadPl ch expBad
+  put gCfgStat 10 0
+  put gCfgStat 11 0
+  put gCfgStat 12 0
+  put gCfgStat 13 meas
+  put gCfgStat 14 expBad
+  put gCfgStat 15 1
+end
+
+fn processOneLine lenL ulong ch ulong L ulong to void
+  if eq lenL 0
+    ret
+  end
+  c0 = get lbuf 0
+  if eq c0 uchar 67
+    if eq get gCfgStat 15 1
+      finalizeConfig ch get gCfgStat 13 get gCfgStat 12 L
+      put gCfgStat 15 0
+      put gCfgCnt ch add get gCfgCnt ch 1
+    end
+    startNewConfig lenL ch
+    if eq get gCfgStat 14 0
+      finalizeConfig ch get gCfgStat 13 0 L
+      put gCfgStat 15 0
+      put gCfgCnt ch add get gCfgCnt ch 1
+    end
+    ret
+  end
+  if eq c0 uchar 66
+    handleBLine lenL L
+    if eq get gCfgStat 12 get gCfgStat 14
+      finalizeConfig ch get gCfgStat 13 get gCfgStat 12 L
+      put gCfgStat 15 0
+      put gCfgCnt ch add get gCfgCnt ch 1
+    end
+    ret
+  end
+  if eq c0 uchar 77
+    if ge lenL 5
+      if eq get lbuf 4 uchar 32
+        handleMetaLine lenL ch
+      end
+    end
+  end
+end
+
+fn readChainFile ch ulong argIdx ulong L ulong to int
+  alen = argread argIdx fpath 0 480
+  if le alen 0
+    ret 1
+  end
+  fd = int fopen fpath 0 ulong alen 0 0
+  if lt fd 0
+    ret 2
+  end
+  put gCfgStat 15 0
+  ll = ulong 0
+  for blk ulong 100000 bound 100001
+    nr = read fd fbuf 0 65536
+    if le nr 0
+      break
+    end
+    n = ulong nr
+    for i ulong n bound 65536
+      b = get fbuf i
+      if eq b uchar 10
+        processOneLine ll ch L
+        ll = ulong 0
+      else
+        if ne b uchar 13
+          if lt ll 4090
+            put lbuf ll b
+            ll = add ll 1
+          end
+        end
+      end
+    end
+  end
+  if gt ll 0
+    processOneLine ll ch L
+  end
+  if eq get gCfgStat 15 1
+    finalizeConfig ch get gCfgStat 13 get gCfgStat 12 L
+    put gCfgStat 15 0
+    put gCfgCnt ch add get gCfgCnt ch 1
+  end
+  cf = fclose fd
+  ret 0
+end
+
+note =========================================================================
+note Statistical Analysis: Jackknife, HOT/COLD z, Madras-Sokal tau_int
+note =========================================================================
+
+fn seriesLagCov base ulong lim ulong lag ulong mu f64 which ulong to f64
+  cw = f64 0.0f64
+  for j ulong lim bound 2048
+    v1 = f64 0.0f64
+    v2 = f64 0.0f64
+    if eq which 0
+      v1 = get gSerP3 add base j
+      v2 = get gSerP3 add base add j lag
+    end
+    if eq which 1
+      v1 = get gSerB96 add base j
+      v2 = get gSerB96 add base add j lag
+    end
+    if eq which 2
+      v1 = get gSerBCl add base j
+      v2 = get gSerBCl add base add j lag
+    end
+    cw = add cw mul sub v1 mu sub v2 mu
+  end
+  ret div cw f64 lim
+end
+
+fn computeSeriesTauInt ch ulong which ulong to f64
+  M = get gCfgCnt ch
+  if lt M 8
+    ret 0.5f64
+  end
+  base = mul ch MAX_CFG
+  s = f64 0.0f64
+  for i ulong M bound 2048
+    if eq which 0
+      s = add s get gSerP3 add base i
+    end
+    if eq which 1
+      s = add s get gSerB96 add base i
+    end
+    if eq which 2
+      s = add s get gSerBCl add base i
+    end
+  end
+  mu = div s f64 M
+  c0 = seriesLagCov base M 0 mu which
+  if le c0 0.0f64
+    ret 0.5f64
+  end
+  tauI = f64 0.5f64
+  for w ulong 64 bound 64
+    lag = add w 1
+    if ge lag div M 2
+      break
+    end
+    rho = div seriesLagCov base sub M lag lag mu which c0
+    tauI = add tauI rho
+    if ge f64 lag mul 5.0f64 tauI
+      break
+    end
+  end
+  if lt tauI 0.5f64
+    ret 0.5f64
+  end
+  ret tauI
+end
+
+fn thermBlockMeanP3 base ulong lo ulong hi ulong to f64
+  bs = f64 0.0f64
+  k = lo
+  while lt k hi bound 2048
+    bs = add bs get gSerP3 add base k
+    k = add k 1
+  end
+  ret div bs f64 sub hi lo
+end
+
+fn computeThermZ ch ulong to f64
+  M = get gCfgCnt ch
+  if lt M 40
+    ret 0.0f64
+  end
+  base = mul ch MAX_CFG
+  h1 = f64 0.0f64
+  h2 = f64 0.0f64
+  for b ulong 20 bound 20
+    lo = div mul b M 20
+    hi = div mul add b 1 M 20
+    bv = thermBlockMeanP3 base lo hi
+    put gTmpJk b bv
+    if lt b 10
+      h1 = add h1 bv
+    else
+      h2 = add h2 bv
+    end
+  end
+  h1 = div h1 10.0f64
+  h2 = div h2 10.0f64
+  v1 = f64 0.0f64
+  v2 = f64 0.0f64
+  for b2 ulong 10 bound 10
+    d1 = sub get gTmpJk b2 h1
+    v1 = add v1 mul d1 d1
+    d2 = sub get gTmpJk add 10 b2 h2
+    v2 = add v2 mul d2 d2
+  end
+  se = fSqrt div add div v1 9.0f64 div v2 9.0f64 10.0f64
+  if le se 0.0f64
+    ret 0.0f64
+  end
+  ret div fAbs sub h1 h2 se
+end
+
+fn jackknifeFromArrays K ulong totNum f64 totDen f64 to void
+  if le totDen 0.0f64
+    put gResF 0 0.0f64
+    put gResF 1 0.0f64
+    ret
+  end
+  full = div totNum totDen
+  jkMean = f64 0.0f64
+  for k ulong K bound 16
+    dn = sub totDen get gTmpJk k
+    v = full
+    if gt dn 0.0f64
+      v = div sub totNum get gTmpVal k dn
+    end
+    put gTmpJk k v
+    jkMean = add jkMean v
+  end
+  jkMean = div jkMean f64 K
+  ss = f64 0.0f64
+  for k2 ulong K bound 16
+    d = sub get gTmpJk k2 jkMean
+    ss = add ss mul d d
+  end
+  put gResF 0 full
+  put gResF 1 fSqrt mul div f64 sub K 1 f64 K ss
+end
+
+fn hotColdZFromArrays K ulong to f64
+  sH = f64 0.0f64
+  sC = f64 0.0f64
+  nH = ulong 0
+  nC = ulong 0
+  for k ulong K bound 16
+    dn = get gTmpJk k
+    v = f64 0.0f64
+    if gt dn 0.0f64
+      v = div get gTmpVal k dn
+    end
+    if ne get gStartHot k 0
+      sH = add sH v
+      nH = add nH 1
+    else
+      sC = add sC v
+      nC = add nC 1
+    end
+  end
+  if or eq nH 0 eq nC 0
+    ret 0.0f64
+  end
+  mH = div sH f64 nH
+  mC = div sC f64 nC
+  vH = f64 0.0f64
+  vC = f64 0.0f64
+  for k2 ulong K bound 16
+    dn2 = get gTmpJk k2
+    v2 = f64 0.0f64
+    if gt dn2 0.0f64
+      v2 = div get gTmpVal k2 dn2
+    end
+    if ne get gStartHot k2 0
+      d1 = sub v2 mH
+      vH = add vH mul d1 d1
+    else
+      d2 = sub v2 mC
+      vC = add vC mul d2 d2
+    end
+  end
+  seH2 = div vH f64 mul nH sub nH 1
+  seC2 = div vC f64 mul nC sub nC 1
+  se2 = add seH2 seC2
+  if le se2 0.0f64
+    ret 0.0f64
+  end
+  ret div sub mH mC fSqrt se2
+end
+
+fn metricMultForId m ulong M ulong to f64
+  if eq m 0
+    ret mul 4.0f64 f64 M
+  end
+  if eq m 1
+    ret mul 12.0f64 f64 M
+  end
+  if eq m 2
+    ret mul 16.0f64 f64 M
+  end
+  if eq m 3
+    ret mul 8.0f64 f64 M
+  end
+  if eq m 4
+    ret mul 0.5f64 mul f64 M f64 sub M 81
+  end
+  if eq m 5
+    ret mul 4.0f64 f64 M
+  end
+  if eq m 6
+    ret mul 24.0f64 f64 M
+  end
+  if eq m 7
+    ret mul 6.0f64 f64 M
+  end
+  if eq m 8
+    ret f64 M
+  end
+  ret mul 24.0f64 f64 M
+end
+
+fn metricPower m ulong to ulong
+  if eq m 8
+    ret 1
+  end
+  if or eq m 5 eq m 6
+    ret 3
+  end
+  if eq m 7
+    ret 4
+  end
+  ret 2
+end
+
+fn metricMultOrConn m ulong M ulong to f64
+  if eq m 10
+    ret mul 28.0f64 f64 M
+  end
+  ret metricMultForId m M
+end
+
+fn metricPowerOrConn m ulong to ulong
+  if eq m 10
+    ret 3
+  end
+  ret metricPower m
+end
+
+fn getChainMetricCount k ulong isCell ulong m ulong to f64
+  base = mul add mul k 2 isCell 10
+  if eq m 10
+    ret f64 add get gChStat add base 5 get gChStat add base 6
+  end
+  ret f64 get gChStat add base m
+end
+
+fn powP1 p1 f64 pwr ulong to f64
+  res = p1
+  for pw ulong sub pwr 1 bound 4
+    res = mul res p1
+  end
+  ret res
+end
+
+fn ratioLeaveOneOut k3 ulong isCell ulong m ulong M ulong to f64
+  mult = metricMultOrConn m M
+  pwr = metricPowerOrConn m
+  nm3 = sub get gResF 4 getChainMetricCount k3 isCell m
+  dn3 = sub get gResF 5 mul f64 get gCfgCnt k3 mult
+  b3 = sub get gResF 6 getChainMetricCount k3 isCell 8
+  c3 = sub get gResF 7 f64 get gCfgCnt k3
+  if le dn3 0.0f64
+    ret 0.0f64
+  end
+  p1j = div b3 mul c3 f64 M
+  p1jp = powP1 p1j pwr
+  if le p1jp 0.0f64
+    ret 0.0f64
+  end
+  ret div div nm3 dn3 p1jp
+end
+
+fn computeRatioJackknife K ulong isCell ulong m ulong M ulong to void
+  pwr = metricPowerOrConn m
+  if lt pwr 2
+    put gResF 2 1.0f64
+    put gResF 3 0.0f64
+    ret
+  end
+  p1Full = div get gResF 6 mul get gResF 7 f64 M
+  p1p = powP1 p1Full pwr
+  rFull = f64 0.0f64
+  if and gt p1p 0.0f64 gt get gResF 5 0.0f64
+    rFull = div div get gResF 4 get gResF 5 p1p
+  end
+  jkMeanR = f64 0.0f64
+  for k3 ulong K bound 16
+    rj = ratioLeaveOneOut k3 isCell m M
+    put gTmpJk k3 rj
+    jkMeanR = add jkMeanR rj
+  end
+  jkMeanR = div jkMeanR f64 K
+  ssR = f64 0.0f64
+  for k4 ulong K bound 16
+    dr = sub get gTmpJk k4 jkMeanR
+    ssR = add ssR mul dr dr
+  end
+  put gResF 2 rFull
+  put gResF 3 fSqrt mul div f64 sub K 1 f64 K ssR
+end
+
+fn targetForPower pwr ulong to f64
+  c = div 4573.0f64 136080.0f64
+  if eq pwr 1
+    ret c
+  end
+  if eq pwr 2
+    ret mul c c
+  end
+  if eq pwr 3
+    ret mul c mul c c
+  end
+  ret mul mul c c mul c c
+end
+
+fn gatherRowTotals K ulong isCell ulong m ulong mult f64 to void
+  totN = f64 0.0f64
+  totD = f64 0.0f64
+  sumB = f64 0.0f64
+  sumC = f64 0.0f64
+  for k ulong K bound 16
+    nm = getChainMetricCount k isCell m
+    dn = mul f64 get gCfgCnt k mult
+    put gTmpVal k nm
+    put gTmpJk k dn
+    totN = add totN nm
+    totD = add totD dn
+    nm = getChainMetricCount k isCell 8
+    sumB = add sumB nm
+    dn = f64 get gCfgCnt k
+    sumC = add sumC dn
+  end
+  put gResF 4 totN
+  put gResF 5 totD
+  put gResF 6 sumB
+  put gResF 7 sumC
+end
+
+fn evalStatAndPrintRow label view uchar * K ulong isCell ulong m ulong M ulong to void
+  mult = metricMultOrConn m M
+  pwr = metricPowerOrConn m
+  gatherRowTotals K isCell m mult
+  totN = get gResF 4
+  totD = get gResF 5
+  zHC = hotColdZFromArrays K
+  jackknifeFromArrays K totN totD
+  computeRatioJackknife K isCell m M
+  val = get gResF 0
+  tgt = targetForPower pwr
+
+  pStr label
+  pStr tTab
+  pF64_9 val
+  pStr tTab
+  pF64_9 get gResF 1
+  pStr tTab
+  pF64_9 tgt
+  pStr tTab
+  pF64_6 div val tgt
+  pStr tTab
+  pF64_6 get gResF 2
+  pStr tTab
+  pF64_6 get gResF 3
+  pStr tTab
+  pF64_4 zHC
+  pStr tNl
+end
+
+fn printBlockTable K ulong isCell ulong M ulong to void
+  pStr tCol1
+  evalStatAndPrintRow tObsP1 K isCell 8 M
+  evalStatAndPrintRow tObsFa K isCell 0 M
+  evalStatAndPrintRow tObsEd K isCell 1 M
+  evalStatAndPrintRow tObsDg K isCell 9 M
+  evalStatAndPrintRow tObsD3 K isCell 2 M
+  evalStatAndPrintRow tObsD4 K isCell 3 M
+  evalStatAndPrintRow tObsDs K isCell 4 M
+  evalStatAndPrintRow tObs3S K isCell 5 M
+  evalStatAndPrintRow tObs3L K isCell 6 M
+  evalStatAndPrintRow tObs3C K isCell 10 M
+  evalStatAndPrintRow tObs4Q K isCell 7 M
+end
+
+fn gatherTouchTotals K ulong slot ulong isVertOnly ulong to void
+  totD = f64 0.0f64
+  totN = f64 0.0f64
+  for k ulong K bound 16
+    tb = mul k 8
+    dn = f64 get gChTch tb
+    vA = get gChTch add tb slot
+    if ne isVertOnly 0
+      vB = get gChTch add tb sub slot 1
+      vA = sub vA vB
+    end
+    nm = f64 vA
+    put gTmpVal k nm
+    put gTmpJk k dn
+    totN = add totN nm
+    totD = add totD dn
+  end
+  put gResF 4 totN
+  put gResF 5 totD
+end
+
+fn printTouchMetric K ulong slot ulong isVertOnly ulong to void
+  gatherTouchTotals K slot isVertOnly
+  totN = get gResF 4
+  totD = get gResF 5
+  jackknifeFromArrays K totN totD
+  pStr tTab
+  pU64 ulong totN
+  pStr tTab
+  pF64_6 get gResF 0
+  pStr tTab
+  pF64_6 get gResF 1
+end
+
+fn printTouchTable K ulong to void
+  pStr tSecTch
+  totJ = ulong 0
+  for k ulong K bound 16
+    totJ = add totJ get gChTch mul k 8
+  end
+  pStr tTchTot
+  pU64 totJ
+  pStr tNl
+  pStr tTchCol
+  pStr tMaxMode
+  printTouchMetric K 1 0
+  printTouchMetric K 2 1
+  printTouchMetric K 2 0
+  printTouchMetric K 3 0
+  pStr tNl
+  pStr tAnyMode
+  printTouchMetric K 4 0
+  printTouchMetric K 5 1
+  printTouchMetric K 5 0
+  printTouchMetric K 6 0
+  pStr tNl
+end
+
+fn printTauAndMeta K ulong to void
+  sTauP3 = f64 0.0f64
+  sTau96 = f64 0.0f64
+  sTauCl = f64 0.0f64
+  mxUerr = f64 0.0f64
+  totGpuUs = ulong 0
+  for k ulong K bound 16
+    if gt get gMetaUerr k mxUerr
+      mxUerr = get gMetaUerr k
+    end
+    totGpuUs = add totGpuUs get gMetaGpuUs k
+    sTauP3 = add sTauP3 computeSeriesTauInt k 0
+    sTau96 = add sTau96 computeSeriesTauInt k 1
+    sTauCl = add sTauCl computeSeriesTauInt k 2
+  end
+  pStr tTauP3
+  pF64_4 div sTauP3 f64 K
+  pStr tTau96
+  pF64_4 div sTau96 f64 K
+  pStr tTauCl
+  pF64_4 div sTauCl f64 K
+  pStr tMaxU
+  pF64_9 mxUerr
+  pStr tGpuUs
+  pU64 totGpuUs
+  pStr tNl
+end
+
+fn printThermAuditAndTau L ulong K ulong totCfg ulong to void
+  nPassZ = ulong 0
+  mxThZ = f64 0.0f64
+  for k ulong K bound 16
+    tz = computeThermZ k
+    if le tz 3.0f64
+      nPassZ = add nPassZ 1
+    end
+    if gt tz mxThZ
+      mxThZ = tz
+    end
+  end
+  pStr tThAud
+  pU64 nPassZ
+  pStr tSlash
+  pU64 K
+  pStr tMaxThZ
+  pF64_4 mxThZ
+  printTauAndMeta K
+end
+
+fn printEnsembleSummary L ulong K ulong to void
+  M = mul mul div L 2 div L 2 mul div L 2 div L 2
+  totCfg = ulong 0
+  totBad = ulong 0
+  sP3 = f64 0.0f64
+  sP4 = f64 0.0f64
+  for k ulong K bound 16
+    totCfg = add totCfg get gCfgCnt k
+    totBad = add totBad get gTotBadPl k
+    sP3 = add sP3 get gSumP3 k
+    sP4 = add sP4 get gSumP4 k
+  end
+  pStr tEns
+  pU64 L
+  pStr tMBlk
+  pU64 M
+  pStr tChains
+  pU64 K
+  pStr tTotCfg
+  pU64 totCfg
+  pStr tBlkSamp
+  pU64 mul totCfg M
+  pStr tBadPl
+  pU64 totBad
+  pStr tNl
+  for k2 ulong K bound 16
+    put gTmpVal k2 get gSumP3 k2
+    put gTmpJk k2 f64 get gCfgCnt k2
+  end
+  zP3 = hotColdZFromArrays K
+  jackknifeFromArrays K sP3 f64 totCfg
+  pStr tP3
+  pF64_6 get gResF 0
+  pStr tPm
+  pF64_6 get gResF 1
+  pStr tHC
+  pF64_4 zP3
+  for k3 ulong K bound 16
+    put gTmpVal k3 get gSumP4 k3
+    put gTmpJk k3 f64 get gCfgCnt k3
+  end
+  jackknifeFromArrays K sP4 f64 totCfg
+  pStr tP4
+  pF64_6 get gResF 0
+  pStr tPm
+  pF64_6 get gResF 1
+  pStr tNl
+  printThermAuditAndTau L K totCfg
+  pStr tSec96
+  printBlockTable K 0 M
+  pStr tSecCl
+  printBlockTable K 1 M
+  printTouchTable K
+end
+
+fn runAnalyze to int
+  ac = ulong argcnt
+  if lt ac 6
+    pStr tUsage
+    oflush
+    ret 1
+  end
+  L = parseU64Arg 2
+  K = parseU64Arg 3
+  if or lt K 2 gt K MAX_K
+    ret 2
+  end
+  if lt ac add 4 K
+    pStr tUsage
+    oflush
+    ret 3
+  end
+  initWorkState
+  for k ulong K bound 16
+    put gCfgCnt k 0
+    put gStartHot k 0
+    put gMetaUerr k 0.0f64
+    put gMetaGpuUs k 0
+    put gSumP3 k 0.0f64
+    put gSumP4 k 0.0f64
+    put gMaxDpCh k 0.0f64
+    put gTotBadPl k 0
+    for c ulong 20 bound 20
+      put gChStat add mul k 20 c 0
+    end
+    for u ulong 8 bound 8
+      put gChTch add mul k 8 u 0
+    end
+    rc = readChainFile k add 4 k L
+    if ne rc 0
+      pStr tErrOpen
+      oflush
+      ret 4
+    end
+  end
+  pStr tHdr
+  printEnsembleSummary L K
+  oflush
+  ret 0
+end
+
+note =========================================================================
+note Deterministic Planted Self-Test (MacBook == Spark 0-Byte Diff)
+note =========================================================================
+
+fn resetAllChStats K ulong to void
+  for k ulong K bound 16
+    put gCfgCnt k 0
+    put gStartHot k 0
+    put gTotBadPl k 0
+    for c ulong 20 bound 20
+      put gChStat add mul k 20 c 0
+    end
+    for u ulong 8 bound 8
+      put gChTch add mul k 8 u 0
+    end
+  end
+end
+
+fn testSinglePlaqCounts to int
+  L = ulong 8
+  initWorkState
+  resetAllChStats 2
+
+  note Plaquette (1,1,1,1) in plane (0,1): odd transverse -> 1 cell, 1 block
+  s1 = idx4 1 1 1 1 L
+  put gCfgStat 10 0
+  put gCfgStat 11 0
+  addBadPlaqToConfig 0 s1 0 1.30f64 L
+  finalizeConfig 0 0 1 L
+  c1_96 = get gChStat 8
+  c1_cl = get gChStat 18
+
+  note Plaquette (1,1,0,1) in plane (0,1): one even transverse -> 2 cells
+  s2 = idx4 1 1 0 1 L
+  put gCfgStat 10 0
+  put gCfgStat 11 0
+  addBadPlaqToConfig 0 s2 0 1.30f64 L
+  finalizeConfig 0 1 1 L
+  c2_cl = sub get gChStat 18 c1_cl
+
+  note Plaquette (1,1,0,0) in plane (0,1): two even transverse -> 4 cells
+  s3 = idx4 1 1 0 0 L
+  put gCfgStat 10 0
+  put gCfgStat 11 0
+  addBadPlaqToConfig 0 s3 0 1.30f64 L
+  finalizeConfig 0 2 1 L
+  c4_cl = sub get gChStat 18 add c1_cl c2_cl
+
+  pStr tSt1
+  pU64 c1_96
+  pStr tSt2
+  pU64 c1_cl
+  pStr tSt3
+  pU64 c2_cl
+  pStr tSt4
+  pU64 c4_cl
+  pStr tNl
+  if or or ne c1_96 1 ne c1_cl 1 or ne c2_cl 2 ne c4_cl 4
+    ret 1
+  end
+  ret 0
+end
+
+fn testTouchingDecomp to int
+  L = ulong 8
+  resetAllChStats 2
+  note Config 0: block (0,0,0,0) and (1,0,0,0) sharing link at (2,0,0,0), dir=1
+  put gCfgStat 10 0
+  put gCfgStat 11 0
+  addBadPlaqToConfig 0 idx4 1 0 0 0 L 0 1.40f64 L
+  addBadPlaqToConfig 1 idx4 2 0 0 0 L 3 1.35f64 L
+  finalizeConfig 0 0 2 L
+
+  note Config 1: vertex-only sharing at (2,0,0,0): (1,0,0,0) pl=0 (0,1) vs (2,0,0,0) pl=2 (0,3) -> share vertex (2,0,0,0), no link
+  put gCfgStat 10 0
+  put gCfgStat 11 0
+  addBadPlaqToConfig 0 idx4 1 0 0 0 L 0 1.40f64 L
+  addBadPlaqToConfig 1 idx4 2 0 0 0 L 2 1.35f64 L
+  finalizeConfig 0 1 2 L
+
+  note Config 2: max_Dp plaqs separated ((0,0,0,0) pl=3 vs (3,1,1,1) pl=5), secondary D>=1.25 shares link!
+  put gCfgStat 10 0
+  put gCfgStat 11 0
+  addBadPlaqToConfig 0 idx4 0 0 0 0 L 3 1.50f64 L
+  addBadPlaqToConfig 1 idx4 3 1 1 1 L 5 1.45f64 L
+  addBadPlaqToConfig 2 idx4 1 0 0 0 L 0 1.26f64 L
+  addBadPlaqToConfig 3 idx4 2 0 0 0 L 3 1.27f64 L
+  finalizeConfig 0 2 4 L
+
+  maxL = get gChTch 1
+  maxV = sub get gChTch 2 get gChTch 1
+  maxS = get gChTch 3
+  anyL = get gChTch 4
+  anyS = get gChTch 6
+  pStr tStTch
+  pU64 maxL
+  pStr tStTch2
+  pU64 maxV
+  pStr tStTch3
+  pU64 maxS
+  pStr tStTch4
+  pU64 anyL
+  pStr tStTch5
+  pU64 anyS
+  pStr tNl
+  if or or ne maxL 1 ne maxV 1 or ne maxS 1 or ne anyL 2 ne anyS 0
+    ret 2
+  end
+  ret 0
+end
+
+fn testClusterPatterns to int
+  L = ulong 8
+  resetAllChStats 2
+  note Plant 4-block 2x2 square A,B,C,D + tail E=(2,0,0,0) + dist F=(0,0,2,0) + diag G=(1,1,1,1)
+  put gCfgStat 10 0
+  put gCfgStat 11 0
+  addBadPlaqToConfig 0 idx4 1 1 1 1 L 0 1.30f64 L
+  addBadPlaqToConfig 1 idx4 3 1 1 1 L 0 1.30f64 L
+  addBadPlaqToConfig 2 idx4 1 3 1 1 L 0 1.30f64 L
+  addBadPlaqToConfig 3 idx4 3 3 1 1 L 0 1.30f64 L
+  addBadPlaqToConfig 4 idx4 5 1 1 1 L 0 1.30f64 L
+  addBadPlaqToConfig 5 idx4 1 1 5 1 L 0 1.30f64 L
+  addBadPlaqToConfig 6 idx4 3 3 3 3 L 0 1.30f64 L
+  finalizeConfig 0 0 7 L
+  fa = get gChStat 0
+  ed = get gChStat 1
+  d3 = get gChStat 2
+  d4 = get gChStat 3
+  ds = get gChStat 4
+  c3s = get gChStat 5
+  c3l = get gChStat 6
+  c4q = get gChStat 7
+  pStr tStClu
+  pU64 fa
+  pStr tStClu2
+  pU64 ed
+  pStr tStClu3
+  pU64 d3
+  pStr tStClu4
+  pU64 d4
+  pStr tStClu5
+  pU64 ds
+  pStr tStClu6
+  pU64 c3s
+  pStr tStClu7
+  pU64 c3l
+  pStr tStClu8
+  pU64 c4q
+  pStr tNl
+  if or or ne fa 5 ne ed 4 or ne d3 2 ne d4 3
+    ret 3
+  end
+  if or or ne ds 7 ne c3s 1 or ne c3l 5 ne c4q 1
+    ret 3
+  end
+  ret 0
+end
+
+fn testStatsAndTau to int
+  resetAllChStats 4
+  put gStartHot 0 1
+  put gStartHot 2 1
+  for k ulong 4 bound 4
+    put gCfgCnt k 20
+    for c ulong 20 bound 20
+      v = add 0.50f64 mul 0.01f64 f64 k
+      if eq rem c 2 1
+        v = add v 0.02f64
+      end
+      put gSerP3 add mul k MAX_CFG c v
+    end
+    put gTmpVal k add 0.50f64 mul 0.01f64 f64 k
+    put gTmpJk k 1.0f64
+  end
+  z = hotColdZFromArrays 4
+  jackknifeFromArrays 4 2.06f64 4.0f64
+  tau0 = computeSeriesTauInt 0 0
+  pStr tStJk
+  pF64_6 get gResF 0
+  pStr tStJkSe
+  pF64_6 get gResF 1
+  pStr tStJkZ
+  pF64_4 z
+  pStr tStTau
+  pF64_4 tau0
+  pStr tNl
+  if lt get gResF 1 0.001f64
+    ret 4
+  end
+  ret 0
+end
+
+fn runSelfTest to int
+  pStr tStHdr
+  oflush
+  rc = testSinglePlaqCounts
+  if ne rc 0
+    pStr tStFail
+    pU64 ulong rc
+    pStr tNl
+    oflush
+    ret rc
+  end
+  rc = testTouchingDecomp
+  if ne rc 0
+    pStr tStFail
+    pU64 ulong rc
+    pStr tNl
+    oflush
+    ret rc
+  end
+  rc = testClusterPatterns
+  if ne rc 0
+    pStr tStFail
+    pU64 ulong rc
+    pStr tNl
+    oflush
+    ret rc
+  end
+  rc = testStatsAndTau
+  if ne rc 0
+    pStr tStFail
+    pU64 ulong rc
+    pStr tNl
+    oflush
+    ret rc
+  end
+  pStr tStPass
+  oflush
+  ret 0
+end
+
+fn main to int
+  ac = ulong argcnt
+  if ge ac 2
+    if argEq1 1 uchar 115
+      ret runSelfTest
+    end
+    if argEq1 1 uchar 97
+      ret runAnalyze
+    end
+  end
+  pStr tUsage
+  oflush
+  ret 1
+end

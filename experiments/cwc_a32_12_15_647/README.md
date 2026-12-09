@@ -37,6 +37,8 @@ This campaign tested five genuinely distinct structural approaches in **100% Pur
 | 8 | `cwc647_z5_cavity_bk.om`, `cwc647_word_cavity_bk.om` | **Round-3 Exact Iterative Branch-and-Bound Max Clique Cavity Melt** (`r = 4..12` `Z_5` orbits on `Kasami 642`; `r = 6..20` asymmetric words on `Welch 643` & `Kasami 642`, `250k–300k` `2/4/6/8`-bit probes/cavity) | 16 Grace cores (`480` orbit cavities + `640` word cavities) | Every cavity returned `pool == r`, `best_clq == r` (`M = 642` / `643` unchanged) | Proves `2/4/6/8`-bit local perturbations around `r <= 20` cavities cannot land on compatible codewords outside `U_528 ∪ P(W_16)` (which sit at `d in {12, 16, 20}`). |
 | 9 | `cwc647_z4_gray_search.om` | **Round-4 $\mathbb{Z}_4$-Linear Gray-Map ($\mathbb{Z}_4^{16} \to \mathbb{F}_2^{32}$) Search** for nonlinear `(32, 2048, 12)` codes (Type $4^4 2^3$ over extended BCH `[16,7,6]` & Type $4^5 2^1$ over `RM(1,4) + 2*v_bent`) | 16 Grace cores (`4,000,000` random `2`-bit lift trials) | `found = 0` (`d_L >= 12` hits = `0` across `800k` Type $4^4 2^3$ + `3.2M` Type $4^5 2^1$ random lifts) | Rules out unstructured random `2`-bit lifts of `[16,7,6]` and `RM(1,4)+2*v_bent`; algebraic Galois-ring Hensel lifts are required for `d_L >= 12`. |
 | 10 | `cwc647_z5_exhaust_scan.om` | **Round-4 100% Exhaustive Full-Hypercube `Z_5`-Orbit Scanner** (all `1,024` `(fb, canon5(c0), c1)` shards covering 100% of weight-15 Frobenius `Z_5`-orbits in $\binom{32}{15}$) | 16 Grace cores (`4.34 s` wall time, `0%` GB10 GPU) | **`126,955,584` canonical orbits scanned (`112,267,125` `self_ok`): `d0 = 0`, `d1 = 148` (`20` external), `d2 = 45`** around `Kasami Z_5 642` | **Exhaustive full-hypercube certificate:** `Kasami Z_5 642` is 100% maximal (`d0 = 0`) across ALL weight-15 Frobenius `Z_5`-orbits in $\binom{32}{15}$ (zero `U_528` restriction). |
+| 11 | `cwc647_z5_cavity_driver.om` | **Round-5 100% Exhaustive Full-Hypercube `Z_5`-Orbit Cavity Melt + Exact BK** (`12` cavities `r = 3, 4, 5, 6` on `Kasami Z_5 642`, scanning ALL `126.95M` orbits per cavity = `1.52B` orbits in `17 s`) | 16 Grace cores (`17 s` wall time, `0%` GB10 GPU) | `r=3 (x2)`: `pool=3, clq=3`; `r=4 (x3)`: `pool=4, clq=4`; `r=5 (x3)`: `pool=5, clq=5`; `r=6 (x4)`: `pool=6,7,6,6, clq=6` (`best_M=642`) | **Exact full-hypercube proof** across `12` `r=3..6` cavities (`1.52B` orbits, zero `U_528` blind spot) that no `r -> r+1` (`642 -> 647`) repacking exists in those cavities. |
+| 12 | `cwc647_z4_hensel_kerdock.om` | **Round-5 Explicit Algebraic Hensel-Lifted $\mathbb{Z}_4$-Kerdock(32)** (`QRM(1,4)` over $GR(4,4)$, $H(x) = x^4 + 2x^2 + 3x + 1 \mid x^{15}-1$, type $4^5$, `1,024` words) + `10,032`-translate cross-section sweep | Spark Grace CPU (`129 ms`) | **`M = 1,024`, `period15_ok = 1`, exact `min_dist = 12`, `nonlin = 1`**, `max_w15 = 302`, `max_w16 = 444`, `greedy_ext_M = 302` | Independently constructs and verifies genuine nonlinear $\mathbb{Z}_4$-Gray `(32, 1024, 12)` code from first principles; single-coset weight-15 cross-section caps at `302`. |
 
 ## Independently Verified Witnesses (`verify_cwc32.om`)
 
@@ -51,7 +53,7 @@ All witnesses below were independently verified with `verify_cwc32.om` (direct X
 
 ## Static Audit (`omega-inspector scan --strict --json`)
 
-All `14/14` `.om` files in this directory pass `~/.local/bin/omega-inspector scan <file> --strict --json` with **`rc=0`, `verdict: "CLEAN"`, `reg_over=0`, `call_cycles=0`**:
+All `16/16` `.om` files in this directory pass `~/.local/bin/omega-inspector scan <file> --strict --json` with **`rc=0`, `verdict: "CLEAN"`, `reg_over=0`, `call_cycles=0`**:
 - `verify_cwc32.om` (`max_regs=11, spill_regs=0`)
 - `cwc647_orbit_sa.om` (`max_regs=13, spill_regs=0`)
 - `cwc647_core510_bspace.om` (`max_regs=16, spill_regs=1`)
@@ -63,6 +65,8 @@ All `14/14` `.om` files in this directory pass `~/.local/bin/omega-inspector sca
 - `cwc647_word_cavity_bk.om` (`max_regs=14, spill_regs=0, call_cycles=0`)
 - `cwc647_z4_gray_search.om` (`max_regs=16, spill_regs=1`)
 - `cwc647_z5_exhaust_scan.om` (`max_regs=19, spill_regs=1`)
+- `cwc647_z5_cavity_driver.om` (`max_regs=22, spill_regs=1, call_cycles=0`)
+- `cwc647_z4_hensel_kerdock.om` (`max_regs=12, spill_regs=0`)
 - `cwc647_c9_switch_bspace.om` (`max_regs=15, spill_regs=0`)
 - `cwc647_c9_deep_bspace.om` (`max_regs=15, spill_regs=0`)
 - `cwc647_c9_pkg_bspace.om` (`max_regs=15, spill_regs=0`)

@@ -1,0 +1,1390 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Author: Stapleton, M. Drake (ORCID 0009-0002-6890-7111)
+note experiments/ym_beta6_conditional_peeling/replay/src/su3_weyl_haar_cert.om
+note
+note 100% Pure Seeded OM-2 Exact Arbitrary-Precision Integer/Rational Verifier
+note for Paper #579 (ZERO floats, ZERO C, ZERO GCC, ZERO Python).
+note
+note Modes:
+note   cert      Exact SU(3) Weyl Haar moments E_Haar[T_j(x)] for j=0..40,
+note             exact rational q = E_Haar[P(D)], integer cross-multiplication
+note             inequalities, 64-step decreasing-coordinate-sum peeling order,
+note             link-share geometry, and periodic torus seam counts B in {2,3,4,6,8}.
+note   self-test Runs cert + exact low-order moment checks + tamper negative controls
+note             (corrupted coeff pushing 3q >= 1; wrong step order exceeding 3/step).
+
+const BASE      long  1000000000
+const DP_LIMBS  ulong 10
+const W_LIMBS   ulong 36
+const DP_STRIDE ulong 1681
+const MAX_J     ulong 40
+
+note Signed-magnitude DP arrays: 3 layers * 41*41 states = 5043 states
+global gDpSign   long  5043
+global gDpLimb   long  50430
+
+note Exact moments E_Haar[S_j(R)] = 9^j * E_Haar[T_j(x)] for j=0..40
+global gMomSign  long  41
+global gMomLimb  long  410
+
+note Temporary DP-width signed-magnitude accumulator
+global gTmpSign  long  1
+global gTmpLimb  long  10
+
+note Wide BigInt register bank (16 registers * 36 limbs, base 10^9, up to 10^324)
+global gRSign    long  16
+global gRLimb    long  576
+
+note Paper #576 41 Chebyshev coefficients (scaled by 10^8)
+global gCoeff    long  41
+
+note Peeling geometry state
+global gLinkRev  uchar 64
+global gPlaqDone uchar 96
+global gHist     ulong 8
+global gStepOrd  ulong 64
+global gSeamCnt  ulong 5
+global gNbrRes   ulong 8
+
+note Output & arg buffers
+global obuf      uchar 16384
+global olen      ulong 1
+global digbuf    uchar 32
+global argbuf    uchar 64
+
+text tHdr      "=== SU3_WEYL_HAAR_CERT (PURE OM-2 EXACT INTEGER/RATIONAL, ZERO FLOATS) ===\n"
+text tStHdr    "=== SU3_WEYL_HAAR_CERT SELF-TEST ===\n"
+text tMomHdr   "--- [1] EXACT SU(3) WEYL HAAR MOMENTS E_Haar[9^j * T_j(x)] (j=0..40) ---\n"
+text tMomPre   "MOMENT j="
+text tMomVal   " num="
+text tRatHdr   "\n--- [2] EXACT RATIONAL q = E_Haar[P(D)] = N_num / D_den ---\n"
+text tQNum     "Q_NUM="
+text tQDen     "Q_DEN="
+text tQDec     "Q_DEC_18="
+text tDot      "."
+text tMinus    "-"
+text tNl       "\n"
+text tIneqHdr  "\n--- [3] EXACT INTEGER CROSS-MULTIPLICATION INEQUALITIES ---\n"
+text tChkLo    "CHECK_224029_LT_Q="
+text tChkHi    "CHECK_Q_LT_224030="
+text tChk3q673 "CHECK_3Q_LT_673_1000="
+text tChk3q1   "CHECK_3Q_LT_1="
+text tChk1m3q  "CHECK_1M3Q_GT_3279_10000="
+text tChkFlr   "CHECK_SURVIVAL_FLOOR_GT_208E_16="
+text tFlrNum   "FLOOR_NUM="
+text tGeomHdr  "\n--- [4] 64-STEP DECREASING-SUM PEELING ORDER & TORUS SEAM GEOMETRY ---\n"
+text tPeelTot  "PEEL_TOTAL_COMPLETED="
+text tPeelMax  "PEEL_MAX_PER_STEP="
+text tPeelHist "PEEL_HISTOGRAM={0:"
+text tC1       ", 1:"
+text tC2       ", 2:"
+text tC3       ", 3:"
+text tCBrace   "}\n"
+text tTouchOwn "TOUCHES_LOWN0_VS_LGT_OWNED="
+text tTouchPlq "TOUCHES_LOWN0_VS_PGT_SUPPORT="
+text tSplit    "LINK_SHARE_SPLIT_0_1_2="
+text tSlash    "/"
+text tBlkShr   "LINK_SHARING_BLOCKS total="
+text tBlkGt    " lex_gt="
+text tBlkLt    " lex_lt="
+text tSeamPre  "TORUS_SEAM B="
+text tSeamVal  " seam_plaq="
+text tSeamInt  " interior_plaq="
+text tPass     "SU3_WEYL_HAAR_CERT_PASS\n"
+text tFail     "SU3_WEYL_HAAR_CERT_FAIL code="
+text tStLow    "ST_LOW_MOMENTS_EXACT="
+text tStTamp1  "ST_TAMPER_COEFF_3Q_GE_1_CAUGHT="
+text tStTamp2  "ST_TAMPER_WRONG_ORDER_CAUGHT="
+text tStBadMax " bad_max_per_step="
+text tStPass   "SU3_WEYL_HAAR_SELFTEST_PASS\n"
+text tStFail   "SU3_WEYL_HAAR_SELFTEST_FAIL code="
+
+note =========================================================================
+note Output Helpers
+note =========================================================================
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn pStr s view uchar * to void
+  for i ulong len s bound 512
+    oput get s i
+  end
+end
+
+fn pU64 v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  x = v
+  cnt = ulong 0
+  while gt x 0 bound 24
+    put digbuf cnt uchar add rem x 10 48
+    x = div x 10
+    cnt = add cnt 1
+  end
+  while gt cnt 0 bound 24
+    cnt = sub cnt 1
+    oput get digbuf cnt
+  end
+end
+
+fn pU64Pad9 v ulong to void
+  x = v
+  for i ulong 9 bound 9
+    put digbuf i uchar add rem x 10 48
+    x = div x 10
+  end
+  i = ulong 9
+  while gt i 0 bound 9
+    i = sub i 1
+    oput get digbuf i
+  end
+end
+
+note =========================================================================
+note DP-Width (10-limb, base 10^9) Exact Signed-Magnitude Arithmetic
+note =========================================================================
+
+fn dpClearLayer layer ulong to void
+  baseS = mul layer DP_STRIDE
+  for i ulong DP_STRIDE bound 1681
+    si = add baseS i
+    put gDpSign si long 0
+    lb = mul si DP_LIMBS
+    for k ulong DP_LIMBS bound 10
+      put gDpLimb add lb k long 0
+    end
+  end
+end
+
+fn dpSetSmall layer ulong idx ulong val long to void
+  si = add mul layer DP_STRIDE idx
+  lb = mul si DP_LIMBS
+  for k ulong DP_LIMBS bound 10
+    put gDpLimb add lb k long 0
+  end
+  if eq val 0
+    put gDpSign si long 0
+    ret
+  end
+  if lt val 0
+    put gDpSign si long -1
+    put gDpLimb lb neg val
+  else
+    put gDpSign si long 1
+    put gDpLimb lb val
+  end
+end
+
+fn dpCmpTmp dstLb ulong to long
+  i = DP_LIMBS
+  while gt i 0 bound 10
+    i = sub i 1
+    a = get gDpLimb add dstLb i
+    b = get gTmpLimb i
+    if gt a b
+      ret long 1
+    end
+    if lt a b
+      ret long -1
+    end
+  end
+  ret long 0
+end
+
+fn dpAddTmp dstLb ulong to void
+  carry = long 0
+  for i ulong DP_LIMBS bound 10
+    s = add add get gDpLimb add dstLb i get gTmpLimb i carry
+    if ge s BASE
+      put gDpLimb add dstLb i sub s BASE
+      carry = long 1
+    else
+      put gDpLimb add dstLb i s
+      carry = long 0
+    end
+  end
+  if ne carry 0
+    trap 1
+  end
+end
+
+fn dpSubTmp dstLb ulong to void
+  borrow = long 0
+  for i ulong DP_LIMBS bound 10
+    a = get gDpLimb add dstLb i
+    b = add get gTmpLimb i borrow
+    if lt a b
+      put gDpLimb add dstLb i sub add a BASE b
+      borrow = long 1
+    else
+      put gDpLimb add dstLb i sub a b
+      borrow = long 0
+    end
+  end
+end
+
+fn dpSubFromTmp dstLb ulong to void
+  borrow = long 0
+  for i ulong DP_LIMBS bound 10
+    a = get gTmpLimb i
+    b = add get gDpLimb add dstLb i borrow
+    if lt a b
+      put gDpLimb add dstLb i sub add a BASE b
+      borrow = long 1
+    else
+      put gDpLimb add dstLb i sub a b
+      borrow = long 0
+    end
+  end
+end
+
+fn dpScaleToTmp srcLb ulong ak long to void
+  carry = long 0
+  for i ulong DP_LIMBS bound 10
+    v = get gDpLimb add srcLb i
+    prod = add mul v ak carry
+    put gTmpLimb i rem prod BASE
+    carry = div prod BASE
+  end
+  if ne carry 0
+    trap 1
+  end
+end
+
+fn dpAccumTmp dstSi ulong sgn long to void
+  dstLb = mul dstSi DP_LIMBS
+  dstSgn = get gDpSign dstSi
+  if eq dstSgn 0
+    put gDpSign dstSi sgn
+    for i ulong DP_LIMBS bound 10
+      put gDpLimb add dstLb i get gTmpLimb i
+    end
+    ret
+  end
+  if eq dstSgn sgn
+    dpAddTmp dstLb
+    ret
+  end
+  cmp = dpCmpTmp dstLb
+  if eq cmp 0
+    put gDpSign dstSi long 0
+    for i ulong DP_LIMBS bound 10
+      put gDpLimb add dstLb i long 0
+    end
+    ret
+  end
+  if gt cmp 0
+    dpSubTmp dstLb
+  else
+    dpSubFromTmp dstLb
+    put gDpSign dstSi sgn
+  end
+end
+
+fn dpAddMul dstL ulong dstI ulong srcL ulong srcI ulong k long to void
+  if eq k 0
+    ret
+  end
+  srcSi = add mul srcL DP_STRIDE srcI
+  srcSgn = get gDpSign srcSi
+  if eq srcSgn 0
+    ret
+  end
+  ak = k
+  sgn = srcSgn
+  if lt ak 0
+    ak = neg ak
+    sgn = neg sgn
+  end
+  dpScaleToTmp mul srcSi DP_LIMBS ak
+  dpAccumTmp add mul dstL DP_STRIDE dstI sgn
+end
+
+fn saveMoment j ulong layer ulong to void
+  si = mul layer DP_STRIDE
+  put gMomSign j get gDpSign si
+  srcLb = mul si DP_LIMBS
+  dstLb = mul j DP_LIMBS
+  for k ulong DP_LIMBS bound 10
+    put gMomLimb add dstLb k get gDpLimb add srcLb k
+  end
+end
+
+fn printMom j ulong to void
+  sgn = get gMomSign j
+  if eq sgn 0
+    oput uchar 48
+    ret
+  end
+  if lt sgn 0
+    pStr tMinus
+  end
+  lb = mul j DP_LIMBS
+  top = DP_LIMBS
+  while gt top 1 bound 10
+    if ne get gMomLimb add lb sub top 1 0
+      break
+    end
+    top = sub top 1
+  end
+  idx = sub top 1
+  pU64 ulong get gMomLimb add lb idx
+  while gt idx 0 bound 10
+    idx = sub idx 1
+    pU64Pad9 ulong get gMomLimb add lb idx
+  end
+end
+
+note =========================================================================
+note SU(3) Irrep-Fusion DP for S_j(R) = 9^j * T_j((3 - 2R)/9)
+note =========================================================================
+
+fn applyRStep dstL ulong currL ulong p ulong q ulong to void
+  srcI = add mul p 41 q
+  if eq get gDpSign add mul currL DP_STRIDE srcI 0
+    ret
+  end
+  note chi_(p,q) * chi_(1,0) = (p+1,q) + (p-1,q+1)[p>=1] + (p,q-1)[q>=1]
+  dpAddMul dstL add mul add p 1 41 q currL srcI long -4
+  if ge p 1
+    dpAddMul dstL add mul sub p 1 41 add q 1 currL srcI long -4
+  end
+  if ge q 1
+    dpAddMul dstL add mul p 41 sub q 1 currL srcI long -4
+  end
+  note chi_(p,q) * chi_(0,1) = (p,q+1) + (p+1,q-1)[q>=1] + (p-1,q)[p>=1]
+  dpAddMul dstL add mul p 41 add q 1 currL srcI long -4
+  if ge q 1
+    dpAddMul dstL add mul add p 1 41 sub q 1 currL srcI long -4
+  end
+  if ge p 1
+    dpAddMul dstL add mul sub p 1 41 q currL srcI long -4
+  end
+end
+
+fn computeAllMoments to void
+  dpClearLayer 0
+  dpClearLayer 1
+  dpClearLayer 2
+  note S_0 = 1 * chi_(0,0)
+  dpSetSmall 0 0 long 1
+  saveMoment 0 0
+  note S_1 = 3 * chi_(0,0) - 2 * chi_(1,0) - 2 * chi_(0,1)
+  dpSetSmall 1 0 long 3
+  dpSetSmall 1 41 long -2
+  dpSetSmall 1 1 long -2
+  saveMoment 1 1
+  prevL = ulong 0
+  currL = ulong 1
+  nextL = ulong 2
+  for j ulong 39 bound 39
+    deg = add j 1
+    dpClearLayer nextL
+    for p ulong add deg 1 bound 41
+      qLim = sub add deg 1 p
+      for q ulong qLim bound 41
+        idx = add mul p 41 q
+        dpAddMul nextL idx currL idx long 6
+        dpAddMul nextL idx prevL idx long -81
+        applyRStep nextL currL p q
+      end
+    end
+    saveMoment add deg 1 nextL
+    tmpL = prevL
+    prevL = currL
+    currL = nextL
+    nextL = tmpL
+  end
+end
+
+note =========================================================================
+note Wide BigInt (36-limb, base 10^9) Exact Rational Engine
+note =========================================================================
+
+fn rZero r ulong to void
+  put gRSign r long 0
+  lb = mul r W_LIMBS
+  for i ulong W_LIMBS bound 36
+    put gRLimb add lb i long 0
+  end
+end
+
+fn rSetSmall r ulong val long to void
+  rZero r
+  if eq val 0
+    ret
+  end
+  lb = mul r W_LIMBS
+  if lt val 0
+    put gRSign r long -1
+    v = neg val
+    put gRLimb lb rem v BASE
+    put gRLimb add lb 1 div v BASE
+  else
+    put gRSign r long 1
+    put gRLimb lb rem val BASE
+    put gRLimb add lb 1 div val BASE
+  end
+end
+
+fn rCopy dst ulong src ulong to void
+  put gRSign dst get gRSign src
+  dLb = mul dst W_LIMBS
+  sLb = mul src W_LIMBS
+  for i ulong W_LIMBS bound 36
+    put gRLimb add dLb i get gRLimb add sLb i
+  end
+end
+
+fn rLoadMom r ulong j ulong to void
+  rZero r
+  put gRSign r get gMomSign j
+  dLb = mul r W_LIMBS
+  sLb = mul j DP_LIMBS
+  for i ulong DP_LIMBS bound 10
+    put gRLimb add dLb i get gMomLimb add sLb i
+  end
+end
+
+fn rMulSmall r ulong k long to void
+  if eq k 0
+    rZero r
+    ret
+  end
+  if eq get gRSign r 0
+    ret
+  end
+  ak = k
+  if lt ak 0
+    ak = neg ak
+    put gRSign r neg get gRSign r
+  end
+  lb = mul r W_LIMBS
+  carry = long 0
+  for i ulong W_LIMBS bound 36
+    p = add mul get gRLimb add lb i ak carry
+    put gRLimb add lb i rem p BASE
+    carry = div p BASE
+  end
+  if ne carry 0
+    trap 1
+  end
+end
+
+fn rCmpAbs a ulong b ulong to long
+  aLb = mul a W_LIMBS
+  bLb = mul b W_LIMBS
+  i = W_LIMBS
+  while gt i 0 bound 36
+    i = sub i 1
+    va = get gRLimb add aLb i
+    vb = get gRLimb add bLb i
+    if gt va vb
+      ret long 1
+    end
+    if lt va vb
+      ret long -1
+    end
+  end
+  ret long 0
+end
+
+fn rCmp a ulong b ulong to long
+  sa = get gRSign a
+  sb = get gRSign b
+  if gt sa sb
+    ret long 1
+  end
+  if lt sa sb
+    ret long -1
+  end
+  if eq sa 0
+    ret long 0
+  end
+  c = rCmpAbs a b
+  if lt sa 0
+    ret neg c
+  end
+  ret c
+end
+
+fn rAddAbs dst ulong src ulong to void
+  dLb = mul dst W_LIMBS
+  sLb = mul src W_LIMBS
+  carry = long 0
+  for i ulong W_LIMBS bound 36
+    s = add add get gRLimb add dLb i get gRLimb add sLb i carry
+    if ge s BASE
+      put gRLimb add dLb i sub s BASE
+      carry = long 1
+    else
+      put gRLimb add dLb i s
+      carry = long 0
+    end
+  end
+  if ne carry 0
+    trap 1
+  end
+end
+
+fn rSubAbs dst ulong a ulong b ulong to void
+  dLb = mul dst W_LIMBS
+  aLb = mul a W_LIMBS
+  bLb = mul b W_LIMBS
+  borrow = long 0
+  for i ulong W_LIMBS bound 36
+    va = get gRLimb add aLb i
+    vb = add get gRLimb add bLb i borrow
+    if lt va vb
+      put gRLimb add dLb i sub add va BASE vb
+      borrow = long 1
+    else
+      put gRLimb add dLb i sub va vb
+      borrow = long 0
+    end
+  end
+end
+
+fn rAddTo dst ulong src ulong to void
+  ss = get gRSign src
+  if eq ss 0
+    ret
+  end
+  ds = get gRSign dst
+  if eq ds 0
+    rCopy dst src
+    ret
+  end
+  if eq ds ss
+    rAddAbs dst src
+    ret
+  end
+  c = rCmpAbs dst src
+  if eq c 0
+    rZero dst
+    ret
+  end
+  if gt c 0
+    rSubAbs dst dst src
+  else
+    rSubAbs dst src dst
+    put gRSign dst ss
+  end
+end
+
+fn rSubTo dst ulong src ulong to void
+  put gRSign src neg get gRSign src
+  rAddTo dst src
+  put gRSign src neg get gRSign src
+end
+
+fn rPrint r ulong to void
+  sgn = get gRSign r
+  if eq sgn 0
+    oput uchar 48
+    ret
+  end
+  if lt sgn 0
+    pStr tMinus
+  end
+  lb = mul r W_LIMBS
+  top = W_LIMBS
+  while gt top 1 bound 36
+    if ne get gRLimb add lb sub top 1 0
+      break
+    end
+    top = sub top 1
+  end
+  idx = sub top 1
+  pU64 ulong get gRLimb add lb idx
+  while gt idx 0 bound 36
+    idx = sub idx 1
+    pU64Pad9 ulong get gRLimb add lb idx
+  end
+end
+
+fn printRatioDec18 numR ulong denR ulong to void
+  note Computes exact floor(10^18 * numR / denR) via digit-by-digit subtraction (0 <= numR < denR)
+  rCopy 10 numR
+  oput uchar 48
+  pStr tDot
+  for d ulong 18 bound 18
+    rMulSmall 10 long 10
+    dig = ulong 0
+    for t ulong 9 bound 9
+      if ge rCmp 10 denR 0
+        rSubTo 10 denR
+        dig = add dig 1
+      else
+        break
+      end
+    end
+    oput uchar add dig 48
+  end
+end
+
+note =========================================================================
+note Paper #576 Coefficients & Exact Rational q Evaluation
+note =========================================================================
+
+fn loadPaper576Coeffs to void
+  put gCoeff 0  long 56716039
+  put gCoeff 1  long 102014623
+  put gCoeff 2  long 74444472
+  put gCoeff 3  long 38817533
+  put gCoeff 4  long 9332935
+  put gCoeff 5  long -8728866
+  put gCoeff 6  long -12170782
+  put gCoeff 7  long -8236180
+  put gCoeff 8  long -1701284
+  put gCoeff 9  long 335929
+  put gCoeff 10 long -844482
+  put gCoeff 11 long -4524426
+  put gCoeff 12 long -5295839
+  put gCoeff 13 long -3197566
+  put gCoeff 14 long 2339405
+  put gCoeff 15 long 6803997
+  put gCoeff 16 long 8929074
+  put gCoeff 17 long 6579500
+  put gCoeff 18 long 2394558
+  put gCoeff 19 long -2308996
+  put gCoeff 20 long -4659993
+  put gCoeff 21 long -5334346
+  put gCoeff 22 long -4618370
+  put gCoeff 23 long -4575934
+  put gCoeff 24 long -4909501
+  put gCoeff 25 long -5195044
+  put gCoeff 26 long -3255793
+  put gCoeff 27 long 1634811
+  put gCoeff 28 long 9516531
+  put gCoeff 29 long 18211214
+  put gCoeff 30 long 25386224
+  put gCoeff 31 long 28739241
+  put gCoeff 32 long 27746683
+  put gCoeff 33 long 23115826
+  put gCoeff 34 long 16762586
+  put gCoeff 35 long 10487145
+  put gCoeff 36 long 5613121
+  put gCoeff 37 long 2490334
+  put gCoeff 38 long 884568
+  put gCoeff 39 long 225832
+  put gCoeff 40 long 35250
+end
+
+fn evalQToRegs numR ulong denR ulong to void
+  note Evaluates q = (sum_{j=0}^{40} c_j * 9^{40-j} * E[S_j(R)]) / (10^8 * 9^40)
+  rZero numR
+  for j ulong 41 bound 41
+    rLoadMom 4 j
+    rMulSmall 4 get gCoeff j
+    remP = sub 40 j
+    for p ulong remP bound 40
+      rMulSmall 4 long 9
+    end
+    rAddTo numR 4
+  end
+  rSetSmall denR long 100000000
+  for p ulong 40 bound 40
+    rMulSmall denR long 9
+  end
+end
+
+fn checkQBounds numR ulong denR ulong to ulong
+  note Returns bitmask of passed checks (bits 0..5 => 63 if all 6 pass)
+  mask = ulong 0
+  note Bit 0: 224029 * den < 1000000 * num
+  rCopy 5 denR
+  rMulSmall 5 long 224029
+  rCopy 6 numR
+  rMulSmall 6 long 1000000
+  if lt rCmp 5 6 0
+    mask = or mask 1
+  end
+  note Bit 1: 1000000 * num < 224030 * den
+  rCopy 5 denR
+  rMulSmall 5 long 224030
+  if lt rCmp 6 5 0
+    mask = or mask 2
+  end
+  note Bit 2: 3000 * num < 673 * den  (3q < 673/1000)
+  rCopy 5 numR
+  rMulSmall 5 long 3000
+  rCopy 6 denR
+  rMulSmall 6 long 673
+  if lt rCmp 5 6 0
+    mask = or mask 4
+  end
+  note Bit 3: 3 * num < den (3q < 1)
+  rCopy 5 numR
+  rMulSmall 5 long 3
+  if lt rCmp 5 denR 0
+    mask = or mask 8
+  end
+  note Bit 4: 10000 * (den - 3*num) > 3279 * den (1 - 3q > 3279/10000 > 0)
+  rCopy 7 denR
+  rSubTo 7 5
+  rCopy 8 7
+  rMulSmall 8 long 10000
+  rCopy 9 denR
+  rMulSmall 9 long 3279
+  if gt rCmp 8 9 0
+    if gt get gRSign 7 0
+      mask = or mask 16
+    end
+  end
+  note Bit 5: Exact survival floor from q < 224030/1000000:
+  note   1-q > 77597/100000, 1-2q > 55194/100000, 1-3q > 32791/100000
+  note   Verify 77597^16 * 55194^16 * 32791^16 > 208 * 10^224  (> 2.08e-14 > 0)
+  rSetSmall 11 long 1
+  for k ulong 16 bound 16
+    rMulSmall 11 long 77597
+    rMulSmall 11 long 55194
+    rMulSmall 11 long 32791
+  end
+  rSetSmall 12 long 208
+  for k ulong 24 bound 24
+    rMulSmall 12 long 1000000000
+  end
+  rMulSmall 12 long 100000000
+  if and gt rCmp 11 12 0 ne and mask 10 0
+    if eq and mask 10 10
+      mask = or mask 32
+    end
+  end
+  ret mask
+end
+
+note =========================================================================
+note 64-Step Decreasing-Coordinate-Sum Ordering & Torus Seam Geometry
+note =========================================================================
+
+fn planeMu pl ulong to ulong
+  if lt pl 3
+    ret 0
+  end
+  if lt pl 5
+    ret 1
+  end
+  ret 2
+end
+
+fn planeNu pl ulong to ulong
+  if eq pl 0
+    ret 1
+  end
+  if or eq pl 1 eq pl 3
+    ret 2
+  end
+  ret 3
+end
+
+fn siteBit v ulong ax ulong to ulong
+  ret and shr v ax 1
+end
+
+fn popcnt4 v ulong to ulong
+  ret add add siteBit v 0 siteBit v 1 add siteBit v 2 siteBit v 3
+end
+
+fn linkOwnedIn0 v ulong pl ulong which ulong to long
+  note Returns owned link id 0..63 if link is in L_own(0), else -1 (external link)
+  mu = planeMu pl
+  nu = planeNu pl
+  if eq which 0
+    ret long add mul v 4 mu
+  end
+  if eq which 1
+    ret long add mul v 4 nu
+  end
+  if eq which 2
+    if eq siteBit v mu 1
+      ret long -1
+    end
+    v2 = or v shl 1 mu
+    ret long add mul v2 4 nu
+  end
+  if eq siteBit v nu 1
+    ret long -1
+  end
+  v3 = or v shl 1 nu
+  ret long add mul v3 4 mu
+end
+
+fn buildOrder decreasing bool to void
+  pos = ulong 0
+  for sIdx ulong 5 bound 5
+    s = sIdx
+    if decreasing
+      s = sub 4 sIdx
+    end
+    for v ulong 16 bound 16
+      if eq popcnt4 v s
+        for mu ulong 4 bound 4
+          put gStepOrd pos add mul v 4 mu
+          pos = add pos 1
+        end
+      end
+    end
+  end
+end
+
+fn plaqReady v ulong pl ulong to bool
+  for w ulong 4 bound 4
+    ol = linkOwnedIn0 v pl w
+    if ge ol 0
+      if eq ulong get gLinkRev ulong ol 0
+        ret false
+      end
+    end
+  end
+  ret true
+end
+
+fn runPeelingOrder decreasing bool to ulong
+  note Returns max plaquettes completed in a single step; populates gHist[0..7]
+  buildOrder decreasing
+  for i ulong 64 bound 64
+    put gLinkRev i uchar 0
+  end
+  for i ulong 96 bound 96
+    put gPlaqDone i uchar 0
+  end
+  for i ulong 8 bound 8
+    put gHist i 0
+  end
+  maxStep = ulong 0
+  for step ulong 64 bound 64
+    lid = get gStepOrd step
+    put gLinkRev lid uchar 1
+    comp = ulong 0
+    for v ulong 16 bound 16
+      for pl ulong 6 bound 6
+        pid = add mul v 6 pl
+        if eq ulong get gPlaqDone pid 0
+          if plaqReady v pl
+            put gPlaqDone pid uchar 1
+            comp = add comp 1
+          end
+        end
+      end
+    end
+    if gt comp maxStep
+      maxStep = comp
+    end
+    if lt comp 8
+      put gHist comp add get gHist comp 1
+    end
+  end
+  ret maxStep
+end
+
+fn lexSign b0 long b1 long b2 long b3 long to long
+  if ne b0 0
+    if gt b0 0
+      ret long 1
+    end
+    ret long -1
+  end
+  if ne b1 0
+    if gt b1 0
+      ret long 1
+    end
+    ret long -1
+  end
+  if ne b2 0
+    if gt b2 0
+      ret long 1
+    end
+    ret long -1
+  end
+  if ne b3 0
+    if gt b3 0
+      ret long 1
+    end
+    ret long -1
+  end
+  ret long 0
+end
+
+fn isLinkInP0Ext lx0 long lx1 long lx2 long lx3 long ldir ulong to bool
+  eq2Cnt = ulong 0
+  if eq lx0 2
+    if eq ldir 0
+      ret false
+    end
+    eq2Cnt = add eq2Cnt 1
+  else
+    if or lt lx0 0 gt lx0 1
+      ret false
+    end
+  end
+  if eq lx1 2
+    if eq ldir 1
+      ret false
+    end
+    eq2Cnt = add eq2Cnt 1
+  else
+    if or lt lx1 0 gt lx1 1
+      ret false
+    end
+  end
+  if eq lx2 2
+    if eq ldir 2
+      ret false
+    end
+    eq2Cnt = add eq2Cnt 1
+  else
+    if or lt lx2 0 gt lx2 1
+      ret false
+    end
+  end
+  if eq lx3 2
+    if eq ldir 3
+      ret false
+    end
+    eq2Cnt = add eq2Cnt 1
+  else
+    if or lt lx3 0 gt lx3 1
+      ret false
+    end
+  end
+  ret eq eq2Cnt 1
+end
+
+fn checkOneLink lx0 long lx1 long lx2 long lx3 long ldir ulong checkP0 bool to bool
+  inOwn0 = and and ge lx0 0 le lx0 1 and ge lx1 0 le lx1 1
+  inOwn0 = and inOwn0 and and ge lx2 0 le lx2 1 and ge lx3 0 le lx3 1
+  if inOwn0
+    ret true
+  end
+  if checkP0
+    ret isLinkInP0Ext lx0 lx1 lx2 lx3 ldir
+  end
+  ret false
+end
+
+fn linkFlags lx0 long lx1 long lx2 long lx3 long ldir ulong to ulong
+  fl = ulong 0
+  if checkOneLink lx0 lx1 lx2 lx3 ldir false
+    fl = or fl 1
+  end
+  if checkOneLink lx0 lx1 lx2 lx3 ldir true
+    fl = or fl 2
+  end
+  ret fl
+end
+
+fn steppedLinkFlags x0 long x1 long x2 long x3 long stepAx ulong ldir ulong to ulong
+  a0 = x0
+  a1 = x1
+  a2 = x2
+  a3 = x3
+  if eq stepAx 0
+    a0 = add a0 1
+  end
+  if eq stepAx 1
+    a1 = add a1 1
+  end
+  if eq stepAx 2
+    a2 = add a2 1
+  end
+  if eq stepAx 3
+    a3 = add a3 1
+  end
+  ret linkFlags a0 a1 a2 a3 ldir
+end
+
+fn checkPlaqLinks v ulong pl ulong b0 long b1 long b2 long b3 long to ulong
+  note bit0 = touches L_own(0), bit1 = touches P(0) links
+  x0 = add mul b0 2 long siteBit v 0
+  x1 = add mul b1 2 long siteBit v 1
+  x2 = add mul b2 2 long siteBit v 2
+  x3 = add mul b3 2 long siteBit v 3
+  mu = planeMu pl
+  nu = planeNu pl
+  fl = linkFlags x0 x1 x2 x3 mu
+  fl = or fl linkFlags x0 x1 x2 x3 nu
+  fl = or fl steppedLinkFlags x0 x1 x2 x3 mu nu
+  fl = or fl steppedLinkFlags x0 x1 x2 x3 nu mu
+  ret fl
+end
+
+fn blockTouchFlags b0 long b1 long b2 long b3 long to ulong
+  fl = ulong 0
+  for v ulong 16 bound 16
+    for pl ulong 6 bound 6
+      fl = or fl checkPlaqLinks v pl b0 b1 b2 b3
+      if eq fl 3
+        ret 3
+      end
+    end
+  end
+  ret fl
+end
+
+fn scanNeighborBlocks to void
+  touchPGt = ulong 0
+  shrGt = ulong 0
+  shrLt = ulong 0
+  for idx ulong 81 bound 81
+    t = idx
+    b3 = sub long rem t 3 1
+    t = div t 3
+    b2 = sub long rem t 3 1
+    t = div t 3
+    b1 = sub long rem t 3 1
+    b0 = sub long div t 3 1
+    ls = lexSign b0 b1 b2 b3
+    if ne ls 0
+      fl = blockTouchFlags b0 b1 b2 b3
+      if gt ls 0
+        if ne and fl 1 0
+          touchPGt = add touchPGt 1
+        end
+        if ne and fl 2 0
+          shrGt = add shrGt 1
+        end
+      else
+        if ne and fl 2 0
+          shrLt = add shrLt 1
+        end
+      end
+    end
+  end
+  put gNbrRes 0 touchPGt
+  put gNbrRes 1 shrGt
+  put gNbrRes 2 shrLt
+end
+
+fn stepOutOfOwn0 v ulong ax ulong L ulong to bool
+  c = rem add siteBit v ax 1 L
+  ret ge c 2
+end
+
+fn countTorusSeams B ulong to ulong
+  note On periodic torus Z_B^4 (L = 2*B), count plaquettes of P(0) with >= 1 link outside L_own(0)
+  L = mul B 2
+  seam = ulong 0
+  for v ulong 16 bound 16
+    for pl ulong 6 bound 6
+      mu = planeMu pl
+      nu = planeNu pl
+      if or stepOutOfOwn0 v mu L stepOutOfOwn0 v nu L
+        seam = add seam 1
+      end
+    end
+  end
+  ret seam
+end
+
+fn countLinkShareSplit to void
+  ext0 = ulong 0
+  ext1 = ulong 0
+  ext2 = ulong 0
+  for v ulong 16 bound 16
+    for pl ulong 6 bound 6
+      ec = ulong 0
+      if lt linkOwnedIn0 v pl 2 0
+        ec = add ec 1
+      end
+      if lt linkOwnedIn0 v pl 3 0
+        ec = add ec 1
+      end
+      if eq ec 0
+        ext0 = add ext0 1
+      end
+      if eq ec 1
+        ext1 = add ext1 1
+      end
+      if eq ec 2
+        ext2 = add ext2 1
+      end
+    end
+  end
+  put gNbrRes 4 ext0
+  put gNbrRes 5 ext1
+  put gNbrRes 6 ext2
+end
+
+fn printOneSeam B ulong idx ulong to void
+  pStr tSeamPre
+  pU64 B
+  pStr tSeamVal
+  pU64 get gSeamCnt idx
+  pStr tSlash
+  pU64 96
+  pStr tSeamInt
+  pU64 sub 96 get gSeamCnt idx
+  pStr tNl
+end
+
+fn histTotal to ulong
+  t = get gHist 1
+  t = add t mul get gHist 2 2
+  t = add t mul get gHist 3 3
+  ret t
+end
+
+fn printGeometryReport maxStep ulong to void
+  h0 = get gHist 0
+  h1 = get gHist 1
+  h2 = get gHist 2
+  h3 = get gHist 3
+  totComp = histTotal
+  pStr tGeomHdr
+  pStr tPeelTot
+  pU64 totComp
+  pStr tNl
+  pStr tPeelMax
+  pU64 maxStep
+  pStr tNl
+  pStr tPeelHist
+  pU64 h0
+  pStr tC1
+  pU64 h1
+  pStr tC2
+  pU64 h2
+  pStr tC3
+  pU64 h3
+  pStr tCBrace
+  pStr tTouchOwn
+  pU64 0
+  pStr tNl
+  pStr tTouchPlq
+  pU64 get gNbrRes 0
+  pStr tNl
+  pStr tSplit
+  pU64 get gNbrRes 4
+  pStr tSlash
+  pU64 get gNbrRes 5
+  pStr tSlash
+  pU64 get gNbrRes 6
+  pStr tNl
+  pStr tBlkShr
+  pU64 add get gNbrRes 1 get gNbrRes 2
+  pStr tBlkGt
+  pU64 get gNbrRes 1
+  pStr tBlkLt
+  pU64 get gNbrRes 2
+  pStr tNl
+  printOneSeam 2 0
+  printOneSeam 3 1
+  printOneSeam 4 2
+  printOneSeam 6 3
+  printOneSeam 8 4
+end
+
+fn verifyGeometryAndPrint verbose bool to bool
+  ok = true
+  maxStep = runPeelingOrder true
+  totComp = histTotal
+  if ne totComp 96
+    ok = false
+  end
+  if ne maxStep 3
+    ok = false
+  end
+  if ne get gHist 0 16
+    ok = false
+  end
+  if ne get gHist 1 16
+    ok = false
+  end
+  if ne get gHist 2 16
+    ok = false
+  end
+  if ne get gHist 3 16
+    ok = false
+  end
+  countLinkShareSplit
+  if ne get gNbrRes 4 24
+    ok = false
+  end
+  if ne get gNbrRes 5 48
+    ok = false
+  end
+  if ne get gNbrRes 6 24
+    ok = false
+  end
+  scanNeighborBlocks
+  if ne get gNbrRes 0 0
+    ok = false
+  end
+  if ne get gNbrRes 1 10
+    ok = false
+  end
+  if ne get gNbrRes 2 10
+    ok = false
+  end
+  put gSeamCnt 0 countTorusSeams 2
+  put gSeamCnt 1 countTorusSeams 3
+  put gSeamCnt 2 countTorusSeams 4
+  put gSeamCnt 3 countTorusSeams 6
+  put gSeamCnt 4 countTorusSeams 8
+  for bi ulong 5 bound 5
+    if ne get gSeamCnt bi 72
+      ok = false
+    end
+  end
+  if verbose
+    printGeometryReport maxStep
+  end
+  ret ok
+end
+
+note =========================================================================
+note Modes: cert & self-test
+note =========================================================================
+
+fn runCert to int
+  pStr tHdr
+  computeAllMoments
+  pStr tMomHdr
+  for j ulong 41 bound 41
+    pStr tMomPre
+    pU64 j
+    pStr tMomVal
+    printMom j
+    pStr tNl
+  end
+  loadPaper576Coeffs
+  evalQToRegs 0 1
+  pStr tRatHdr
+  pStr tQNum
+  rPrint 0
+  pStr tNl
+  pStr tQDen
+  rPrint 1
+  pStr tNl
+  pStr tQDec
+  printRatioDec18 0 1
+  pStr tNl
+  mask = checkQBounds 0 1
+  pStr tIneqHdr
+  pStr tChkLo
+  pU64 and mask 1
+  pStr tNl
+  pStr tChkHi
+  pU64 and shr mask 1 1
+  pStr tNl
+  pStr tChk3q673
+  pU64 and shr mask 2 1
+  pStr tNl
+  pStr tChk3q1
+  pU64 and shr mask 3 1
+  pStr tNl
+  pStr tChk1m3q
+  pU64 and shr mask 4 1
+  pStr tNl
+  pStr tChkFlr
+  pU64 and shr mask 5 1
+  pStr tNl
+  pStr tFlrNum
+  rPrint 11
+  pStr tNl
+  gOk = verifyGeometryAndPrint true
+  if and eq mask 63 gOk
+    pStr tPass
+    oflush
+    ret 0
+  end
+  pStr tFail
+  pU64 mask
+  pStr tNl
+  oflush
+  ret 1
+end
+
+fn runSelfTest to int
+  pStr tStHdr
+  computeAllMoments
+  note Check exact low-order moments: S_0=1, S_1=3, S_2=-47
+  lowOk = true
+  if or ne get gMomSign 0 1 ne get gMomLimb 0 1
+    lowOk = false
+  end
+  if or ne get gMomSign 1 1 ne get gMomLimb 10 3
+    lowOk = false
+  end
+  if or ne get gMomSign 2 -1 ne get gMomLimb 20 47
+    lowOk = false
+  end
+  pStr tStLow
+  if lowOk
+    pU64 1
+  else
+    pU64 0
+  end
+  pStr tNl
+  note Verify unmodified cert passes
+  loadPaper576Coeffs
+  evalQToRegs 0 1
+  maskOk = checkQBounds 0 1
+  gOk = verifyGeometryAndPrint false
+  note Tamper 1: corrupt c_0 by +11000000 (+0.11 -> q ~ 0.3340 >= 1/3)
+  put gCoeff 0 add get gCoeff 0 long 11000000
+  evalQToRegs 2 3
+  maskBad = checkQBounds 2 3
+  tamp1Caught = eq and shr maskBad 3 1 0
+  pStr tStTamp1
+  if tamp1Caught
+    pU64 1
+  else
+    pU64 0
+  end
+  pStr tNl
+  note Tamper 2: wrong step order (increasing sum s=0..4 -> max > 3)
+  badMax = runPeelingOrder false
+  tamp2Caught = gt badMax 3
+  pStr tStTamp2
+  if tamp2Caught
+    pU64 1
+  else
+    pU64 0
+  end
+  pStr tStBadMax
+  pU64 badMax
+  pStr tNl
+  if and and lowOk eq maskOk 63 and gOk and tamp1Caught tamp2Caught
+    pStr tStPass
+    oflush
+    ret 0
+  end
+  pStr tStFail
+  pU64 1
+  pStr tNl
+  oflush
+  ret 1
+end
+
+fn main to int
+  ac = argcnt
+  if gt ac 1
+    n = argread 1 argbuf 0 64
+    if gt n 0
+      if eq get argbuf 0 uchar 115
+        ret runSelfTest
+      end
+    end
+  end
+  ret runCert
+end

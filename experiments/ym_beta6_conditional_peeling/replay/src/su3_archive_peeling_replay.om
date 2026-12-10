@@ -1,0 +1,1219 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Author: Stapleton, M. Drake (ORCID 0009-0002-6890-7111)
+note experiments/ym_beta6_conditional_peeling/replay/src/su3_archive_peeling_replay.om
+note
+note 100% Pure Seeded OM-2 Bit-Exact Archive Replay for Paper #579.
+note Streams all 48 archived SU(3) beta=6.0 chains (L=8, 12, 16; 56,000 configs)
+note from experiments/ym_beta6_badblock_test/gb10_pairs/raw_logs/chains/ and
+note verifies bit-for-bit:
+note   1. Double site-reflection (x_2=0, x_3=0) 4-cell reflected-square failure
+note      rate and single-shared-plaquette decomposition on L=8, 12, 16.
+note   2. Conditional canonical B_b^96 failure counts & chain leave-one-out
+note      jackknife SEs (>=2 of 8 faces, PAST k=1..4, FUT k=1..4, opposite vs
+note      perpendicular pairs, k=2 past faces + >=2 past lex-Moore, ALL-8).
+note
+note Modes:
+note   self-test              Deterministic planted-config unit tests + tamper check.
+note   replay <chains_dir>    Streams all 48 chains (L=8, 12, 16) and prints scorecard.
+
+const MAX_M     ulong 4096
+const MAX_CH    ulong 48
+const N_METRICS ulong 16
+
+note Target c = 4573/136080, c^4 computed from exact 4573.0f64 / 136080.0f64
+
+note Per-config sparse working state
+global gBlk96Flg uchar 4096
+global gBad96Lst ulong 4096
+global gReflMask uchar 4096
+global gReflLst  ulong 4096
+global gSqShFlg  uchar 4096
+global gSqShLst  ulong 4096
+
+note Per-config neighbor bitmasks (sparse over blocks with >=1 bad face neighbor)
+global gPastMask uchar 4096
+global gFutMask  uchar 4096
+global gCandFlg  uchar 4096
+global gCandLst  ulong 4096
+
+note Precomputed 36 non-face past lex-Moore offsets (each 4 longs: d0, d1, d2, d3)
+global gMooreOff long  144
+
+note Per-config scalar state:
+note 0=nBad96, 1=nBadCl, 2=nSqSh, 3=nPlaqSeen, 4=expBad, 5=inCfg, 6=nCand
+global gCfgSt    ulong 8
+
+note Per-chain accumulators (48 chains: 0..15=L8, 16..31=L12, 32..47=L16)
+global gChCfg    ulong 48
+global gChBlkSmp ulong 48
+global gChBadPl  ulong 48
+global gChBad96  ulong 48
+global gChSqTot  ulong 48
+global gChSqSh   ulong 48
+
+note Per-chain conditional (num, den) for 16 metrics: idx = ch * 16 + m
+note Metrics:
+note   0: >=2 of 8 face neighbors bad (per block)
+note   1: PAST k=1 (subset sum C(kp,1))
+note   2: PAST k=2 (subset sum C(kp,2))
+note   3: PAST k=3 (subset sum C(kp,3))
+note   4: PAST k=4 (subset sum C(kp,4))
+note   5: FUT  k=1 (subset sum C(kf,1))
+note   6: FUT  k=2 (subset sum C(kf,2))
+note   7: FUT  k=3 (subset sum C(kf,3))
+note   8: FUT  k=4 (subset sum C(kf,4))
+note   9: Opposite face pairs (4 pairs/block)
+note  10: Perpendicular face pairs (24 pairs/block)
+note  11: k=2 past faces + >=2 non-face past lex-Moore (per pair of past faces)
+note  12: ALL-8 face neighbors bad (per block)
+note  13: k_past>=2 + >=2 non-face past lex-Moore (per block diagnostic)
+note  14: k_past==2 exact + >=2 non-face past lex-Moore (per block diagnostic)
+global gChNum    ulong 768
+global gChDen    ulong 768
+
+note Scratch arrays for jackknife & I/O
+global gJkVals   f64   48
+global gJkOut    f64   4
+global fbuf      uchar 65536
+global lbuf      uchar 4096
+global fpath     uchar 512
+global dirbuf    uchar 384
+global dirlen    ulong 1
+global argbuf    uchar 128
+global obuf      uchar 16384
+global olen      ulong 1
+global digbuf    uchar 32
+global gParsePos ulong 1
+
+text tHdr      "=== SU3_ARCHIVE_PEELING_REPLAY (PURE OM-2 BIT-EXACT 48-CHAIN REPLAY) ===\n"
+text tStHdr    "=== SU3_ARCHIVE_PEELING_REPLAY SELF-TEST ===\n"
+text tUsage    "Usage: su3_archive_peeling_replay self-test | replay <chains_dir>\n"
+text tErrOpen  "ERROR: cannot open chain file: "
+text tSecRefl  "\n--- [1] DOUBLE SITE-REFLECTION (x_2=0, x_3=0) FOUR-CELL SQUARE FAILURE RATE ---\n"
+text tReflCol  "L\tchains\tcfgs\tblock_samples\tsq_fail\tsq_shared_plaq\tshared_frac\trate\tSE\tratio_c4\tc4_SE\n"
+text tSecCond  "\n--- [2] CONDITIONAL CANONICAL B_b^96 FAILURE COUNTS & JACKKNIFE SEs ---\n"
+text tCondCol  "scope\tmetric\tbad_num\tcond_den\trate_pct\tSE_pct\n"
+text tPass     "SU3_ARCHIVE_PEELING_REPLAY_PASS\n"
+text tStPass   "SU3_ARCHIVE_PEELING_SELFTEST_PASS\n"
+text tStFail   "SU3_ARCHIVE_PEELING_SELFTEST_FAIL code="
+text tStRefl   "ST_REFL_SQ sq_tot="
+text tStReflSh " sq_shared="
+text tStCond   "ST_COND_B96 ge2="
+text tStP2     " past_k2="
+text tStOpp    " opp="
+text tStPerp   " perp="
+text tStMoore  " moore="
+text tStAll8   " all8="
+text tStTamp   "ST_TAMPER_MISSING_SHARED_CAUGHT="
+text tTab      "\t"
+text tNl       "\n"
+text tDot      "."
+text tMinus    "-"
+text tSlash    "/"
+text tL8       "L8"
+text tL12      "L12"
+text tL16      "L16"
+text tAll48    "ALL48"
+text tChainMid "_chain_"
+text tChainExt ".txt"
+text tMGe2     "ge2_of_8_faces"
+text tMP1      "PAST_k1"
+text tMP2      "PAST_k2"
+text tMP3      "PAST_k3"
+text tMP4      "PAST_k4"
+text tMF1      "FUT_k1"
+text tMF2      "FUT_k2"
+text tMF3      "FUT_k3"
+text tMF4      "FUT_k4"
+text tMOpp     "OPP_pairs"
+text tMPerp    "PERP_pairs"
+text tMMoore   "PAST_k2_plus_ge2_lexMoore"
+text tMAll8    "ALL8_faces"
+
+note =========================================================================
+note Output Helpers
+note =========================================================================
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    w = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n 16000
+    oflush
+    n = 0
+  end
+  put obuf n c
+  put olen 0 add n 1
+end
+
+fn pStr s view uchar * to void
+  for i ulong len s bound 512
+    oput get s i
+  end
+end
+
+fn pU64 v ulong to void
+  if eq v 0
+    oput uchar 48
+    ret
+  end
+  x = v
+  cnt = ulong 0
+  while gt x 0 bound 24
+    put digbuf cnt uchar add rem x 10 48
+    x = div x 10
+    cnt = add cnt 1
+  end
+  while gt cnt 0 bound 24
+    cnt = sub cnt 1
+    oput get digbuf cnt
+  end
+end
+
+fn pF64d x f64 ndig ulong to void
+  v = x
+  if lt v 0.0f64
+    pStr tMinus
+    v = neg v
+  end
+  rnd = f64 0.5f64
+  for r ulong ndig bound 16
+    rnd = div rnd 10.0f64
+  end
+  v = add v rnd
+  whole = ulong v
+  frac = sub v f64 whole
+  pU64 whole
+  pStr tDot
+  for d ulong ndig bound 16
+    frac = mul frac 10.0f64
+    dig = ulong frac
+    if gt dig 9
+      dig = ulong 9
+    end
+    oput uchar add dig 48
+    frac = sub frac f64 dig
+  end
+end
+
+note =========================================================================
+note Geometry Helpers (L in {8, 12, 16}, K = L/2)
+note =========================================================================
+
+fn planeMu pl ulong to ulong
+  if lt pl 3
+    ret 0
+  end
+  if lt pl 5
+    ret 1
+  end
+  ret 2
+end
+
+fn planeNu pl ulong to ulong
+  if eq pl 0
+    ret 1
+  end
+  if or eq pl 1 eq pl 3
+    ret 2
+  end
+  ret 3
+end
+
+fn coordAxis idx ulong axis ulong dim ulong to ulong
+  if eq axis 3
+    ret rem idx dim
+  end
+  t = div idx dim
+  if eq axis 2
+    ret rem t dim
+  end
+  t = div t dim
+  if eq axis 1
+    ret rem t dim
+  end
+  ret div t dim
+end
+
+fn idx4 c0 ulong c1 ulong c2 ulong c3 ulong dim ulong to ulong
+  r = add mul c0 dim c1
+  r = add mul r dim c2
+  ret add mul r dim c3
+end
+
+fn stepBlk b ulong axis ulong delta ulong K ulong to ulong
+  c0 = coordAxis b 0 K
+  c1 = coordAxis b 1 K
+  c2 = coordAxis b 2 K
+  c3 = coordAxis b 3 K
+  if eq axis 0
+    c0 = rem add c0 delta K
+  end
+  if eq axis 1
+    c1 = rem add c1 delta K
+  end
+  if eq axis 2
+    c2 = rem add c2 delta K
+  end
+  if eq axis 3
+    c3 = rem add c3 delta K
+  end
+  ret idx4 c0 c1 c2 c3 K
+end
+
+fn siteBlk96 s ulong L ulong to ulong
+  K = div L 2
+  b0 = div coordAxis s 0 L 2
+  b1 = div coordAxis s 1 L 2
+  b2 = div coordAxis s 2 L 2
+  b3 = div coordAxis s 3 L 2
+  ret idx4 b0 b1 b2 b3 K
+end
+
+fn cellAxisMask s ulong pl ulong ax ulong L ulong to bool
+  mu = planeMu pl
+  nu = planeNu pl
+  if eq mu ax
+    ret false
+  end
+  if eq nu ax
+    ret false
+  end
+  if eq rem coordAxis s ax L 2 0
+    ret true
+  end
+  ret false
+end
+
+fn cellAxisBlk s ulong ax ulong m4 ulong L ulong to ulong
+  K = div L 2
+  b = div coordAxis s ax L 2
+  if eq and shr m4 ax 1 1
+    ret rem add b sub K 1 K
+  end
+  ret b
+end
+
+fn cellBlkForM4 s ulong pl ulong m4 ulong L ulong to ulong
+  for ax ulong 4 bound 4
+    if eq and shr m4 ax 1 1
+      if not cellAxisMask s pl ax L
+        ret 999999
+      end
+    end
+  end
+  K = div L 2
+  c0 = cellAxisBlk s 0 m4 L
+  c1 = cellAxisBlk s 1 m4 L
+  c2 = cellAxisBlk s 2 m4 L
+  c3 = cellAxisBlk s 3 m4 L
+  ret idx4 c0 c1 c2 c3 K
+end
+
+fn initMooreTable to void
+  note Fill gMooreOff with the 36 non-face past lex-Moore offsets in {-1,0,1}^4:
+  note lex < 0 (first nonzero coord is -1) AND L1 norm >= 2.
+  cnt = ulong 0
+  for idx ulong 81 bound 81
+    t = idx
+    d3 = sub long rem t 3 1
+    t = div t 3
+    d2 = sub long rem t 3 1
+    t = div t 3
+    d1 = sub long rem t 3 1
+    d0 = sub long div t 3 1
+    l1 = ulong 0
+    if ne d0 0
+      l1 = add l1 1
+    end
+    if ne d1 0
+      l1 = add l1 1
+    end
+    if ne d2 0
+      l1 = add l1 1
+    end
+    if ne d3 0
+      l1 = add l1 1
+    end
+    isPast = false
+    if ne d0 0
+      isPast = lt d0 0
+    else
+      if ne d1 0
+        isPast = lt d1 0
+      else
+        if ne d2 0
+          isPast = lt d2 0
+        else
+          if ne d3 0
+            isPast = lt d3 0
+          end
+        end
+      end
+    end
+    if and isPast ge l1 2
+      base = mul cnt 4
+      put gMooreOff base d0
+      put gMooreOff add base 1 d1
+      put gMooreOff add base 2 d2
+      put gMooreOff add base 3 d3
+      cnt = add cnt 1
+    end
+  end
+  if ne cnt 36
+    trap 8
+  end
+end
+
+fn popcnt4 m ulong to ulong
+  ret add add and m 1 and shr m 1 1 add and shr m 2 1 and shr m 3 1
+end
+
+fn chooseK n ulong k ulong to ulong
+  if lt n k
+    ret 0
+  end
+  if eq k 1
+    ret n
+  end
+  if eq k 2
+    ret div mul n sub n 1 2
+  end
+  if eq k 3
+    ret div mul mul n sub n 1 sub n 2 6
+  end
+  if eq k 4
+    if eq n 4
+      ret 1
+    end
+    ret 0
+  end
+  ret 0
+end
+
+note =========================================================================
+note Per-Config Ingestion & Sparse Evaluation
+note =========================================================================
+
+fn clearWorkStateFull to void
+  for b ulong MAX_M bound 4096
+    put gBlk96Flg b uchar 0
+    put gReflMask b uchar 0
+    put gSqShFlg  b uchar 0
+    put gPastMask b uchar 0
+    put gFutMask  b uchar 0
+    put gCandFlg  b uchar 0
+  end
+  for i ulong 8 bound 8
+    put gCfgSt i 0
+  end
+end
+
+fn clearWorkStateSparse to void
+  n96 = get gCfgSt 0
+  for i ulong n96 bound 4096
+    put gBlk96Flg get gBad96Lst i uchar 0
+  end
+  nrf = get gCfgSt 1
+  for i ulong nrf bound 4096
+    put gReflMask get gReflLst i uchar 0
+  end
+  nsq = get gCfgSt 2
+  for i ulong nsq bound 4096
+    put gSqShFlg get gSqShLst i uchar 0
+  end
+  ncd = get gCfgSt 6
+  for i ulong ncd bound 4096
+    cb = get gCandLst i
+    put gPastMask cb uchar 0
+    put gFutMask  cb uchar 0
+    put gCandFlg  cb uchar 0
+  end
+  put gCfgSt 0 0
+  put gCfgSt 1 0
+  put gCfgSt 2 0
+  put gCfgSt 3 0
+  put gCfgSt 6 0
+end
+
+fn markReflCorner b ulong bit ulong to void
+  prev = ulong get gReflMask b
+  if eq prev 0
+    nrf = get gCfgSt 1
+    put gReflLst nrf b
+    put gCfgSt 1 add nrf 1
+  end
+  put gReflMask b uchar or prev bit
+end
+
+fn reflMinusBlk sAx ulong pl ulong ax ulong K ulong to ulong
+  q = div sAx 2
+  mu = planeMu pl
+  nu = planeNu pl
+  hasAx = or eq mu ax eq nu ax
+  if and not hasAx eq rem sAx 2 0
+    ret q
+  end
+  ret rem add q 1 K
+end
+
+fn markReflQuad b01 ulong q2 ulong m2 ulong q3 ulong m3 ulong K ulong to void
+  a = add mul b01 K q2
+  b = add mul b01 K m2
+  markReflCorner add mul a K q3 1
+  markReflCorner add mul b K q3 2
+  markReflCorner add mul a K m3 4
+  markReflCorner add mul b K m3 8
+end
+
+fn markSharedSq b01 ulong s2 ulong s3 ulong pl ulong K ulong to void
+  if and eq pl 0 and eq rem s2 2 0 eq rem s3 2 0
+    bsq = add mul add mul b01 K div s2 2 K div s3 2
+    if eq ulong get gSqShFlg bsq 0
+      put gSqShFlg bsq uchar 1
+      nsq = get gCfgSt 2
+      put gSqShLst nsq bsq
+      put gCfgSt 2 add nsq 1
+    end
+  end
+end
+
+fn markReflForPlaq s ulong pl ulong L ulong to void
+  K = div L 2
+  b01 = add mul div coordAxis s 0 L 2 K div coordAxis s 1 L 2
+  s2 = coordAxis s 2 L
+  s3 = coordAxis s 3 L
+  m2 = reflMinusBlk s2 pl 2 K
+  m3 = reflMinusBlk s3 pl 3 K
+  markReflQuad b01 div s2 2 m2 div s3 2 m3 K
+  markSharedSq b01 s2 s3 pl K
+end
+
+fn addBadPlaq s ulong pl ulong L ulong to void
+  b96 = siteBlk96 s L
+  if eq ulong get gBlk96Flg b96 0
+    put gBlk96Flg b96 uchar 1
+    n96 = get gCfgSt 0
+    put gBad96Lst n96 b96
+    put gCfgSt 0 add n96 1
+  end
+  markReflForPlaq s pl L
+end
+
+fn addMetric ch ulong m ulong addNum ulong addDen ulong to void
+  idx = add mul ch N_METRICS m
+  put gChNum idx add get gChNum idx addNum
+  put gChDen idx add get gChDen idx addDen
+end
+
+fn wrapAxis b ulong ax ulong off long K ulong to ulong
+  v = long coordAxis b ax K
+  kL = long K
+  s = add add v off kL
+  ret ulong rem s kL
+end
+
+fn mooreNeighbor b ulong idx ulong K ulong to ulong
+  base = mul idx 4
+  c0 = wrapAxis b 0 get gMooreOff base K
+  c1 = wrapAxis b 1 get gMooreOff add base 1 K
+  c2 = wrapAxis b 2 get gMooreOff add base 2 K
+  c3 = wrapAxis b 3 get gMooreOff add base 3 K
+  ret idx4 c0 c1 c2 c3 K
+end
+
+fn countNonFacePastMoore b ulong K ulong to ulong
+  cnt = ulong 0
+  for i ulong 36 bound 36
+    nb = mooreNeighbor b i K
+    if ne ulong get gBlk96Flg nb 0
+      cnt = add cnt 1
+    end
+  end
+  ret cnt
+end
+
+fn markCand b ulong isPast bool ax ulong to void
+  if eq ulong get gCandFlg b 0
+    put gCandFlg b uchar 1
+    nc = get gCfgSt 6
+    put gCandLst nc b
+    put gCfgSt 6 add nc 1
+  end
+  bit = shl ulong 1 ax
+  if isPast
+    put gPastMask b uchar or ulong get gPastMask b bit
+  else
+    put gFutMask b uchar or ulong get gFutMask b bit
+  end
+end
+
+fn evalOneCandidate ch ulong b ulong K ulong to void
+  pm = ulong get gPastMask b
+  fm = ulong get gFutMask b
+  kp = popcnt4 pm
+  kf = popcnt4 fm
+  kall = add kp kf
+  fb = ulong get gBlk96Flg b
+  note Metric 0: >=2 of 8 face neighbors bad (per block)
+  if ge kall 2
+    addMetric ch 0 fb 1
+  end
+  note Metrics 1..4: PAST k=1..4 (subset counts C(kp, k))
+  if ge kp 1
+    c1 = chooseK kp 1
+    addMetric ch 1 mul fb c1 c1
+  end
+  if ge kp 2
+    c2 = chooseK kp 2
+    addMetric ch 2 mul fb c2 c2
+  end
+  if ge kp 3
+    c3 = chooseK kp 3
+    addMetric ch 3 mul fb c3 c3
+  end
+  if eq kp 4
+    addMetric ch 4 fb 1
+  end
+  note Metrics 5..8: FUT k=1..4 (subset counts C(kf, k))
+  if ge kf 1
+    f1 = chooseK kf 1
+    addMetric ch 5 mul fb f1 f1
+  end
+  if ge kf 2
+    f2 = chooseK kf 2
+    addMetric ch 6 mul fb f2 f2
+  end
+  if ge kf 3
+    f3 = chooseK kf 3
+    addMetric ch 7 mul fb f3 f3
+  end
+  if eq kf 4
+    addMetric ch 8 fb 1
+  end
+  note Metrics 9 & 10: Opposite vs Perpendicular bad face pairs
+  opp = popcnt4 and pm fm
+  totPairs = chooseK kall 2
+  perp = sub totPairs opp
+  if gt opp 0
+    addMetric ch 9 mul fb opp opp
+  end
+  if gt perp 0
+    addMetric ch 10 mul fb perp perp
+  end
+  note Metric 11: k=2 past faces + >=2 non-face past lex-Moore (per pair of past faces)
+  note Metric 13: k_past>=2 + >=2 non-face past lex-Moore (per block)
+  note Metric 14: k_past==2 + >=2 non-face past lex-Moore (per block)
+  if ge kp 2
+    mCnt = countNonFacePastMoore b K
+    if ge mCnt 2
+      c2m = chooseK kp 2
+      addMetric ch 11 mul fb c2m c2m
+      addMetric ch 13 fb 1
+      if eq kp 2
+        addMetric ch 14 fb 1
+      end
+    end
+  end
+  note Metric 12: ALL-8 face neighbors bad
+  if eq kall 8
+    addMetric ch 12 fb 1
+  end
+end
+
+fn tallyReflSquares ch ulong to void
+  sqTot = ulong 0
+  sqSh = ulong 0
+  nrf = get gCfgSt 1
+  for i ulong nrf bound 4096
+    b = get gReflLst i
+    if eq ulong get gReflMask b 15
+      sqTot = add sqTot 1
+      if ne ulong get gSqShFlg b 0
+        sqSh = add sqSh 1
+      end
+    end
+  end
+  put gChSqTot ch add get gChSqTot ch sqTot
+  put gChSqSh ch add get gChSqSh ch sqSh
+end
+
+fn scatterFaceNeighbors K ulong to void
+  n96 = get gCfgSt 0
+  km1 = sub K 1
+  for i ulong n96 bound 4096
+    u = get gBad96Lst i
+    for ax ulong 4 bound 4
+      markCand stepBlk u ax 1 K true ax
+      markCand stepBlk u ax km1 K false ax
+    end
+  end
+end
+
+fn finalizeConfig ch ulong L ulong to void
+  K = div L 2
+  M = mul mul K K mul K K
+  n96 = get gCfgSt 0
+  put gChCfg ch add get gChCfg ch 1
+  put gChBlkSmp ch add get gChBlkSmp ch M
+  put gChBad96 ch add get gChBad96 ch n96
+  tallyReflSquares ch
+  scatterFaceNeighbors K
+  nc = get gCfgSt 6
+  for i ulong nc bound 4096
+    evalOneCandidate ch get gCandLst i K
+  end
+  clearWorkStateSparse
+end
+
+note =========================================================================
+note Streaming Chain Parser
+note =========================================================================
+
+fn skipSpaces lenL ulong to void
+  pos = get gParsePos 0
+  while lt pos lenL bound 4096
+    c = get lbuf pos
+    if or eq c uchar 32 eq c uchar 9
+      pos = add pos 1
+    else
+      break
+    end
+  end
+  put gParsePos 0 pos
+end
+
+fn parseNextU64 lenL ulong to ulong
+  skipSpaces lenL
+  pos = get gParsePos 0
+  val = ulong 0
+  while lt pos lenL bound 4096
+    c = get lbuf pos
+    if and ge c uchar 48 le c uchar 57
+      val = add mul val 10 ulong sub c uchar 48
+      pos = add pos 1
+    else
+      break
+    end
+  end
+  put gParsePos 0 pos
+  ret val
+end
+
+fn skipNonSpace lenL ulong to void
+  skipSpaces lenL
+  pos = get gParsePos 0
+  while lt pos lenL bound 4096
+    c = get lbuf pos
+    if or eq c uchar 32 eq c uchar 9
+      break
+    end
+    pos = add pos 1
+  end
+  put gParsePos 0 pos
+end
+
+fn handleBLine lenL ulong L ulong to void
+  put gParsePos 0 1
+  for tok ulong 16 bound 16
+    skipSpaces lenL
+    pos = get gParsePos 0
+    if ge pos lenL
+      ret
+    end
+    s = parseNextU64 lenL
+    p1 = get gParsePos 0
+    if lt p1 lenL
+      if eq get lbuf p1 uchar 58
+        put gParsePos 0 add p1 1
+      end
+    end
+    pl = parseNextU64 lenL
+    p2 = get gParsePos 0
+    if lt p2 lenL
+      if eq get lbuf p2 uchar 58
+        put gParsePos 0 add p2 1
+      end
+    end
+    skipNonSpace lenL
+    addBadPlaq s pl L
+    put gCfgSt 3 add get gCfgSt 3 1
+  end
+end
+
+fn handleCLine lenL ulong ch ulong L ulong to void
+  if eq get gCfgSt 5 1
+    finalizeConfig ch L
+    put gCfgSt 5 0
+  end
+  put gParsePos 0 1
+  skipNonSpace lenL
+  skipNonSpace lenL
+  skipNonSpace lenL
+  skipNonSpace lenL
+  expBad = parseNextU64 lenL
+  put gChBadPl ch add get gChBadPl ch expBad
+  put gCfgSt 3 0
+  put gCfgSt 4 expBad
+  put gCfgSt 5 1
+  if eq expBad 0
+    finalizeConfig ch L
+    put gCfgSt 5 0
+  end
+end
+
+fn processLine lenL ulong ch ulong L ulong to void
+  if lt lenL 2
+    ret
+  end
+  c0 = get lbuf 0
+  c1 = get lbuf 1
+  if and eq c0 uchar 67 eq c1 uchar 32
+    handleCLine lenL ch L
+    ret
+  end
+  if and eq c0 uchar 66 eq c1 uchar 32
+    handleBLine lenL L
+    if eq get gCfgSt 3 get gCfgSt 4
+      finalizeConfig ch L
+      put gCfgSt 5 0
+    end
+  end
+end
+
+fn appendPathStr pos ulong s view uchar * to ulong
+  p = pos
+  for i ulong len s bound 64
+    put fpath p get s i
+    p = add p 1
+  end
+  ret p
+end
+
+fn buildChainPath L ulong k ulong to ulong
+  dlen = get dirlen 0
+  for i ulong dlen bound 384
+    put fpath i get dirbuf i
+  end
+  p = dlen
+  if gt p 0
+    if ne get fpath sub p 1 uchar 47
+      put fpath p uchar 47
+      p = add p 1
+    end
+  end
+  if eq L 8
+    p = appendPathStr p tL8
+  end
+  if eq L 12
+    p = appendPathStr p tL12
+  end
+  if eq L 16
+    p = appendPathStr p tL16
+  end
+  p = appendPathStr p tChainMid
+  put fpath p uchar add div k 10 48
+  put fpath add p 1 uchar add rem k 10 48
+  p = add p 2
+  p = appendPathStr p tChainExt
+  ret p
+end
+
+fn readOneChain ch ulong L ulong k ulong to int
+  plen = buildChainPath L k
+  fd = int fopen fpath 0 plen 0 0
+  if lt fd 0
+    pStr tErrOpen
+    for i ulong plen bound 512
+      oput get fpath i
+    end
+    pStr tNl
+    oflush
+    ret 2
+  end
+  clearWorkStateFull
+  ll = ulong 0
+  for blk ulong 100000 bound 100001
+    nr = read fd fbuf 0 65536
+    if le nr 0
+      break
+    end
+    n = ulong nr
+    for i ulong n bound 65536
+      b = get fbuf i
+      if eq b uchar 10
+        processLine ll ch L
+        ll = ulong 0
+      else
+        if ne b uchar 13
+          if lt ll 4090
+            put lbuf ll b
+            ll = add ll 1
+          end
+        end
+      end
+    end
+  end
+  if gt ll 0
+    processLine ll ch L
+  end
+  if eq get gCfgSt 5 1
+    finalizeConfig ch L
+    put gCfgSt 5 0
+  end
+  cf = fclose fd
+  ret 0
+end
+
+note =========================================================================
+note Jackknife SE & Reporting
+note =========================================================================
+
+fn finishJkSe chCnt ulong sumJk f64 to f64
+  meanJk = div sumJk f64 chCnt
+  ss = f64 0.0f64
+  for i ulong chCnt bound 48
+    diff = sub get gJkVals i meanJk
+    ss = add ss mul diff diff
+  end
+  fac = div f64 sub chCnt 1 f64 chCnt
+  ret fsqrt mul fac ss
+end
+
+fn jkLeaveOne totN ulong totD ulong idx ulong est f64 scale f64 to f64
+  dJk = sub totD get gChDen idx
+  if gt dJk 0
+    nJk = sub totN get gChNum idx
+    ret mul div f64 nJk f64 dJk scale
+  end
+  ret est
+end
+
+fn computeRatioJk chStart ulong chCnt ulong m ulong scale f64 to void
+  note Writes gJkOut[0]=totNum, [1]=totDen, [2]=est*scale, [3]=SE*scale
+  totN = ulong 0
+  totD = ulong 0
+  for i ulong chCnt bound 48
+    idx = add mul add chStart i N_METRICS m
+    totN = add totN get gChNum idx
+    totD = add totD get gChDen idx
+  end
+  put gJkOut 0 f64 totN
+  put gJkOut 1 f64 totD
+  if eq totD 0
+    put gJkOut 2 0.0f64
+    put gJkOut 3 0.0f64
+    ret
+  end
+  est = mul div f64 totN f64 totD scale
+  put gJkOut 2 est
+  if le chCnt 1
+    put gJkOut 3 0.0f64
+    ret
+  end
+  sumJk = f64 0.0f64
+  for i ulong chCnt bound 48
+    idx = add mul add chStart i N_METRICS m
+    v = jkLeaveOne totN totD idx est scale
+    put gJkVals i v
+    sumJk = add sumJk v
+  end
+  put gJkOut 3 finishJkSe chCnt sumJk
+end
+
+fn printCondRow scopeId ulong mName view uchar * m ulong to void
+  note scopeId: 0=L8 (0..15), 1=L12 (16..31), 2=L16 (32..47), 3=ALL48 (0..47)
+  chStart = ulong 0
+  chCnt = ulong 48
+  if eq scopeId 0
+    chStart = ulong 0
+    chCnt = ulong 16
+  end
+  if eq scopeId 1
+    chStart = ulong 16
+    chCnt = ulong 16
+  end
+  if eq scopeId 2
+    chStart = ulong 32
+    chCnt = ulong 16
+  end
+  computeRatioJk chStart chCnt m 100.0f64
+  totN = ulong get gJkOut 0
+  totD = ulong get gJkOut 1
+  if eq scopeId 0
+    pStr tL8
+  end
+  if eq scopeId 1
+    pStr tL12
+  end
+  if eq scopeId 2
+    pStr tL16
+  end
+  if eq scopeId 3
+    pStr tAll48
+  end
+  pStr tTab
+  pStr mName
+  pStr tTab
+  pU64 totN
+  pStr tTab
+  pU64 totD
+  pStr tTab
+  pF64d get gJkOut 2 4
+  pStr tTab
+  pF64d get gJkOut 3 4
+  pStr tNl
+end
+
+fn computeReflSe chStart ulong totSq ulong totSmp ulong to f64
+  sumJk = f64 0.0f64
+  for i ulong 16 bound 16
+    ch = add chStart i
+    num = sub totSq get gChSqTot ch
+    den = sub totSmp get gChBlkSmp ch
+    v = div f64 num f64 den
+    put gJkVals i v
+    sumJk = add sumJk v
+  end
+  ret finishJkSe 16 sumJk
+end
+
+fn printReflRow L ulong chStart ulong to void
+  totCfg = ulong 0
+  totSmp = ulong 0
+  totSq = ulong 0
+  totSh = ulong 0
+  for i ulong 16 bound 16
+    ch = add chStart i
+    totCfg = add totCfg get gChCfg ch
+    totSmp = add totSmp get gChBlkSmp ch
+    totSq = add totSq get gChSqTot ch
+    totSh = add totSh get gChSqSh ch
+  end
+  rate = div f64 totSq f64 totSmp
+  shFrac = f64 0.0f64
+  if gt totSq 0
+    shFrac = div f64 totSh f64 totSq
+  end
+  se = computeReflSe chStart totSq totSmp
+  pU64 L
+  pStr tTab
+  pU64 16
+  pStr tTab
+  pU64 totCfg
+  pStr tTab
+  pU64 totSmp
+  pStr tTab
+  pU64 totSq
+  pStr tTab
+  pU64 totSh
+  pStr tTab
+  pF64d shFrac 6
+  pStr tTab
+  pF64d rate 9
+  pStr tTab
+  pF64d se 9
+  c1 = div 4573.0f64 136080.0f64
+  c2 = mul c1 c1
+  c4Tgt = mul c2 c2
+  pStr tTab
+  pF64d div rate c4Tgt 2
+  pStr tTab
+  pF64d div se c4Tgt 2
+  pStr tNl
+end
+
+note =========================================================================
+note Modes: self-test & replay
+note =========================================================================
+
+fn resetAllChains to void
+  for c ulong MAX_CH bound 48
+    put gChCfg c 0
+    put gChBlkSmp c 0
+    put gChBadPl c 0
+    put gChBad96 c 0
+    put gChSqTot c 0
+    put gChSqSh c 0
+  end
+  for i ulong 768 bound 768
+    put gChNum i 0
+    put gChDen i 0
+  end
+end
+
+fn plantBlock96 b0 ulong b1 ulong b2 ulong b3 ulong L ulong to void
+  s = idx4 mul b0 2 mul b1 2 mul b2 2 mul b3 2 L
+  addBadPlaq s 0 L
+end
+
+fn runSelfTest to int
+  pStr tStHdr
+  initMooreTable
+  resetAllChains
+  clearWorkStateFull
+  note Plant test 1 (L=8, K=4): single shared plaquette at s=(0,0,2,2), pl=0
+  note belongs to 4 cells anchored at (0,0,0,0) -> sq_tot=1, sq_shared=1.
+  addBadPlaq idx4 0 0 2 2 8 0 8
+  finalizeConfig 0 8
+  sqT1 = get gChSqTot 0
+  sqS1 = get gChSqSh 0
+  note Tamper check: plant 4 separate interior plaquettes in the 4 cells (0,0,0,0)..(0,0,1,1)
+  note with pl=5 ((2,3) plane, s_2 odd, s_3 odd) -> sq_tot=1, sq_shared=0!
+  resetAllChains
+  clearWorkStateFull
+  addBadPlaq idx4 1 1 1 1 8 5 8
+  addBadPlaq idx4 1 1 3 1 8 5 8
+  addBadPlaq idx4 1 1 1 3 8 5 8
+  addBadPlaq idx4 1 1 3 3 8 5 8
+  finalizeConfig 0 8
+  tampCaught = and eq get gChSqTot 0 1 eq get gChSqSh 0 0
+  note Plant test 2 (L=8, K=4): target block b=(1,1,1,1) bad, plus:
+  note   2 past face neighbors (0,1,1,1) and (1,0,1,1),
+  note   1 opposite future face neighbor (2,1,1,1),
+  note   2 non-face past lex-Moore neighbors (0,0,1,1) and (0,2,1,1).
+  resetAllChains
+  clearWorkStateFull
+  plantBlock96 1 1 1 1 8
+  plantBlock96 0 1 1 1 8
+  plantBlock96 1 0 1 1 8
+  plantBlock96 2 1 1 1 8
+  plantBlock96 0 0 1 1 8
+  plantBlock96 0 2 1 1 8
+  finalizeConfig 0 8
+  nGe2 = get gChNum 0
+  nP2 = get gChNum 2
+  nOpp = get gChNum 9
+  nPerp = get gChNum 10
+  nMoore = get gChNum 11
+  nAll8 = get gChNum 12
+  pStr tStRefl
+  pU64 sqT1
+  pStr tStReflSh
+  pU64 sqS1
+  pStr tNl
+  pStr tStCond
+  pU64 nGe2
+  pStr tStP2
+  pU64 nP2
+  pStr tStOpp
+  pU64 nOpp
+  pStr tStPerp
+  pU64 nPerp
+  pStr tStMoore
+  pU64 nMoore
+  pStr tStAll8
+  pU64 nAll8
+  pStr tNl
+  pStr tStTamp
+  if tampCaught
+    pU64 1
+  else
+    pU64 0
+  end
+  pStr tNl
+  ok = and eq sqT1 1 eq sqS1 1
+  ok = and ok tampCaught
+  ok = and ok and ge nGe2 1 ge nP2 1
+  ok = and ok and ge nOpp 1 ge nPerp 2
+  ok = and ok and ge nMoore 1 eq nAll8 0
+  if ok
+    pStr tStPass
+    oflush
+    ret 0
+  end
+  pStr tStFail
+  pU64 1
+  pStr tNl
+  oflush
+  ret 1
+end
+
+fn runReplay to int
+  ac = argcnt
+  if lt ac 3
+    pStr tUsage
+    oflush
+    ret 1
+  end
+  dl = argread 2 dirbuf 0 380
+  if le dl 0
+    pStr tUsage
+    oflush
+    ret 1
+  end
+  put dirlen 0 ulong dl
+  initMooreTable
+  resetAllChains
+  for k ulong 16 bound 16
+    rc = readOneChain k 8 k
+    if ne rc 0
+      ret rc
+    end
+  end
+  for k ulong 16 bound 16
+    rc = readOneChain add 16 k 12 k
+    if ne rc 0
+      ret rc
+    end
+  end
+  for k ulong 16 bound 16
+    rc = readOneChain add 32 k 16 k
+    if ne rc 0
+      ret rc
+    end
+  end
+  pStr tHdr
+  pStr tSecRefl
+  pStr tReflCol
+  printReflRow 8 0
+  printReflRow 12 16
+  printReflRow 16 32
+  pStr tSecCond
+  pStr tCondCol
+  printCondRow 0 tMGe2   0
+  printCondRow 1 tMGe2   0
+  printCondRow 2 tMGe2   0
+  printCondRow 3 tMGe2   0
+  printCondRow 3 tMP1    1
+  printCondRow 3 tMP2    2
+  printCondRow 3 tMP3    3
+  printCondRow 2 tMP3    3
+  printCondRow 3 tMP4    4
+  printCondRow 3 tMF1    5
+  printCondRow 3 tMF2    6
+  printCondRow 3 tMF3    7
+  printCondRow 3 tMF4    8
+  printCondRow 3 tMOpp   9
+  printCondRow 3 tMPerp  10
+  printCondRow 3 tMMoore 11
+  printCondRow 3 tMAll8  12
+  pStr tPass
+  oflush
+  ret 0
+end
+
+fn main to int
+  ac = argcnt
+  if gt ac 1
+    n = argread 1 argbuf 0 64
+    if gt n 0
+      if eq get argbuf 0 uchar 115
+        ret runSelfTest
+      end
+      if eq get argbuf 0 uchar 114
+        ret runReplay
+      end
+    end
+  end
+  pStr tUsage
+  oflush
+  ret 1
+end

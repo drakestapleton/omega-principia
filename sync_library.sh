@@ -618,7 +618,8 @@ $ROOT/paper/su3_os2_stride2_beta6_breakthrough.omp
 $ROOT/paper/su3_beta6_badblock_correlations.omp
 $ROOT/paper/su3_beta6_conditional_peeling.omp
 $ROOT/paper/omdrv_universal_algebra.omp
-$ROOT/paper/omdrv_gb10_silicon_kernels.omp"
+$ROOT/paper/omdrv_gb10_silicon_kernels.omp
+$ROOT/paper/su3_beta6_bipartite_peeling.omp"
 
 ensure_library_gen
 

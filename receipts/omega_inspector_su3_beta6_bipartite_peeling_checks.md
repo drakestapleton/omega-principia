@@ -3,7 +3,9 @@ audit_metadata:
   paper_number: 580
   paper_stem: su3_beta6_bipartite_peeling
   audit_floor: "2026-11-28"
-  status: PRE_PUBLISH_READY_FOR_AUDIT
+  status: LIVE
+  zenodo_doi: "10.5281/zenodo.25029941"
+  zenodo_url: "https://zenodo.org/records/25029941"
   hardware_scope: CPU_ONLY
   lean_file: proofs/Su3Beta6BipartitePeelingLaw.lean
   lean_verified: true
@@ -31,7 +33,7 @@ audit_metadata:
 # Omega Inspector & Audit Receipt — Paper #580 (`su3_beta6_bipartite_peeling`)
 
 - **Date:** 2026-12-10
-- **Publication Status:** `PRE_PUBLISH_READY_FOR_AUDIT` (awaiting independent `verifier-5` audit before live Zenodo minting)
+- **Live Zenodo DOI:** `10.5281/zenodo.25029941` (Concept `10.5281/zenodo.25029940`, https://zenodo.org/records/25029941, HTTP `200 OK`)
 - **Author:** M. Drake Stapleton (`ORCID: 0009-0002-6890-7111`, sole human author; AI tooling disclosed via provenance notes; external technical audit gratefully credited for: (a) the `4.29%`/`4.25%` closing-step discovery ruling out uniform single-step `<= 3.36%` peeling on periodic tori, (b) the independent `2.19%`/`2.22%` and `3.22%`/`3.26%` checkerboard measurements, (c) the complete-phase TI ratio strategy, and (d) the exact `85`/`518` literal lexicographic half-space count correction)
 - **License:** `Apache-2.0 WITH LLVM-exception` (code & proofs); `CC-BY-4.0` (manuscript)
 - **Cited Predecessor DOIs (HTTP `200 OK`):**

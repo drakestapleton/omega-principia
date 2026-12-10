@@ -3,7 +3,9 @@ audit_metadata:
   paper_number: 579
   paper_stem: su3_beta6_conditional_peeling
   audit_floor: "2026-11-28"
-  status: READY_FOR_AUDIT
+  status: LIVE
+  zenodo_doi: "10.5281/zenodo.25027935"
+  zenodo_url: "https://zenodo.org/records/25027935"
   hardware_scope: CPU_ONLY
   lean_file: proofs/Su3Beta6ConditionalPeelingLaw.lean
   lean_verified: true
@@ -31,7 +33,7 @@ audit_metadata:
 # Omega Inspector & Audit Receipt — Paper #579 (`su3_beta6_conditional_peeling`)
 
 - **Date:** 2026-12-09
-- **Status:** `READY_FOR_AUDIT` (pre-publish; Zenodo publication held pending independent audit by `verifier-4`)
+- **Live Zenodo DOI:** `10.5281/zenodo.25027935` (Concept `10.5281/zenodo.25027934`, https://zenodo.org/records/25027935, HTTP `200 OK`)
 - **Author:** M. Drake Stapleton (`ORCID: 0009-0002-6890-7111`, sole human author; AI tooling disclosed via provenance notes; external technical audit gratefully credited for prompting the `#578` reflection clarification `OS-96` $\to$ `DISJOINT-96`, closed-cell boundary counterexample, periodic torus seam count `72/96`, and `64`-step simultaneous extension strategy)
 - **License:** `Apache-2.0 WITH LLVM-exception` (code & proofs); `CC-BY-4.0` (manuscript)
 - **Cited Predecessor DOIs (HTTP `200 OK`):**

@@ -615,7 +615,8 @@ $ROOT/paper/su3_3grid_phys_matched_gevp_continuum.omp
 $ROOT/paper/su3_path1_b600_L16_26k_prereg.omp
 $ROOT/paper/su3_beta6_chebyshev_chessboard_obstruction.omp
 $ROOT/paper/su3_os2_stride2_beta6_breakthrough.omp
-$ROOT/paper/su3_beta6_badblock_correlations.omp"
+$ROOT/paper/su3_beta6_badblock_correlations.omp
+$ROOT/paper/su3_beta6_conditional_peeling.omp"
 
 ensure_library_gen
 

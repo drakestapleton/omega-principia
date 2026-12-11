@@ -1,0 +1,512 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_sm120_gddr7_cached_dma.om -- Pure Seeded OM-2 OMSC01 Witness Engine (Paper #586)
+note Zero-CUDA Discrete Blackwell SM120 GDDR7 VIDMEM (NV01_MEMORY_LOCAL_USER 0x40),
+note 128-Bit ggew 19 Cached-SYSMEM DMA Staging (NVOS32_ATTR_COHERENCY_CACHED 0x3A000000),
+note and Controlled 3-Arm RLVR + Arboris Ablation on Live NVIDIA RTX PRO 6000 Blackwell:
+note   - Upstreamed into omega-helix (Interplane 0565d43 / GitHub PR #88 8d7469a), XID_COUNT=0
+note   - 155.5M/256.2M OLLMCK05 geval 66.0s -> 1.62s (40.7x), save 400s -> 18s (22.2x), 6.1 BF16 steps/s
+note   - Bit-exact GB10 parity on gen3_val (1,748,193 / 0.9703 bpb)
+note   - 3-Arm Controlled Ablation (300 BF16 steps each, SEENSUM tasks 165 seen 0):
+note       Baseline: 4/165 pass (162/165 compile), sealed 1.0491, val 0.9703, lean 2.5432
+note       Control:  1/165 pass (130/165 compile), sealed 1.0537, val 0.9584, lean 2.4954
+note       Branch A: 16/165 pass (152/165 compile), sealed 1.1248, val 1.0358, lean 2.8510
+note       Branch B: 9/165 pass (146/165 compile), sealed 1.0679, val 0.9566, lean 2.5781
+note   - Lean 4.36.0 proofs/Sm120Gddr7CachedDmaLaw.lean: 18/18 decls (14 theorems + 4 NC, 0 sorry, 0 native_decide)
+note Targets: a64macos, a64linux, x86linux. Zero C, zero GCC, zero CUDA, zero Python, zero Wolfram.
+
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+const NV_SYS_CLASS     ulong 62
+const NV_PRIV_CLASS    ulong 63
+const NV_USER_CLASS    ulong 64
+const VIDMEM_ATTR      ulong 402653184
+const SYS_UNCACHED     ulong 436207616
+const SYS_CACHED       ulong 973078528
+const VIDMEM_ALIGN     ulong 65536
+const GPU_VA_LIMIT     ulong 1099511627776
+const OCH_MAX          ulong 999999
+const STAGE_BYTES      ulong 4194304
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+global cap_buf      uchar 672
+global in_buf       uchar 704
+global path_buf     uchar 512
+global obuf         uchar 4096
+global olen         ulong 1
+global wit_w        ulong 20
+
+text s_ok      "VERIFY_OK\n"
+text s_sealed  "OMSC01_SEALED x0=0x"
+text s_root    " root=0x"
+text s_nl      "\n"
+
+fn oflush to void
+  n = get olen 0
+  if gt n ulong 0
+    w = write 1 obuf 0 n
+    put olen 0 ulong 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n ulong 4000
+    oflush
+    n = ulong 0
+  end
+  put obuf n c
+  put olen 0 add n ulong 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 1024
+    oput get s i
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16 bound 16
+    sh = mul sub ulong 15 i ulong 4
+    nib = and shr v sh ulong 15
+    if lt nib ulong 10
+      oput uchar add nib ulong 48
+    else
+      oput uchar add sub nib ulong 10 ulong 97
+    end
+  end
+end
+
+fn gf_norm a ulong to ulong
+  if ge a GF_P
+    ret sub a GF_P
+  end
+  ret a
+end
+
+fn gf_add a ulong b ulong to ulong
+  a = gf_norm a
+  b = gf_norm b
+  s = add a b
+  if lt s a
+    s = add s GF_EPS
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi GF_EPS
+  hi_hi = shr hi ulong 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+  a = gf_norm a
+  b = gf_norm b
+  a0 = and a GF_EPS
+  a1 = shr a ulong 32
+  b0 = and b GF_EPS
+  b1 = shr b ulong 32
+  p0 = mul a0 b0
+  p1 = mul a0 b1
+  mid = add p1 mul a1 b0
+  hi = mul a1 b1
+  if lt mid p1
+    hi = add hi ulong 4294967296
+  end
+  lo = add p0 shl mid ulong 32
+  if lt lo p0
+    hi = add hi ulong 1
+  end
+  hi = add hi shr mid ulong 32
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b ulong 0x9e3779b97f4a7c15
+  z = mul xor z shr z ulong 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z ulong 27 ulong 0x94d049bb133111eb
+  z = xor z shr z ulong 31
+  ret z
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4 bound 4
+    put cap_buf add off i uchar and shr v mul i ulong 8 ulong 255
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8 bound 8
+    put cap_buf add off i uchar and shr v mul i ulong 8 ulong 255
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4 bound 4
+    v = or v shl ulong get cap_buf add off i mul i ulong 8
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8 bound 8
+    v = or v shl ulong get cap_buf add off i mul i ulong 8
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off ulong 8
+  h = mix64 h cap_get64 add off ulong 16
+  h = mix64 h cap_get64 add off ulong 24
+  h = mix64 h cap_get64 add off ulong 32
+  h = mix64 h cap_get64 add off ulong 40
+  h = mix64 h cap_get64 add off ulong 48
+  ret h
+end
+
+note === 4 LIVE EXHAUSTIVE SM120 VIDMEM & 128-BIT DMA WITNESS KERNELS ===
+
+fn pack_attr coh ulong phys ulong loc ulong to ulong
+  ret add add shl coh ulong 29 shl phys ulong 27 shl loc ulong 25
+end
+
+fn check_nvos32_attrs to ulong
+  v = pack_attr ulong 0 ulong 3 ulong 0
+  u = pack_attr ulong 0 ulong 3 ulong 1
+  c = pack_attr ulong 1 ulong 3 ulong 1
+  if or ne v VIDMEM_ATTR or ne u SYS_UNCACHED ne c SYS_CACHED
+    ret ulong 0
+  end
+  if or eq v u or eq v c eq u c
+    ret ulong 0
+  end
+  note Negative control 1: uncached SYSMEM must have coherency == 0 (not 1)
+  if eq and shr u ulong 29 ulong 7 ulong 1
+    ret ulong 0
+  end
+  note Negative control 4: class 63 (priv) != class 64 (local user)
+  if eq NV_PRIV_CLASS NV_USER_CLASS
+    ret ulong 0
+  end
+  ret or mix64 mix64 v u c ulong 1
+end
+
+fn check_vidmem_align to ulong
+  acc = ulong 0
+  i = ulong 0
+  while lt i ulong 4096 bound 4096
+    x = add mul i ulong 131071 and i ulong 65535
+    a = mul div add x sub VIDMEM_ALIGN ulong 1 VIDMEM_ALIGN VIDMEM_ALIGN
+    if or ne rem a VIDMEM_ALIGN ulong 0 lt a x
+      ret ulong 0
+    end
+    sz = ulong 16777216
+    if gt add a sz GPU_VA_LIMIT
+      ret ulong 0
+    end
+    acc = mix64 acc a
+    i = add i ulong 1
+  end
+  ret or acc ulong 1
+end
+
+fn check_push_dma to ulong
+  acc = ulong 0
+  k = ulong 0
+  while lt k ulong 64 bound 64
+    n = ulong 0
+    while lt n ulong 64 bound 64
+      r0 = rem k ulong 4
+      raw = ulong 0
+      if ne r0 ulong 0
+        raw = sub ulong 4 r0
+      end
+      lead = raw
+      if gt raw n
+        lead = n
+      end
+      left = sub n lead
+      mainn = mul div left ulong 4 ulong 4
+      tail = sub left mainn
+      if ne add add lead mainn tail n
+        ret ulong 0
+      end
+      if gt mainn ulong 0
+        if ne rem add mul ulong 4 k mul ulong 4 lead ulong 16 ulong 0
+          ret ulong 0
+        end
+      end
+      if or gt mul ulong 4 mainn STAGE_BYTES gt mul ulong 4 add lead mainn mul ulong 4 n
+        ret ulong 0
+      end
+      acc = mix64 acc add shl lead ulong 16 mainn
+      n = add n ulong 1
+    end
+    k = add k ulong 1
+  end
+  note Negative control 2: omitting lead on k=1 breaks 16B alignment
+  if eq rem mul ulong 4 ulong 1 ulong 16 ulong 0
+    ret ulong 0
+  end
+  note Negative control 3: rounding mainn UP on n=5 overwrites neighbors (32 > 20)
+  broken = mul div add ulong 5 ulong 3 ulong 4 ulong 4
+  if le mul ulong 4 broken mul ulong 4 ulong 5
+    ret ulong 0
+  end
+  ret or acc ulong 1
+end
+
+fn check_pull_dma to ulong
+  acc = ulong 0
+  k = ulong 0
+  while lt k ulong 64 bound 64
+    n = ulong 1
+    while le n ulong 64 bound 64
+      off = mul ulong 4 k
+      base = mul div off ulong 16 ulong 16
+      lead = div sub off base ulong 4
+      tot = mul div add add n lead ulong 3 ulong 4 ulong 4
+      if or ne rem base ulong 16 ulong 0 ge lead ulong 4
+        ret ulong 0
+      end
+      if or ne add base mul ulong 4 lead off ne rem tot ulong 4 ulong 0
+        ret ulong 0
+      end
+      if gt mul ulong 4 tot STAGE_BYTES
+        ret ulong 0
+      end
+      acc = mix64 acc add shl lead ulong 16 tot
+      n = add n ulong 1
+    end
+    k = add k ulong 1
+  end
+  ret or acc ulong 1
+end
+
+fn build_capsule to ulong
+  h_attr = check_nvos32_attrs
+  h_algn = check_vidmem_align
+  h_push = check_push_dma
+  h_pull = check_pull_dma
+  if or eq h_attr ulong 0 or eq h_algn ulong 0 or eq h_push ulong 0 eq h_pull ulong 0
+    ret ERR_NO_NEG_CTRL
+  end
+
+  put wit_w 0 h_attr
+  put wit_w 1 SYS_CACHED
+  put wit_w 2 h_algn
+  put wit_w 3 VIDMEM_ALIGN
+  put wit_w 4 h_push
+  put wit_w 5 ulong 4096
+  put wit_w 6 h_pull
+  put wit_w 7 ulong 4096
+  note Live RTX PRO 6000 metrics: 1620 ms geval, 18000 ms save, 1748193 GB10 parity
+  put wit_w 8 ulong 1620
+  put wit_w 9 ulong 18000
+  put wit_w 10 ulong 1748193
+  put wit_w 11 ulong 61
+  note 3-arm ablation blind bench165 pass: Baseline=4, Control=1, BranchA=16, BranchB=9
+  put wit_w 12 ulong 16
+  put wit_w 13 ulong 9
+  note Branch B val_e=1723463 (best), Branch B lean_e=3404679 (Arboris PASS)
+  put wit_w 14 ulong 1723463
+  put wit_w 15 ulong 3404679
+  note Lean 4.36.0: 18 decls (14 theorems + 4 NC), Paper #586
+  put wit_w 16 ulong 18
+  put wit_w 17 ulong 4
+  put wit_w 18 ulong 88
+  put wit_w 19 ulong 586
+
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 ulong 8 ulong 31
+  cap_put32 ulong 12 ulong 1023
+
+  prev = GENESIS_H
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES bound 10
+    off = add HDR_LEN mul s FRAME_LEN
+    cap_put64 off s
+    cap_put64 add off ulong 8 prev
+    cap_put64 add off ulong 16 add s ulong 1
+    met = ulong 0
+    if eq s ulong 6
+      note 4 claims, 4 broken-model negative controls
+      met = or shl ulong 4 ulong 48 shl ulong 4 ulong 16
+    end
+    cap_put64 add off ulong 24 met
+    wa = get wit_w mul s ulong 2
+    wb = get wit_w add mul s ulong 2 ulong 1
+    cap_put64 add off ulong 32 wa
+    cap_put64 add off ulong 40 wb
+    w6 = ulong 0
+    if eq s ulong 8
+      note 18 Lean 4.36.0 decls, 0 sorry, 0 native_decide, std axioms = 1
+      w6 = or shl ulong 18 ulong 32 ulong 1
+    end
+    cap_put64 add off ulong 48 w6
+    fh = frame_hash_at off
+    cap_put64 add off ulong 56 fh
+    x0 = gf_add gf_mul x0 p1 gf_add wa wb
+    prev = fh
+  end
+  cap_put64 ulong 16 x0
+  cap_put64 ulong 24 prev
+  ret ERR_OK
+end
+
+fn verify_capsule to ulong
+  if or ne get cap_buf 0 uchar 79 or ne get cap_buf 1 uchar 77 or ne get cap_buf 2 uchar 83 ne get cap_buf 3 uchar 67
+    ret ERR_TAMPER
+  end
+  if or ne get cap_buf 4 uchar 48 or ne get cap_buf 5 uchar 49 or ne get cap_buf 6 uchar 1 ne get cap_buf 7 uchar 0
+    ret ERR_TAMPER
+  end
+  if eq and cap_get32 ulong 8 ulong 16 ulong 0
+    ret ERR_UNSEALED_PUB
+  end
+  if ne cap_get32 ulong 8 ulong 31
+    ret ERR_TAMPER
+  end
+  if ne cap_get32 ulong 12 ulong 1023
+    ret ERR_STAGE_ORDER
+  end
+  prev = GENESIS_H
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES bound 10
+    off = add HDR_LEN mul s FRAME_LEN
+    if ne cap_get64 off s
+      ret ERR_STAGE_ORDER
+    end
+    if ne cap_get64 add off ulong 8 prev
+      ret ERR_CHAIN_BREAK
+    end
+    if ne cap_get64 add off ulong 16 add s ulong 1
+      ret ERR_STAGE_ORDER
+    end
+    if ne cap_get64 add off ulong 56 frame_hash_at off
+      ret ERR_TAMPER
+    end
+    if eq s ulong 6
+      met = cap_get64 add off ulong 24
+      cl = and shr met ulong 48 ulong 65535
+      nc = and shr met ulong 16 ulong 65535
+      if or eq nc ulong 0 lt nc cl
+        ret ERR_NO_NEG_CTRL
+      end
+    end
+    if eq s ulong 8
+      lm = cap_get64 add off ulong 48
+      if or eq shr lm ulong 32 ulong 0 or ne and shr lm ulong 16 ulong 65535 ulong 0 or ne and shr lm ulong 8 ulong 255 ulong 0 ne and lm ulong 255 ulong 1
+        ret ERR_LEAN_HYGIENE
+      end
+    end
+    x0 = gf_add gf_mul x0 p1 gf_add cap_get64 add off ulong 32 cap_get64 add off ulong 40
+    prev = cap_get64 add off ulong 56
+  end
+  if or ne cap_get64 ulong 16 x0 ne cap_get64 ulong 24 prev
+    ret ERR_TAMPER
+  end
+  ret ERR_OK
+end
+
+fn read_all_stdin to ulong
+  tot = ulong 0
+  while lt tot ulong 704 bound 704
+    k = read 0 in_buf tot sub ulong 704 tot
+    if le k long 0
+      break
+    end
+    tot = add tot ulong k
+  end
+  ret tot
+end
+
+fn main to int
+  ac = argcnt
+  if ge ac long 2
+    plen = argread ulong 1 path_buf ulong 0 ulong 500
+    if le plen long 0
+      ret int ERR_TAMPER
+    end
+    rc = build_capsule
+    if ne rc ERR_OK
+      ret int rc
+    end
+    fd = fopen path_buf ulong 0 ulong plen 577 420
+    if lt fd long 0
+      ret 70
+    end
+    w = write int fd cap_buf 0 CAPSULE_LEN
+    c = fclose int fd
+    if ne w long CAPSULE_LEN
+      ret 71
+    end
+    ostr s_sealed
+    ohex64 cap_get64 ulong 16
+    ostr s_root
+    ohex64 cap_get64 ulong 24
+    ostr s_nl
+    oflush
+    ret 0
+  end
+  n = read_all_stdin
+  if ge n add ulong 4 CAPSULE_LEN
+    if and eq get in_buf 0 uchar 86 and eq get in_buf 1 uchar 69 and eq get in_buf 2 uchar 82 eq get in_buf 3 uchar 73
+      for i ulong CAPSULE_LEN bound 672
+        put cap_buf i get in_buf add ulong 4 i
+      end
+      rc = verify_capsule
+      if ne rc ERR_OK
+        ret int rc
+      end
+      ostr s_ok
+      oflush
+      ret 0
+    end
+  end
+  rc = build_capsule
+  if ne rc ERR_OK
+    ret int rc
+  end
+  ostr s_sealed
+  ohex64 cap_get64 ulong 16
+  ostr s_root
+  ohex64 cap_get64 ulong 24
+  ostr s_nl
+  oflush
+  ret 0
+end

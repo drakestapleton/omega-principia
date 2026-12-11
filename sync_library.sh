@@ -620,7 +620,8 @@ $ROOT/paper/su3_beta6_conditional_peeling.omp
 $ROOT/paper/omdrv_universal_algebra.omp
 $ROOT/paper/omdrv_gb10_silicon_kernels.omp
 $ROOT/paper/su3_beta6_bipartite_peeling.omp
-$ROOT/paper/omega_exit_2126_proc.omp"
+$ROOT/paper/omega_exit_2126_proc.omp
+$ROOT/paper/four_rung_flywheel_habitat.omp"
 
 ensure_library_gen
 

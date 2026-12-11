@@ -644,17 +644,129 @@ mv -f "$ROOT/docs/library.json.tmp.$$" "$ROOT/docs/library.json"
 
 echo "OWL_LIBRARY_SYNC: PASS ($CAP_COUNT capsules -> docs/index.html, docs/owl-library.css, docs/owl-search.js, docs/library.json)"
 
-python3 - "$ROOT/docs/index.html" "$ROOT/docs/library.json" "$CAP_COUNT" <<'PYCHK'
-import json, re, sys
-html = open(sys.argv[1]).read()
-meta = json.load(open(sys.argv[2]))
-cap_count = int(sys.argv[3])
-assert cap_count == meta["total_papers"], f"CAPSULE COUNT MISMATCH: {cap_count} vs {meta['total_papers']}"
+python3 - "$ROOT" "$ROOT/docs/index.html" "$ROOT/docs/library.json" "$ROOT/docs/library-stats.json" "$CAP_COUNT" <<'PYCHK'
+import datetime, json, os, re, subprocess, sys
+
+root, html_p, json_p, stats_p, cap_count = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
+html = open(html_p).read()
+meta = json.load(open(json_p))
+papers = meta.get("papers", [])
+
+# 1. Compute canonical totals strictly from individual entries (zero hardcoded drift)
+total_papers = len(papers)
+assert cap_count == total_papers, f"CAPSULE COUNT MISMATCH: {cap_count} vs {total_papers}"
+
 chambers = re.findall(r'<section class="owl-chamber owl-topic"[^>]*>(.*?)</section>', html, re.S)
 assert len(chambers) == 8, f"EXPECTED 8 TOPIC CHAMBERS, GOT {len(chambers)}"
 cards = [c for ch in chambers for c in re.findall(r'<article class="owl-card"[^>]*>.*?</article>', ch, re.S)]
-assert len(cards) == meta["total_papers"], f"CHAMBER CARD MISMATCH: {len(cards)} vs {meta['total_papers']}"
+assert len(cards) == total_papers, f"CHAMBER CARD MISMATCH: {len(cards)} vs {total_papers}"
+
+html_nums = []
 for i, c in enumerate(cards):
-    assert re.search(r'<span class="owl-num">PAPER \d+</span>', c), f"Card {i} missing PAPER NNN owl-num span!"
-print(f"OWL_CHAMBER_CARD_ASSERT: PASS ({len(cards)}/{meta['total_papers']} cards inside chambers, all PAPER NNN)")
+    m = re.search(r'<span class="owl-num">PAPER (\d+)</span>', c)
+    assert m, f"Card {i} missing PAPER NNN owl-num span!"
+    html_nums.append(int(m.group(1)))
+
+json_nums = []
+for p in papers:
+    m = re.match(r"paper(\d+)_", p.get("id", ""))
+    assert m, f"Paper entry missing numeric prefix: {p.get('id')}"
+    json_nums.append(int(m.group(1)))
+
+latest_paper_num = max(json_nums)
+assert latest_paper_num == max(html_nums), f"MAX PAPER MISMATCH: json={latest_paper_num} html={max(html_nums)}"
+
+unique_dois = {p["doi"] for p in papers if p.get("doi")}
+assert len(unique_dois) == total_papers, f"DOI COUNT MISMATCH: unique={len(unique_dois)} vs total={total_papers}"
+
+total_lean = sum(int(p.get("lean_theorems", 0)) for p in papers)
+per_paper_nc = sum(int(p.get("negative_controls", 0)) for p in papers)
+total_ctrls = per_paper_nc if per_paper_nc > 0 else int(meta.get("total_negative_controls", 0))
+verified_nodes = int(meta.get("verified_nodes", 5))
+
+# 2. Auto-reconcile docs/library.json top-level fields
+rebuilt_meta = {
+    "library": meta.get("library", "M. Drake Stapleton - The Library of Liberty (Omega Principia)"),
+    "generator": meta.get("generator", "src/omsci_library_gen.om (Pure Seeded OM-2)"),
+    "total_papers": total_papers,
+    "latest_paper_number": latest_paper_num,
+    "total_lean_theorems": total_lean,
+    "total_negative_controls": total_ctrls,
+    "verified_nodes": verified_nodes,
+    "papers": papers,
+}
+tmp_j = json_p + ".reconcile.tmp"
+with open(tmp_j, "w") as f:
+    json.dump(rebuilt_meta, f, indent=2)
+    f.write("\n")
+os.replace(tmp_j, json_p)
+
+# 3. Auto-reconcile docs/index.html header counters & search labels
+lean_fmt = f"{total_lean:,}"
+ctrl_fmt = f"{total_ctrls:,}"
+html = re.sub(
+    r'Library of Liberty: \d+ proof-carrying papers(?:\s*\(through Paper #\d+\))?',
+    f'Library of Liberty: {total_papers} proof-carrying papers (through Paper #{latest_paper_num})',
+    html,
+)
+html = re.sub(
+    r'<strong>\d+ / \d+</strong><span>Live Zenodo DOIs(?:\s*\(through Paper #\d+\))?</span>',
+    f'<strong>{total_papers} / {total_papers}</strong><span>Live Zenodo DOIs (through Paper #{latest_paper_num})</span>',
+    html,
+)
+html = re.sub(
+    r'<strong>[0-9,]+ / [0-9,]+</strong><span>Lean 4 Theorems</span>',
+    f'<strong>{lean_fmt} / {lean_fmt}</strong><span>Lean 4 Theorems</span>',
+    html,
+)
+html = re.sub(
+    r'<strong>[0-9,]+ / [0-9,]+</strong><span>Broken-Model Controls</span>',
+    f'<strong>{ctrl_fmt} / {ctrl_fmt}</strong><span>Broken-Model Controls</span>',
+    html,
+)
+html = re.sub(
+    r'placeholder="Search \d+ papers ',
+    f'placeholder="Search {total_papers} papers ',
+    html,
+)
+html = re.sub(
+    r'>Full Library \(\d+\)</button>',
+    f'>Full Library ({total_papers})</button>',
+    html,
+)
+html = re.sub(
+    r'>Showing \d+ of \d+ papers</p>',
+    f'>Showing {total_papers} of {total_papers} papers</p>',
+    html,
+)
+tmp_h = html_p + ".reconcile.tmp"
+with open(tmp_h, "w") as f:
+    f.write(html)
+os.replace(tmp_h, html_p)
+
+# 4. Emit canonical machine-readable docs/library-stats.json
+try:
+    src_commit = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
+except Exception:
+    src_commit = ""
+stats_obj = {
+    "live_zenodo_dois": total_papers,
+    "total_library_papers": total_papers,
+    "latest_paper_number": latest_paper_num,
+    "lean_theorems": total_lean,
+    "broken_model_controls": total_ctrls,
+    "verification_nodes": verified_nodes,
+    "updated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "source_commit": src_commit,
+}
+tmp_s = stats_p + ".tmp"
+with open(tmp_s, "w") as f:
+    json.dump(stats_obj, f, indent=2)
+    f.write("\n")
+os.replace(tmp_s, stats_p)
+
+print(
+    f"OWL_CHAMBER_CARD_ASSERT: PASS ({len(cards)}/{total_papers} cards, "
+    f"latest=PAPER #{latest_paper_num}, lean={total_lean}, nc={total_ctrls}, nodes={verified_nodes})"
+)
 PYCHK

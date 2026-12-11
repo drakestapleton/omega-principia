@@ -55,10 +55,25 @@ fi
 #   2) Any remaining record IDs (e.g. pinned earlier versions) use the persistent verified-DOI cache
 #      (DOI_TTL seconds) and polite HTTP 429 Retry-After backoff for uncached/expired IDs.
 #   3) Fail closed if LIVE_DOIS < TOTAL_PAPERS so transient rate limits can NEVER deploy a degraded count.
-TOTAL_PAPERS="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d["total_papers"])')"
-TOTAL_LEAN="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d["total_lean_theorems"])')"
-TOTAL_CTRLS="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d["total_negative_controls"])')"
-LIB_NODES="$(python3 -c 'import json; d=json.load(open("'"$WORK/library.json"'")); print(d.get("verified_nodes", 5))')"
+# Compute canonical counts directly from individual papers[] entries (never trust hardcoded totals):
+eval "$(python3 - "$WORK/library.json" <<'PYCNT'
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+papers = d.get("papers", [])
+total_papers = len(papers)
+nums = [int(re.match(r"paper(\d+)_", p.get("id", "")).group(1)) for p in papers if re.match(r"paper(\d+)_", p.get("id", ""))]
+latest_paper = max(nums) if nums else total_papers
+total_lean = sum(int(p.get("lean_theorems", 0)) for p in papers)
+per_nc = sum(int(p.get("negative_controls", 0)) for p in papers)
+total_ctrls = per_nc if per_nc > 0 else int(d.get("total_negative_controls", 0))
+lib_nodes = int(d.get("verified_nodes", 5))
+print(f"TOTAL_PAPERS={total_papers}")
+print(f"LATEST_PAPER_NUM={latest_paper}")
+print(f"TOTAL_LEAN={total_lean}")
+print(f"TOTAL_CTRLS={total_ctrls}")
+print(f"LIB_NODES={lib_nodes}")
+PYCNT
+)"
 OPEN_WITNESS_NODES="$(curl -fsSL --max-time 10 https://interplane.io/strands/witness.json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(d.get("verified_nodes", 0)))' 2>/dev/null || echo 0)"
 if [ "$OPEN_WITNESS_NODES" -gt "$LIB_NODES" ]; then
   VERIFIED_NODES="$OPEN_WITNESS_NODES"
@@ -166,12 +181,36 @@ print(live_ok)
 PYDOI
 )"
 
-echo "LIVE_STATS dois=${LIVE_DOIS}/${TOTAL_PAPERS} lean=${TOTAL_LEAN}/${TOTAL_LEAN} ctrls=${TOTAL_CTRLS}/${TOTAL_CTRLS} nodes=${VERIFIED_NODES} head=${PRINCIPIA_HEAD:0:7}"
+echo "LIVE_STATS dois=${LIVE_DOIS}/${TOTAL_PAPERS} latest=Paper#${LATEST_PAPER_NUM} lean=${TOTAL_LEAN}/${TOTAL_LEAN} ctrls=${TOTAL_CTRLS}/${TOTAL_CTRLS} nodes=${VERIFIED_NODES} head=${PRINCIPIA_HEAD:0:7}"
 
 if [ "$LIVE_DOIS" -lt "$TOTAL_PAPERS" ]; then
   echo "FAIL: refusing to deploy degraded DOI count (${LIVE_DOIS}/${TOTAL_PAPERS}); likely transient Zenodo rate limit or missing record." >&2
   return 1
 fi
+
+# Build canonical machine-readable library-stats.json and sync atomically to hub drakestapleton.com
+NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+python3 - "$WORK/library-stats.json" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "${ORCID_PAPERS:-0}" "$NOW_UTC" "$PRINCIPIA_HEAD" <<'PYSTATS'
+import json, sys
+out_p, live_dois, total_papers, latest_num, lean, ctrls, nodes, orcid_p, now_utc, head = sys.argv[1:]
+doc = {
+    "live_zenodo_dois": int(live_dois),
+    "total_library_papers": int(total_papers),
+    "latest_paper_number": int(latest_num),
+    "lean_theorems": int(lean),
+    "broken_model_controls": int(ctrls),
+    "verification_nodes": int(nodes),
+    "orcid_zenodo_papers": int(orcid_p) if str(orcid_p).isdigit() and int(orcid_p) > 0 else int(live_dois),
+    "updated_utc": now_utc,
+    "source_commit": head,
+}
+with open(out_p, "w") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+PYSTATS
+scp -q -o ConnectTimeout=8 "$WORK/library-stats.json" hub:/var/www/drakestapleton.com/library-stats.json.tmp
+ssh -o BatchMode=yes -o ConnectTimeout=8 hub "chmod 644 /var/www/drakestapleton.com/library-stats.json.tmp && mv -f /var/www/drakestapleton.com/library-stats.json.tmp /var/www/drakestapleton.com/library-stats.json"
+echo "DRAKESTAPLETON_STATS_SYNC_OK dois=${LIVE_DOIS} latest=${LATEST_PAPER_NUM}"
 
 echo "=== [2/4] Syncing Forge store project omega-principia on Spark & hub ==="
 STORE_P="$HOME/interplane-store-owner/projects/omega-principia"
@@ -244,12 +283,12 @@ if [ -z "$ORCID_PAPERS" ]; then
 fi
 echo "ORCID_ZENODO_PAPERS=$ORCID_PAPERS FETCHED_DATE=$FETCHED_DATE"
 
-python3 - "$WORK/library.html" "$WORK/interplane.io" "$LIVE_DOIS" "$TOTAL_PAPERS" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$FETCHED_DATE" <<'PYEOF'
-import os, re, sys
+python3 - "$WORK/library.html" "$WORK/interplane.io" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$FETCHED_DATE" "$WORK/library-stats.json" <<'PYEOF'
+import json, os, re, sys
 
 src_html = open(sys.argv[1]).read()
 ip_dir = sys.argv[2]
-live_dois, total_papers, total_lean, total_ctrls, nodes, orcid_papers, fetched_date = sys.argv[3:]
+live_dois, total_papers, latest_paper_num, total_lean, total_ctrls, nodes, orcid_papers, fetched_date, stats_src = sys.argv[3:]
 
 # 1. Update docs/CLAIMS.md papers count/date row
 claims_p = os.path.join(ip_dir, "docs/CLAIMS.md")
@@ -292,11 +331,14 @@ owl_lib = re.sub(
     owl_lib,
     count=1,
 )
-owl_lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs</span>", owl_lib)
+owl_lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs(?:\s*\(through Paper #\d+\))?</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs (through Paper #{latest_paper_num})</span>", owl_lib)
 lean_fmt = f"{int(total_lean):,}"
 ctrl_fmt = f"{int(total_ctrls):,}"
 owl_lib = re.sub(r"<strong>[0-9,]+ / [0-9,]+</strong><span>Lean 4 Theorems</span>", f"<strong>{lean_fmt} / {lean_fmt}</strong><span>Lean 4 Theorems</span>", owl_lib)
 owl_lib = re.sub(r"<strong>[0-9,]+ / [0-9,]+</strong><span>Broken-Model Controls</span>", f"<strong>{ctrl_fmt} / {ctrl_fmt}</strong><span>Broken-Model Controls</span>", owl_lib)
+owl_lib = re.sub(r'placeholder="Search \d+ papers ', f'placeholder="Search {total_papers} papers ', owl_lib)
+owl_lib = re.sub(r'>Full Library \(\d+\)</button>', f'>Full Library ({total_papers})</button>', owl_lib)
+owl_lib = re.sub(r'>Showing \d+ of \d+ papers</p>', f'>Showing {total_papers} of {total_papers} papers</p>', owl_lib)
 owl_lib = re.sub(
     r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href="https://interplane\.io/strands/witness">Open Witness Network</a>)</span>',
     f'<strong>{nodes} Nodes</strong><span><a href="https://interplane.io/strands/witness">Open Witness Network</a></span>',
@@ -380,10 +422,34 @@ assert len(_ip_cards) == int(total_papers), f"Expected {total_papers} cards for 
 lib_p = os.path.join(ip_dir, "content/library/index.html")
 front = (
     "title: Interplane: The Library of Liberty\n"
-    f"description: Cosmic Nocturnal Owl Library of Liberty by M. Drake Stapleton: {total_papers} proof-carrying Omega Principia manuscripts verified in omega-inspector, Lean 4, and {nodes}-node bit-exact pure Omega.\n"
+    f"description: Cosmic Nocturnal Owl Library of Liberty by M. Drake Stapleton: {total_papers} proof-carrying Omega Principia manuscripts (through Paper #{latest_paper_num}) verified in omega-inspector, Lean 4, and {nodes}-node bit-exact pure Omega.\n"
     "---\n"
 )
 open(lib_p, "w").write(front + owl_lib + "\n")
+
+# 3b. Register & update content/library-stats.json (preserve existing updated_utc if stats & commit unchanged to avoid noisy 30m git commits)
+routes_p = os.path.join(ip_dir, "content/routes.txt")
+routes_txt = open(routes_p).read()
+if "raw main /library-stats.json content/library-stats.json" not in routes_txt:
+    routes_txt = routes_txt.replace(
+        "raw main /facts.json content/facts.json",
+        "raw main /facts.json content/facts.json\nraw main /library-stats.json content/library-stats.json",
+        1,
+    )
+    open(routes_p, "w").write(routes_txt)
+ip_stats_p = os.path.join(ip_dir, "content/library-stats.json")
+new_stats = json.load(open(stats_src))
+if os.path.exists(ip_stats_p):
+    try:
+        old_stats = json.load(open(ip_stats_p))
+        cmp_keys = [k for k in new_stats if k != "updated_utc"]
+        if all(old_stats.get(k) == new_stats.get(k) for k in cmp_keys):
+            new_stats["updated_utc"] = old_stats.get("updated_utc", new_stats["updated_utc"])
+    except Exception:
+        pass
+with open(ip_stats_p, "w") as f:
+    json.dump(new_stats, f, indent=2)
+    f.write("\n")
 
 # 4. Sync docs/owl-search.js into public/copy.js
 copy_p = os.path.join(ip_dir, "public/copy.js")
@@ -532,7 +598,7 @@ assert not re.search(r"\b(?:rgba?|hsla?)\s*\(", ip_css, re.I), "Illegal rgb/hsl 
 open(style_p, "w").write(style.rstrip() + ip_css_s + ip_css + ip_css_e)
 PYEOF
 
-if WORK="$WORK" OMEGA_MV_GIT="$OMEGA_MV_GIT" LIVE_DOIS="$LIVE_DOIS" TOTAL_PAPERS="$TOTAL_PAPERS" VERIFIED_NODES="$VERIFIED_NODES" ORCID_PAPERS="$ORCID_PAPERS" bash -euo pipefail -c '
+if WORK="$WORK" OMEGA_MV_GIT="$OMEGA_MV_GIT" LIVE_DOIS="$LIVE_DOIS" TOTAL_PAPERS="$TOTAL_PAPERS" LATEST_PAPER_NUM="$LATEST_PAPER_NUM" VERIFIED_NODES="$VERIFIED_NODES" ORCID_PAPERS="$ORCID_PAPERS" bash -euo pipefail -c '
   cd "$WORK/interplane.io"
   if [ -n "$(git status --porcelain)" ]; then
     SHA="$(head -n1 native/omc.sha256 | awk "{print \$1}")"
@@ -602,11 +668,11 @@ open(claims_p, "w").write("\n".join(out) + "\n")
 PYCLAIMS
     sh scripts/tests/check-claims.sh --hop content/hop.release.txt dist dist-hop
     OMEGA_GIT=/nonexistent OMC="$OMC" sh scripts/tests/check-site.sh
-    git add content/library/index.html content/index.html content/papers.snapshot public/style.css public/copy.js tests/fixtures/zenodo/ docs/CLAIMS.md
-    git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
+    git add content/library/index.html content/library-stats.json content/routes.txt content/index.html content/papers.snapshot public/style.css public/copy.js tests/fixtures/zenodo/ docs/CLAIMS.md
+    git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, through Paper #${LATEST_PAPER_NUM}, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
     git push origin HEAD:main
     "$HOME/.local/lib/bazinga-git/sync.sh" interplane.io || true
-    rsync -rc --delete --chmod=D755,F644 --exclude=.well-known dist/ hub:/var/www/interplane.io/
+    rsync -rc --delete --chmod=D755,F644 --exclude=.well-known --exclude=live-soak.json dist/ hub:/var/www/interplane.io/
     [ -x "$HOME/.local/lib/interplane-forge-ops/edge-mirror.sh" ] && "$HOME/.local/lib/interplane-forge-ops/edge-mirror.sh"
     echo "INTERPLANE_AUTOSYNC_PUBLISHED $(git rev-parse --short HEAD)"
   else
@@ -621,13 +687,13 @@ fi
 
 echo "=== [4/4] Auto-syncing www.aienos.com (/library/, /, metadata) ==="
 git clone -q "$AIENOS_GIT" "$WORK/aienos.com"
-python3 - "$WORK/library.html" "$WORK/owl-library.css" "$WORK/aienos.com" "$LIVE_DOIS" "$TOTAL_PAPERS" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$TODAY_UTC" <<'PYEOF'
+python3 - "$WORK/library.html" "$WORK/owl-library.css" "$WORK/aienos.com" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$TODAY_UTC" <<'PYEOF'
 import os, re, sys
 
 src_html = open(sys.argv[1]).read()
 src_css = open(sys.argv[2]).read()
 ai_dir = sys.argv[3]
-live_dois, total_papers, total_lean, total_ctrls, nodes, orcid_papers, today_utc = sys.argv[4:]
+live_dois, total_papers, latest_paper_num, total_lean, total_ctrls, nodes, orcid_papers, today_utc = sys.argv[4:]
 
 # 1. Extract full <div class="owl-lib" id="owl-library"...>...</div>
 m_lib = re.search(r'(<div class="owl-lib" id="owl-library"[^>]*>.*</div>)\s*<footer class="owl-foot">', src_html, re.S)
@@ -643,9 +709,12 @@ owl_lib = re.sub(
 )
 lean_fmt = f"{int(total_lean):,}"
 ctrl_fmt = f"{int(total_ctrls):,}"
-owl_lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs</span>", owl_lib)
+owl_lib = re.sub(r"<strong>\d+ / \d+</strong><span>Live Zenodo DOIs(?:\s*\(through Paper #\d+\))?</span>", f"<strong>{live_dois} / {total_papers}</strong><span>Live Zenodo DOIs (through Paper #{latest_paper_num})</span>", owl_lib)
 owl_lib = re.sub(r"<strong>[0-9,]+ / [0-9,]+</strong><span>Lean 4 Theorems</span>", f"<strong>{lean_fmt} / {lean_fmt}</strong><span>Lean 4 Theorems</span>", owl_lib)
 owl_lib = re.sub(r"<strong>[0-9,]+ / [0-9,]+</strong><span>Broken-Model Controls</span>", f"<strong>{ctrl_fmt} / {ctrl_fmt}</strong><span>Broken-Model Controls</span>", owl_lib)
+owl_lib = re.sub(r'placeholder="Search \d+ papers ', f'placeholder="Search {total_papers} papers ', owl_lib)
+owl_lib = re.sub(r'>Full Library \(\d+\)</button>', f'>Full Library ({total_papers})</button>', owl_lib)
+owl_lib = re.sub(r'>Showing \d+ of \d+ papers</p>', f'>Showing {total_papers} of {total_papers} papers</p>', owl_lib)
 owl_lib = re.sub(
     r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href="https://interplane\.io/strands/witness">Open Witness Network</a>)</span>',
     f'<strong>{nodes} Nodes</strong><span><a href="https://interplane.io/strands/witness">Open Witness Network</a></span>',
@@ -655,7 +724,7 @@ owl_lib = re.sub(
 COMP_TRIGGER = re.compile(
     r"\b(?:better than|worse than|slower than|quicker than|cheaper than|more efficient than|"
     r"ahead of|comparable to|competitive with|edges out|compared with|compared to|relative to|"
-    r"speedup over|level with|same speed as|as fast as|factor of|tied with|equal to|on a? ?par with|"
+    r"speedup(?: over)?|equivalen\w*|level with|same speed as|as fast as|factor of|tied with|equal to|on a? ?par with|"
     r"outperform\w*|outpace\w*|surpass\w*|exceed\w*|outdoes|tops|rival(?:s|ed|led)?|trails?|lags?|"
     r"beats?|beating|beaten|parity|half|twice|double|match(?:es|ed|ing)?|equal(?:s|ed|led)?|tie[sd]?|tie|versus|vs\.?)\b",
     re.I,

@@ -19,7 +19,7 @@
 # Usage:
 #   sh publish_bundle.sh --self-test
 #   sh publish_bundle.sh [--dry-run] [--zenodo-only | --alphaxiv-only] [--sandbox | --draft]
-#                        [--new-concept] [--parent-id <id>] [--allow-no-om]
+#                        [--new-concept] [--parent-id <id>] [--allow-no-om] [--allow-stack-litany]
 #                        [--attach <file>]... [--pdf <p>] [--tex <t>] [--capsule <c>]
 #                        [--meta <m>] [--pub-record <r>]
 #                        <stem> <lean_file> [alphaxiv_slug]
@@ -40,6 +40,7 @@ NEW_CONCEPT="0"
 SELF_TEST="0"
 DRY_RUN="0"
 ALLOW_NO_OM="0"
+ALLOW_STACK_LITANY="0"
 SANDBOX_MODE="0"
 DRAFT_ONLY="0"
 PARENT_ID_OVERRIDE=""
@@ -775,6 +776,7 @@ while [ $# -gt 0 ]; do
     --self-test)            SELF_TEST="1"; shift ;;
     --dry-run)              DRY_RUN="1"; shift ;;
     --allow-no-om)          ALLOW_NO_OM="1"; shift ;;
+    --allow-stack-litany)   ALLOW_STACK_LITANY="1"; shift ;;
     --sandbox)              SANDBOX_MODE="1"; DRAFT_ONLY="1"; shift ;;
     --draft)                DRAFT_ONLY="1"; shift ;;
     --parent-id)            PARENT_ID_OVERRIDE="${2:-}"; shift 2 ;;
@@ -1038,7 +1040,42 @@ EOF
     grep -Fq '  REPRODUCE.md' "$TMP_ST/SHA256SUMS_repro.txt" || { echo "FAIL: REPRODUCE.md not in SHA256SUMS.txt" >&2; exit 1; }
   fi
 
-  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, 10/10+REPRODUCE.md per-record SHA256SUMS, 8/8 negative controls incl InvenioRDM latest_draft/latest, M.Drake+ORCID+preprint+GitHub+Interplane, semver no-downgrade, draft fail-closed)"
+  # Test 12: Pure-OM-2 paper prose hygiene gate (rejects unrelated stack-exclusion litany unless --allow-stack-litany)
+  ensure_gatekeeper_bin omsci_paper_lint
+  printf 'Exact theorem with zero crossings, zero cycles, zero root multiplicity, and 0 sorry.\n' > "$TMP_ST/paper/clean_math.tex"
+  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/clean_math.tex" >/dev/null || { echo "FAIL: clean math paper rejected by omsci_paper_lint" >&2; exit 1; }
+  printf 'Zero-CUDA Discrete Blackwell SM120 GDDR7 VIDMEM Engine.\n' > "$TMP_ST/paper/single_cuda.tex"
+  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/single_cuda.tex" >/dev/null || { echo "FAIL: single Zero-CUDA paper rejected by omsci_paper_lint" >&2; exit 1; }
+  printf 'Pure Seeded Omega (OM-2, zero CUDA, zero C, zero libc, zero PyTorch, zero Wolfram).\n' > "$TMP_ST/paper/litany_paper.tex"
+  set +e
+  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/litany_paper.tex" >/dev/null 2>&1
+  lit_rc=$?
+  set -e
+  [ "$lit_rc" -eq 77 ] || { echo "FAIL: negative control I1 expected rc=77 for stack litany, got $lit_rc" >&2; exit 1; }
+  printf 'Verified with zero Wolfram dependencies.\n' > "$TMP_ST/paper/wolfram_paper.tex"
+  set +e
+  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/wolfram_paper.tex" >/dev/null 2>&1
+  wolf_rc=$?
+  set -e
+  [ "$wolf_rc" -eq 77 ] || { echo "FAIL: negative control I2 expected rc=77 for zero Wolfram, got $wolf_rc" >&2; exit 1; }
+  set +e
+  sh "$0" --dry-run --zenodo-only --allow-no-om \
+    --pdf "$TMP_ST/paper/no_om_paper.pdf" \
+    --tex "$TMP_ST/paper/litany_paper.tex" \
+    --capsule "$TMP_ST/paper/no_om_paper.omp" \
+    --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
+    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null 2>&1
+  lit_pub_rc=$?
+  set -e
+  [ "$lit_pub_rc" -eq 77 ] || { echo "FAIL: negative control I3 expected rc=77 in publish_bundle dry-run for stack litany, got $lit_pub_rc" >&2; exit 1; }
+  sh "$0" --dry-run --zenodo-only --allow-no-om --allow-stack-litany \
+    --pdf "$TMP_ST/paper/no_om_paper.pdf" \
+    --tex "$TMP_ST/paper/litany_paper.tex" \
+    --capsule "$TMP_ST/paper/no_om_paper.omp" \
+    --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
+    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null
+
+  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, 10/10+REPRODUCE.md per-record SHA256SUMS, 11/11 negative controls incl InvenioRDM latest_draft/latest + omsci_paper_lint stack-litany gate, M.Drake+ORCID+preprint+GitHub+Interplane, semver no-downgrade, draft fail-closed)"
   exit 0
 fi
 
@@ -1072,6 +1109,22 @@ for f in "$CAPSULE" "$META_JSON" "$PDF_FILE" "$TEX_FILE" "$LEAN_PATH"; do
     exit 1
   fi
 done
+
+# Fail-closed pure-OM-2 prose hygiene gate: block unrelated stack-exclusion litanies
+# (e.g. "zero CUDA, zero C, zero libc, zero PyTorch, zero Wolfram") unless explicitly exempted
+# for a paper whose subject is Omega itself or removing those exact dependencies.
+if [ "$ALLOW_STACK_LITANY" != "1" ]; then
+  ensure_gatekeeper_bin omsci_paper_lint
+  set +e
+  LINT_OUT="$({ cat "$TEX_FILE"; printf '\n'; cat "$META_JSON"; } | "$ROOT/build/omsci_paper_lint" 2>&1)"
+  LINT_RC=$?
+  set -e
+  if [ "$LINT_RC" -ne 0 ]; then
+    echo "FAIL: $LINT_OUT" >&2
+    echo "FAIL: paper prose/metadata contains unrelated tool-exclusion boilerplate (not relevant to math/science). Remove it, or pass --allow-stack-litany ONLY if this paper is literally about Omega itself or removing those dependencies." >&2
+    exit "$LINT_RC"
+  fi
+fi
 
 TMP_PUB="$(mktemp -d)"
 SUMS_FILE="$TMP_PUB/SHA256SUMS.txt"

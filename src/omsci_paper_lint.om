@@ -1,18 +1,26 @@
 om2
 note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 note src/omsci_paper_lint.om -- Pure-OM-2 Fail-Closed Paper Prose Gatekeeper
-note Rejects unrelated stack-exclusion litanies (e.g. zero CUDA, zero C, zero libc,
-note zero PyTorch, zero Wolfram) in paper .tex and .zenodo.json unless explicitly
-note exempted for papers whose subject is Omega itself or dependency removal.
+note Checks paper .tex and .zenodo.json for:
+note   1. Unrelated stack-exclusion litanies (rc=77, bypassable via --allow-stack-litany
+note      only when the paper is literally about Omega or removing those dependencies)
+note   2. AI-slop dashes (rc=78): UTF-8 em/en dashes, LaTeX --- em-dashes, LaTeX --
+note      en-dashes (spaced or between words/numbers, excluding CLI flags like --strict),
+note      and spaced prose hyphens (<letter> - <letter> outside $...$ math mode).
+note
+note Stdin: byte 0 is mode flag ('0' = full check, '1' = allow stack litany, still check dashes)
+note        bytes 1.. = concatenated .tex and .zenodo.json text
 note
 note Exit codes:
 note   0  = PASS
 note   77 = ERR_STACK_LITANY
+note   78 = ERR_AI_DASH
 
 const MAX_IN           ulong 524288
 const OBUF_CAP         ulong 2048
 const ERR_OK           ulong 0
 const ERR_STACK_LITANY ulong 77
+const ERR_AI_DASH      ulong 78
 
 const BIT_CUDA         ulong 1
 const BIT_C            ulong 2
@@ -28,28 +36,41 @@ const BIT_NUMPY        ulong 1024
 const BIT_SCIPY        ulong 2048
 const ALWAYS_BAD_MASK  ulong 108
 
+const DASH_EM_UTF8     ulong 1
+const DASH_EN_UTF8     ulong 2
+const DASH_EM_TEX      ulong 4
+const DASH_EN_SPACED   ulong 8
+const DASH_EN_TEX      ulong 16
+const DASH_HYPHEN_PROSE ulong 32
+
 global in_buf          uchar 524288
 global obuf            uchar 2048
 global olen            ulong 1
 global scan_pos        ulong 1
-global scan_len        ulong 1
 
-text s_pass    "PAPER_LINT: PASS\n"
-text s_fail    "PAPER_LINT: FAIL rc=77 stack_litany="
-text s_nl      "\n"
-text s_sp      " "
-text w_zero    "zero"
-text w_cuda    "cuda"
-text w_gcc     "gcc"
-text w_libc    "libc"
-text w_python  "python"
-text w_pytorch "pytorch"
-text w_wolfram "wolfram"
-text w_nvidia  "nvidia"
-text w_llvm    "llvm"
-text w_rust    "rust"
-text w_numpy   "numpy"
-text w_scipy   "scipy"
+text s_pass     "PAPER_LINT: PASS\n"
+text s_fail_st  "PAPER_LINT: FAIL rc=77 stack_litany="
+text s_fail_ds  "PAPER_LINT: FAIL rc=78 ai_dashes="
+text s_nl       "\n"
+text s_sp       " "
+text w_zero     "zero"
+text w_cuda     "cuda"
+text w_gcc      "gcc"
+text w_libc     "libc"
+text w_python   "python"
+text w_pytorch  "pytorch"
+text w_wolfram  "wolfram"
+text w_nvidia   "nvidia"
+text w_llvm     "llvm"
+text w_rust     "rust"
+text w_numpy    "numpy"
+text w_scipy    "scipy"
+text d_em_u     "em_dash_utf8"
+text d_en_u     "en_dash_utf8"
+text d_em_t     "em_dash_tex"
+text d_en_s     "en_dash_spaced"
+text d_en_t     "en_dash_tex"
+text d_hy_p     "spaced_hyphen_prose"
 
 fn oflush to void
   n = get olen 0
@@ -337,6 +358,165 @@ fn emit_token_if mask ulong bit ulong w view uchar * to void
   end
 end
 
+fn scan_stack_litany start ulong tot ulong to ulong
+  mask = ulong 0
+  i = start
+  while lt i tot bound 524288
+    ch = to_lower get in_buf i
+    if eq ch uchar 122
+      prev_ok = true
+      if gt i start
+        if is_alnum get in_buf sub i ulong 1
+          prev_ok = false
+        end
+      end
+      if prev_ok
+        if match_word_at i tot w_zero
+          m2 = scan_after_zero add i ulong 4 tot
+          mask = or mask m2
+        end
+      end
+    end
+    i = add i ulong 1
+  end
+  ret mask
+end
+
+fn check_dash_at i ulong start ulong tot ulong in_math bool to ulong
+  d = ulong 0
+  c0 = get in_buf i
+  if eq c0 uchar 226
+    if lt add i ulong 2 tot
+      if eq get in_buf add i ulong 1 uchar 128
+        c2 = get in_buf add i ulong 2
+        if eq c2 uchar 148
+          d = or d DASH_EM_UTF8
+        end
+        if eq c2 uchar 147
+          d = or d DASH_EN_UTF8
+        end
+      end
+    end
+    ret d
+  end
+  if ne c0 uchar 45
+    ret d
+  end
+  prev_dash = false
+  if gt i start
+    if eq get in_buf sub i ulong 1 uchar 45
+      prev_dash = true
+    end
+  end
+  if prev_dash
+    ret d
+  end
+  run = ulong 1
+  p = add i ulong 1
+  while lt p tot bound 8
+    if eq get in_buf p uchar 45
+      run = add run ulong 1
+      p = add p ulong 1
+    else
+      p = tot
+    end
+  end
+  if eq run ulong 3
+    ret DASH_EM_TEX
+  end
+  if eq run ulong 2
+    if gt i start
+      if lt add i ulong 2 tot
+        pb = get in_buf sub i ulong 1
+        nb = get in_buf add i ulong 2
+        if eq pb uchar 32
+          if eq nb uchar 32
+            ret DASH_EN_SPACED
+          end
+        end
+        if is_alnum pb
+          if is_alnum nb
+            ret DASH_EN_TEX
+          end
+        end
+      end
+    end
+    ret d
+  end
+  if eq run ulong 1
+    if eq in_math false
+      if gt i add start ulong 1
+        if lt add i ulong 2 tot
+          if eq get in_buf sub i ulong 1 uchar 32
+            if eq get in_buf add i ulong 1 uchar 32
+              if is_alpha get in_buf sub i ulong 2
+                if is_alpha get in_buf add i ulong 2
+                  ret DASH_HYPHEN_PROSE
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  ret d
+end
+
+fn scan_ai_dashes start ulong tot ulong to ulong
+  dmask = ulong 0
+  in_math = false
+  in_comment = false
+  i = start
+  while lt i tot bound 524288
+    ch = get in_buf i
+    if in_comment
+      if eq ch uchar 10
+        in_comment = false
+      end
+    else
+      if eq ch uchar 37
+        escaped = false
+        if gt i start
+          if eq get in_buf sub i ulong 1 uchar 92
+            escaped = true
+          end
+        end
+        if eq escaped false
+          in_comment = true
+        end
+      else
+        if eq ch uchar 36
+          escaped = false
+          if gt i start
+            if eq get in_buf sub i ulong 1 uchar 92
+              escaped = true
+            end
+          end
+          if eq escaped false
+            if in_math
+              in_math = false
+            else
+              in_math = true
+            end
+          end
+        else
+          if eq ch uchar 10
+            if gt i start
+              if eq get in_buf sub i ulong 1 uchar 10
+                in_math = false
+              end
+            end
+          end
+          dmask = or dmask check_dash_at i start tot in_math
+        end
+      end
+    end
+    i = add i ulong 1
+  end
+  ret dmask
+end
+
 fn read_all_stdin to ulong
   tot = ulong 0
   go = true
@@ -358,52 +538,61 @@ end
 
 fn main to int
   tot = read_all_stdin
-  put scan_len 0 tot
-  mask = ulong 0
-  i = ulong 0
-  while lt i tot bound 524288
-    ch = to_lower get in_buf i
-    if eq ch uchar 122
-      prev_ok = true
-      if gt i ulong 0
-        if is_alnum get in_buf sub i ulong 1
-          prev_ok = false
-        end
-      end
-      if prev_ok
-        if match_word_at i tot w_zero
-          m2 = scan_after_zero add i ulong 4 tot
-          mask = or mask m2
-        end
-      end
-    end
-    i = add i ulong 1
+  if eq tot ulong 0
+    ostr s_pass
+    oflush
+    ret int ERR_OK
   end
-  cnt = popcount12 mask
-  bad = ne and mask ALWAYS_BAD_MASK ulong 0
-  if ge cnt ulong 2
-    bad = true
+  allow_stack = false
+  start = ulong 0
+  if eq get in_buf 0 uchar 48
+    start = ulong 1
   end
-  if bad
-    ostr s_fail
-    emit_token_if mask BIT_CUDA w_cuda
-    if ne and mask BIT_C ulong 0
-      ostr s_sp
-      oput uchar 99
+  if eq get in_buf 0 uchar 49
+    allow_stack = true
+    start = ulong 1
+  end
+  if eq allow_stack false
+    mask = scan_stack_litany start tot
+    cnt = popcount12 mask
+    bad = ne and mask ALWAYS_BAD_MASK ulong 0
+    if ge cnt ulong 2
+      bad = true
     end
-    emit_token_if mask BIT_GCC w_gcc
-    emit_token_if mask BIT_LIBC w_libc
-    emit_token_if mask BIT_PYTHON w_python
-    emit_token_if mask BIT_PYTORCH w_pytorch
-    emit_token_if mask BIT_WOLFRAM w_wolfram
-    emit_token_if mask BIT_NVIDIA w_nvidia
-    emit_token_if mask BIT_LLVM w_llvm
-    emit_token_if mask BIT_RUST w_rust
-    emit_token_if mask BIT_NUMPY w_numpy
-    emit_token_if mask BIT_SCIPY w_scipy
+    if bad
+      ostr s_fail_st
+      emit_token_if mask BIT_CUDA w_cuda
+      if ne and mask BIT_C ulong 0
+        ostr s_sp
+        oput uchar 99
+      end
+      emit_token_if mask BIT_GCC w_gcc
+      emit_token_if mask BIT_LIBC w_libc
+      emit_token_if mask BIT_PYTHON w_python
+      emit_token_if mask BIT_PYTORCH w_pytorch
+      emit_token_if mask BIT_WOLFRAM w_wolfram
+      emit_token_if mask BIT_NVIDIA w_nvidia
+      emit_token_if mask BIT_LLVM w_llvm
+      emit_token_if mask BIT_RUST w_rust
+      emit_token_if mask BIT_NUMPY w_numpy
+      emit_token_if mask BIT_SCIPY w_scipy
+      ostr s_nl
+      oflush
+      ret int ERR_STACK_LITANY
+    end
+  end
+  dmask = scan_ai_dashes start tot
+  if ne dmask ulong 0
+    ostr s_fail_ds
+    emit_token_if dmask DASH_EM_UTF8 d_em_u
+    emit_token_if dmask DASH_EN_UTF8 d_en_u
+    emit_token_if dmask DASH_EM_TEX d_em_t
+    emit_token_if dmask DASH_EN_SPACED d_en_s
+    emit_token_if dmask DASH_EN_TEX d_en_t
+    emit_token_if dmask DASH_HYPHEN_PROSE d_hy_p
     ostr s_nl
     oflush
-    ret int ERR_STACK_LITANY
+    ret int ERR_AI_DASH
   end
   ostr s_pass
   oflush

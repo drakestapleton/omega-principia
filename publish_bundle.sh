@@ -1040,21 +1040,21 @@ EOF
     grep -Fq '  REPRODUCE.md' "$TMP_ST/SHA256SUMS_repro.txt" || { echo "FAIL: REPRODUCE.md not in SHA256SUMS.txt" >&2; exit 1; }
   fi
 
-  # Test 12: Pure-OM-2 paper prose hygiene gate (rejects unrelated stack-exclusion litany unless --allow-stack-litany)
+  # Test 12: Pure-OM-2 paper prose hygiene gate (stack-exclusion litany rc=77 + AI dashes rc=78)
   ensure_gatekeeper_bin omsci_paper_lint
-  printf 'Exact theorem with zero crossings, zero cycles, zero root multiplicity, and 0 sorry.\n' > "$TMP_ST/paper/clean_math.tex"
-  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/clean_math.tex" >/dev/null || { echo "FAIL: clean math paper rejected by omsci_paper_lint" >&2; exit 1; }
-  printf 'Zero-CUDA Discrete Blackwell SM120 GDDR7 VIDMEM Engine.\n' > "$TMP_ST/paper/single_cuda.tex"
-  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/single_cuda.tex" >/dev/null || { echo "FAIL: single Zero-CUDA paper rejected by omsci_paper_lint" >&2; exit 1; }
+  printf '0Exact theorem with zero crossings, zero cycles, zero root multiplicity, $a - b = 0$, \\texttt{--strict}, and 0 sorry.\n' > "$TMP_ST/paper/clean_math.in"
+  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/clean_math.in" >/dev/null || { echo "FAIL: clean math paper rejected by omsci_paper_lint" >&2; exit 1; }
+  printf '0Zero-CUDA Discrete Blackwell SM120 GDDR7 VIDMEM Engine.\n' > "$TMP_ST/paper/single_cuda.in"
+  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/single_cuda.in" >/dev/null || { echo "FAIL: single Zero-CUDA paper rejected by omsci_paper_lint" >&2; exit 1; }
   printf 'Pure Seeded Omega (OM-2, zero CUDA, zero C, zero libc, zero PyTorch, zero Wolfram).\n' > "$TMP_ST/paper/litany_paper.tex"
   set +e
-  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/litany_paper.tex" >/dev/null 2>&1
+  { printf '0'; cat "$TMP_ST/paper/litany_paper.tex"; } | "$ROOT/build/omsci_paper_lint" >/dev/null 2>&1
   lit_rc=$?
   set -e
   [ "$lit_rc" -eq 77 ] || { echo "FAIL: negative control I1 expected rc=77 for stack litany, got $lit_rc" >&2; exit 1; }
-  printf 'Verified with zero Wolfram dependencies.\n' > "$TMP_ST/paper/wolfram_paper.tex"
+  printf '0Verified with zero Wolfram dependencies.\n' > "$TMP_ST/paper/wolfram_paper.in"
   set +e
-  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/wolfram_paper.tex" >/dev/null 2>&1
+  "$ROOT/build/omsci_paper_lint" < "$TMP_ST/paper/wolfram_paper.in" >/dev/null 2>&1
   wolf_rc=$?
   set -e
   [ "$wolf_rc" -eq 77 ] || { echo "FAIL: negative control I2 expected rc=77 for zero Wolfram, got $wolf_rc" >&2; exit 1; }
@@ -1075,7 +1075,32 @@ EOF
     --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
     no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null
 
-  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, 10/10+REPRODUCE.md per-record SHA256SUMS, 11/11 negative controls incl InvenioRDM latest_draft/latest + omsci_paper_lint stack-litany gate, M.Drake+ORCID+preprint+GitHub+Interplane, semver no-downgrade, draft fail-closed)"
+  # Negative controls J1..J5: AI-slop dashes (UTF-8 em/en dash, LaTeX ---, LaTeX --, spaced prose hyphen) MUST fail closed with rc=78
+  for bad_dash in \
+    '0Eliminates forgetting---saving 0.27 bpb.\n' \
+    '0Eliminates forgetting — saving 0.27 bpb.\n' \
+    '0Range 1–5 and 10–20.\n' \
+    '0Papers 1--5 and Held--Karp.\n' \
+    '0Sloppy prose - like this.\n'; do
+    set +e
+    printf "$bad_dash" | "$ROOT/build/omsci_paper_lint" >/dev/null 2>&1
+    d_rc=$?
+    set -e
+    [ "$d_rc" -eq 78 ] || { echo "FAIL: negative control J expected rc=78 for '$bad_dash', got $d_rc" >&2; exit 1; }
+  done
+  printf 'Eliminates forgetting---saving 0.27 bpb.\n' > "$TMP_ST/paper/dash_paper.tex"
+  set +e
+  sh "$0" --dry-run --zenodo-only --allow-no-om --allow-stack-litany \
+    --pdf "$TMP_ST/paper/no_om_paper.pdf" \
+    --tex "$TMP_ST/paper/dash_paper.tex" \
+    --capsule "$TMP_ST/paper/no_om_paper.omp" \
+    --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
+    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null 2>&1
+  d_pub_rc=$?
+  set -e
+  [ "$d_pub_rc" -eq 78 ] || { echo "FAIL: negative control J6 expected rc=78 in publish_bundle dry-run for AI dash even with --allow-stack-litany, got $d_pub_rc" >&2; exit 1; }
+
+  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, 10/10+REPRODUCE.md per-record SHA256SUMS, 17/17 negative controls incl InvenioRDM latest_draft/latest + omsci_paper_lint stack-litany rc=77 & AI-dash rc=78, M.Drake+ORCID+preprint+GitHub+Interplane, semver no-downgrade, draft fail-closed)"
   exit 0
 fi
 
@@ -1110,20 +1135,24 @@ for f in "$CAPSULE" "$META_JSON" "$PDF_FILE" "$TEX_FILE" "$LEAN_PATH"; do
   fi
 done
 
-# Fail-closed pure-OM-2 prose hygiene gate: block unrelated stack-exclusion litanies
-# (e.g. "zero CUDA, zero C, zero libc, zero PyTorch, zero Wolfram") unless explicitly exempted
-# for a paper whose subject is Omega itself or removing those exact dependencies.
-if [ "$ALLOW_STACK_LITANY" != "1" ]; then
-  ensure_gatekeeper_bin omsci_paper_lint
-  set +e
-  LINT_OUT="$({ cat "$TEX_FILE"; printf '\n'; cat "$META_JSON"; } | "$ROOT/build/omsci_paper_lint" 2>&1)"
-  LINT_RC=$?
-  set -e
-  if [ "$LINT_RC" -ne 0 ]; then
-    echo "FAIL: $LINT_OUT" >&2
+# Fail-closed pure-OM-2 prose hygiene gate:
+#   rc=77: unrelated stack-exclusion litany (bypassable via --allow-stack-litany ONLY for papers about Omega/dependency removal)
+#   rc=78: AI-slop dashes (UTF-8 em/en dashes, LaTeX ---/--, spaced prose hyphens; always enforced)
+ensure_gatekeeper_bin omsci_paper_lint
+LINT_MODE="0"
+[ "$ALLOW_STACK_LITANY" = "1" ] && LINT_MODE="1"
+set +e
+LINT_OUT="$({ printf '%s' "$LINT_MODE"; cat "$TEX_FILE"; printf '\n'; cat "$META_JSON"; } | "$ROOT/build/omsci_paper_lint" 2>&1)"
+LINT_RC=$?
+set -e
+if [ "$LINT_RC" -ne 0 ]; then
+  echo "FAIL: $LINT_OUT" >&2
+  if [ "$LINT_RC" -eq 77 ]; then
     echo "FAIL: paper prose/metadata contains unrelated tool-exclusion boilerplate (not relevant to math/science). Remove it, or pass --allow-stack-litany ONLY if this paper is literally about Omega itself or removing those dependencies." >&2
-    exit "$LINT_RC"
+  elif [ "$LINT_RC" -eq 78 ]; then
+    echo "FAIL: paper prose/metadata contains AI-slop dashes (em-dash, en-dash, or spaced prose hyphen). Rewrite using commas, colons, parentheses, or short sentences." >&2
   fi
+  exit "$LINT_RC"
 fi
 
 TMP_PUB="$(mktemp -d)"

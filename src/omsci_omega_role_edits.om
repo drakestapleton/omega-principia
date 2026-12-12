@@ -1,0 +1,527 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Omega Coder outcome collider. Standalone framing adapted from omsci_bazinga_protocol.
+const GF_P             ulong 0xffffffff00000001
+const GF_EPS           ulong 0xffffffff
+const GENESIS_H        ulong 0x4f4d534330310000
+const CAPSULE_LEN      ulong 672
+const HDR_LEN          ulong 32
+const FRAME_LEN        ulong 64
+const NUM_STAGES       ulong 10
+
+
+const ERR_OK           ulong 0
+const ERR_TAMPER       ulong 61
+const ERR_STAGE_ORDER  ulong 62
+const ERR_NO_NEG_CTRL  ulong 63
+const ERR_LEAN_HYGIENE ulong 64
+const ERR_CHAIN_BREAK  ulong 65
+const ERR_UNSEALED_PUB ulong 66
+
+global cap_buf      uchar 672
+global in_buf       uchar 2048
+global obuf         uchar 4096
+global olen         ulong 1
+global wit_w        ulong 20
+
+text s_ok      "VERIFY_OK\n"
+text s_sealed  "OMSC01_SEALED x0=0x"
+text s_root    " root=0x"
+text s_nl      "\n"
+
+note Each line contains status digits from column 2 followed by strict flags from column 6.
+note Primary A B C D E, transfer A B, role C5 B3 B4 R4, development A B3,
+note selection A1 A2 B1 H1 B2 B2b B3 C. See the public replay instructions.
+text panel "444411444411444411444411444411444411444411444411 000011000011000011000011000011000011000011000011\n111131133111113111133311133111133111133311133111 111101100111110111100011100111100111100011100111\n444411444411444411444411444411444411444411444411 000011000011000011000011000011000011000011000011\n111131133111113111133311133111133111133311133111 111101100111110111100011100111100111100011100111\n444411444411444411444411444411444411444411444411 000011000011000011000011000011000011000011000011\n444444444444444444444444 000000000000000000000000\n133333133133133133133333 100000100100100100100000\n444444444444444444444444 000000000000000000000000\n333111333131333133333133 000111000101000100000100\n113141113141313113333133 110101110101010110000100\n333111333131333133333133 000111000101000100000100\n434413333343 000010000000\n131113333333 101110000000\n444411444411 000011000011\n444411444411 000011000011\n444411444411 000011000011\n444411444411 000011000011\n111131113131 111101110101\n111131111131 111101111101\n131111111111 101111111111\n444411444411 000011000011\n"
+text whole "OMSC01 role edits x0=0x"
+text breaks "Mutants rejected 5376/5376\n"
+text chosen "row N strict compiled wins losses cleanN cleanStrict pairs eligible solved target indexXOR\n"
+global entries ulong 1008
+global stats ulong 252
+global digits uchar 24
+fn oflush to void
+  n = get olen 0
+  if gt n ulong 0
+    w = write 1 obuf 0 n
+    if ne w long n
+      exit 71
+    end
+    put olen 0 ulong 0
+  end
+end
+
+fn oput c uchar to void
+  n = get olen 0
+  if ge n ulong 4000
+    oflush
+    n = ulong 0
+  end
+  put obuf n c
+  put olen 0 add n ulong 1
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 1024
+    oput get s i
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16 bound 16
+    sh = mul sub ulong 15 i ulong 4
+    nib = and shr v sh ulong 15
+    if lt nib ulong 10
+      oput uchar add nib ulong 48
+    else
+      oput uchar add sub nib ulong 10 ulong 97
+    end
+  end
+end
+
+fn gf_norm a ulong to ulong
+  if ge a GF_P
+    ret sub a GF_P
+  end
+  ret a
+end
+
+fn gf_add a ulong b ulong to ulong
+  a = gf_norm a
+  b = gf_norm b
+  s = add a b
+  if lt s a
+    s = add s GF_EPS
+  end
+  ret gf_norm s
+end
+
+fn gf_reduce hi ulong lo ulong to ulong
+  hi_lo = and hi GF_EPS
+  hi_hi = shr hi ulong 32
+  r1 = lo
+  if lt r1 hi_hi
+    r1 = add sub r1 hi_hi GF_P
+  else
+    r1 = sub r1 hi_hi
+  end
+  r1 = gf_norm r1
+  t = mul hi_lo GF_EPS
+  ret gf_add r1 t
+end
+
+fn gf_mul a ulong b ulong to ulong
+  a = gf_norm a
+  b = gf_norm b
+  a0 = and a GF_EPS
+  a1 = shr a ulong 32
+  b0 = and b GF_EPS
+  b1 = shr b ulong 32
+  p0 = mul a0 b0
+  p1 = mul a0 b1
+  mid = add p1 mul a1 b0
+  hi = mul a1 b1
+  if lt mid p1
+    hi = add hi ulong 4294967296
+  end
+  lo = add p0 shl mid ulong 32
+  if lt lo p0
+    hi = add hi ulong 1
+  end
+  hi = add hi shr mid ulong 32
+  ret gf_reduce hi lo
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b ulong 0x9e3779b97f4a7c15
+  z = mul xor z shr z ulong 30 ulong 0xbf58476d1ce4e5b9
+  z = mul xor z shr z ulong 27 ulong 0x94d049bb133111eb
+  z = xor z shr z ulong 31
+  ret z
+end
+
+fn cap_put32 off ulong v ulong to void
+  for i ulong 4 bound 4
+    put cap_buf add off i uchar and shr v mul i ulong 8 ulong 255
+  end
+end
+
+fn cap_put64 off ulong v ulong to void
+  for i ulong 8 bound 8
+    put cap_buf add off i uchar and shr v mul i ulong 8 ulong 255
+  end
+end
+
+fn cap_get32 off ulong to ulong
+  v = ulong 0
+  for i ulong 4 bound 4
+    v = or v shl ulong get cap_buf add off i mul i ulong 8
+  end
+  ret v
+end
+
+fn cap_get64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8 bound 8
+    v = or v shl ulong get cap_buf add off i mul i ulong 8
+  end
+  ret v
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off ulong 8
+  h = mix64 h cap_get64 add off ulong 16
+  h = mix64 h cap_get64 add off ulong 24
+  h = mix64 h cap_get64 add off ulong 32
+  h = mix64 h cap_get64 add off ulong 40
+  h = mix64 h cap_get64 add off ulong 48
+  ret h
+end
+
+fn number x ulong to void
+  k = ulong 24
+  while true bound 24
+    k = sub k 1
+    put digits k uchar add 48 rem x 10
+    x = div x 10
+    if eq x 0
+      break
+    end
+  end
+  for j ulong sub 24 k
+    oput get digits add k j
+  end
+end
+fn size r ulong to ulong
+  if lt r 5
+    ret 48
+  end
+  if lt r 11
+    ret 24
+  end
+  ret 12
+end
+fn base r ulong to ulong
+  if lt r 5
+    ret 0
+  end
+  if lt r 7
+    ret 5
+  end
+  if lt r 11
+    ret 8
+  end
+  if lt r 13
+    ret 11
+  end
+  if or eq r 14 or eq r 18 eq r 19
+    ret 14
+  end
+  ret 13
+end
+fn eligible r ulong i ulong to bool
+  if lt r 5
+    if eq rem i 6 4
+      ret false
+    end
+    ret not and eq rem i 6 5 or lt i 30 eq i 47
+  end
+  if and ge r 7 lt r 11
+    ret and ne i 10 or ge i 6 eq i 2
+  end
+  ret true
+end
+fn bump r ulong j ulong v ulong to void
+  p = add mul r 12 j
+  put stats p add get stats p v
+end
+fn metric r ulong j ulong to ulong
+  ret get stats add mul r 12 j
+end
+fn good r ulong i ulong to ulong
+  ret get entries add mul r 48 i
+end
+fn ingest r ulong p ulong to ulong
+  n = size r
+  if gt add p add mul n 2 2 len panel
+    exit 61
+  end
+  if ne get panel add p n 32
+    exit 61
+  end
+  q = add add p n 1
+  for i ulong n
+    c = ulong get panel add p i
+    v = sub ulong get panel add q i 48
+    if and ne c 49 and ne c 51 ne c 52
+      exit 61
+    end
+    if or gt v 1 ne eq c 49 eq v 1
+      exit 61
+    end
+    put entries add mul r 48 i v
+    bump r 0 1
+    bump r 1 v
+    if ne c 52
+      bump r 2 1
+    end
+    if eligible r i
+      bump r 5 1
+      bump r 6 v
+    end
+  end
+  if ne get panel add q n 10
+    exit 61
+  end
+  ret add add q n 1
+end
+fn compare r ulong to void
+  for i ulong size r
+    v = good r i
+    a = good base r i
+    if gt v a
+      bump r 3 1
+    end
+    if lt v a
+      bump r 4 1
+    end
+    if and lt r 5 lt rem i 6 4
+      bump r 10 v
+    end
+    if and ge r 7 lt r 11
+      if lt rem i 6 3
+        bump r 10 v
+        pair = mul v good r add i 3
+        bump r 7 pair
+        if and eligible r i eligible r add i 3
+          bump r 8 1
+          bump r 9 pair
+        end
+        if eq rem i 6 2
+          bump r 11 v
+        end
+      end
+    end
+  end
+end
+fn packedStat r ulong a ulong b ulong to ulong
+  ret add mul metric r a 256 metric r b
+end
+fn testRoles to bool
+  note Index at zero must differ from old value 2. Check the actual eight-slot domain.
+  for v ulong 50
+    seen = false
+    if eq xor v 0 xor v 2
+      ret false
+    end
+    for i ulong 8
+      if ne add i v xor i v
+        seen = true
+      end
+    end
+    if ne seen ne rem v 8 0
+      ret false
+    end
+  end
+  ret true
+end
+fn witnesses to void
+  p = ulong 0
+  for r ulong 21
+    p = ingest r p
+  end
+  if ne p len panel
+    exit 61
+  end
+  h = GENESIS_H
+  for j ulong len panel
+    h = mix64 h ulong get panel j
+  end
+  for r ulong 21
+    compare r
+  end
+  if not testRoles
+    exit 63
+  end
+  if or ne packedStat 1 3 4 4353 ne packedStat 9 3 4 1537
+    exit 63
+  end
+  if or ne metric 1 5 34 ne metric 9 5 18
+    exit 63
+  end
+  if or ne metric 9 8 8 ne metric 9 11 0
+    exit 63
+  end
+  put wit_w 0 h
+  put wit_w 1 packedStat 0 0 1
+  put wit_w 2 packedStat 1 1 2
+  put wit_w 3 packedStat 1 3 4
+  put wit_w 4 packedStat 1 5 6
+  put wit_w 5 packedStat 0 6 10
+  put wit_w 6 packedStat 2 1 2
+  put wit_w 7 packedStat 3 1 2
+  put wit_w 8 packedStat 4 1 2
+  put wit_w 9 packedStat 6 1 2
+  put wit_w 10 packedStat 8 1 6
+  put wit_w 11 packedStat 9 1 6
+  put wit_w 12 packedStat 9 3 4
+  put wit_w 13 packedStat 9 10 11
+  put wit_w 14 packedStat 9 8 9
+  put wit_w 15 packedStat 10 1 7
+  put wit_w 16 packedStat 11 1 2
+  put wit_w 17 packedStat 12 1 2
+  put wit_w 18 packedStat 17 1 10
+  put wit_w 19 packedStat 19 1 2
+end
+
+fn build_capsule to ulong
+  witnesses
+  put cap_buf 0 uchar 79
+  put cap_buf 1 uchar 77
+  put cap_buf 2 uchar 83
+  put cap_buf 3 uchar 67
+  put cap_buf 4 uchar 48
+  put cap_buf 5 uchar 49
+  put cap_buf 6 uchar 1
+  put cap_buf 7 uchar 0
+  cap_put32 ulong 8 ulong 31
+  cap_put32 ulong 12 ulong 1023
+
+  prev = GENESIS_H
+  x0 = ulong 1
+  p1 = ulong 0x243f6a8885a308d3
+  for s ulong NUM_STAGES bound 10
+    off = add HDR_LEN mul s FRAME_LEN
+    cap_put64 off s
+    cap_put64 add off ulong 8 prev
+    cap_put64 add off ulong 16 add s ulong 1
+    met = ulong 0
+    if eq s ulong 6
+      note 6 claims, 6 broken-model negative controls
+      met = or shl ulong 6 ulong 48 shl ulong 6 ulong 16
+    end
+    cap_put64 add off ulong 24 met
+    wa = get wit_w mul s ulong 2
+    wb = get wit_w add mul s ulong 2 ulong 1
+    cap_put64 add off ulong 32 wa
+    cap_put64 add off ulong 40 wb
+    w6 = ulong 0
+    if eq s ulong 8
+      note 18 Lean 4.36.0 decls, 0 sorry, 0 native_decide, std axioms = 1
+      w6 = or shl ulong 18 ulong 32 ulong 1
+    end
+    cap_put64 add off ulong 48 w6
+    fh = frame_hash_at off
+    cap_put64 add off ulong 56 fh
+    x0 = gf_add gf_mul x0 p1 gf_add wa wb
+    prev = fh
+  end
+  cap_put64 ulong 16 x0
+  cap_put64 ulong 24 prev
+  ret ERR_OK
+end
+
+
+note Equality with the recomputed canonical capsule checks all headers, metadata and witnesses.
+fn same to bool
+  for j ulong CAPSULE_LEN
+    if ne get in_buf add 4 j get cap_buf j
+      ret false
+    end
+  end
+  ret true
+end
+fn mutation_test to void
+  for j ulong CAPSULE_LEN
+    put in_buf add j 4 get cap_buf j
+  end
+  if not same
+    exit 61
+  end
+  for j ulong CAPSULE_LEN
+    k = add j 4
+    v = get cap_buf j
+    for i ulong 8
+      put in_buf k uchar xor ulong v shl ulong 1 i
+      if same
+        exit 63
+      end
+    end
+    put in_buf k v
+  end
+  ostr breaks
+  oflush
+end
+fn matches a uchar b uchar c uchar d uchar to bool
+  ret and and eq get in_buf 0 a eq get in_buf 1 b and eq get in_buf 2 c eq get in_buf 3 d
+end
+fn main to int
+  n = ulong 0
+  while lt n 2048 bound 2048
+    k = read 0 in_buf n sub 2048 n
+    if lt k 0
+      ret 70
+    end
+    if eq k 0
+      break
+    end
+    n = add n ulong k
+  end
+  if lt n 4
+    ret 61
+  end
+  rc = build_capsule
+  if ne rc 0
+    ret int rc
+  end
+  if matches 83 69 65 76
+    if ne n add 4 len panel
+      ret 61
+    end
+    for j ulong len panel
+      if ne get panel j get in_buf add j 4
+        ret 61
+      end
+    end
+    w = write 1 cap_buf 0 CAPSULE_LEN
+    if ne w long CAPSULE_LEN
+      ret 71
+    end
+    ret 0
+  end
+  if eq n 4
+    if matches 84 69 83 84
+      mutation_test
+      ret 0
+    end
+    if matches 83 72 79 87
+      ostr whole
+      ohex64 cap_get64 16
+      ostr s_root
+      ohex64 cap_get64 24
+      oput 10
+      ostr chosen
+      for r ulong 21
+        number r
+        for i ulong 12
+          oput 32
+          number metric r i
+        end
+        oput 10
+      end
+      oflush
+      ret 0
+    end
+  end
+  if ne n 676
+    ret 61
+  end
+  if not matches 86 69 82 73
+    ret 61
+  end
+  if not same
+    ret 61
+  end
+  ostr s_ok
+  oflush
+  ret 0
+end

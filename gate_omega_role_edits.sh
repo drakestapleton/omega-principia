@@ -29,6 +29,10 @@ printf SHOW | "$tmp/check" >"$tmp/stats"
 cmp "$tmp/stats" "$e/outcomes.txt"
 printf TEST | "$tmp/check" >"$tmp/test"
 grep -qx 'Mutants rejected 5376/5376' "$tmp/test"
+grep -Fxq '\documentclass[10pt,twocolumn]{article}' "$p.tex"
+grep -Fxq '\maketitle' "$p.tex"
+grep -Fxq '\begin{abstract}' "$p.tex"
+grep -Fxq '\begin{table*}[t]' "$p.tex"
 for mode in 'TEX1 tex' 'ZEN1 zenodo.json' 'CFF1 cff'; do
   set -- $mode
   { printf %s "$1"; cat "$p.omp"; } | "$tmp/emit" >"$tmp/printed"

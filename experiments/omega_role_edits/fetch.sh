@@ -4,8 +4,8 @@
 set -eu
 cd "$(dirname "$0")"
 case "${1:-all}" in unpack|all|download) ;; *) echo 'Usage: sh fetch.sh [all|unpack|download]' >&2; exit 2 ;; esac
-base=https://zenodo.org/records/25128869/files
-dir=omega-coder-25128869
+base=https://zenodo.org/records/25129951/files
+dir=omega-coder-25129951
 mkdir -p "$dir"
 cp ARTIFACTS.sha256 reproduce.sh "$dir/"
 cd "$dir"

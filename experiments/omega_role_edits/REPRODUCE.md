@@ -3,9 +3,25 @@
 **Teaching a Looped Code Model to Write Arrays with a Closed-Form Weight Edit**
 M. Drake Stapleton, AIEN, 12 December 2026
 
+## Compile the LaTeX paper
+
+The single source file `01-omega_role_edits.tex` uses the 10-point, two-column Principia article layout. No figures or external bibliography files are required. Run these commands from the download directory with a LaTeX installation that includes microtype, hyperref, amsmath, amssymb, graphicx, booktabs and geometry.
+
+```sh
+set -eu
+mkdir typeset
+export SOURCE_DATE_EPOCH=1797033600 FORCE_SOURCE_DATE=1
+for pass in 1 2; do
+  pdflatex -halt-on-error -no-shell-escape -interaction=nonstopmode \
+    -output-directory=typeset 01-omega_role_edits.tex
+done
+```
+
+The output is `typeset/01-omega_role_edits.pdf`. Tectonic also compiles the source. The published PDF was built with pdfLaTeX. Different TeX distributions can change the PDF bytes. Version 1.0.1 reformats the article and expands the replication appendix. The experiment, model files, measurements, proofs and Collider record are unchanged.
+
 ## Run from the public record
 
-Download the record files into one empty directory with their original names. If you download a ZIP, unpack it first. You need no account, private repository, hosted model or API key. For a scripted download on Linux, set `id` to the numeric record number at the end of the version DOI, then run the following from that directory.
+The full ZIP starts with the PDF and the LaTeX source. Extract it into a new directory and run `sha256sum --strict -c SHA256SUMS.txt` there. If you prefer individual files, download the record into one empty directory and keep the original names. You need no account, private repository, hosted model or API key. For a scripted download on Linux, set `id` to the numeric record number at the end of the version DOI, then run the following from that directory.
 
 ```sh
 set -eu
@@ -87,12 +103,12 @@ printf TEST | ./collider
 printf SHOW | ./collider >observed.txt
 cmp outcomes.txt observed.txt
 { printf TEX1; cat fresh.omp; } | ./emit >fresh.tex
-cmp fresh.tex omega_role_edits.tex
+cmp fresh.tex 01-omega_role_edits.tex
 lean -DwarningAsError=true OmegaRoleEdits.lean >checked.txt
 cmp checked.txt axioms.txt
 ```
 
-For the link back to execution, compare `replication/regraded/scores.txt` to `scores.txt` after regrading. To repeat typesetting, run pdfLaTeX twice on omega_role_edits.tex with SOURCE_DATE_EPOCH=1797033600, FORCE_SOURCE_DATE=1 and shell escape disabled. The repository gate expects the Interplane checkout layout. The commands above work with Zenodo's flat layout.
+For the link back to execution, compare `replication/regraded/scores.txt` to `scores.txt` after regrading. The repository gate expects the Interplane checkout layout. The commands above work with Zenodo's flat layout.
 
 Rows in outcomes.txt are zero-based. In order they are A B C D E, xA xB, original parent edit noise, baseline diagnostic, A1 A2 B1 H1 B2 B2b B3 C1. The first five are C5, B3, SGD, B3 plus SGD and random respectively. The next two compare C5 and B3. Role comparisons use B3 as the reference. The last eight runs use their corresponding unedited selection reference. Each scores.txt line contains verdict codes then strict bits in task order. Here 1 passed, 3 compiled and failed, 4 failed compilation. The Collider recomputes counts from these recorded vectors. Pair eligibility requires two retained members. It does not run the neural network.
 

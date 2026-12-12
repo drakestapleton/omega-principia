@@ -55,6 +55,16 @@ cmd_list() {
   awk -F '\t' '!/^#/ && NF>=4 { printf "%-20s %-30s %-44s %s\n", $1, $2, $3, $4 }' "$MANIFEST"
 }
 
+# The raw log manifests name files relative to their own directory.
+# Other manifests use repository paths. Use the declared layout even on failure.
+verify_manifest() {
+  case "$1" in
+    experiments/*/raw_logs/SHA256SUMS.txt)
+      (cd "$ROOT/${1%/*}" && shasum -a 256 -c SHA256SUMS.txt >/dev/null) ;;
+    *) (cd "$ROOT" && shasum -a 256 -c "$1" >/dev/null) ;;
+  esac
+}
+
 cmd_check_sums() {
   echo "[check-sums] Verifying canonical Apache-2.0 WITH LLVM-exception LICENSE..."
   lic_sha="$(shasum -a 256 "$ROOT/LICENSE" | awk '{print $1}')"
@@ -74,7 +84,7 @@ cmd_check_sums() {
       continue
     fi
     count="$(wc -l < "$ROOT/$sums_file" | tr -d ' ')"
-    (cd "$ROOT" && shasum -a 256 -c "$sums_file" >/dev/null)
+    verify_manifest "$sums_file"
     echo "  $suite_id: $sums_file PASS ($count entries)"
     total_files=$((total_files + count))
     total_manifests=$((total_manifests + 1))
@@ -102,7 +112,7 @@ cmd_suite() {
     matched=1
     if [ "$gate_script" = "-" ]; then
       echo "[$suite_id] No runnable gate script; verifying $sums_file..."
-      (cd "$ROOT" && shasum -a 256 -c "$sums_file" >/dev/null)
+      verify_manifest "$sums_file"
       echo "  $suite_id PASS"
     else
       echo "[$suite_id] Running $gate_script (SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH)..."

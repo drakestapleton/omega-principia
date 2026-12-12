@@ -623,7 +623,8 @@ $ROOT/paper/su3_beta6_bipartite_peeling.omp
 $ROOT/paper/omega_exit_2126_proc.omp
 $ROOT/paper/four_rung_flywheel_habitat.omp
 $ROOT/paper/omega_superopt_cross_domain.omp
-$ROOT/paper/bazinga_protocol.omp"
+$ROOT/paper/bazinga_protocol.omp
+$ROOT/paper/omega_role_edits.omp"
 
 ensure_library_gen
 

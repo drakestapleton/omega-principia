@@ -622,7 +622,8 @@ $ROOT/paper/omdrv_gb10_silicon_kernels.omp
 $ROOT/paper/su3_beta6_bipartite_peeling.omp
 $ROOT/paper/omega_exit_2126_proc.omp
 $ROOT/paper/four_rung_flywheel_habitat.omp
-$ROOT/paper/omega_superopt_cross_domain.omp"
+$ROOT/paper/omega_superopt_cross_domain.omp
+$ROOT/paper/sm120_gddr7_cached_dma.omp"
 
 ensure_library_gen
 

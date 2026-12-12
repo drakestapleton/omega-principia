@@ -37,16 +37,17 @@ fi
 publish_one() {
   slug="$1"
   case "$slug" in
-    mdl_crystal)        p_om="$ROOT/src/omsci_oz_p1.om" ;;
-    gauge_annihilation) p_om="$ROOT/src/omsci_oz_p2.om" ;;
-    eigen_swarm)        p_om="$ROOT/src/omsci_oz_p3.om" ;;
-    zero_file_ring)     p_om="$ROOT/src/omsci_oz_p4.om" ;;
-    mdl_reactor)        p_om="$ROOT/src/omsci_oz_p5.om" ;;
+    mdl_crystal)        p_om="$ROOT/src/omsci_oz_p1.om"; p_rec="$ROOT/paper/monographs/01-mdl-crystal.publication.json" ;;
+    gauge_annihilation) p_om="$ROOT/src/omsci_oz_p2.om"; p_rec="$ROOT/paper/monographs/02-gauge-annihilation.publication.json" ;;
+    eigen_swarm)        p_om="$ROOT/src/omsci_oz_p3.om"; p_rec="$ROOT/paper/monographs/04-eigen-swarm.publication.json" ;;
+    zero_file_ring)     p_om="$ROOT/src/omsci_oz_p4.om"; p_rec="$ROOT/paper/monographs/06-zero-file-ring.publication.json" ;;
+    mdl_reactor)        p_om="$ROOT/src/omsci_oz_p5.om"; p_rec="$ROOT/paper/monographs/05-mdl-reactor.publication.json" ;;
     *) echo "FAIL: Unknown paper slug '$slug'." >&2; exit 2 ;;
   esac
 
   set -- \
     --zenodo-only \
+    --pub-record "$p_rec" \
     --attach "$ROOT/paper/oz_${slug}.cff" \
     --attach "$ROOT/src/omsci_oz_witness.om" \
     --attach "$p_om"

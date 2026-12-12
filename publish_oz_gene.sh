@@ -20,6 +20,7 @@ done
 
 # shellcheck disable=SC2086
 exec sh "$ROOT/publish_bundle.sh" $EXTRA_FLAGS \
+  --pub-record "$ROOT/paper/monographs/03-wormhole-seed.publication.json" \
   --attach "$ROOT/paper/$STEM.cff" \
   --attach "$ROOT/receipts/wolfram_gene_collider_checks.md" \
   --attach "$ROOT/src/omsci_mdl_coevolve.om" \

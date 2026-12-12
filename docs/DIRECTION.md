@@ -1,6 +1,6 @@
 # Omega Principia: Research Direction & Portfolio Control Sheet
 
-**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-11T12:24:37Z` (`docs/library-stats.json`, `docs/library.json`)
+**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-12T15:35:12Z` (`docs/library-stats.json`, `docs/library.json`)
 
 ---
 
@@ -8,11 +8,11 @@
 
 | Metric | Verified Count | Plain-English Verification Standard |
 |---|---:|---|
-| **Live Zenodo Papers** | **578** | Published with live Zenodo DOIs through **Paper #584** (6 intermediate numbers retired or reserved) |
-| **Lean 4 Theorems** | **81,923** | Machine-checked with `0 sorry`, `0 native_decide`, and standard core axioms only |
-| **Negative Controls** | **5,505** | Deliberately broken models and mutated inputs proved and tested to fail closed |
+| **Live Zenodo Papers** | **582** | Published with live Zenodo DOIs through **Paper #588** (open numbering slots `#27, #28, #31, #32, #33, #348, #350` available to fill with future publications) |
+| **Lean 4 Theorems** | **82,002** | Machine-checked with `0 sorry`, `0 native_decide`, and standard core axioms only |
+| **Negative Controls** | **5,528** | Deliberately broken models and mutated inputs proved and tested to fail closed |
 | **Verification Nodes** | **5** | Bit-exact 672-byte `.omp` capsule parity across Apple Silicon, DGX Spark GB10, Pi 5, GitHub x86-64, and GitLab x86-64 |
-| **Latest Milestone** | **Paper #584** | Four-Rung Epistemic Flywheel Habitat & Loop-1 Self-Play Convergence Proof ([`10.5281/zenodo.25090336`](https://doi.org/10.5281/zenodo.25090336)) |
+| **Latest Milestone** | **Paper #588** | Teaching a Looped Code Model to Write Arrays with a Closed-Form Weight Edit ([`10.5281/zenodo.25129951`](https://doi.org/10.5281/zenodo.25129951)) |
 
 ---
 
@@ -21,9 +21,9 @@
 The archive is no longer operated as a standalone paper-publishing treadmill or external peer-review funnel. Every verified paper in `omega-principia` now serves **Loop 1**: converting machine-checked `.omp` capsules, pure-Omega (`.om`) code, hardware telemetry, Lean 4 proofs, and killed negative-control mutants into a **zero-hallucination RLVR and SFT training corpus** for local self-play AI on **DGX Spark GB10**.
 
 Three active pillars drive all current compute and engineering cycles:
-1. **Closed-Loop Self-Play AI Habitat:** Training and evaluating local models on Spark GB10 against sealed Lean 4 and `.om` compiler holdouts where the kernel and hardware gate every reward signal (`omega-proof-ai`, Paper #584).
+1. **Closed-Loop Self-Play AI Habitat:** Training and evaluating local models on Spark GB10 and discrete Blackwell SM120 against sealed Lean 4 and `.om` compiler holdouts where the kernel and hardware gate every reward signal (`omega-proof-ai`, Papers #584 & #586).
 2. **4D SU(3) Yang-Mills:** Narrowing the strong-to-weak coupling mass-gap canyon and `beta = 6.00` block-correlation bounds as our hardest non-trivial physics benchmark for automated proof and silicon simulation.
-3. **Bare-Silicon Pure-Omega:** Running direct SM121 SASS kernels on 48-SM Blackwell GB10 without NVIDIA drivers or CUDA, paired with proof-carrying `OMDRV01` device drivers and `omega-exit` telemetry routing.
+3. **Bare-Silicon Pure-Omega:** Running direct SM121/SM120/B200 SASS kernels without NVIDIA drivers or CUDA, paired with proof-carrying `OMDRV01` device drivers, hardware-guided superoptimization (Paper #585), and `omega-exit` telemetry routing.
 
 ---
 
@@ -31,19 +31,19 @@ Three active pillars drive all current compute and engineering cycles:
 
 | Pillar | Papers | Share | Status | Plain-English Meaning |
 |---|---:|---:|---|---|
-| **Formal Foundations, Proof Theory & General Monograph** | 279 | 48.27% | `ARCHIVE` | Completed textbook bedrock across core math and physics, locked in as static Loop 1 training data. |
-| **Yang-Mills & Lattice Physics** | 160 | 27.68% | `ACTIVE` | 4D `SU(3)` mass-gap bounds, `beta = 6.00` block peeling, and 1-PFLOP GB10 lattice gauge runs. |
-| **Combinatorics, Complexity Theory & Graph Colliders** | 57 | 9.86% | `PAUSED` | Circuit lower bounds, fast matrix multiplication, graph cycle colliders, and combinatorial design records. |
-| **Number Theory, BSD & Millennium Mathematics** | 24 | 4.15% | `PAUSED` | Elliptic-curve BSD colliders, prime-gap sieves, Riemann-Jensen checks, and Navier-Stokes shell bounds. |
-| **Quantum Sorting, Holographic Cones & Timeless Physics** | 22 | 3.81% | `PAUSED` | Super-Shannon quantum poset sorting, holographic entropy cone facets, and timeless constraint decoding. |
-| **Bare-Silicon Pure-Omega Systems & Drivers** | 15 | 2.60% | `ACTIVE` | Zero-C, zero-CUDA GPU kernels, `OMDRV01` proof-carrying OS drivers, and deterministic network routing. |
-| **Cryptography, FHE, ZK-STARK & Information Security** | 14 | 2.42% | `ARCHIVE` | Audit-compliant 128-bit RLWE/BFV homomorphic encryption and Goldilocks FRI ZK-STARK proof engines. |
-| **Closed-Loop AI & Self-Play / RLVR** | 7 | 1.21% | `ACTIVE` | Local Spark GB10 `sft_v2` training, 4-rung epistemic flywheel execution, and leak-free compiler holdouts. |
-| **Total Verified Portfolio** | **578** | **100.00%** | **3 Active** | **182 papers in active pillars (31.49%), 103 paused (17.82%), 293 archived as corpus bedrock (50.69%).** |
+| **Formal Foundations, Proof Theory & General Monograph** | 279 | 47.94% | `ARCHIVE` | Completed textbook bedrock across core math and physics, locked in as static Loop 1 training data. |
+| **Yang-Mills & Lattice Physics** | 160 | 27.49% | `ACTIVE` | 4D `SU(3)` mass-gap bounds, `beta = 6.00` block peeling, and 1-PFLOP GB10 lattice gauge runs. |
+| **Combinatorics, Complexity Theory & Graph Colliders** | 57 | 9.79% | `PAUSED` | Circuit lower bounds, fast matrix multiplication, graph cycle colliders, and combinatorial design records. |
+| **Number Theory, BSD & Millennium Mathematics** | 24 | 4.12% | `PAUSED` | Elliptic-curve BSD colliders, prime-gap sieves, Riemann-Jensen checks, and Navier-Stokes shell bounds. |
+| **Quantum Sorting, Holographic Cones & Timeless Physics** | 22 | 3.78% | `PAUSED` | Super-Shannon quantum poset sorting, holographic entropy cone facets, and timeless constraint decoding. |
+| **Bare-Silicon Pure-Omega Systems & Drivers** | 17 | 2.92% | `ACTIVE` | Zero-C, zero-CUDA GPU kernels, hardware-guided superoptimization, `OMDRV01` proof-carrying OS drivers, `Bazinga` proof-gated sync (`OMZG01`), and deterministic network routing. |
+| **Cryptography, FHE, ZK-STARK & Information Security** | 14 | 2.41% | `ARCHIVE` | Audit-compliant 128-bit RLWE/BFV homomorphic encryption and Goldilocks FRI ZK-STARK proof engines. |
+| **Closed-Loop AI & Self-Play / RLVR** | 9 | 1.55% | `ACTIVE` | Local Spark GB10 & SM120 `sft_v2`/RLVR+Arboris training, closed-form projection edits, 4-rung epistemic flywheel execution, and leak-free compiler holdouts. |
+| **Total Verified Portfolio** | **582** | **100.00%** | **3 Active** | **186 papers in active pillars (31.96%), 103 paused (17.70%), 293 archived as corpus bedrock (50.34%).** |
 
 ---
 
-## 4. Recent Momentum (Papers #570-#584)
+## 4. Recent Momentum (Papers #570-#588)
 
 | Paper | Track | Plain-English Result | Live Zenodo DOI |
 |---|---|---|---|
@@ -62,6 +62,10 @@ Three active pillars drive all current compute and engineering cycles:
 | **#582** | Yang-Mills | Closes 2-phase bipartite checkerboard peeling on a seam-free periodic torus at `beta = 6.00` across 560 Spark Grace runs with zero violations. | [`10.5281/zenodo.25029941`](https://doi.org/10.5281/zenodo.25029941) |
 | **#583** | Bare-Silicon / AI | Lifts binary IR mechanically into Lean 4 (`94/94` mutants killed) and proves `omega-exit` flight-recorder telemetry across 6 live cloud WAN nodes. | [`10.5281/zenodo.25069959`](https://doi.org/10.5281/zenodo.25069959) |
 | **#584** | Closed-Loop AI | Connects all 4 flywheel rungs: driverless GB10 `sft_v2` training lifts sealed Lean 4 holdouts (`0/12 -> 3/12`) and `.om` compile bench (`4/165 -> 16/165`). | [`10.5281/zenodo.25090336`](https://doi.org/10.5281/zenodo.25090336) |
+| **#585** | Bare-Silicon | Hardware-guided Pure-Omega superoptimizer sets a live Modal B200 `grayscale_v3` PB (`592.461 us`) and delivers `40.47x` Goldilocks / `4.76x` Morton / `2.00x` Radix / `1.81x` Q4 speedups across Apple Silicon and 20-core Grace. | [`10.5281/zenodo.25095670`](https://doi.org/10.5281/zenodo.25095670) |
+| **#586** | Closed-Loop AI / Bare-Silicon | Pure-Omega discrete Blackwell SM120 GDDR7 VIDMEM & 128-bit cached-SYSMEM DMA (`40.7x` eval, `22.2x` saves, `6.1` BF16 steps/s) paired with a 3-arm RLVR + Arboris ablation (`1/165` vs `16/165` vs `9/165` at new best `0.9566` bpb `gen3_val`). | [`10.5281/zenodo.25099763`](https://doi.org/10.5281/zenodo.25099763) |
+| **#587** | Bare-Silicon | Bazinga (`zinga`) Pure-Omega proof-gated dual-root state ledger (`OMZG01`), in-process `OMRC01` + MDL gate, T2 semantic merger, and live 3-node LAN `OMZGU1` UDP sync (`0.096s`-`0.139s` convergence, `83/83` aarch64/x86_64, `26` Lean 4 decls). | [`10.5281/zenodo.25127322`](https://doi.org/10.5281/zenodo.25127322) |
+| **#588** | Closed-Loop AI | Closed-form weight edit lifts Omega Coder array solve rate from `16/48` to `32/48` (`19/34` vs `2/34` excluding archive matches) with zero gradient steps, 9 reversible patches, 504 replayed C5 answers, and `18/18` Lean 4.36.0 decls (`6` NC). | [`10.5281/zenodo.25129951`](https://doi.org/10.5281/zenodo.25129951) |
 
 ---
 

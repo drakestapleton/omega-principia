@@ -625,7 +625,14 @@ $ROOT/paper/four_rung_flywheel_habitat.omp
 $ROOT/paper/omega_superopt_cross_domain.omp
 $ROOT/paper/sm120_gddr7_cached_dma.omp
 $ROOT/paper/bazinga_protocol.omp
-$ROOT/paper/omega_role_edits.omp"
+$ROOT/paper/omega_role_edits.omp
+$ROOT/paper/omega_whole_stack_proofs.omp
+$ROOT/paper/omtensor_os_silicon.omp
+$ROOT/paper/omega_arm9_silicon.omp
+$ROOT/paper/omega_shield_waf.omp
+$ROOT/paper/omtls_ctscan_tls13.omp
+$ROOT/paper/omkp_v2_stark_omk01.omp
+$ROOT/paper/turing_verify_v3_protocol.omp"
 
 ensure_library_gen
 

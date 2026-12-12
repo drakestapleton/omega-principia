@@ -24,6 +24,7 @@ fi
 PRINCIPIA_GIT="${PRINCIPIA_GIT:-$HOME/git/omega-principia.git}"
 INTERPLANE_GIT="${INTERPLANE_GIT:-$HOME/git/interplane.io.git}"
 AIENOS_GIT="${AIENOS_GIT:-$HOME/git/aienos.com.git}"
+FORGE_GIT="${FORGE_GIT:-$HOME/git/interplane-forge.git}"
 OMEGA_MV_GIT="${OMEGA_MV_GIT:-$HOME/git/omega-mv.git}"
 
 run_sync_once() {
@@ -32,7 +33,7 @@ SYNC_FAIL=0
 WORK="$(mktemp -d /tmp/omega-lib-autosync.XXXXXX)"
 trap 'rm -rf "$WORK"' RETURN
 
-echo "=== [1/4] Reading canonical omega-principia manifest & checking live Zenodo DOIs ==="
+echo "=== [1/5] Reading canonical omega-principia manifest & checking live Zenodo DOIs ==="
 git --git-dir="$PRINCIPIA_GIT" show main:docs/library.json > "$WORK/library.json"
 git --git-dir="$PRINCIPIA_GIT" show main:docs/index.html > "$WORK/library.html"
 git --git-dir="$PRINCIPIA_GIT" show main:docs/owl-library.css > "$WORK/owl-library.css"
@@ -212,7 +213,7 @@ scp -q -o ConnectTimeout=8 "$WORK/library-stats.json" hub:/var/www/drakestapleto
 ssh -o BatchMode=yes -o ConnectTimeout=8 hub "chmod 644 /var/www/drakestapleton.com/library-stats.json.tmp && mv -f /var/www/drakestapleton.com/library-stats.json.tmp /var/www/drakestapleton.com/library-stats.json"
 echo "DRAKESTAPLETON_STATS_SYNC_OK dois=${LIVE_DOIS} latest=${LATEST_PAPER_NUM}"
 
-echo "=== [2/4] Syncing Forge store project omega-principia on Spark & hub ==="
+echo "=== [2/5] Syncing Forge store project omega-principia on Spark & hub ==="
 STORE_P="$HOME/interplane-store-owner/projects/omega-principia"
 if [ -d "$STORE_P/repo.git" ]; then
   CUR_STORE_HEAD="$(git --git-dir="$STORE_P/repo.git" rev-parse refs/heads/main 2>/dev/null || echo "")"
@@ -269,7 +270,7 @@ if [ -n "$NEW_CSHA" ] && [ "$NEW_CSHA" != "$CUR_CSHA" ]; then
   echo "WITNESS_CANON_SYNC_OK sha256=${NEW_CSHA:0:12}"
 fi
 
-echo "=== [3/4] Auto-syncing interplane.io (/library/, /, /papers/) ==="
+echo "=== [3/5] Auto-syncing interplane.io (/library/, /, /papers/) ==="
 if [ -n "$ORCID_PAPERS" ] && [ "$ORCID_PAPERS" -gt 0 ] 2>/dev/null && [ -s "$WORK/papers.snapshot" ]; then
   cp "$WORK/papers.snapshot" "$WORK/interplane.io/content/papers.snapshot"
   if [ -f "$WORK/zenodo-fx/response-1.json" ]; then
@@ -681,11 +682,11 @@ PYCLAIMS
 '; then
   :
 else
-  echo "ERROR: Step [3/4] interplane.io autosync failed; continuing to Step [4/4] www.aienos.com" >&2
+  echo "ERROR: Step [3/5] interplane.io autosync failed; continuing to Step [4/5] www.aienos.com" >&2
   SYNC_FAIL=1
 fi
 
-echo "=== [4/4] Auto-syncing www.aienos.com (/library/, /, metadata) ==="
+echo "=== [4/5] Auto-syncing www.aienos.com (/library/, /, metadata) ==="
 git clone -q "$AIENOS_GIT" "$WORK/aienos.com"
 python3 - "$WORK/library.html" "$WORK/owl-library.css" "$WORK/aienos.com" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$TODAY_UTC" <<'PYEOF'
 import os, re, sys
@@ -879,6 +880,7 @@ footer_html = (
     '<footer class="owl-foot"><div>Authored by <strong>M. Drake Stapleton</strong> '
     '(ORCID 0009-0002-6890-7111) &middot; Pure Seeded OM-2 Archive</div>'
     '<div><a href="https://interplane.io/library/">interplane.io/library</a> &middot; '
+    '<a href="https://interplane.io/ideas/">Ideas Explorer</a> &middot; '
     '<a href="https://interplane.io/papers/">interplane.io/papers</a> &middot; '
     '<a href="https://interplane.io/drakestapleton/omega-principia">omega-principia source</a> &middot; '
     '<a href="/wave-lab/">4D Wave Lab</a> &middot; <a href="/">Live Floor</a></div></footer>'
@@ -1001,7 +1003,7 @@ if WORK="$WORK" LIVE_DOIS="$LIVE_DOIS" TOTAL_PAPERS="$TOTAL_PAPERS" VERIFIED_NOD
     "$HOME/.local/lib/bazinga-git/sync.sh" aienos.com || true
     AI_SHA="$(git rev-parse HEAD)"
     set +e
-    OUT="$(flock "$HOME/handoffs/site-front/publish.lock" "$HOME/work/sitehub/deploy.sh" "$AI_SHA" 2>&1)"
+    OUT="$(SITEHUB_CPU=0-19 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.version GIT_CONFIG_VALUE_0=HTTP/1.1 flock "$HOME/handoffs/site-front/publish.lock" "$HOME/work/sitehub/deploy.sh" "$AI_SHA" 2>&1)"
     DRC="$?"
     set -e
     printf "%s\n" "$OUT"
@@ -1016,7 +1018,45 @@ if WORK="$WORK" LIVE_DOIS="$LIVE_DOIS" TOTAL_PAPERS="$TOTAL_PAPERS" VERIFIED_NOD
 '; then
   :
 else
-  echo "ERROR: Step [4/4] www.aienos.com autosync failed" >&2
+  echo "ERROR: Step [4/5] www.aienos.com autosync failed; continuing to Step [5/5] Dynamic Idea Pages" >&2
+  SYNC_FAIL=1
+fi
+
+echo "=== [5/5] Auto-publishing Dynamic Idea Pages (/ideas/) to Pi 5 hub ==="
+if WORK="$WORK" PRINCIPIA_GIT="$PRINCIPIA_GIT" FORGE_GIT="$FORGE_GIT" bash -euo pipefail -c '
+  OMC_IDEAS="${OMEGA_OMC:-$HOME/omega-mv/seed/out/omc}"
+  [ -x "$OMC_IDEAS" ] || { echo "IDEAS_AUTOSYNC_SKIP: missing $OMC_IDEAS" >&2; exit 1; }
+  git clone -q --depth 1 "$PRINCIPIA_GIT" "$WORK/omega-principia"
+  git clone -q --depth 1 "$FORGE_GIT" "$WORK/interplane-forge"
+  mkdir -p "$WORK/ideas-out"
+  OMC="$OMC_IDEAS" sh "$WORK/interplane-forge/ideas/publish.sh" \
+    "$WORK/ideas-out" "$WORK/omega-principia" "$WORK/interplane.io" "$WORK/interplane-forge"
+  TAG="$(basename "$(readlink "$WORK/ideas-out/current")")"
+  NEW_DIG="$(cat "$WORK/ideas-out/current/catalog.tsv" "$WORK/ideas-out/current/meta.tsv" | sha256sum | awk "{print \$1}")"
+  HUB_DIG="$(ssh -o BatchMode=yes -o ConnectTimeout=8 hub "cat /var/lib/interplane-forge/data/ideas/current/catalog.tsv /var/lib/interplane-forge/data/ideas/current/meta.tsv 2>/dev/null | sha256sum | awk \"{print \\\$1}\"" || echo "")"
+  if [ "$NEW_DIG" = "$HUB_DIG" ] && [ -n "$HUB_DIG" ]; then
+    echo "IDEAS_AUTOSYNC_UNCHANGED sha256=${NEW_DIG:0:12}"
+  else
+    ssh -o BatchMode=yes -o ConnectTimeout=8 hub "mkdir -p /var/lib/interplane-forge/data/ideas/gen/$TAG"
+    rsync -a --chmod=D755,F644 "$WORK/ideas-out/gen/$TAG/" "hub:/var/lib/interplane-forge/data/ideas/gen/$TAG/"
+    ssh -o BatchMode=yes -o ConnectTimeout=8 hub bash -s "$TAG" <<'"'"'EOS'"'"'
+      set -eu
+      TAG=$1
+      BASE=/var/lib/interplane-forge/data/ideas
+      TMP_CUR="$BASE/.current.$$"
+      ln -s "gen/$TAG" "$TMP_CUR"
+      mv -Tf "$TMP_CUR" "$BASE/current"
+      ls -1dt "$BASE/gen"/public.* 2>/dev/null | awk "NR > 4" | while IFS= read -r old; do
+        [ -n "$old" ] || continue
+        rm -rf "$old"
+      done
+EOS
+    echo "IDEAS_AUTOSYNC_PUBLISHED gen=$TAG sha256=${NEW_DIG:0:12}"
+  fi
+'; then
+  :
+else
+  echo "ERROR: Step [5/5] Dynamic Idea Pages autosync failed" >&2
   SYNC_FAIL=1
 fi
 return "$SYNC_FAIL"

@@ -632,7 +632,8 @@ $ROOT/paper/omega_arm9_silicon.omp
 $ROOT/paper/omega_shield_waf.omp
 $ROOT/paper/omtls_ctscan_tls13.omp
 $ROOT/paper/omkp_v2_stark_omk01.omp
-$ROOT/paper/turing_verify_v3_protocol.omp"
+$ROOT/paper/turing_verify_v3_protocol.omp
+$ROOT/paper/accelerated_cure_oncology_gb10.omp"
 
 ensure_library_gen
 

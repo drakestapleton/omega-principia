@@ -1022,7 +1022,7 @@ else
   SYNC_FAIL=1
 fi
 
-echo "=== [5/5] Auto-publishing Dynamic Idea Pages (/ideas/) to Pi 5 hub ==="
+echo "=== [5/5] Auto-minting Per-Idea Repos & publishing Dynamic Idea Pages (/ideas/) to Pi 5 hub ==="
 if WORK="$WORK" PRINCIPIA_GIT="$PRINCIPIA_GIT" FORGE_GIT="$FORGE_GIT" bash -euo pipefail -c '
   OMC_IDEAS="${OMEGA_OMC:-$HOME/omega-mv/seed/out/omc}"
   [ -x "$OMC_IDEAS" ] || { echo "IDEAS_AUTOSYNC_SKIP: missing $OMC_IDEAS" >&2; exit 1; }
@@ -1031,6 +1031,48 @@ if WORK="$WORK" PRINCIPIA_GIT="$PRINCIPIA_GIT" FORGE_GIT="$FORGE_GIT" bash -euo 
   mkdir -p "$WORK/ideas-out"
   OMC="$OMC_IDEAS" sh "$WORK/interplane-forge/ideas/publish.sh" \
     "$WORK/ideas-out" "$WORK/omega-principia" "$WORK/interplane.io" "$WORK/interplane-forge"
+
+  # Auto-mint any new/updated per-idea repos (preserving hive-not-swarm & excluded repos) BEFORE flipping ideas/current
+  MINTER="$WORK/interplane-forge/ideas/mint_idea_repos.sh"
+  if [ -x "$MINTER" ]; then
+    BEFORE_CAT="$WORK/spark-catalog-before.tsv"
+    cp -p "$HOME/interplane-store-owner/catalog.tsv" "$BEFORE_CAT"
+    MINT_OUT="$("$MINTER" --ideas-dir "$WORK/ideas-out/current" --principia-dir "$WORK/omega-principia" --no-hub-sync)"
+    echo "$MINT_OUT"
+    mapfile -t CHANGED_SLUGS < <(python3 - "$BEFORE_CAT" "$HOME/interplane-store-owner/catalog.tsv" <<'"'"'PYDIFF'"'"'
+import sys
+def load(p):
+    d = {}
+    with open(p) as f:
+        for l in f:
+            l = l.rstrip("\n")
+            if not l: continue
+            parts = l.split("\t")
+            d[parts[0]] = l
+    return d
+old, new = load(sys.argv[1]), load(sys.argv[2])
+for k, v in sorted(new.items()):
+    if old.get(k) != v:
+        print(k)
+PYDIFF
+    )
+    if [ "${#CHANGED_SLUGS[@]}" -gt 0 ]; then
+      SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=15"
+      for s in "${CHANGED_SLUGS[@]}"; do
+        "$HOME/.local/lib/bazinga-git/sync-to-hub.sh" "$s"
+        "$HOME/.local/lib/bazinga-git/sync-forge-store.sh" "$s"
+      done
+      # Atomically sync updated Spark catalog.tsv to hub (guarding against accidental >2000 or <100 rows)
+      NEW_ROWS="$(wc -l < "$HOME/interplane-store-owner/catalog.tsv")"
+      if [ "$NEW_ROWS" -ge 100 ] && [ "$NEW_ROWS" -le 2000 ]; then
+        scp -q $SSH_OPTS "$HOME/interplane-store-owner/catalog.tsv" "hub:/var/lib/interplane-forge/store/catalog.tsv.autosync.$$"
+        ssh -n $SSH_OPTS hub "mv -f /var/lib/interplane-forge/store/catalog.tsv.autosync.$$ /var/lib/interplane-forge/store/catalog.tsv"
+        ssh -n $SSH_OPTS hub "curl -sS -o /dev/null -H \"Host: interplane.io\" http://127.0.0.1:18480/explore || true"
+      fi
+      echo "IDEAS_MINTER_SYNC_OK changed=${#CHANGED_SLUGS[@]} total_rows=$NEW_ROWS"
+    fi
+  fi
+
   TAG="$(basename "$(readlink "$WORK/ideas-out/current")")"
   NEW_DIG="$(cat "$WORK/ideas-out/current/catalog.tsv" "$WORK/ideas-out/current/meta.tsv" | sha256sum | awk "{print \$1}")"
   HUB_DIG="$(ssh -o BatchMode=yes -o ConnectTimeout=8 hub "cat /var/lib/interplane-forge/data/ideas/current/catalog.tsv /var/lib/interplane-forge/data/ideas/current/meta.tsv 2>/dev/null | sha256sum | awk \"{print \\\$1}\"" || echo "")"

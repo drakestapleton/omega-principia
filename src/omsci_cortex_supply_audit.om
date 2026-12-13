@@ -1,0 +1,908 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_cortex_supply_audit.om -- Pure Seeded OM-2 Cortex-Supply Math Auditor.
+note Usage: omsci_cortex_supply_audit <specs/cortex_supply_math.tsv> <docs/DIRECTION.md> <repo_root>
+note Exit codes:
+note   0  = PASS
+note   3  = usage / I/O error
+note   61 = bad OMSC01 capsule magic, size, unreadable, or stage-chain tamper
+note   62 = embedded omh08_x0 or 672-byte SHA-256 mismatch against TSV
+note   63 = DIRECTION.md policy breach (paused pillar flipped, outreach not DELETED, or #67-#69 not PAUSED)
+note   64 = missing Core 5 (#20, #64, #80, #140, #300) in TSV or missing ACTIVE_DEPENDENCY in DIRECTION.md
+
+const ERR_OK       int 0
+const ERR_USAGE    int 3
+const ERR_CAPSULE  int 61
+const ERR_DIGEST   int 62
+const ERR_POLICY   int 63
+const ERR_CORE5    int 64
+
+const CAPSULE_LEN  ulong 672
+const GENESIS_H    ulong 0x4f4d534330310000
+const MAX_TSV      ulong 131072
+const MAX_DIR      ulong 131072
+const MAX_PATH     ulong 4095
+
+text t_hex         "0123456789abcdef"
+text t_omsc        "OMSC01"
+text t_p_comb      "Combinatorics"
+text t_p_nt        "Number Theory"
+text t_p_qs        "Quantum Sorting"
+text t_tag_act     "`ACTIVE`"
+text t_tag_pau     "`PAUSED`"
+text t_tag_arc     "`ARCHIVE`"
+text t_tag_ret     "`RETIRED`"
+text t_tag_del     "`DELETED`"
+text t_tag_dep     "ACTIVE_DEPENDENCY"
+text t_outreach    "External Outreach Drafts"
+text t_p6769       "Papers #67-#69"
+text t_c20         "#20"
+text t_c64         "#64"
+text t_c80         "#80"
+text t_c140        "#140"
+text t_c300        "#300"
+
+text t_usage       "usage: omsci_cortex_supply_audit <tsv> <direction_md> <repo_root>\n"
+text t_err_io      "FAIL rc=3 io_error\n"
+text t_err_cap     "FAIL rc=61 capsule_bad_magic_size_or_tamper paper="
+text t_err_dig     "FAIL rc=62 capsule_x0_or_sha256_mismatch paper="
+text t_err_pol     "FAIL rc=63 direction_policy_breach\n"
+text t_err_core    "FAIL rc=64 missing_core5_dependency\n"
+text t_pass1       "CORTEX_SUPPLY_AUDIT PASS rows="
+text t_pass2       " capsules="
+text t_pass3       " core5=5/5 policy=OK\n"
+text t_nl          "\n"
+
+global g_tsv       uchar 131072
+global g_tsv_len   ulong 1
+global g_dir       uchar 131072
+global g_dir_len   ulong 1
+global g_root      uchar 4096
+global g_root_len  ulong 1
+global g_path      uchar 4096
+global g_path_len  ulong 1
+global g_cap       uchar 704
+global g_cap_len   ulong 1
+global g_x0_hex    uchar 32
+global g_sha_hex   uchar 64
+global g_col_off   ulong 16
+global g_col_len   ulong 16
+global g_core_mask ulong 1
+global g_rows      ulong 1
+global g_obuf      uchar 4096
+global g_olen      ulong 1
+
+global s2_k        uint 64
+global s2_h        uint 8
+global s2_v        uint 8
+global s2_w        uint 64
+global s2_blk      uchar 64
+
+fn oput c uchar to void
+  n = get g_olen 0
+  if lt n 4096
+    put g_obuf n c
+    put g_olen 0 add n 1
+  end
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn oflush to void
+  n = get g_olen 0
+  if gt n 0
+    w = write 1 g_obuf 0 n
+    put g_olen 0 0
+  end
+end
+
+fn rotr32 x uint n uint to uint
+  ret or shr x n shl x sub uint 32 n
+end
+
+fn sha256_init_k to void
+  put s2_k 0 uint 1116352408
+  put s2_k 1 uint 1899447441
+  put s2_k 2 uint 3049323471
+  put s2_k 3 uint 3921009573
+  put s2_k 4 uint 961987163
+  put s2_k 5 uint 1508970993
+  put s2_k 6 uint 2453635748
+  put s2_k 7 uint 2870763221
+  put s2_k 8 uint 3624381080
+  put s2_k 9 uint 310598401
+  put s2_k 10 uint 607225278
+  put s2_k 11 uint 1426881987
+  put s2_k 12 uint 1925078388
+  put s2_k 13 uint 2162078206
+  put s2_k 14 uint 2614888103
+  put s2_k 15 uint 3248222580
+  put s2_k 16 uint 3835390401
+  put s2_k 17 uint 4022224774
+  put s2_k 18 uint 264347078
+  put s2_k 19 uint 604807628
+  put s2_k 20 uint 770255983
+  put s2_k 21 uint 1249150122
+  put s2_k 22 uint 1555081692
+  put s2_k 23 uint 1996064986
+  put s2_k 24 uint 2554220882
+  put s2_k 25 uint 2821834349
+  put s2_k 26 uint 2952996808
+  put s2_k 27 uint 3210313671
+  put s2_k 28 uint 3336571891
+  put s2_k 29 uint 3584528711
+  put s2_k 30 uint 113926993
+  put s2_k 31 uint 338241895
+  put s2_k 32 uint 666307205
+  put s2_k 33 uint 773529912
+  put s2_k 34 uint 1294757372
+  put s2_k 35 uint 1396182291
+  put s2_k 36 uint 1695183700
+  put s2_k 37 uint 1986661051
+  put s2_k 38 uint 2177026350
+  put s2_k 39 uint 2456956037
+  put s2_k 40 uint 2730485921
+  put s2_k 41 uint 2820302411
+  put s2_k 42 uint 3259730800
+  put s2_k 43 uint 3345764771
+  put s2_k 44 uint 3516065817
+  put s2_k 45 uint 3600352804
+  put s2_k 46 uint 4094571909
+  put s2_k 47 uint 275423344
+  put s2_k 48 uint 430227734
+  put s2_k 49 uint 506948616
+  put s2_k 50 uint 659060556
+  put s2_k 51 uint 883997877
+  put s2_k 52 uint 958139571
+  put s2_k 53 uint 1322822218
+  put s2_k 54 uint 1537002063
+  put s2_k 55 uint 1747873779
+  put s2_k 56 uint 1955562222
+  put s2_k 57 uint 2024104815
+  put s2_k 58 uint 2227730452
+  put s2_k 59 uint 2361852424
+  put s2_k 60 uint 2428436474
+  put s2_k 61 uint 2756734187
+  put s2_k 62 uint 3204031479
+  put s2_k 63 uint 3329325298
+end
+
+fn sha256_reset to void
+  put s2_h 0 uint 1779033703
+  put s2_h 1 uint 3144134277
+  put s2_h 2 uint 1013904242
+  put s2_h 3 uint 2773480762
+  put s2_h 4 uint 1359893119
+  put s2_h 5 uint 2600822924
+  put s2_h 6 uint 528734635
+  put s2_h 7 uint 1541459225
+end
+
+fn sha256_sched to void
+  for i ulong 16
+    b0 = shl uint get s2_blk mul i 4 uint 24
+    b1 = shl uint get s2_blk add mul i 4 1 uint 16
+    b2 = shl uint get s2_blk add mul i 4 2 uint 8
+    b3 = uint get s2_blk add mul i 4 3
+    put s2_w i or or b0 b1 or b2 b3
+  end
+  for j ulong 48
+    i = add j 16
+    x = get s2_w sub i 15
+    y = get s2_w sub i 2
+    s0 = xor xor rotr32 x uint 7 rotr32 x uint 18 shr x uint 3
+    s1 = xor xor rotr32 y uint 17 rotr32 y uint 19 shr y uint 10
+    t = add get s2_w sub i 16 s0
+    u = add get s2_w sub i 7 s1
+    put s2_w i add t u
+  end
+end
+
+fn sha256_step i ulong to void
+  va = get s2_v 0
+  vb = get s2_v 1
+  vc = get s2_v 2
+  ve = get s2_v 4
+  vf = get s2_v 5
+  vg = get s2_v 6
+  s1 = xor xor rotr32 ve uint 6 rotr32 ve uint 11 rotr32 ve uint 25
+  ch = xor and ve vf and not ve vg
+  t1 = add add get s2_v 7 s1 ch
+  t1 = add add t1 get s2_k i get s2_w i
+  s0 = xor xor rotr32 va uint 2 rotr32 va uint 13 rotr32 va uint 22
+  maj = xor xor and va vb and va vc and vb vc
+  t2 = add s0 maj
+  put s2_v 7 vg
+  put s2_v 6 vf
+  put s2_v 5 ve
+  put s2_v 4 add get s2_v 3 t1
+  put s2_v 3 vc
+  put s2_v 2 vb
+  put s2_v 1 va
+  put s2_v 0 add t1 t2
+end
+
+fn sha256_compress to void
+  sha256_sched
+  for k ulong 8
+    put s2_v k get s2_h k
+  end
+  for i ulong 64
+    sha256_step i
+  end
+  for k ulong 8
+    put s2_h k add get s2_h k get s2_v k
+  end
+end
+
+fn sha256_cap to void
+  sha256_reset
+  pos = ulong 0
+  while le add pos 64 CAPSULE_LEN bound 32
+    for j ulong 64
+      put s2_blk j get g_cap add pos j
+    end
+    sha256_compress
+    pos = add pos 64
+  end
+  remn = sub CAPSULE_LEN pos
+  for j ulong 64
+    put s2_blk j 0
+  end
+  for j ulong remn bound 64
+    put s2_blk j get g_cap add pos j
+  end
+  put s2_blk remn 128
+  if gt remn 55
+    sha256_compress
+    for j ulong 64
+      put s2_blk j 0
+    end
+  end
+  bits = mul CAPSULE_LEN 8
+  for j ulong 8
+    sh = mul sub 7 j 8
+    put s2_blk add 56 j uchar and shr bits sh ulong 255
+  end
+  sha256_compress
+  for i ulong 8
+    w = get s2_h i
+    for j ulong 8
+      sh = mul sub 7 j 4
+      nib = and shr w uint sh uint 15
+      put g_sha_hex add mul i 8 j get t_hex ulong nib
+    end
+  end
+end
+
+fn mix64 a ulong b ulong to ulong
+  z = xor a add b 0x9e3779b97f4a7c15
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  z = xor z shr z 31
+  ret z
+end
+
+fn cap_get64 off ulong to ulong
+  acc = ulong 0
+  for i ulong 8
+    b = ulong get g_cap add off i
+    acc = or acc shl b mul i 8
+  end
+  ret acc
+end
+
+fn frame_hash_at off ulong to ulong
+  h = mix64 cap_get64 off cap_get64 add off 8
+  h = mix64 h cap_get64 add off 16
+  h = mix64 h cap_get64 add off 24
+  h = mix64 h cap_get64 add off 32
+  h = mix64 h cap_get64 add off 40
+  h = mix64 h cap_get64 add off 48
+  ret h
+end
+
+fn verify_omsc01_chain to ulong
+  for i ulong 6
+    if ne get g_cap i get t_omsc i
+      ret 0
+    end
+  end
+  root = cap_get64 24
+  prev = GENESIS_H
+  for s ulong 10
+    off = add 32 mul s 64
+    w0 = cap_get64 off
+    if ne w0 s
+      ret 0
+    end
+    w1 = cap_get64 add off 8
+    if ne w1 prev
+      ret 0
+    end
+    w7 = cap_get64 add off 56
+    calc = frame_hash_at off
+    if ne calc w7
+      ret 0
+    end
+    prev = w7
+  end
+  if ne prev root
+    ret 0
+  end
+  ret 1
+end
+
+fn fmt_x0_hex v ulong to void
+  put g_x0_hex 0 uchar 48
+  put g_x0_hex 1 uchar 120
+  for i ulong 16
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    put g_x0_hex add 2 i get t_hex nib
+  end
+end
+
+fn read_arg_to_path idx ulong to ulong
+  n = argread idx g_path 0 MAX_PATH
+  if lt n 0
+    ret 0
+  end
+  ul = ulong n
+  if ge ul MAX_PATH
+    ret 0
+  end
+  put g_path ul 0
+  put g_path_len 0 ul
+  ret ul
+end
+
+fn read_arg_to_root idx ulong to ulong
+  n = argread idx g_root 0 MAX_PATH
+  if lt n 0
+    ret 0
+  end
+  ul = ulong n
+  if ge ul MAX_PATH
+    ret 0
+  end
+  put g_root ul 0
+  put g_root_len 0 ul
+  ret ul
+end
+
+fn load_tsv_file to ulong
+  pl = get g_path_len 0
+  fd = fopen g_path ulong 0 pl int 0 int 0
+  if lt fd 0
+    ret 0
+  end
+  tot = ulong 0
+  while lt tot MAX_TSV bound 2048
+    rem_b = sub MAX_TSV tot
+    r = read int fd g_tsv tot rem_b
+    if le r 0
+      break
+    end
+    tot = add tot ulong r
+  end
+  c = fclose int fd
+  put g_tsv_len 0 tot
+  if eq tot 0
+    ret 0
+  end
+  ret 1
+end
+
+fn load_dir_file to ulong
+  pl = get g_path_len 0
+  fd = fopen g_path ulong 0 pl int 0 int 0
+  if lt fd 0
+    ret 0
+  end
+  tot = ulong 0
+  while lt tot MAX_DIR bound 2048
+    rem_b = sub MAX_DIR tot
+    r = read int fd g_dir tot rem_b
+    if le r 0
+      break
+    end
+    tot = add tot ulong r
+  end
+  c = fclose int fd
+  put g_dir_len 0 tot
+  if eq tot 0
+    ret 0
+  end
+  ret 1
+end
+
+fn build_cap_path coff ulong clen ulong to ulong
+  rlen = get g_root_len 0
+  need = add add rlen clen 2
+  if gt need MAX_PATH
+    ret 0
+  end
+  pos = ulong 0
+  for i ulong rlen bound 4096
+    put g_path pos get g_root i
+    pos = add pos 1
+  end
+  if gt pos 0
+    last = get g_path sub pos 1
+    if ne last uchar 47
+      put g_path pos uchar 47
+      pos = add pos 1
+    end
+  end
+  for i ulong clen bound 4096
+    put g_path pos get g_tsv add coff i
+    pos = add pos 1
+  end
+  put g_path pos 0
+  put g_path_len 0 pos
+  ret 1
+end
+
+fn load_cap_file to ulong
+  pl = get g_path_len 0
+  fd = fopen g_path ulong 0 pl int 0 int 0
+  if lt fd 0
+    ret 0
+  end
+  tot = ulong 0
+  while lt tot 673 bound 128
+    rem_b = sub 673 tot
+    r = read int fd g_cap tot rem_b
+    if le r 0
+      break
+    end
+    tot = add tot ulong r
+  end
+  c = fclose int fd
+  put g_cap_len 0 tot
+  if ne tot CAPSULE_LEN
+    ret 0
+  end
+  ret 1
+end
+
+fn tsv_parse_line ls ulong lend ulong to ulong
+  nc = ulong 0
+  cs = ls
+  pos = ls
+  while lt pos lend bound 4096
+    ch = get g_tsv pos
+    if eq ch uchar 9
+      if lt nc 16
+        put g_col_off nc cs
+        put g_col_len nc sub pos cs
+      end
+      nc = add nc 1
+      cs = add pos 1
+    end
+    pos = add pos 1
+  end
+  if lt nc 16
+    put g_col_off nc cs
+    put g_col_len nc sub lend cs
+  end
+  nc = add nc 1
+  ret nc
+end
+
+fn tsv_parse_u64 off ulong n ulong to ulong
+  if eq n 0
+    ret 0
+  end
+  acc = ulong 0
+  for i ulong n bound 20
+    ch = get g_tsv add off i
+    if lt ch uchar 48
+      ret 0
+    end
+    if gt ch uchar 57
+      ret 0
+    end
+    acc = add mul acc 10 ulong sub ch uchar 48
+  end
+  ret acc
+end
+
+fn tsv_eq_x0 off ulong n ulong to ulong
+  if ne n 18
+    ret 0
+  end
+  for i ulong 18
+    if ne get g_tsv add off i get g_x0_hex i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn tsv_eq_sha off ulong n ulong to ulong
+  if ne n 64
+    ret 0
+  end
+  for i ulong 64
+    if ne get g_tsv add off i get g_sha_hex i
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn mark_core5 pnum ulong to void
+  m = get g_core_mask 0
+  if eq pnum 20
+    m = or m 1
+  end
+  if eq pnum 64
+    m = or m 2
+  end
+  if eq pnum 80
+    m = or m 4
+  end
+  if eq pnum 140
+    m = or m 8
+  end
+  if eq pnum 300
+    m = or m 16
+  end
+  put g_core_mask 0 m
+end
+
+fn audit_tsv_row ls ulong lend ulong to int
+  nc = tsv_parse_line ls lend
+  if lt nc 7
+    ret ERR_CAPSULE
+  end
+  pnum = tsv_parse_u64 get g_col_off 0 get g_col_len 0
+  if eq pnum 0
+    ret ERR_CAPSULE
+  end
+  okp = build_cap_path get g_col_off 4 get g_col_len 4
+  if eq okp 0
+    ostr t_err_cap
+    odec pnum
+    ostr t_nl
+    oflush
+    ret ERR_CAPSULE
+  end
+  okl = load_cap_file
+  if eq okl 0
+    ostr t_err_cap
+    odec pnum
+    ostr t_nl
+    oflush
+    ret ERR_CAPSULE
+  end
+  okc = verify_omsc01_chain
+  if eq okc 0
+    ostr t_err_cap
+    odec pnum
+    ostr t_nl
+    oflush
+    ret ERR_CAPSULE
+  end
+  x0 = cap_get64 16
+  fmt_x0_hex x0
+  if eq tsv_eq_x0 get g_col_off 5 get g_col_len 5 0
+    ostr t_err_dig
+    odec pnum
+    ostr t_nl
+    oflush
+    ret ERR_DIGEST
+  end
+  sha256_cap
+  if eq tsv_eq_sha get g_col_off 6 get g_col_len 6 0
+    ostr t_err_dig
+    odec pnum
+    ostr t_nl
+    oflush
+    ret ERR_DIGEST
+  end
+  mark_core5 pnum
+  put g_rows 0 add get g_rows 0 1
+  ret ERR_OK
+end
+
+fn audit_all_tsv to int
+  tlen = get g_tsv_len 0
+  pos = ulong 0
+  lnum = ulong 0
+  while lt pos tlen bound 4096
+    ls = pos
+    while lt pos tlen bound 4096
+      if eq get g_tsv pos uchar 10
+        break
+      end
+      pos = add pos 1
+    end
+    lend = pos
+    if gt lend ls
+      if eq get g_tsv sub lend 1 uchar 13
+        lend = sub lend 1
+      end
+    end
+    if gt lend ls
+      if gt lnum 0
+        rc = audit_tsv_row ls lend
+        if ne rc ERR_OK
+          ret rc
+        end
+      end
+      lnum = add lnum 1
+    end
+    if lt pos tlen
+      pos = add pos 1
+    end
+  end
+  if ne get g_core_mask 0 31
+    ostr t_err_core
+    oflush
+    ret ERR_CORE5
+  end
+  ret ERR_OK
+end
+
+fn dir_match_at pos ulong needle view uchar * to ulong
+  nlen = len needle
+  for j ulong nlen bound 256
+    if ne get g_dir add pos j get needle j
+      ret 0
+    end
+  end
+  ret 1
+end
+
+fn dir_line_contains ls ulong lend ulong needle view uchar * to ulong
+  nlen = len needle
+  if eq nlen 0
+    ret 1
+  end
+  if gt nlen sub lend ls
+    ret 0
+  end
+  lim = sub lend nlen
+  pos = ls
+  while le pos lim bound 4096
+    if eq dir_match_at pos needle 1
+      ret 1
+    end
+    pos = add pos 1
+  end
+  ret 0
+end
+
+fn dir_line_contains_pnum ls ulong lend ulong needle view uchar * to ulong
+  nlen = len needle
+  if gt nlen sub lend ls
+    ret 0
+  end
+  lim = sub lend nlen
+  pos = ls
+  while le pos lim bound 4096
+    if eq dir_match_at pos needle 1
+      nxt = add pos nlen
+      if eq nxt lend
+        ret 1
+      end
+      ch = get g_dir nxt
+      if lt ch uchar 48
+        ret 1
+      end
+      if gt ch uchar 57
+        ret 1
+      end
+    end
+    pos = add pos 1
+  end
+  ret 0
+end
+
+fn lookup_direction_code key view uchar * to ulong
+  dlen = get g_dir_len 0
+  pos = ulong 0
+  while lt pos dlen bound 65536
+    ls = pos
+    while lt pos dlen bound 4096
+      if eq get g_dir pos uchar 10
+        break
+      end
+      pos = add pos 1
+    end
+    if eq dir_line_contains ls pos key 1
+      if eq dir_line_contains ls pos t_tag_act 1
+        ret 1
+      end
+      if eq dir_line_contains ls pos t_tag_pau 1
+        ret 2
+      end
+      if eq dir_line_contains ls pos t_tag_arc 1
+        ret 3
+      end
+      if eq dir_line_contains ls pos t_tag_ret 1
+        ret 4
+      end
+    end
+    if lt pos dlen
+      pos = add pos 1
+    end
+  end
+  ret 0
+end
+
+fn dir_has_line_both k1 view uchar * k2 view uchar * to ulong
+  dlen = get g_dir_len 0
+  pos = ulong 0
+  while lt pos dlen bound 65536
+    ls = pos
+    while lt pos dlen bound 4096
+      if eq get g_dir pos uchar 10
+        break
+      end
+      pos = add pos 1
+    end
+    if eq dir_line_contains ls pos k1 1
+      if eq dir_line_contains ls pos k2 1
+        ret 1
+      end
+    end
+    if lt pos dlen
+      pos = add pos 1
+    end
+  end
+  ret 0
+end
+
+fn dir_has_core_dep pnum view uchar * to ulong
+  dlen = get g_dir_len 0
+  pos = ulong 0
+  while lt pos dlen bound 65536
+    ls = pos
+    while lt pos dlen bound 4096
+      if eq get g_dir pos uchar 10
+        break
+      end
+      pos = add pos 1
+    end
+    if eq dir_line_contains ls pos t_tag_dep 1
+      if eq dir_line_contains_pnum ls pos pnum 1
+        ret 1
+      end
+    end
+    if lt pos dlen
+      pos = add pos 1
+    end
+  end
+  ret 0
+end
+
+fn audit_direction_policy to int
+  if ne lookup_direction_code t_p_comb 2
+    ostr t_err_pol
+    oflush
+    ret ERR_POLICY
+  end
+  if ne lookup_direction_code t_p_nt 2
+    ostr t_err_pol
+    oflush
+    ret ERR_POLICY
+  end
+  if ne lookup_direction_code t_p_qs 2
+    ostr t_err_pol
+    oflush
+    ret ERR_POLICY
+  end
+  if eq dir_has_line_both t_outreach t_tag_del 0
+    ostr t_err_pol
+    oflush
+    ret ERR_POLICY
+  end
+  if eq dir_has_line_both t_p6769 t_tag_pau 0
+    ostr t_err_pol
+    oflush
+    ret ERR_POLICY
+  end
+  if eq dir_has_core_dep t_c20 0
+    ostr t_err_core
+    oflush
+    ret ERR_CORE5
+  end
+  if eq dir_has_core_dep t_c64 0
+    ostr t_err_core
+    oflush
+    ret ERR_CORE5
+  end
+  if eq dir_has_core_dep t_c80 0
+    ostr t_err_core
+    oflush
+    ret ERR_CORE5
+  end
+  if eq dir_has_core_dep t_c140 0
+    ostr t_err_core
+    oflush
+    ret ERR_CORE5
+  end
+  if eq dir_has_core_dep t_c300 0
+    ostr t_err_core
+    oflush
+    ret ERR_CORE5
+  end
+  ret ERR_OK
+end
+
+fn main to int
+  ac = argcnt
+  if lt ac 4
+    ostr t_usage
+    oflush
+    ret ERR_USAGE
+  end
+  sha256_init_k
+  if eq read_arg_to_root 3 0
+    ostr t_err_io
+    oflush
+    ret ERR_USAGE
+  end
+  if eq read_arg_to_path 1 0
+    ostr t_err_io
+    oflush
+    ret ERR_USAGE
+  end
+  if eq load_tsv_file 0
+    ostr t_err_io
+    oflush
+    ret ERR_USAGE
+  end
+  if eq read_arg_to_path 2 0
+    ostr t_err_io
+    oflush
+    ret ERR_USAGE
+  end
+  if eq load_dir_file 0
+    ostr t_err_io
+    oflush
+    ret ERR_USAGE
+  end
+  rc1 = audit_all_tsv
+  if ne rc1 ERR_OK
+    ret rc1
+  end
+  rc2 = audit_direction_policy
+  if ne rc2 ERR_OK
+    ret rc2
+  end
+  rows = get g_rows 0
+  ostr t_pass1
+  odec rows
+  ostr t_pass2
+  odec rows
+  ostr t_pass3
+  oflush
+  ret ERR_OK
+end

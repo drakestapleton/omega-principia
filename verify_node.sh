@@ -7,12 +7,18 @@
 set -eu
 
 ATTEST=0
+MIND=0
 for arg in "$@"; do
   case "$arg" in
     --attest) ATTEST=1 ;;
-    *) echo "usage: sh verify_node.sh [--attest]" >&2; exit 2 ;;
+    --om4d02) MIND=1 ;;
+    *) echo "usage: sh verify_node.sh [--attest | --om4d02]" >&2; exit 2 ;;
   esac
 done
+if [ "$MIND" = 1 ] && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh --om4d02" >&2
+  exit 2
+fi
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OS="$(uname -s)"
@@ -115,6 +121,51 @@ compile_native() {
     chmod +x "$out"
   fi
 }
+
+# The focused lane uses only public fixtures. Keep it separate from --attest.
+if [ "$MIND" = 1 ]; then
+  FIX="$ROOT/replication/om4d02_obstructions"
+  cat "$ROOT/src/omsci_om4d02_defs.om" "$ROOT/src/omsci_om4d02_reader.om" \
+      "$ROOT/src/omsci_om4d02_collider.om" > "$WORK/om4d02.om"
+  compile_native "$WORK/om4d02.om" "$WORK/om4d02"
+  printf 'om4d02 host=%s/%s omc_sha256=%s source_sha256=%s executable_sha256=%s\n' \
+    "$OS" "$ARCH" "$(hash_file "$OMC_BIN")" "$(hash_file "$WORK/om4d02.om")" "$(hash_file "$WORK/om4d02")"
+  "$WORK/om4d02" "$FIX/ring.om4d2" > "$WORK/ring.json"
+  cmp "$FIX/ring.json" "$WORK/ring.json"
+  "$WORK/om4d02" < "$FIX/ring.om4d2" > "$WORK/pipe.json"
+  cmp "$FIX/ring.json" "$WORK/pipe.json"
+  printf 'CONTROL\n' | "$WORK/om4d02" > "$WORK/control.json"
+  cmp "$FIX/control.json" "$WORK/control.json"
+  printf 'ring_sha256=%s result_sha256=%s control_sha256=%s\n' \
+    "$(hash_file "$FIX/ring.om4d2")" "$(hash_file "$WORK/ring.json")" "$(hash_file "$WORK/control.json")"
+
+  reject_graph() {
+    expected=$1
+    bad=$2
+    code=0
+    "$WORK/om4d02" "$bad" > "$WORK/refusal" 2>"$WORK/diagnostic" || code=$?
+    printf 'refusal=%s rc=%s ' "${bad##*/}" "$code"
+    cat "$WORK/diagnostic"
+    [ "$code" = "$expected" ] && [ ! -s "$WORK/refusal" ] || exit 1
+  }
+  : > "$WORK/empty"
+  printf 'CONTROL\n' > "$WORK/fake-control"
+  printf 'OM4D01' > "$WORK/legacy"
+  head -c 128 "$FIX/ring.om4d2" > "$WORK/short"
+  cp "$FIX/ring.om4d2" "$WORK/corrupt"
+  printf '\377' | dd of="$WORK/corrupt" bs=1 seek=256 conv=notrunc 2>/dev/null
+  reject_graph 65 "$WORK/empty"
+  reject_graph 65 "$WORK/fake-control"
+  reject_graph 65 "$WORK/legacy"
+  reject_graph 65 "$WORK/short"
+  reject_graph 65 "$WORK/corrupt"
+  code=0
+  printf 'NEGATIVE\n' | "$WORK/om4d02" > "$WORK/refusal" 2>"$WORK/diagnostic" || code=$?
+  printf 'refusal=false_pair_claim rc=%s\n' "$code"
+  [ "$code" = 76 ] && [ ! -s "$WORK/refusal" ] || exit 1
+  echo "OM4D02_REPLAY_PASS ring control input_guards"
+  exit 0
+fi
 
 compile_bg() {
   src="$1"

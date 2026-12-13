@@ -8,6 +8,8 @@
 # Usage:
 #   sh run_collider.sh                        # run full 3-problem sweep + all 3 negative controls
 #   sh run_collider.sh --shard <p> <s> <n>    # run shard s of n for problem p (1..3)
+#   sh run_collider.sh --om4d02 <slab>        # verify a Mind4D v2 graph and emit a JSON report
+#   sh run_collider.sh --om4d02-control       # run the built-in counterexamples
 #   sh run_collider.sh --attest               # also attest node to https://interplane.io/strands/witness
 set -eu
 
@@ -16,6 +18,22 @@ SU2_CMD=""
 DO_ATTEST=0
 DO_SUBMIT=0
 SEED_ID=0
+MIND_MODE=""
+MIND_INPUT=""
+if [ "${1:-}" = "--om4d02" ] || [ "${1:-}" = "--om4d02-control" ]; then
+  MIND_MODE="$1"
+  if [ "$MIND_MODE" = "--om4d02" ]; then
+    if [ "$#" -ne 2 ] || [ ! -f "$2" ]; then
+      echo "usage: sh run_collider.sh --om4d02 <slab.om4d2>" >&2
+      exit 2
+    fi
+    MIND_INPUT="$2"
+  elif [ "$#" -ne 1 ]; then
+    echo "usage: sh run_collider.sh --om4d02-control" >&2
+    exit 2
+  fi
+  shift "$#"
+fi
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --shard)
@@ -39,7 +57,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     *)
-      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest]" >&2
+      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest] | --om4d02 <slab> | --om4d02-control" >&2
       exit 2
       ;;
   esac
@@ -141,6 +159,18 @@ compile_om() {
     chmod +x "$out"
   fi
 }
+
+if [ -n "$MIND_MODE" ]; then
+  cat "$ROOT/src/omsci_om4d02_defs.om" "$ROOT/src/omsci_om4d02_reader.om" \
+      "$ROOT/src/omsci_om4d02_collider.om" > "$WORK/om4d02.om"
+  compile_om "$WORK/om4d02.om" "$WORK/om4d02"
+  if [ "$MIND_MODE" = "--om4d02-control" ]; then
+    printf 'CONTROL\n' | "$WORK/om4d02"
+  else
+    "$WORK/om4d02" "$MIND_INPUT"
+  fi
+  exit 0
+fi
 
 echo "COLLIDER_HOST os=$OS arch=$ARCH"
 if [ -n "$SU2_CMD" ]; then

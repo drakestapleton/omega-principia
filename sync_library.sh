@@ -634,7 +634,8 @@ $ROOT/paper/omtls_ctscan_tls13.omp
 $ROOT/paper/omkp_v2_stark_omk01.omp
 $ROOT/paper/turing_verify_v3_protocol.omp
 $ROOT/paper/accelerated_cure_oncology_gb10.omp
-$ROOT/paper/cross_vendor_datacenter_gpu_om2.omp"
+$ROOT/paper/cross_vendor_datacenter_gpu_om2.omp
+$ROOT/paper/datacenter_gpu_h2h_moe_122b_om2.omp"
 
 ensure_library_gen
 

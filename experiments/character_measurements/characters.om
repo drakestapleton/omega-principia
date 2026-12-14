@@ -1,0 +1,916 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Integer character measurements on ordered binary axes. See README for the wire.
+text forwardCmd "transform"
+text inverseCmd "invert"
+text evenCmd "even"
+text oddCmd "odd"
+text predictCmd "predict"
+text gradeCmd "grade"
+text radialCmd "radial"
+global poly long 5
+global coef long 50
+text flipCmd "flip"
+text energyCmd "energy"
+global limbs ulong 25
+global backup long 512
+text probesCmd "probes"
+text inferCmd "infer"
+text verifyCmd "verify"
+text countCmd "count"
+text bandsCmd "bands"
+global inferred long 2
+text columns "id\tk\tdegree\tn\tabs_sum_num\tden\tpeak_num\tpeak_mask\tsign_hits\tchange_hits\tzero_actual\tzero_change\n"
+global cli uchar 32
+global wire uchar 16777216
+global cursor ulong 2
+global linebuf uchar 32768
+global fill ulong 1
+global val long 512
+global freq long 512
+global work long 512
+global weight ulong 512
+global approx long 512
+global totals ulong 7
+
+fn iscmd size long s view uchar * to bool
+  if ne size long len s
+    ret false
+  end
+  for j ulong len s bound 32
+    if ne get s j get cli j
+      ret false
+    end
+  end
+  ret true
+end
+
+fn operation to ulong
+  if ne argcnt 2
+    exit 64
+  end
+  n = argread 1 cli 0 31
+  if iscmd n view forwardCmd
+    ret 1
+  end
+  if iscmd n view inverseCmd
+    ret 2
+  end
+  if iscmd n view evenCmd
+    ret 3
+  end
+  if iscmd n view oddCmd
+    ret 4
+  end
+  if iscmd n view predictCmd
+    ret 5
+  end
+  if iscmd n view gradeCmd
+    ret 6
+  end
+  if iscmd n view radialCmd
+    ret 7
+  end
+  if iscmd n view flipCmd
+    ret 8
+  end
+  if iscmd n view energyCmd
+    ret 9
+  end
+  if iscmd n view probesCmd
+    ret 10
+  end
+  if iscmd n view inferCmd
+    ret 11
+  end
+  if iscmd n view verifyCmd
+    ret 12
+  end
+  if iscmd n view countCmd
+    ret 13
+  end
+  if iscmd n view bandsCmd
+    ret 14
+  end
+  exit 64
+end
+
+note Read a bounded stream. Every row must end with LF, including the last one.
+fn loadInput to void
+  n = ulong 0
+  while lt n 16777216 bound 16777216
+    r = read 0 wire n sub 16777216 n
+    if lt r 0
+      exit 74
+    end
+    if eq r 0
+      if eq n 0
+        exit 65
+      end
+      put cursor 1 n
+      ret
+    end
+    n = add n ulong r
+  end
+  exit 65
+end
+
+fn peek to ulong
+  i = get cursor 0
+  if ge i get cursor 1
+    exit 65
+  end
+  ret ulong get wire i
+end
+
+fn advance to void
+  put cursor 0 add get cursor 0 1
+end
+
+note All numeric limits are below 10^16. One extra digit fits a ulong before rejection.
+fn natural cap ulong last bool to ulong
+  x = ulong 0
+  for j ulong 18
+    c = peek
+    advance
+    if or lt c 48 gt c 57
+      if eq j 0
+        exit 65
+      end
+      if last
+        if ne c 10
+          exit 65
+        end
+      else
+        if and ne c 9 ne c 32
+          exit 65
+        end
+      end
+      ret x
+    end
+    x = add mul x 10 sub c 48
+    if gt x cap
+      exit 65
+    end
+  end
+  exit 65
+end
+
+fn integerIn cap ulong last bool to long
+  if eq peek 45
+    advance
+    ret neg long natural cap last
+  end
+  ret long natural cap last
+end
+
+fn emit c ulong to void
+  i = get fill 0
+  if ge i len linebuf
+    exit 70
+  end
+  put linebuf i uchar c
+  put fill 0 add i 1
+end
+
+fn finish to void
+  emit 10
+  n = get fill 0
+  i = ulong 0
+  while lt i n bound 32768
+    r = write 1 linebuf i sub n i
+    if le r 0
+      exit 74
+    end
+    i = add i ulong r
+  end
+  put fill 0 0
+end
+
+fn digits v ulong to void
+  p = ulong 1
+  while ge div v p 10 bound 20
+    p = mul p 10
+  end
+  while ne p 0 bound 20
+    emit add 48 rem div v p 10
+    p = div p 10
+  end
+end
+
+fn cellOut v ulong to void
+  emit 9
+  digits v
+end
+
+fn magnitude v long to ulong
+  if lt v 0
+    ret ulong neg v
+  end
+  ret ulong v
+end
+
+fn signedField v long to void
+  emit 9
+  if lt v 0
+    emit 45
+  end
+  digits magnitude v
+end
+
+fn prefix id ulong k ulong to void
+  digits id
+  cellOut k
+end
+
+fn bitCount mask ulong to ulong
+  t = mask
+  n = ulong 0
+  while gt t 0 bound 9
+    t = and t sub t 1
+    n = add n 1
+  end
+  ret n
+end
+
+fn odd i ulong to bool
+  ret eq and get weight i 1 1
+end
+
+note Butterfly on the two faces of each axis. H(H(v)) = n v.
+fn mix n ulong to void
+  gap = ulong 1
+  while lt gap n bound 9
+    stride = add gap gap
+    base = ulong 0
+    while lt base n bound 256
+      for j ulong gap bound 256
+        i = add base j
+        other = add i gap
+        l = get work i
+        r = get work other
+        put work i add l r
+        put work other sub l r
+      end
+      base = add base stride
+    end
+    gap = stride
+  end
+end
+
+fn readRow n ulong k ulong op ulong to void
+  cap = ulong 100000000000
+  if eq op 2
+    cap = mul cap n
+  end
+  partialRow = or eq op 5 eq op 7
+  for i ulong n bound 512
+    if and (or partialRow eq op 11) (odd i)
+      put val i 0
+    else
+      last = and ne op 6 eq add i 1 n
+      if partialRow
+        last = eq add i 2 n
+      end
+      put val i integerIn cap last
+    end
+  end
+  if eq op 11
+    for j ulong k bound 9
+      put val shl ulong 1 j integerIn cap eq add j 1 k
+    end
+  end
+end
+
+fn analyze n ulong to void
+  for i ulong n bound 512
+    put work i get val i
+  end
+  mix n
+end
+
+fn spectral id ulong k ulong n ulong inv bool to void
+  analyze n
+  prefix id k
+  for j ulong n bound 512
+    v = get work j
+    if inv
+      if ne rem v long n 0
+        exit 66
+      end
+      v = div v long n
+      if gt magnitude v 100000000000
+        exit 66
+      end
+    end
+    signedField v
+  end
+  finish
+end
+
+fn splitRow id ulong k ulong n ulong wantOdd bool to void
+  prefix id k
+  for i ulong n bound 512
+    if eq odd i wantOdd
+      signedField get val i
+    end
+  end
+  finish
+end
+
+note Only the even face is in memory. Zero padding followed by H gives sums,
+note not means. Keep one representative of each pair S and its complement.
+fn forecast id ulong k ulong n ulong to void
+  analyze n
+  for j ulong n bound 512
+    put freq j get work j
+  end
+  prefix id k
+  cellOut div n 2
+  for degree ulong div add k 1 2 bound 5
+    for i ulong n bound 512
+      put work i 0
+      if le get weight i degree
+        put work i get freq i
+      end
+    end
+    mix n
+    for i ulong n bound 512
+      if odd i
+        signedField get work i
+      end
+    end
+  end
+  finish
+end
+
+note Independent forecast from Hamming distance. After t coordinates, poly[j]
+note is the elementary symmetric sum of order j in the first t relative signs.
+fn kernel k ulong to void
+  for r ulong add k 1 bound 10
+    for j ulong 5
+      put poly j 0
+    end
+    put poly 0 1
+    for t ulong k bound 9
+      for step ulong 4
+        j = sub 4 step
+        prev = get poly sub j 1
+        if lt t r
+          prev = neg prev
+        end
+        put poly j add get poly j prev
+      end
+    end
+    acc = long 0
+    for d ulong 5
+      acc = add acc get poly d
+      put coef add mul r 5 d acc
+    end
+  end
+end
+
+fn byDistance n ulong d ulong x ulong to long
+  y = long 0
+  for i ulong n bound 512
+    if eq rem bitCount i 2 0
+      r = bitCount xor x i
+      y = add y mul get val i get coef add mul r 5 d
+    end
+  end
+  ret y
+end
+
+fn radial id ulong k ulong n ulong to void
+  kernel k
+  prefix id k
+  cellOut div n 2
+  for d ulong div add k 1 2 bound 5
+    for x ulong n bound 512
+      if eq rem bitCount x 2 1
+        signedField byDistance n d x
+      end
+    end
+  end
+  finish
+end
+
+note Independent verifier. Direct inner products use all observations.
+note A complementary pair adds on the even face and subtracts on the odd face.
+fn signedBy x long mask ulong pos ulong to long
+  if eq rem bitCount and mask pos 2 1
+    ret neg x
+  end
+  ret x
+end
+
+fn fullSpectrum n ulong to void
+  for m ulong n bound 512
+    z = long 0
+    for i ulong n bound 512
+      z = add z signedBy get val i m i
+    end
+    put freq m z
+    put approx m 0
+  end
+end
+
+fn nextDegree n ulong d ulong to void
+  for m ulong n bound 512
+    if eq get weight m d
+      dual = xor m sub n 1
+      pair = add get freq m get freq dual
+      if ne rem pair 2 0
+        exit 70
+      end
+      coeff = div pair 2
+      for i ulong n bound 512
+        if odd i
+          put approx i add get approx i signedBy coeff m i
+        end
+      end
+    end
+  end
+end
+
+fn signum x long to long
+  if lt x 0
+    ret -1
+  end
+  if gt x 0
+    ret 1
+  end
+  ret 0
+end
+
+fn tally i ulong den long pred long to void
+  truth = mul get val i den
+  diff = magnitude sub truth pred
+  put totals 0 add get totals 0 diff
+  if or eq i 1 gt diff get totals 1
+    put totals 1 diff
+    put totals 2 i
+  end
+  if eq signum truth signum pred
+    put totals 3 add get totals 3 1
+  end
+  base = mul get val 0 den
+  if eq signum sub truth base signum sub pred base
+    put totals 4 add get totals 4 1
+  end
+  if eq truth 0
+    put totals 5 add get totals 5 1
+  end
+  if eq truth base
+    put totals 6 add get totals 6 1
+  end
+end
+
+fn checkPred id ulong k ulong n ulong to void
+  den = div n 2
+  if ne natural 999999999 false id
+    exit 67
+  end
+  if ne natural 9 false k
+    exit 67
+  end
+  if ne natural 256 false den
+    exit 67
+  end
+  fullSpectrum n
+  for d ulong div add k 1 2 bound 5
+    nextDegree n d
+    tallyFace n eq mul d 2 sub k 1
+    prefix id k
+    cellOut d
+    cellOut den
+    cellOut get totals 0
+    cellOut den
+    for j ulong 6
+      cellOut get totals add j 1
+    end
+    finish
+  end
+end
+
+note Flip axis zero. For odd k this exchanges the two sets used for prediction.
+fn flipRow id ulong k ulong n ulong to void
+  prefix id k
+  for i ulong n bound 512
+    signedField get val xor i 1
+  end
+  finish
+end
+
+note Unsigned exact sums of squares, five base-10^8 limbs per accumulator.
+note Each operand is below 10^16. A single weighted cross term fits ulong.
+fn accumulate slot ulong place ulong amount ulong to void
+  carry = amount
+  for j ulong sub 5 place bound 5
+    p = add add mul slot 5 place j
+    total = add carry get limbs p
+    put limbs p rem total 100000000
+    carry = div total 100000000
+    if eq carry 0
+      ret
+    end
+  end
+  if ne carry 0
+    exit 70
+  end
+end
+
+fn addSquare slot ulong v long times ulong to void
+  x = magnitude v
+  if or ge x 10000000000000000 gt times 512
+    exit 70
+  end
+  lo = rem x 100000000
+  hi = div x 100000000
+  accumulate slot 0 mul times mul lo lo
+  accumulate slot 1 mul times mul mul 2 hi lo
+  accumulate slot 2 mul times mul hi hi
+end
+
+fn sameSum a ulong b ulong to bool
+  for i ulong 5
+    if ne get limbs add mul a 5 i get limbs add mul b 5 i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn writeSum slot ulong to void
+  emit 9
+  started = false
+  for j ulong 5
+    v = get limbs add mul slot 5 sub 4 j
+    p = ulong 10000000
+    for t ulong 8
+      digit = rem div v p 10
+      if ne digit 0
+        started = true
+      end
+      if or started and eq j 4 eq t 7
+        emit add 48 digit
+      end
+      p = div p 10
+    end
+  end
+end
+
+note Grading checks the individual predictions. Here use only the input, and
+note synthesize on the other face by distance, independently in both directions.
+fn residuals n ulong d ulong face ulong to void
+  for i ulong n bound 512
+    put val i get backup xor i face
+  end
+  for x ulong n bound 512
+    if odd x
+      truth = mul get val x long div n 2
+      pred = byDistance n d x
+      addSquare add face 3 sub truth pred 1
+    end
+  end
+end
+
+fn energy id ulong k ulong n ulong to void
+  for i ulong 25
+    put limbs i 0
+  end
+  analyze n
+  d = div k 2
+  for i ulong n bound 512
+    put backup i get val i
+    addSquare 0 get val i n
+    addSquare 1 get work i 1
+    if gt get weight i d
+      addSquare 2 get work i div n 2
+    end
+  end
+  if not sameSum 0 1
+    exit 71
+  end
+  kernel k
+  residuals n d 0
+  residuals n d 1
+  if not and sameSum 2 3 sameSum 2 4
+    exit 72
+  end
+  prefix id k
+  cellOut div n 2
+  for i ulong 5
+    writeSum i
+  end
+  finish
+end
+
+note Request the even masks and each one-bit odd mask, in ascending order.
+fn probes id ulong k ulong n ulong to void
+  prefix id k
+  for i ulong n bound 512
+    if not odd i
+      signedField get val i
+    end
+  end
+  for j ulong k bound 9
+    signedField get val shl ulong 1 j
+  end
+  finish
+end
+
+fn residual x ulong k ulong to long
+  measured = mul get val x long shl ulong 1 sub k 1
+  returnN = byDistance shl ulong 1 k div k 2 x
+  ret sub measured returnN
+end
+
+note For one nonzero omitted character A, r(e_j) = (-1)^[j in A] H[A].
+note Since A is a strict majority set the majority sign is opposite H[A].
+fn identify k ulong to ulong
+  first = residual 1 k
+  negBits = ulong 0
+  for j ulong k bound 9
+    x = shl ulong 1 j
+    v = residual x k
+    if ne magnitude v magnitude first
+      ret 2
+    end
+    if lt v 0
+      negBits = or negBits x
+    end
+  end
+  if eq first 0
+    ret 0
+  end
+  amp = long magnitude first
+  if le bitCount negBits div k 2
+    negBits = xor negBits sub shl ulong 1 k 1
+    amp = neg amp
+  end
+  put inferred 0 long negBits
+  put inferred 1 amp
+  ret 1
+end
+
+fn completeRow k ulong n ulong to ulong
+  kernel k
+  put inferred 0 0
+  put inferred 1 0
+  kind = identify k
+  if gt kind 1
+    ret kind
+  end
+  den = long div n 2
+  for x ulong n bound 512
+    if odd x
+      v = byDistance n div k 2 x
+      v = add v signedBy get inferred 1 ulong get inferred 0 x
+      if ne rem v den 0
+        ret 3
+      end
+      v = div v den
+      if gt magnitude v 100000000000
+        ret 3
+      end
+      if eq get weight x 1
+        if ne v get val x
+          exit 70
+        end
+      end
+      put approx x v
+    end
+  end
+  ret kind
+end
+
+fn testCompletion k ulong n ulong kind ulong to void
+  analyze n
+  high = ulong 0
+  wrong = ulong 0
+  for x ulong n bound 512
+    if and gt get weight x div k 2 ne get work x 0
+      high = add high 1
+    end
+    if and odd x ne get weight x 1
+      if and lt kind 2 ne get approx x get val x
+        wrong = add wrong 1
+      end
+    end
+  end
+  if le high 1
+    if or ne high kind ne wrong 0
+      exit 73
+    end
+  else
+    if and lt kind 2 eq wrong 0
+      exit 73
+    end
+  end
+  cellOut high
+  cellOut sub div n 2 k
+  if lt kind 2
+    cellOut wrong
+  else
+    signedField -1
+  end
+end
+
+fn resolveRow id ulong k ulong n ulong audit bool to void
+  kind = completeRow k n
+  prefix id k
+  cellOut kind
+  signedField get inferred 0
+  signedField get inferred 1
+  if audit
+    testCompletion k n kind
+  else
+    if lt kind 2
+      for i ulong n bound 512
+        if odd i
+          signedField get approx i
+        end
+      end
+    end
+  end
+  finish
+end
+
+note Effective count = (sum of weights)^2 / sum of squares. Keep the
+note unreduced values and a third moment to test what the ratio loses.
+fn participation id ulong k ulong n ulong to void
+  s = ulong 0
+  t = ulong 0
+  u = ulong 0
+  active = ulong 0
+  for x ulong n bound 512
+    w = get val x
+    if or lt w 0 gt w 250000
+      exit 65
+    end
+    b = ulong w
+    s = add s b
+    t = add t mul b b
+    u = add u mul mul b b b
+    if ne b 0
+      active = add active 1
+    end
+  end
+  if eq s 0
+    exit 69
+  end
+  if or gt t mul s s gt mul s s mul active t
+    exit 70
+  end
+  prefix id k
+  cellOut active
+  cellOut s
+  cellOut t
+  cellOut u
+  cellOut mul s s
+  cellOut t
+  cellOut sub mul s s t
+  finish
+end
+
+note For a signed pair logit gap in billionths at temperature one,
+note N_eff >= (1+2^m)^2/(1+4^m) iff |gap| <= m log(2). Do not decide
+note within the rounding band. Keep sign to expose the label ambiguity.
+fn bucket w long m ulong to ulong
+  if eq w 0
+    ret 2
+  end
+  y = magnitude w
+  if le y mul m 693147180
+    if gt w 0
+      ret 0
+    end
+    ret 1
+  end
+  if ge y mul m 693147181
+    if gt w 0
+      ret 4
+    end
+    ret 5
+  end
+  ret 3
+end
+
+fn boundaries id ulong k ulong n ulong to void
+  for j ulong 16
+    m = add j 1
+    p = shl ulong 1 m
+    for c ulong 6
+      put totals c 0
+    end
+    for x ulong n bound 512
+      b = bucket get val x m
+      put totals b add 1 get totals b
+    end
+    prefix id k
+    cellOut m
+    cellOut mul add p 1 add p 1
+    cellOut add mul p p 1
+    for c ulong 6
+      cellOut get totals c
+    end
+    finish
+  end
+end
+
+fn dispatch id ulong k ulong op ulong to void
+  if eq k 0
+    exit 65
+  end
+  if and (and ge op 3 le op 12) eq rem k 2 0
+    exit 65
+  end
+  n = shl ulong 1 k
+  readRow n k op
+  if le op 2
+    spectral id k n eq op 2
+    ret
+  end
+  if le op 4
+    splitRow id k n eq op 4
+    ret
+  end
+  if eq op 5
+    forecast id k n
+    ret
+  end
+  if eq op 7
+    radial id k n
+    ret
+  end
+  if eq op 8
+    flipRow id k n
+    ret
+  end
+  if eq op 9
+    energy id k n
+    ret
+  end
+  if eq op 10
+    probes id k n
+    ret
+  end
+  if eq op 13
+    participation id k n
+    ret
+  end
+  if eq op 14
+    boundaries id k n
+    ret
+  end
+  if ge op 11
+    resolveRow id k n eq op 12
+    ret
+  end
+  checkPred id k n
+end
+
+fn main to int
+  op = operation
+  loadInput
+  for i ulong 512
+    put weight i bitCount i
+  end
+  if eq op 6
+    r = write 1 columns 0 len columns
+    if ne r long len columns
+      ret 74
+    end
+  end
+  prev = ulong 0
+  for j ulong 1024
+    id = natural 999999999 false
+    if le id prev
+      ret 65
+    end
+    prev = id
+    k = natural 9 false
+    dispatch id k op
+    if eq get cursor 0 get cursor 1
+      ret 0
+    end
+  end
+  ret 65
+end
+
+fn tallyFace n ulong finalBlock bool to void
+  for j ulong 7
+    put totals j 0
+  end
+  for i ulong n bound 512
+    if odd i
+      last = and finalBlock eq i sub n 1
+      pred = integerIn 6553600000000000 last
+      if ne pred get approx i
+        exit 68
+      end
+      tally i long div n 2 pred
+    end
+  end
+end

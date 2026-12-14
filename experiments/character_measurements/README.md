@@ -1,0 +1,86 @@
+# What a measurement can hide
+
+**Three seeded Omega programs let you run the same question on prime numbers, thermal radiation, matrices and model scores. What survives when you keep only part of the data?**
+
+Try this before opening a proof. Two boxes contain numbers. You can ask for the total, then for the sum of the squares.
+
+| Box | Numbers | Total | Squares | Cubes |
+| --- | --- | ---: | ---: | ---: |
+| A | 6, 5, 1 | 12 | 62 | 342 |
+| B | 7, 3, 2 | 12 | 62 | 378 |
+
+Any calculation using only the first two answers must give the same result for A and B. The third answer tells them apart. This is a practical way to choose a new experiment. Construct two explanations that agree with every reading so far, then look for a reading on which they disagree.
+
+[Start with the physics and the primes](LESSON.md) · [Input formats and mathematics](METHOD.md) · [Evidence and limits](EVIDENCE.md)
+
+## Can the zeros tell us where the primes are?
+
+[Read prime powers from the zeros](WAVES.md). Omega found 16,384 heights and used them to estimate the jumps in a weighted count. An average of cutoffs found all 340 prime powers through 2,048 with zero false alarms. Apply exactly the same test to the next 2,048 integers and 167 false alarms appear. Two particular integers show why simply changing the threshold cannot repair the longer run.
+
+## Run it
+
+On an Apple Silicon Mac with the seeded Omega compiler at `~/.local/bin/omc`, run these commands from this directory.
+
+```sh
+make mac
+make check
+build/characters count < examples/weights.tsv
+printf Z | build/observations
+```
+
+On Linux ARM64 use the harness compiler from `omega-mv` commit `6c562dd1f7ab01fd9a2638e74a7330ec4c941ad8`. The build checks its SHA-256 before compilation.
+
+```sh
+make linux OMC=/path/to/seed/out/omc
+make check
+sha256sum -c evidence/replay.sha256
+```
+
+For an independent byte comparison on macOS, use `shasum -a 256 -c evidence/replay.sha256` after the checks. Verify the saved source and evidence with `shasum -a 256 -c SHA256SUMS.txt`. The checks need no network or model files. All numerical work in these three programs uses seeded Omega. The Makefile builds them, runs them and compares their outputs. The independent proof and data checks have [separate instructions](EVIDENCE.md).
+
+For the zero search and arithmetic reconstruction run `make wave-mac` on the Mac or `make wave-linux OMC=/path/to/seed/out/omc` on Linux, then `make wave-check`. The [full instructions](WAVES.md#reproduce) include the optional external data checks.
+
+## Five questions you can ask
+
+| Question | Run | What to inspect |
+| --- | --- | --- |
+| Can heat be calculated from primes? | `printf Z \| build/observations` | The last four columns enclose the same dimensionless integral by a sum and a prime product. |
+| Where does the signal first give a false alarm? | `make wave-check` | Compare the first wrong prediction in [the averaged run](evidence/waves/taper-misses.tsv) with [the scores](evidence/waves/taper-scores.tsv). |
+| Do seven yes/no tests identify the primes in a pair? | `build/characters transform < examples/seven.tsv` | Rows 3 and 4 agree on every single test. The joint result at mask 3 changes sign. |
+| Can half the measurements predict the rest? | `build/characters verify < examples/seven.tsv` | Row 6 has one hidden interaction. Seven additional readings suffice for all 57 remaining settings. Rows 7 and 8 reject this explanation. |
+| Does a concentration score tell you the winner? | `build/characters count < examples/weights.tsv` | Rows 3 and 4 exchange two labels while preserving the score. |
+
+The same counterexample can be viewed in three switches. The first two rows of [the small data](examples/three.tsv) agree wherever an even number of switches is on. One stays at +1 everywhere. The other flips sign every time a switch changes. Build the elementary forecast from just the even readings.
+
+```sh
+build/characters even < examples/three.tsv > build/even
+build/characters predict < build/even > build/pred
+paste examples/three.tsv build/pred > build/joined
+build/characters grade < build/joined
+build/characters probes < examples/three.tsv > build/probes
+build/characters infer < build/probes
+build/characters verify < examples/three.tsv
+```
+
+The forecast process receives no hidden values. The last command uses the whole table to check the assumption. Rows 3 and 4 in that example illustrate a second trap. Even after adding the probes, the two rows agree everywhere measured. The remaining value is 15 in one case and 16 in the other. A plausible completion can still be wrong.
+
+## What has been checked
+
+The [general character identities](proofs/Characters.lean), [Planck integral](proofs/Planck.lean), [concentration formulas](proofs/Participation.lean) and [finite reconstruction identities](proofs/Waves.lean) have independent Lean proofs. The [native certificate](proofs/Butterfly.omev2) checks the smaller sign and addition identities described in [the evidence record](EVIDENCE.md). [A second certificate](proofs/Cut.omev2) checks the monotone decision rule. The executables and the proofs are separate artifacts. This experiment uses established mathematics and makes no priority claim.
+
+The finite arithmetic example studies an ingredient of one Riemann proof. The matrix examples are finite products in SU(3). The pairwise score example uses synthetic logits. None establishes a continuum field theory or a law of model training.
+
+Drake Stapleton posed the cross-domain question. OpenAI Codex wrote and tested the programs, examples, independent checks and explanatory text for this experiment.
+
+<details>
+<summary>Verification of the local mathematics</summary>
+
+```text
+sorry_count=0
+native_decide_count=0
+axioms=[propext, Classical.choice, Quot.sound]
+negative control rejected (Broken.lean, exit 1)
+```
+
+[Proof logs and scope](EVIDENCE.md)
+</details>

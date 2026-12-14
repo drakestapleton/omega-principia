@@ -1,0 +1,1218 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Three separate measurements. Heights, predicted jumps, and factors.
+note Operate on fixed ranges only. Numerical candidates, not root certificates.
+global cli uchar 2
+global wire uchar 1048576
+global cursor ulong 2
+global linebuf uchar 2048
+global fill ulong 1
+global logs f64 15552
+global powerDigits ulong 5
+global sumDigits long 5
+global pieces f64 6
+global logHi f64 15552
+global logLo f64 15552
+global cr f64 37
+global ci f64 37
+global inv f64 37
+global signs f64 15552
+global tail f64 65
+global height ulong 16384
+global checkNorm f64 1
+global jumps f64 6
+global stats ulong 420
+global closest ulong 120
+global mean f64 2
+global forecasts long 6
+
+note Constants and extended series from goldbach_r2 at 1c989c84.
+note Only positive normal arguments reach fln. Angles below 150000 radians.
+const RADIX ulong 268435456
+const PI_C        f64   3.1415926535897932
+const TWO_PI_C    f64   6.2831853071795865
+const HALF_PI_C   f64   1.5707963267948966
+const LN2_C       f64   0.6931471805599453
+fn fln x f64 to f64
+  u = bitcast ulong x
+  exp_raw = and shr u 52 0x7ff
+  k = sub long exp_raw long 1023
+  um = or and u ulong 0x000fffffffffffff ulong 0x3ff0000000000000
+  m = bitcast f64 um
+  if gt m 1.4142135623730951f64
+    m = mul m 0.5f64
+    k = add k long 1
+  end
+  z = div sub m 1.0f64 add m 1.0f64
+  z2 = mul z z
+  p = z
+  acc = z
+  for j ulong 12
+    p = mul p z2
+    den = f64 add mul add j 1 2 1
+    acc = add acc div p den
+  end
+  ret add mul f64 k LN2_C mul 2.0f64 acc
+end
+
+fn trig_reduce x f64 to f64
+  q = long div x TWO_PI_C
+  r = sub x mul f64 q TWO_PI_C
+  if gt r PI_C
+    r = sub r TWO_PI_C
+  end
+  if lt r neg PI_C
+    r = add r TWO_PI_C
+  end
+  ret r
+end
+
+fn fcos_core r f64 to f64
+  r2 = neg mul r r
+  t = 1.0f64
+  acc = 1.0f64
+  for i ulong 12
+    d1 = f64 mul add i 1 2
+    d2 = sub d1 1.0f64
+    t = div mul t r2 mul d1 d2
+    acc = add acc t
+  end
+  ret acc
+end
+
+fn fsin_core r f64 to f64
+  r2 = neg mul r r
+  t = r
+  acc = r
+  for i ulong 12
+    d1 = f64 add mul add i 1 2 1
+    d2 = sub d1 1.0f64
+    t = div mul t r2 mul d1 d2
+    acc = add acc t
+  end
+  ret acc
+end
+
+fn fcos x f64 to f64
+  r = trig_reduce x
+  if gt r HALF_PI_C
+    ret neg fcos_core sub PI_C r
+  end
+  if lt r neg HALF_PI_C
+    ret neg fcos_core add PI_C r
+  end
+  ret fcos_core r
+end
+
+fn fsin x f64 to f64
+  r = trig_reduce x
+  if gt r HALF_PI_C
+    ret fsin_core sub PI_C r
+  end
+  if lt r neg HALF_PI_C
+    ret fsin_core sub neg PI_C r
+  end
+  ret fsin_core r
+end
+
+
+note Read a bounded stream. Every row must end with LF, including the last one.
+fn loadInput to void
+  n = ulong 0
+  while lt n 1048576 bound 1048576
+    r = read 0 wire n sub 1048576 n
+    if lt r 0
+      exit 74
+    end
+    if eq r 0
+      if eq n 0
+        exit 65
+      end
+      put cursor 1 n
+      ret
+    end
+    n = add n ulong r
+  end
+  exit 65
+end
+
+fn peek to ulong
+  i = get cursor 0
+  if ge i get cursor 1
+    exit 65
+  end
+  ret ulong get wire i
+end
+
+fn advance to void
+  put cursor 0 add get cursor 0 1
+end
+
+note All numeric limits are below 10^16. One extra digit fits a ulong before rejection.
+fn natural cap ulong last bool to ulong
+  x = ulong 0
+  for j ulong 18
+    c = peek
+    advance
+    if or lt c 48 gt c 57
+      if eq j 0
+        exit 65
+      end
+      if last
+        if ne c 10
+          exit 65
+        end
+      else
+        if and ne c 9 ne c 32
+          exit 65
+        end
+      end
+      ret x
+    end
+    x = add mul x 10 sub c 48
+    if gt x cap
+      exit 65
+    end
+  end
+  exit 65
+end
+
+fn integerIn cap ulong last bool to long
+  if eq peek 45
+    advance
+    ret neg long natural cap last
+  end
+  ret long natural cap last
+end
+
+fn emit c ulong to void
+  i = get fill 0
+  if ge i len linebuf
+    exit 70
+  end
+  put linebuf i uchar c
+  put fill 0 add i 1
+end
+
+fn finish to void
+  emit 10
+  n = get fill 0
+  i = ulong 0
+  while lt i n bound 32768
+    r = write 1 linebuf i sub n i
+    if le r 0
+      exit 74
+    end
+    i = add i ulong r
+  end
+  put fill 0 0
+end
+
+fn digits v ulong to void
+  p = ulong 1
+  while ge div v p 10 bound 20
+    p = mul p 10
+  end
+  while ne p 0 bound 20
+    emit add 48 rem div v p 10
+    p = div p 10
+  end
+end
+
+fn cellOut v ulong to void
+  emit 9
+  digits v
+end
+
+fn magnitude v long to ulong
+  if lt v 0
+    ret ulong neg v
+  end
+  ret ulong v
+end
+
+fn signedField v long to void
+  emit 9
+  if lt v 0
+    emit 45
+  end
+  digits magnitude v
+end
+
+
+note Oscillatory Dirichlet eta sum. Tail weights are Pr[Bin(64,1/2) >= k].
+fn prepare to void
+  for j ulong 15551
+    n = add j 1
+    put logs n fln f64 n
+    s = div 1.0f64 fsqrt f64 n
+    if eq rem n 2 0
+      s = neg s
+    end
+    put signs n s
+  end
+  put tail 0 1.0f64
+  for j ulong 64
+    for k ulong 64
+      i = sub 64 k
+      put tail i mul 0.5f64 add get tail i get tail sub i 1
+    end
+  end
+end
+
+note Divide eta by 1 - 2^(1-s). Rotate using the leading theta term to
+note bracket candidates. Also keep the full complex magnitude for rejection.
+fn rotate t f64 a f64 b f64 to f64
+  phase = mul t LN2_C
+  c = sub 1.0f64 mul fsqrt 2.0f64 fcos phase
+  d = mul fsqrt 2.0f64 fsin phase
+  den = add mul c c mul d d
+  if lt den 0.16f64
+    exit 82
+  end
+  xr = div add mul a c mul b d den
+  xi = div sub mul b c mul a d den
+  put checkNorm 0 fsqrt add mul xr xr mul xi xi
+  theta = sub mul mul 0.5f64 t sub fln div t TWO_PI_C 1.0f64 div PI_C 8.0f64
+  ret sub mul xr fcos theta mul xi fsin theta
+end
+
+fn projected t f64 offset ulong to f64
+  top = add ulong t offset
+  a = 0.0f64
+  b = 0.0f64
+  for j ulong add top 64 bound 1199
+    n = add j 1
+    w = get signs n
+    if gt n top
+      w = mul w get tail sub n top
+    end
+    phase = mul t get logs n
+    a = add a mul w fcos phase
+    b = sub b mul w fsin phase
+  end
+  ret rotate t a b
+end
+
+fn refine t f64 step f64 first bool offset ulong to f64
+  l = sub t step
+  r = t
+  for j ulong 43
+    m = mul 0.5f64 add l r
+    v = projected m offset
+    if eq first lt v 0.0f64
+      l = m
+    else
+      r = m
+    end
+  end
+  ret mul 0.5f64 add l r
+end
+
+fn scaled t f64 to long
+  if not le fabs t 10000.0f64
+    exit 82
+  end
+  v = long add 0.5f64 mul fabs t 1.0e9f64
+  if lt t 0.0f64
+    ret neg v
+  end
+  ret v
+end
+
+fn checkedHeight z f64 offset ulong to ulong
+  trial = projected z offset
+  if not le fabs trial 1.0e-9f64
+    exit 82
+  end
+  if not le get checkNorm 0 1.0e-9f64
+    exit 82
+  end
+  ret ulong scaled z
+end
+
+fn scan step f64 offset ulong later bool to void
+  t = 10.0f64
+  prev = lt projected t offset 0.0f64
+  count = ulong 0
+  while lt t 1024.0f64 bound 16224
+    t = add t step
+    side = lt projected t offset 0.0f64
+    if ne prev side
+      z = refine t step prev offset
+      raw = checkedHeight z offset
+      if later
+        if ne raw get height count
+          exit 83
+        end
+      else
+        put height count raw
+      end
+      count = add count 1
+      if eq count 512
+        ret
+      end
+    end
+    prev = side
+  end
+  exit 84
+end
+
+fn findHeights to void
+  prepare
+  scan 0.125f64 32 false
+  scan 0.0625f64 96 true
+  for i ulong 512
+    digits add i 1
+    cellOut get height i
+    finish
+  end
+end
+
+fn opCode to ulong
+  if ne argcnt 2
+    exit 64
+  end
+  if ne argread 1 cli 0 2 1
+    exit 64
+  end
+  ret ulong get cli 0
+end
+
+fn endInput to void
+  if ne get cursor 0 get cursor 1
+    exit 65
+  end
+end
+
+fn readHeights to void
+  last = ulong 10000000000
+  for i ulong 512
+    if ne natural 512 false add i 1
+      exit 65
+    end
+    h = natural 1024000000000 true
+    if le h last
+      exit 65
+    end
+    put height i h
+    last = h
+  end
+end
+
+note Read one 18-byte row of the first 16384 lines of Odlyzko's zeros1.
+fn referenceHeight to ulong
+  value = ulong 0
+  for i ulong 17
+    c = peek
+    advance
+    if eq i 7
+      if ne c 46
+        exit 65
+      end
+    else
+      if not and and lt i 7 eq value 0 eq c 32
+        if or lt c 48 gt c 57
+          exit 65
+        end
+        value = add mul value 10 sub c 48
+      end
+    end
+  end
+  if ne peek 10
+    exit 65
+  end
+  advance
+  ret value
+end
+
+fn referenceTest to void
+  high = ulong 0
+  same = ulong 0
+  for i ulong 512
+    got = get height i
+    want = referenceHeight
+    sofar = magnitude sub long got long want
+    if gt sofar high
+      high = sofar
+    end
+    if eq sofar 0
+      same = add same 1
+    end
+  end
+  endInput
+  digits 512
+  cellOut same
+  cellOut high
+  finish
+  if gt high 3
+    exit 85
+  end
+end
+
+note Contribution of the conjugate pair with imaginary parts +/-t to psi.
+fn wave x f64 logx f64 t f64 to f64
+  phase = mul t logx
+  a = mul 0.5f64 fcos phase
+  b = mul t fsin phase
+  den = add 0.25f64 mul t t
+  ret neg div mul mul 2.0f64 fsqrt x add a b den
+end
+
+fn smooth x f64 to f64
+  r = sub 1.0f64 div 1.0f64 mul x x
+  ret sub x mul 0.5f64 fln r
+end
+
+fn jumpTerm a f64 b f64 la f64 lb f64 t f64 to f64
+  ret sub wave b lb t wave a la t
+end
+
+fn savePoint i ulong v f64 more bool to void
+  if more
+    if eq i 1023
+      put jumps 0 v
+    end
+    if eq i 2047
+      put jumps 1 v
+    end
+    if eq i 4095
+      put jumps 2 v
+    end
+    if eq i 8191
+      put jumps 3 v
+    end
+  else
+    if eq i 7
+      put jumps 1 v
+    end
+    if eq i 31
+      put jumps 2 v
+    end
+    if eq i 127
+      put jumps 3 v
+    end
+  end
+end
+
+note Average complete partial sums over dyadic blocks. The sum through
+note N/2 contributes to every average. Term N contributes once.
+fn average i ulong s f64 shifted f64 to void
+  if lt i 512
+    ret
+  end
+  put mean 0 add get mean 0 s
+  put mean 1 add get mean 1 shifted
+  n = add i 1
+  if eq and n i 0
+    denom = f64 div n 2
+    v = div get mean 0 denom
+    if eq n 16384
+      put jumps 4 v
+      put jumps 5 div get mean 1 denom
+    else
+      savePoint i v true
+    end
+    put mean 0 0.0f64
+    put mean 1 0.0f64
+  end
+end
+
+fn atInteger n ulong top ulong taper bool to void
+  a = sub f64 n 0.5f64
+  b = add f64 n 0.5f64
+  la = fln a
+  lb = fln b
+  s = sub smooth b smooth a
+  shifted = s
+  put jumps 0 s
+  for i ulong top bound 16384
+    t = div f64 get height i 1.0e9f64
+    s = add s jumpTerm a b la lb t
+    shifted = add shifted jumpTerm a b la lb add t 1.0f64
+    if taper
+      average i s shifted
+    else
+      savePoint i s gt top 512
+    end
+  end
+  if not taper
+    put jumps 4 s
+    put jumps 5 shifted
+  end
+  digits n
+  for j ulong 6
+    signedField scaled get jumps j
+  end
+  finish
+end
+
+fn decode to void
+  loadInput
+  readHeights
+  endInput
+  for i ulong 511
+    atInteger add i 2 512 false
+  end
+end
+
+
+note New data source for the larger resolution test. Check the original
+note prefix exactly. Reject non-increasing, misplaced or oversized values.
+fn extended taper bool to void
+  loadInput
+  readHeights
+  last = ulong 10000000000
+  for i ulong 16384
+    t = referenceHeight
+    if or le t last gt t 16000000000000
+      exit 87
+    end
+    if lt i 512
+      if ne t get height i
+        exit 85
+      end
+    end
+    put height i t
+    last = t
+  end
+  endInput
+  for i ulong 4095
+    atInteger add i 2 16384 taper
+  end
+end
+
+note A new process computes the truth by least prime divisor.
+fn basePrime n ulong to ulong
+  for i ulong 63
+    p = add i 2
+    if gt mul p p n
+      ret n
+    end
+    if eq rem n p 0
+      x = n
+      while eq rem x p 0 bound 12
+        x = div x p
+      end
+      if eq x 1
+        ret p
+      end
+      ret 0
+    end
+  end
+  ret n
+end
+
+fn target p ulong to long
+  if eq p 0
+    ret 0
+  end
+  ret scaled fln f64 p
+end
+
+fn labelRows top ulong to void
+  for j ulong top bound 4095
+    n = add j 2
+    p = basePrime n
+    digits n
+    cellOut p
+    signedField target p
+    finish
+  end
+end
+
+fn bump i ulong c ulong to void
+  put stats i add get stats i c
+end
+
+fn vote estimate long to bool
+  ret gt estimate long mul 5.0e8f64 LN2_C
+end
+
+fn keepClosest g ulong j ulong n ulong pred long to void
+  pos = mul 2 add mul g 6 j
+  dist = magnitude sub mul pred 2 693147181
+  if or eq get closest pos 0 lt dist get closest pos
+    put closest pos dist
+    put closest add pos 1 n
+  end
+end
+
+fn addStat g ulong j ulong n ulong y long pred long to void
+  keepClosest g j n pred
+  pos = mul add mul g 6 j 7
+  d = magnitude sub pred y
+  bump add pos 4 d
+  if or eq get stats add pos 6 0 gt d get stats add pos 5
+    put stats add pos 5 d
+    put stats add pos 6 n
+  end
+  if not vote pred
+    pos = add pos 2
+  end
+  if eq y 0
+    pos = add pos 1
+  end
+  bump pos 1
+end
+
+fn showStats groups ulong to void
+  for g ulong groups bound 10
+    for j ulong 6
+      pos = mul add mul g 6 j 7
+      digits g
+      cellOut j
+      count = ulong 0
+      for i ulong 7
+        v = get stats add pos i
+        cellOut v
+        if lt i 4
+          count = add count v
+        end
+      end
+      cellOut div get stats add pos 4 count
+      idx = mul add mul g 6 j 2
+      cellOut get closest idx
+      cellOut get closest add idx 1
+      finish
+    end
+  end
+end
+
+fn scoreOne n ulong mode ulong more bool to void
+  if ne natural 4096 false n
+    exit 65
+  end
+  for j ulong 6
+    put forecasts j integerIn 10000000000000 false
+  end
+  if ne natural 4096 false n
+    exit 67
+  end
+  p = natural 4096 false
+  y = integerIn 10000000000 true
+  if or ne p basePrime n ne y target p
+    exit 86
+  end
+  g = ulong 0
+  if gt n 32
+    g = 1
+  end
+  if gt n 128
+    g = 2
+  end
+  mask = ulong 0
+  for j ulong 6
+    pred = get forecasts j
+    if le n 512
+      addStat g j n y pred
+      addStat 3 j n y pred
+    else
+      if le n 1024
+        addStat 4 j n y pred
+      else
+        if le n 2048
+          addStat 6 j n y pred
+        else
+          addStat 8 j n y pred
+        end
+      end
+    end
+    if more
+      if le n 1024
+        addStat 5 j n y pred
+      end
+      if le n 2048
+        addStat 7 j n y pred
+      end
+      addStat 9 j n y pred
+    end
+    if ne vote pred ne y 0
+      mask = or mask shl ulong 1 j
+    end
+  end
+  if eq mode 1
+    digits n
+    cellOut mask
+    finish
+  end
+  if and eq mode 2 ne and mask 16 0
+    digits n
+    cellOut p
+    signedField y
+    signedField get forecasts 4
+    finish
+  end
+end
+
+fn gradeJumps mode ulong more bool to void
+  loadInput
+  top = ulong 511
+  groups = ulong 4
+  if more
+    top = 4095
+    groups = 10
+  end
+  for i ulong top bound 4095
+    scoreOne add i 2 mode more
+  end
+  endInput
+  if eq mode 0
+    showStats groups
+  end
+end
+
+note Phase reduction for the long search. Use redundant base 2^28 digits
+note with four fractional places. A left-to-right step divides an integer
+note prefix times p by q. Carry is always below q. A digit may exceed
+note the radix, but stays below twice the radix since 0 <= p/q <= 1/3.
+fn advancePower p ulong q ulong to void
+  r = ulong 0
+  for i ulong 5
+    num = add mul r RADIX mul p get powerDigits i
+    put powerDigits i div num q
+    r = rem num q
+  end
+end
+
+note Atanh or atan by its odd powers. A denominator never exceeds 24575.
+fn series p ulong q ulong alternating bool to void
+  for k ulong 5
+    put powerDigits k 0
+    put sumDigits k 0
+  end
+  put powerDigits 0 1
+  for j ulong 36
+    advancePower p q
+    d = add mul j 2 1
+    r = ulong 0
+    for i ulong 5
+      num = add mul r RADIX get powerDigits i
+      t = long div num d
+      if and alternating eq rem j 2 1
+        t = neg t
+      end
+      put sumDigits i add get sumDigits i t
+      r = rem num d
+    end
+    advancePower p q
+  end
+  base = f64 RADIX
+  hi = add f64 get sumDigits 0 div f64 get sumDigits 1 base
+  lo = div f64 get sumDigits 4 base
+  lo = div add f64 get sumDigits 3 lo base
+  lo = div add f64 get sumDigits 2 lo base
+  put pieces 0 hi
+  put pieces 1 div lo base
+end
+
+note 2 pi = 32 atan(1/5) - 8 atan(1/239). Log 2 = 2 atanh(1/3).
+fn splitConstants to void
+  series 1 5 true
+  a = mul 32.0f64 get pieces 0
+  b = mul 32.0f64 get pieces 1
+  series 1 239 true
+  put pieces 2 sub a mul 8.0f64 get pieces 0
+  put pieces 3 sub b mul 8.0f64 get pieces 1
+  series 1 3 false
+  put pieces 4 mul 2.0f64 get pieces 0
+  put pieces 5 mul 2.0f64 get pieces 1
+end
+
+fn splitLogs to void
+  splitConstants
+  a = ulong 1
+  k = 0.0f64
+  for i ulong 15551
+    n = add i 1
+    if eq n mul a 2
+      a = n
+      k = add k 1.0f64
+    end
+    series sub n a add n a false
+    hi = add mul k get pieces 4 mul 2.0f64 get pieces 0
+    lo = add mul k get pieces 5 mul 2.0f64 get pieces 1
+    if gt fabs sub get logs n add hi lo 1.0e-13f64
+      exit 89
+    end
+    put logHi n hi
+    put logLo n lo
+  end
+  if gt fabs sub TWO_PI_C add get pieces 2 get pieces 3 1.0e-14f64
+    exit 89
+  end
+end
+
+note At half-integer c the high products are exact in binary64.
+fn centeredPhase c f64 n ulong to f64
+  a = mul c get logHi n
+  b = mul c get logLo n
+  m = f64 ulong add div add a b TWO_PI_C 0.5f64
+  u = sub a mul m get pieces 2
+  v = sub b mul m get pieces 3
+  ret add u v
+end
+
+note Second search. Use a Taylor polynomial for the same smoothed eta
+note sum about each half-integer. A separate direct scan checks the prefix.
+fn expand n ulong c f64 w f64 to void
+  l = get logs n
+  phase = centeredPhase c n
+  a = mul w fcos phase
+  b = neg mul w fsin phase
+  for k ulong 37
+    put cr k add get cr k a
+    put ci k add get ci k b
+    q = mul l get inv k
+    tmp = mul b q
+    b = neg mul a q
+    a = tmp
+  end
+end
+
+fn polynomial b ulong to void
+  for k ulong 37
+    put cr k 0.0f64
+    put ci k 0.0f64
+  end
+  c = add f64 b 0.5f64
+  top = add b 96
+  for j ulong add top 64 bound 15551
+    n = add j 1
+    w = get signs n
+    if gt n top
+      w = mul w get tail sub n top
+    end
+    expand n c w
+  end
+end
+
+fn evalPoly dx f64 center f64 to f64
+  t = add dx center
+  a = get cr 36
+  b = get ci 36
+  for j ulong 36
+    k = sub 35 j
+    a = add mul a dx get cr k
+    b = add mul b dx get ci k
+  end
+  ret rotate t a b
+end
+
+fn localRoot c f64 beginT f64 endT f64 side bool to void
+  l = beginT
+  r = endT
+  for j ulong 48
+    m = mul add l r 0.5f64
+    if eq side lt evalPoly m c 0.0f64
+      l = m
+    else
+      r = m
+    end
+  end
+  x = mul add l r 0.5f64
+  v = evalPoly x c
+  if not le fabs v 1.0e-7f64
+    exit 88
+  end
+  if not le get checkNorm 0 1.0e-7f64
+    exit 88
+  end
+  origin = ulong mul sub c 0.5f64 1.0e9f64
+  offset = ulong add mul add x 0.5f64 1.0e9f64 0.5f64
+  digits add origin offset
+  cellOut ulong add mul get checkNorm 0 1.0e12f64 0.5f64
+  finish
+end
+
+fn sweep b ulong to void
+  polynomial b
+  c = add f64 b 0.5f64
+  prev = neg 0.5f64
+  side = lt evalPoly prev c 0.0f64
+  for j ulong 128
+    t = sub div f64 add j 1 128.0f64 0.5f64
+    next = lt evalPoly t c 0.0f64
+    if ne next side
+      localRoot c prev t side
+    end
+    prev = t
+    side = next
+  end
+end
+
+fn search to void
+  loadInput
+  chunk = natural 14 true
+  endInput
+  prepare
+  splitLogs
+  for k ulong 37
+    put inv k div 1.0f64 f64 add k 1
+  end
+  for i ulong 1024
+    b = add mul chunk 1024 i
+    if ge b 10
+      sweep b
+    end
+  end
+end
+
+fn formatted h ulong to void
+  d = ulong 1000000000000000
+  started = false
+  for i ulong 16
+    if eq i 7
+      emit 46
+    end
+    digit = rem div h d 10
+    if ne digit 0
+      started = true
+    end
+    if started
+      emit add 48 digit
+    else
+      emit 32
+    end
+    d = div d 10
+  end
+  finish
+end
+
+fn table to void
+  loadInput
+  last = ulong 10000000000
+  for i ulong 17500
+    h = natural 15360000000000 false
+    size = natural 100000 true
+    if le h last
+      exit 87
+    end
+    last = h
+    if lt i 16384
+      formatted h
+    end
+    if eq get cursor 0 get cursor 1
+      if lt i 16383
+        exit 84
+      end
+      ret
+    end
+  end
+  exit 87
+end
+
+fn compareTable to void
+  loadInput
+  for i ulong 16384
+    put height i referenceHeight
+  end
+  same = ulong 0
+  high = ulong 0
+  for i ulong 16384
+    observed = referenceHeight
+    h = get height i
+    gap = magnitude sub long observed long h
+    if eq gap 0
+      same = add same 1
+    end
+    if gt gap high
+      high = gap
+    end
+  end
+  endInput
+  digits 16384
+  cellOut same
+  cellOut high
+  finish
+  if gt high 4
+    exit 85
+  end
+end
+
+note Optional high-precision check. Reference input has a one-based index,
+note a space, an integer part, a point and 31 decimal digits. Keep six guard
+note digits after the ninth, then bound discarded digits by one unit.
+fn decimalDigit to ulong
+  c = peek
+  advance
+  if or lt c 48 gt c 57
+    exit 65
+  end
+  ret sub c 48
+end
+
+fn plattWhole to ulong
+  val = decimalDigit
+  for j ulong 4
+    if eq peek 46
+      break
+    end
+    val = add mul val 10 decimalDigit
+  end
+  if ne peek 46
+    exit 65
+  end
+  advance
+  for j ulong 9
+    val = add mul val 10 decimalDigit
+  end
+  ret val
+end
+
+fn guardDigits to ulong
+  extra = ulong 0
+  for j ulong 6
+    extra = add mul extra 10 decimalDigit
+  end
+  for j ulong 16
+    digit = decimalDigit
+  end
+  if ne peek 10
+    exit 65
+  end
+  advance
+  ret extra
+end
+
+fn plattUpper raw long extra ulong to ulong
+  if gt magnitude raw 5
+    exit 85
+  end
+  diff = sub mul raw 1000000 long extra
+  upper = magnitude diff
+  if le diff 0
+    upper = add upper 1
+  end
+  ret upper
+end
+
+fn firstTable to void
+  loadInput
+  last = ulong 10000000000
+  for i ulong 16384
+    x = referenceHeight
+    if or le x last gt x 16000000000000
+      exit 87
+    end
+    put height i x
+    last = x
+  end
+end
+
+fn comparePlatt to void
+  firstTable
+  same = ulong 0
+  high = ulong 0
+  pos = ulong 0
+  worst = ulong 0
+  first = ulong 0
+  last = ulong 10000000000
+  for i ulong 16384
+    idx = add i 1
+    if ne natural 16384 false idx
+      exit 65
+    end
+    val = plattWhole
+    if or le val last gt val 16000000000000
+      exit 87
+    end
+    last = val
+    extra = guardDigits
+    raw = sub long get height i long val
+    gap = magnitude sub raw long div extra 500000
+    if eq gap 0
+      same = add same 1
+    else
+      if eq first 0
+        first = idx
+      end
+    end
+    if gt gap worst
+      worst = gap
+    end
+    gap = plattUpper raw extra
+    if gt gap high
+      high = gap
+      pos = idx
+    end
+  end
+  endInput
+  digits 16384
+  cellOut same
+  cellOut worst
+  cellOut first
+  cellOut high
+  cellOut pos
+  finish
+  if gt high 4000000
+    exit 85
+  end
+end
+
+fn main to int
+  op = opCode
+  if eq op 86
+    comparePlatt
+    ret 0
+  end
+  if eq op 90
+    search
+    ret 0
+  end
+  if eq op 66
+    table
+    ret 0
+  end
+  if eq op 89
+    compareTable
+    ret 0
+  end
+  if eq op 72
+    findHeights
+    ret 0
+  end
+  if eq op 67
+    loadInput
+    readHeights
+    referenceTest
+    ret 0
+  end
+  if eq op 68
+    decode
+    ret 0
+  end
+  if eq op 84
+    labelRows 511
+    ret 0
+  end
+  if eq op 71
+    gradeJumps 0 false
+    ret 0
+  end
+  if eq op 77
+    gradeJumps 1 false
+    ret 0
+  end
+  if or eq op 76 eq op 65
+    extended eq op 65
+    ret 0
+  end
+  if eq op 85
+    labelRows 4095
+    ret 0
+  end
+  if eq op 74
+    gradeJumps 0 true
+    ret 0
+  end
+  if eq op 78
+    gradeJumps 1 true
+    ret 0
+  end
+  if eq op 80
+    gradeJumps 2 true
+    ret 0
+  end
+  ret 64
+end

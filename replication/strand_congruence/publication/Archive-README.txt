@@ -1,5 +1,7 @@
 # Minimum Repairs for Composed Weight Edits
 
+Version 1.0.1 uses the standard Omega Principia article template. [Table 6 was checked against the capsule](receipts/strand_congruence/format.log). The proofs, experimental results and OMSC01 bytes are unchanged from the [first deposit](https://zenodo.org/records/25170635).
+
 Read [the paper](00-omega_strand_congruence.pdf) and [the replication guide](replication/strand_congruence/REPRODUCE.md). A first failed inclusion, its physical correction and the separate proof-text test can all be traced from the [rule history](receipts/strand_congruence/rules.tsv).
 
 From the extracted directory, check the manifest with `shasum -a 256 -c SHA256SUMS.txt`, then run `sh verify_node.sh --strand`. With an installed Omega compiler this replay is offline. The proof checks and the additional inputs needed for fresh model inference are documented in the guide.

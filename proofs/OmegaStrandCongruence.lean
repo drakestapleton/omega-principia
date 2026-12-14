@@ -723,6 +723,49 @@ theorem neg_ctrl_fifteen :
 theorem insufficient86 (d h : Int) (hd : 1979580 ≤ d) (hh : h ≤ 845912)
     (gain : Int) (hg : gain ≤ h) : gain - d ≤ -1133668 := by omega
 
+/- At site 451 the same additive increment g applies whenever the
+   variant of 105 is selected. A positive target margin is required at
+   84, 92 and 126, while token 32 must still beat or tie 34 at 80 and 28.
+   Necessary inequalities use outward-rounded individual deficits. -/
+def fires (p : Nat → Bool) (m : Nat) (g : Int) : Int := if p m then g else 0
+def separates (p : Nat → Bool) (g : Int) : Prop :=
+  222234 < fires p 84 g ∧ 10804774 < fires p 92 g ∧
+  13059580 < fires p 126 g ∧ fires p 80 g ≤ 2875436 ∧ fires p 28 g ≤ 4621587
+
+theorem requiredInputs {p : Nat → Bool} {g : Int} (ok : separates p g) :
+    p 80 ≠ p (80 ||| 4) ∧ p 28 ≠ p (28 ||| 64) := by
+  rcases ok with ⟨a,b,c,d,e⟩
+  unfold fires at *
+  have high : 13059580 < g := by split at c <;> omega
+  constructor
+  · change p 80 ≠ p 84
+    intro same
+    rw [same] at d
+    cases h : p 84 <;> simp [h] at a d <;> omega
+  · change p 28 ≠ p 92
+    intro same
+    rw [same] at e
+    cases h : p 92 <;> simp [h] at b e <;> omega
+
+theorem neg_ctrl_unconditional :
+    ¬ ∃ g, separates (fun _ => true) g := by
+  rintro ⟨g,h⟩
+  exact (requiredInputs h).1 rfl
+
+def twoBits (m : Nat) := (m &&& 68) == 68
+theorem twoBitsSuffice :
+    masks.all (fun m => decide ((m &&& 16 = 16 ∧ twoBits m = true) ↔
+      84 ||| m = m)) = true ∧ separates twoBits 13968045 := by
+  unfold separates
+  decide +kernel
+
+theorem chosenScale (h d : Int) (hh : 221715 ≤ h ∧ h ≤ 221717)
+    (hd : 13059580 ≤ d ∧ d ≤ 13059582) :
+    31*h < d ∧ 908463 ≤ 63*h - d := by omega
+
+theorem fillSupport : changed fill = above84 ∧
+    above84.all (fun m => decide (obs m = 5 ∧ fill m = 1)) = true := by decide +kernel
+
 #print axioms tabular
 #print axioms fixed
 #print axioms faithful
@@ -801,4 +844,9 @@ theorem insufficient86 (d h : Int) (hd : 1979580 ≤ d) (hh : h ≤ 845912)
 #print axioms fullMinimum
 #print axioms neg_ctrl_fifteen
 #print axioms insufficient86
+#print axioms requiredInputs
+#print axioms neg_ctrl_unconditional
+#print axioms twoBitsSuffice
+#print axioms chosenScale
+#print axioms fillSupport
 end Strand

@@ -10,8 +10,8 @@
 #     uploaded non-manifest file (.pdf, .tex, .omp, .lean, all .om, and --attach files),
 #     forbidding repo-wide/pre-existing SHA256SUMS.txt, basename collisions, and 0-byte files.
 #   - Normalizes metadata via jq: canonical "Stapleton, M. Drake", ORCID 0009-0002-6890-7111,
-#     publication_type "preprint" (for articles), semantic version, and both GitHub + Interplane
-#     isSupplementedBy repository links.
+#     publication_type "preprint" (for articles), semantic version, and the canonical Interplane
+#     isSupplementedBy repository link. Preserve existing historical identifiers.
 #   - Automatically uses Zenodo actions/newversion when a prior publication receipt exists
 #     (or --parent-id is passed), reusing any existing draft and verifying Concept ID preservation.
 #   - Rate-limit aware Zenodo API client (HTTP 429 Retry-After + 5xx backoff) with zero token leaks.
@@ -30,7 +30,6 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-GITHUB_REPO_URL="https://github.com/drakestapleton/omega-principia"
 INTERPLANE_REPO_URL="https://interplane.io/drakestapleton/omega-principia"
 ORCID="0009-0002-6890-7111"
 
@@ -275,7 +274,6 @@ normalize_meta_json() {
   jq \
     --arg strip "$strip_prereserve" \
     --arg orcid "$ORCID" \
-    --arg gh_repo "$GITHUB_REPO_URL" \
     --arg ip_repo "$INTERPLANE_REPO_URL" '
     .metadata |= (
       .creators = ((.creators // []) | map(
@@ -299,9 +297,6 @@ normalize_meta_json() {
         else . end
       | .related_identifiers = (
           (.related_identifiers // [])
-          | (if any(.identifier == $gh_repo and .relation == "isSupplementedBy") then .
-             else . + [{"identifier": $gh_repo, "relation": "isSupplementedBy", "scheme": "url"}]
-             end)
           | (if any(.identifier == $ip_repo and .relation == "isSupplementedBy") then .
              else . + [{"identifier": $ip_repo, "relation": "isSupplementedBy", "scheme": "url"}]
              end)
@@ -1060,7 +1055,7 @@ EOF
     --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
     no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null
 
-  # Test 9: Metadata normalization + idempotency (M. Drake, ORCID, preprint, version, GitHub + Interplane links, prereserve_doi)
+  # Test 9: Metadata normalization + idempotency (M. Drake, ORCID, preprint, version, canonical Interplane link, prereserve_doi)
   cat > "$TMP_ST/in.json" <<'EOF'
 {"metadata":{"upload_type":"publication","publication_type":"article","title":"Test","creators":[{"name":"Stapleton, Drake","orcid":"0009-0002-6890-7111"}],"prereserve_doi":true}}
 EOF
@@ -1071,14 +1066,14 @@ EOF
   pt="$(jq -r '.metadata.publication_type' "$TMP_ST/out2.json")"
   vr="$(jq -r '.metadata.version' "$TMP_ST/out2.json")"
   pr="$(jq -r '.metadata | has("prereserve_doi")' "$TMP_ST/out2.json")"
-  gh_rl="$(jq -r --arg r "$GITHUB_REPO_URL" '[.metadata.related_identifiers[]? | select(.identifier == $r and .relation == "isSupplementedBy")] | length' "$TMP_ST/out2.json")"
+  related_count="$(jq -r '.metadata.related_identifiers | length' "$TMP_ST/out2.json")"
   ip_rl="$(jq -r --arg r "$INTERPLANE_REPO_URL" '[.metadata.related_identifiers[]? | select(.identifier == $r and .relation == "isSupplementedBy")] | length' "$TMP_ST/out2.json")"
   [ "$nm" = "Stapleton, M. Drake" ] || { echo "FAIL: bad creator name '$nm'" >&2; exit 1; }
   [ "$oc" = "$ORCID" ] || { echo "FAIL: bad orcid '$oc'" >&2; exit 1; }
   [ "$pt" = "preprint" ] || { echo "FAIL: bad publication_type '$pt'" >&2; exit 1; }
   [ "$vr" = "1.0.0" ] || { echo "FAIL: bad default version '$vr'" >&2; exit 1; }
   [ "$pr" = "false" ] || { echo "FAIL: prereserve_doi not stripped" >&2; exit 1; }
-  [ "$gh_rl" -eq 1 ] || { echo "FAIL: GitHub isSupplementedBy count=$gh_rl (expected 1)" >&2; exit 1; }
+  [ "$related_count" -eq 1 ] || { echo "FAIL: unexpected default repository link count $related_count" >&2; exit 1; }
   [ "$ip_rl" -eq 1 ] || { echo "FAIL: Interplane isSupplementedBy count=$ip_rl (expected 1)" >&2; exit 1; }
 
   # Test 10: Version bumping, downgrade prevention & draft-status fail-closed negative control
@@ -1201,7 +1196,7 @@ EOF
   set -e
   [ "$d_pub_rc" -eq 78 ] || { echo "FAIL: negative control J6 expected rc=78 in publish_bundle dry-run for AI dash even with --allow-stack-litany, got $d_pub_rc" >&2; exit 1; }
 
-  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, 10/10+REPRODUCE.md per-record SHA256SUMS, 17/17 negative controls incl InvenioRDM latest_draft/latest + omsci_paper_lint stack-litany rc=77 & AI-dash rc=78, M.Drake+ORCID+preprint+GitHub+Interplane, semver no-downgrade, draft fail-closed)"
+  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, 10/10+REPRODUCE.md per-record SHA256SUMS, 17/17 negative controls incl InvenioRDM latest_draft/latest + omsci_paper_lint stack-litany rc=77 & AI-dash rc=78, M.Drake+ORCID+preprint+Interplane, semver no-downgrade, draft fail-closed)"
   exit 0
 fi
 

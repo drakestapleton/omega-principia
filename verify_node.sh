@@ -7,18 +7,24 @@
 set -eu
 
 ATTEST=0
+STRAND=0
 MIND=0
 YANG_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --attest) ATTEST=1 ;;
     --om4d02) MIND=1 ;;
+    --strand) STRAND=1 ;;
     --yang-series) YANG_ONLY=1 ;;
-    *) echo "usage: sh verify_node.sh [--attest | --om4d02 | --yang-series]" >&2; exit 2 ;;
+    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --yang-series]" >&2; exit 2 ;;
   esac
 done
 if [ "$YANG_ONLY" = 1 ] && [ "$#" -ne 1 ]; then
   echo "usage: sh verify_node.sh --yang-series" >&2
+  exit 2
+fi
+if [ "$STRAND" = 1 ] && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh --strand" >&2
   exit 2
 fi
 if [ "$MIND" = 1 ] && [ "$#" -ne 1 ]; then
@@ -127,6 +133,126 @@ compile_native() {
     chmod +x "$out"
   fi
 }
+
+# Focused, offline replay. The same entry point works inside the replication ZIP.
+if [ "$STRAND" = 1 ]; then
+  STEM=omega_strand_congruence
+  SRC="$ROOT/src/omsci_$STEM"
+  FIX="$ROOT/replication/strand_congruence"
+  LOG="$ROOT/receipts/strand_congruence"
+  EXP="$ROOT/experiments/strand_congruence"
+  CAP="$ROOT/paper/$STEM.omp"
+  TEX="$ROOT/paper/$STEM.tex"
+  if [ ! -f "$TEX" ]; then TEX="$ROOT/01-$STEM.tex"; fi
+  printf 'strand host=%s/%s compiler_sha256=%s\n' "$OS" "$ARCH" "$(hash_file "$OMC_BIN")"
+  for unit in "$SRC.om" "${SRC}_publish.om" "$EXP"/strand_*.om; do
+    name=$(basename "$unit" .om)
+    compile_native "$unit" "$WORK/$name"
+    printf 'unit=%s source_sha256=%s binary_sha256=%s\n' "$name" "$(hash_file "$unit")" "$(hash_file "$WORK/$name")"
+  done
+  WIT="$WORK/omsci_$STEM"
+  PUB="${WIT}_publish"
+  "$WIT" </dev/null
+  printf CAPS | "$WIT" > "$WORK/regenerated"
+  cmp "$CAP" "$WORK/regenerated"
+  printf DUMP | "$WIT" > "$WORK/tapes"
+  cmp "$FIX/winners.u16le" "$WORK/tapes"
+  printf INFO | "$WIT" > "$WORK/results"
+  cmp "$LOG/witness.tsv" "$WORK/results"
+  { printf DATA; cat "$WORK/tapes"; } | "$WIT" > "$WORK/from-data"
+  cmp "$CAP" "$WORK/from-data"
+  { printf VERI; cat "$CAP"; } | "$WIT"
+  printf FLIP | "$WIT" > "$WORK/flip"
+  reject_strand() {
+    status=0
+    "$1" < "$2" > "$WORK/rejected" || status=$?
+    [ "$status" = "$3" ] && [ ! -s "$WORK/rejected" ] || {
+      echo "Failed refusal for $(basename "$2"), rc=$status" >&2
+      exit 1
+    }
+    printf 'refused=%s rc=%s bytes=0\n' "$(basename "$2")" "$status"
+  }
+  { printf VERI; cat "$WORK/flip"; } > "$WORK/invalid-capsule"
+  reject_strand "$WIT" "$WORK/invalid-capsule" 61
+  for mode in TEX1 ZEN1 CFF1; do
+    case "$mode" in
+      TEX1) reference="$TEX" ;;
+      ZEN1) reference="$ROOT/paper/$STEM.zenodo.json" ;;
+      CFF1) reference="$ROOT/paper/$STEM.cff" ;;
+    esac
+    { printf '%s' "$mode"; cat "$CAP"; } | "$PUB" > "$WORK/published"
+    cmp "$reference" "$WORK/published"
+    { printf '%s' "$mode"; cat "$WORK/flip"; } > "$WORK/flip-$mode"
+    reject_strand "$PUB" "$WORK/flip-$mode" 61
+  done
+  { printf TEX1; cat "$CAP"; printf X; } > "$WORK/trailing"
+  { printf ZEN1; head -c 671 "$CAP"; } > "$WORK/short"
+  { printf TEX2; cat "$CAP"; } > "$WORK/mode"
+  for mal in trailing short mode; do reject_strand "$PUB" "$WORK/$mal" 61; done
+  gzip -dc "$FIX/replays.tsv.gz" > "$WORK/rows"
+  gzip -dc "$FIX/runtime.tsv.gz" > "$WORK/direct"
+  gzip -dc "$FIX/oracles.log.gz" > "$WORK/oracles"
+  grep '^SPCHORD ' "$WORK/oracles" > "$WORK/log-rows"
+  cut -d ' ' -f2- "$WORK/direct" > "$WORK/indexed"
+  cmp "$WORK/log-rows" "$WORK/indexed"
+  for oracle in "$FIX"/controls/*.oracle "$FIX"/m13/*.oracle; do
+    grep '^SPCHORD ' "$oracle" | cut -d ' ' -f13,14 | tr ' ' '\t' > "$WORK/observed"
+    tail -n 1 "${oracle%.oracle}.replay" | cut -f4,5 > "$WORK/replayed"
+    test -s "$WORK/observed"
+    cmp "$WORK/observed" "$WORK/replayed"
+  done
+  cat "$WORK/rows" "$WORK/direct" | "$WORK/strand_scores" > "$WORK/scores"
+  cmp "$WORK/scores" "$LOG/scores.tsv"
+  grep -E '^(direct rows|comparison)' "$WORK/scores"
+  # Replace the first direct observation with the same mask from the other block.
+  { cat "$WORK/rows"; sed -n '129p' "$WORK/direct"; tail -n +2 "$WORK/direct"; } > "$WORK/wrong-observation"
+  reject_strand "$WORK/strand_scores" "$WORK/wrong-observation" 67
+  # Each table comprises two blocks of 128 masks. Each replay has 256 T rows and an S row.
+  split -l 65792 -a 1 "$WORK/rows" "$WORK/chunk"
+  for phase in a b c d e f g h; do
+    "$WORK/strand_pack" < "$WORK/chunk$phase" > "$WORK/$phase.pack"
+  done
+  cat "$WORK"/?.pack > "$WORK/from-rows"
+  cmp "$WORK/tapes" "$WORK/from-rows"
+  # The label row of each packed block must match the shifted token input.
+  for panels in a:discovery e:second; do
+    packed="$WORK/${panels%:*}.pack"
+    panel=${panels#*:}
+    tail -c 512 "$FIX/inputs/$panel-1.u16le" > "$WORK/labels"
+    head -c 512 "$packed" | cmp - "$WORK/labels"
+    tail -c 512 "$FIX/inputs/$panel-2.u16le" > "$WORK/labels"
+    dd if="$packed" bs=512 skip=129 count=1 2>/dev/null | cmp - "$WORK/labels"
+  done
+  { printf DATA; cat "$WORK/b.pack" "$WORK/a.pack" "$WORK"/[c-h].pack; } > "$WORK/swapped"
+  reject_strand "$WIT" "$WORK/swapped" 61
+  cat "$WORK"/[abcdg].pack | "$WORK/strand_history" > "$WORK/rules"
+  cmp "$LOG/rules.tsv" "$WORK/rules"
+  # Compare all five proof constants in order, without decoding numbers in the shell.
+  grep '^proof' "$WORK/rules" | cut -f2 > "$WORK/from-data.hex"
+  sed -n 's/^  (\(0x[0-9a-f][0-9a-f]*\) >>> .*/\1/p' "$ROOT/proofs/OmegaStrandCongruence.lean" > "$WORK/from-proof.hex"
+  cmp "$WORK/from-data.hex" "$WORK/from-proof.hex"
+  echo 'MATCH finite Lean constants obs cap half quarter eighth'
+  cat "$WORK"/[abcd].pack "$WORK/d.pack" > "$WORK/incorrect-fill"
+  reject_strand "$WORK/strand_history" "$WORK/incorrect-fill" 64
+  "$WORK/strand_frontier" < "$WORK/a.pack" > "$WORK/front"
+  cmp "$LOG/frontier.tsv" "$WORK/front"
+  reject_strand "$WORK/strand_frontier" "$WORK/b.pack" 62
+  for pair in a:b:half a:c:quarter a:d:eighth e:f:transfer a:g:full e:h:full-transfer; do
+    parent=${pair%%:*}
+    tailpair=${pair#*:}
+    child=${tailpair%%:*}
+    file=${tailpair#*:}
+    cat "$WORK/$parent.pack" "$WORK/$child.pack" | "$WORK/strand_pair" > "$WORK/comparison"
+    cmp "$LOG/$file.tsv" "$WORK/comparison"
+  done
+  "$WORK/strand_bracket" > "$WORK/bracket"
+  cmp "$LOG/bracket.tsv" "$WORK/bracket"
+  status=0
+  "$WORK/strand_bracket" 0 > "$WORK/weak" || status=$?
+  [ "$status" = 62 ] || exit 1
+  printf 'STRAND_CONGRUENCE_NODE_PASS capsule_sha256=%s tapes_sha256=%s\n' "$(hash_file "$CAP")" "$(hash_file "$WORK/tapes")"
+  exit 0
+fi
 
 # The focused lane uses only public fixtures. Keep it separate from --attest.
 if [ "$MIND" = 1 ]; then

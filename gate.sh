@@ -4,10 +4,12 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+if [ "${1:-}" = "--strand" ]; then exec sh "$ROOT/verify_node.sh" --strand; fi
 if [ "${1:-}" = "--om4d02" ]; then exec sh "$ROOT/verify_node.sh" --om4d02; fi
 sh "$ROOT/verify_node.sh" --yang-series
 if [ "${1:-}" = "--yang-series" ]; then exit 0; fi
 sh "$ROOT/verify_node.sh" --om4d02
+sh "$ROOT/verify_node.sh" --strand
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 mkdir -p "$ROOT/build" "$ROOT/paper"
@@ -2767,6 +2769,13 @@ fi
     src/omsci_anti_subtour_chain_wall.om src/omsci_anti_subtour_chain_wall_publish.om \
     proofs/AntiSubtourChainFixedPointLaw.lean receipts/omega_inspector_anti_subtour_chain_wall_checks.md \
     paper/anti_subtour_chain_wall.omp paper/anti_subtour_chain_wall.tex paper/anti_subtour_chain_wall.pdf paper/anti_subtour_chain_wall.zenodo.json paper/anti_subtour_chain_wall.cff paper/anti_subtour_chain_wall.publication.json \
+    src/omsci_omega_strand_congruence.om src/omsci_omega_strand_congruence_publish.om \
+    proofs/OmegaStrandCongruence.lean proofs/OmegaStrandCongruence.evp proofs/OmegaStrandCongruence.omev2 \
+    proofs/OmegaStrandRepair.evp proofs/OmegaStrandRepair.omev2 experiments/strand_congruence/*.om \
+    paper/omega_strand_congruence.omp paper/omega_strand_congruence.tex paper/omega_strand_congruence.pdf \
+    paper/omega_strand_congruence.cff paper/omega_strand_congruence.zenodo.json \
+    receipts/omega_inspector_omega_strand_congruence_checks.md receipts/strand_congruence/*.tsv \
+    replication/strand_congruence/winners.u16le replication/strand_congruence/*.gz \
     > build/gate-SHA256SUMS.txt
 )
 # This gate covers a subset of the repository and can rebuild time-stamped

@@ -17,6 +17,8 @@ Any calculation using only the first two answers must give the same result for A
 
 [Read prime powers from the zeros](WAVES.md). Omega found 16,384 heights and used them to estimate the jumps in a weighted count. An average of cutoffs found all 340 prime powers through 2,048 with zero false alarms. Apply exactly the same test to the next 2,048 integers and 167 false alarms appear. Two particular integers show why simply changing the threshold cannot repair the longer run.
 
+[Recombine the zeros on SM121](sm121/README.md). Group the contributions into 128 blocks and add them with a matrix of signs. The first row keeps the original signs and all 4,095 decisions. The other rows ask how many prime powers we would recognize if we reversed half the blocks. Even the best of these 127 alternatives makes 1,031 mistakes. The SM121 hardware status is `verdict=NOT_RUN` in this replay.
+
 ## Run it
 
 On an Apple Silicon Mac with the seeded Omega compiler at `~/.local/bin/omc`, run these commands from this directory.

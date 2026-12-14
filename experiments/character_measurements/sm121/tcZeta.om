@@ -1,0 +1,486 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Omega SM121 spectral experiment. Same f64 endpoints as waves.om.
+note Input B is zeta candidates only. J and C score completed output later.
+global cli uchar 2
+global wire uchar 8388608
+global cursor ulong 2
+global linebuf uchar 4096
+global fill ulong 1
+global height ulong 16384
+global labels ulong 4097
+global actual long 4097
+global average long 4097
+global report ulong 2688
+global peak ulong 6
+
+note Constants and extended series from goldbach_r2 at 1c989c84.
+note Only positive normal arguments reach fln. Angles below 150000 radians.
+const RADIX ulong 268435456
+const PI_C        f64   3.1415926535897932
+const TWO_PI_C    f64   6.2831853071795865
+const HALF_PI_C   f64   1.5707963267948966
+const LN2_C       f64   0.6931471805599453
+fn fln x f64 to f64
+  u = bitcast ulong x
+  exp_raw = and shr u 52 0x7ff
+  k = sub long exp_raw long 1023
+  um = or and u ulong 0x000fffffffffffff ulong 0x3ff0000000000000
+  m = bitcast f64 um
+  if gt m 1.4142135623730951f64
+    m = mul m 0.5f64
+    k = add k long 1
+  end
+  z = div sub m 1.0f64 add m 1.0f64
+  z2 = mul z z
+  p = z
+  acc = z
+  for j ulong 12
+    p = mul p z2
+    den = f64 add mul add j 1 2 1
+    acc = add acc div p den
+  end
+  ret add mul f64 k LN2_C mul 2.0f64 acc
+end
+
+fn trig_reduce x f64 to f64
+  q = long div x TWO_PI_C
+  r = sub x mul f64 q TWO_PI_C
+  if gt r PI_C
+    r = sub r TWO_PI_C
+  end
+  if lt r neg PI_C
+    r = add r TWO_PI_C
+  end
+  ret r
+end
+
+fn fcos_core r f64 to f64
+  r2 = neg mul r r
+  t = 1.0f64
+  acc = 1.0f64
+  for i ulong 12
+    d1 = f64 mul add i 1 2
+    d2 = sub d1 1.0f64
+    t = div mul t r2 mul d1 d2
+    acc = add acc t
+  end
+  ret acc
+end
+
+fn fsin_core r f64 to f64
+  r2 = neg mul r r
+  t = r
+  acc = r
+  for i ulong 12
+    d1 = f64 add mul add i 1 2 1
+    d2 = sub d1 1.0f64
+    t = div mul t r2 mul d1 d2
+    acc = add acc t
+  end
+  ret acc
+end
+
+fn fcos x f64 to f64
+  r = trig_reduce x
+  if gt r HALF_PI_C
+    ret neg fcos_core sub PI_C r
+  end
+  if lt r neg HALF_PI_C
+    ret neg fcos_core add PI_C r
+  end
+  ret fcos_core r
+end
+
+fn fsin x f64 to f64
+  r = trig_reduce x
+  if gt r HALF_PI_C
+    ret fsin_core sub PI_C r
+  end
+  if lt r neg HALF_PI_C
+    ret fsin_core sub neg PI_C r
+  end
+  ret fsin_core r
+end
+
+
+note Read a bounded stream. Every row must end with LF, including the last one.
+fn loadInput to void
+  n = ulong 0
+  while lt n 8388608 bound 8388608
+    r = read 0 wire n sub 8388608 n
+    if lt r 0
+      exit 74
+    end
+    if eq r 0
+      if eq n 0
+        exit 65
+      end
+      put cursor 1 n
+      ret
+    end
+    n = add n ulong r
+  end
+  exit 65
+end
+
+fn peek to ulong
+  i = get cursor 0
+  if ge i get cursor 1
+    exit 65
+  end
+  ret ulong get wire i
+end
+
+fn advance to void
+  put cursor 0 add get cursor 0 1
+end
+
+note All numeric limits are below 10^16. One extra digit fits a ulong before rejection.
+fn natural cap ulong last bool to ulong
+  x = ulong 0
+  for j ulong 18
+    c = peek
+    advance
+    if or lt c 48 gt c 57
+      if eq j 0
+        exit 65
+      end
+      if last
+        if ne c 10
+          exit 65
+        end
+      else
+        if and ne c 9 ne c 32
+          exit 65
+        end
+      end
+      ret x
+    end
+    x = add mul x 10 sub c 48
+    if gt x cap
+      exit 65
+    end
+  end
+  exit 65
+end
+
+fn integerIn cap ulong last bool to long
+  if eq peek 45
+    advance
+    ret neg long natural cap last
+  end
+  ret long natural cap last
+end
+
+fn emit c ulong to void
+  i = get fill 0
+  if ge i len linebuf
+    exit 70
+  end
+  put linebuf i uchar c
+  put fill 0 add i 1
+end
+
+fn finish to void
+  emit 10
+  n = get fill 0
+  i = ulong 0
+  while lt i n bound 32768
+    r = write 1 linebuf i sub n i
+    if le r 0
+      exit 74
+    end
+    i = add i ulong r
+  end
+  put fill 0 0
+end
+
+fn digits v ulong to void
+  p = ulong 1
+  while ge div v p 10 bound 20
+    p = mul p 10
+  end
+  while ne p 0 bound 20
+    emit add 48 rem div v p 10
+    p = div p 10
+  end
+end
+
+fn cellOut v ulong to void
+  emit 9
+  digits v
+end
+
+fn magnitude v long to ulong
+  if lt v 0
+    ret ulong neg v
+  end
+  ret ulong v
+end
+
+fn signedField v long to void
+  emit 9
+  if lt v 0
+    emit 45
+  end
+  digits magnitude v
+end
+
+
+fn opCode to ulong
+  if ne argcnt 2
+    exit 64
+  end
+  if ne argread 1 cli 0 2 1
+    exit 64
+  end
+  ret ulong get cli 0
+end
+
+fn endInput to void
+  if ne get cursor 0 get cursor 1
+    exit 65
+  end
+end
+
+note Contribution of the conjugate pair with imaginary parts +/-t to psi.
+fn wave x f64 logx f64 t f64 to f64
+  phase = mul t logx
+  a = mul 0.5f64 fcos phase
+  b = mul t fsin phase
+  den = add 0.25f64 mul t t
+  ret neg div mul mul 2.0f64 fsqrt x add a b den
+end
+
+fn smooth x f64 to f64
+  r = sub 1.0f64 div 1.0f64 mul x x
+  ret sub x mul 0.5f64 fln r
+end
+
+fn jumpTerm a f64 b f64 la f64 lb f64 t f64 to f64
+  ret sub wave b lb t wave a la t
+end
+
+
+fn loadCandidates to void
+  last = ulong 10000000000
+  for i ulong 16628
+    t = natural 15360000000000 false
+    norm = natural 100000 true
+    if le t last
+      exit 87
+    end
+    if lt i 16384
+      put height i t
+    end
+    last = t
+  end
+  endInput
+end
+
+fn micro x f64 to long
+  if not le fabs x 16.777215f64
+    exit 82
+  end
+  v = long add 0.5f64 mul fabs x 1000000.0f64
+  if lt x 0.0f64
+    ret neg v
+  end
+  ret v
+end
+
+fn bin pieceId ulong a f64 b f64 la f64 lb f64 to long
+  total = 0.0f64
+  if eq pieceId 0
+    total = sub smooth b smooth a
+  end
+  for j ulong 128
+    i = add mul 128 pieceId j
+    t = div f64 get height i 1.0e9f64
+    term = jumpTerm a b la lb t
+    if ge i 8192
+      term = div mul term f64 sub 16384 i 8192.0f64
+    end
+    total = add total term
+  end
+  ret micro total
+end
+
+fn form n ulong to void
+  a = sub f64 n 0.5f64
+  b = add f64 n 0.5f64
+  la = fln a
+  lb = fln b
+  for pieceId ulong 128
+    signedField bin pieceId a b la lb
+  end
+end
+
+fn packAll to void
+  loadCandidates
+  for i ulong 4176
+    digits add rem i 144 1
+    cellOut 7
+    if lt i 4095
+      form add i 2
+    else
+      for j ulong 128
+        cellOut 0
+      end
+    end
+    finish
+  end
+end
+
+fn truth to void
+  for i ulong 4095
+    n = add i 2
+    if ne natural 4096 false n
+      exit 67
+    end
+    p = natural 4096 false
+    y = natural 10000000000 true
+    if ne eq p 0 eq y 0
+      exit 67
+    end
+    put labels n p
+    put actual n long y
+  end
+  for i ulong 4095
+    n = add i 2
+    if ne natural 4096 false n
+      exit 67
+    end
+    for k ulong 6
+      x = integerIn 100000000000 eq k 5
+      if eq k 4
+        put average n x
+      end
+    end
+  end
+end
+
+fn update pos ulong v ulong to void
+  put report pos add get report pos v
+end
+
+fn record n ulong group ulong m ulong e long to void
+  k = mul add mul group 128 m 7
+  truthBit = ne get labels n 0
+  yes = gt e 346573590
+  slot = ulong 0
+  if not yes
+    slot = add slot 2
+  end
+  if not truthBit
+    slot = add slot 1
+  end
+  update add k slot 1
+  d = magnitude sub e get actual n
+  update add k 4 d
+  if gt d get report add k 5
+    put report add k 5 d
+    put report add k 6 n
+  end
+end
+
+fn worst k ulong d ulong n ulong to void
+  if gt d get peak k
+    put peak k d
+    put peak add k 1 n
+  end
+end
+
+fn checkZero n ulong e long emitRow bool to void
+  old = get average n
+  d = magnitude sub e old
+  if gt d 64001
+    exit 90
+  end
+  if ne gt e 346573590 gt old 346573590
+    exit 91
+  end
+  if le n 2048
+    worst 0 d n
+  else
+    worst 2 d n
+  end
+  worst 4 d n
+  if emitRow
+    digits n
+    signedField e
+    signedField old
+    cellOut d
+    cellOut get labels n
+    signedField get actual n
+    finish
+  end
+end
+
+fn score n ulong emitRow bool to void
+  subrange = ulong 0
+  if gt n 2048
+    subrange = 1
+  end
+  for m ulong 128
+    y = integerIn 2147483520 eq m 127
+    e = mul y 1000
+    if le n 4096
+      if eq m 0
+        checkZero n e emitRow
+      end
+      record n subrange m e
+      record n 2 m e
+    else
+      if ne y 0
+        exit 92
+      end
+    end
+  end
+end
+
+fn grade emitRow bool to void
+  truth
+  for i ulong 4176
+    if ne natural 144 false add rem i 144 1
+      exit 67
+    end
+    if ne natural 7 false 7
+      exit 67
+    end
+    score add i 2 emitRow
+  end
+  endInput
+  if not emitRow
+    for j ulong 384
+      digits div j 128
+      cellOut rem j 128
+      for q ulong 7
+        cellOut get report add mul j 7 q
+      end
+      if eq rem j 128 0
+        cellOut get peak mul div j 128 2
+        cellOut get peak add mul div j 128 2 1
+      else
+        cellOut 0
+        cellOut 0
+      end
+      finish
+    end
+  end
+end
+
+fn main to int
+  cmd = opCode
+  if and ne cmd 66 and ne cmd 74 ne cmd 67
+    ret 64
+  end
+  loadInput
+  if eq cmd 66
+    packAll
+  else
+    grade eq cmd 74
+  end
+  ret 0
+end

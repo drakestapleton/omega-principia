@@ -8,6 +8,7 @@
 # Usage:
 #   sh run_collider.sh                        # run full 3-problem sweep + all 3 negative controls
 #   sh run_collider.sh --shard <p> <s> <n>    # run shard s of n for problem p (1..3)
+#   sh run_collider.sh --artisan-probes <postfix> [postfix]  # compare to ABS or the second tree
 #   sh run_collider.sh --om4d02 <slab>        # verify a Mind4D v2 graph and emit a JSON report
 #   sh run_collider.sh --om4d02-control       # run the built-in counterexamples
 #   sh run_collider.sh --attest               # also attest node to https://interplane.io/strands/witness
@@ -18,6 +19,17 @@ SU2_CMD=""
 DO_ATTEST=0
 DO_SUBMIT=0
 SEED_ID=0
+ARTISAN=0
+if [ "${1:-}" = "--artisan-probes" ]; then
+  if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "usage: sh run_collider.sh --artisan-probes <postfix> [postfix]  (default ABS)" >&2
+    exit 2
+  fi
+  ARTISAN=1
+  ART_LEFT=$2
+  ART_RIGHT=${3-ABS}
+  shift "$#"
+fi
 MIND_MODE=""
 MIND_INPUT=""
 if [ "${1:-}" = "--om4d02" ] || [ "${1:-}" = "--om4d02-control" ]; then
@@ -57,7 +69,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     *)
-      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest] | --om4d02 <slab> | --om4d02-control" >&2
+      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest] | --om4d02 <slab> | --om4d02-control | --artisan-probes <postfix> [postfix]" >&2
       exit 2
       ;;
   esac
@@ -159,6 +171,13 @@ compile_om() {
     chmod +x "$out"
   fi
 }
+
+if [ "$ARTISAN" = 1 ]; then
+  compile_om "$ROOT/src/omsci_artisan_symbolic_probes.om" "$WORK/artisan"
+  # The native evaluator parses both arguments and reports a separating input on exit 76.
+  printf 'PROB%s/%s' "$ART_LEFT" "$ART_RIGHT" | "$WORK/artisan"
+  exit 0
+fi
 
 if [ -n "$MIND_MODE" ]; then
   cat "$ROOT/src/omsci_om4d02_defs.om" "$ROOT/src/omsci_om4d02_reader.om" \

@@ -10,17 +10,23 @@ ATTEST=0
 STRAND=0
 MIND=0
 REFLECTION=0
+ARTISAN=0
 YANG_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --attest) ATTEST=1 ;;
     --om4d02) MIND=1 ;;
     --strand) STRAND=1 ;;
+    --artisan-probes) ARTISAN=1 ;;
     --reflection) REFLECTION=1 ;;
     --yang-series) YANG_ONLY=1 ;;
-    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --yang-series]" >&2; exit 2 ;;
+    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --yang-series]" >&2; exit 2 ;;
   esac
 done
+if [ "$ARTISAN" = 1 ] && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh --artisan-probes" >&2
+  exit 2
+fi
 if [ "$REFLECTION" = 1 ] && [ "$#" -ne 1 ]; then
   echo "usage: sh verify_node.sh --reflection" >&2
   exit 2
@@ -260,12 +266,68 @@ if [ "$STRAND" = 1 ]; then
   exit 0
 fi
 
-# Standalone Wave 1 replay. No graph, account, or attestation is involved.
-if [ "$REFLECTION" = 1 ]; then
-  STEM=omega_immortal_wave1_kernel_omia
+verify_artisan_outputs() {
+  UP="$WORK/original"
+  W="$WORK/witness"
+  compile_native "$FIX/upstream/discovered_symbolic.om" "$UP"
+  printf 'original_sha256=%s\n' "$(hash_file "$UP")"
+  printf CAND | "$W" > "$WORK/table"
+  cut -f1,4,5 "$FIX/upstream/A9_DISCOVERY_SUMMARY.tsv" | cmp - "$WORK/table"
+  printf PUBL | "$W" > "$WORK/rows"
+  tail -n +2 "$FIX/upstream/public_train_a9.tsv" | cut -f2-5 | cmp - "$WORK/rows"
+  : > "$WORK/grid.tsv"
+  for i in 0 1 2 3 4; do
+    printf 'GIN%s' "$i" | "$W" > "$WORK/input"
+    printf 'GOT%s' "$i" | "$W" > "$WORK/gold"
+    "$UP" < "$WORK/input" > "$WORK/predicted"
+    cmp "$WORK/predicted" "$WORK/gold"
+    cat "$WORK/predicted" >> "$WORK/grid.tsv"
+  done
+  [ "$(wc -l < "$WORK/grid.tsv" | tr -d ' ')" = 16641 ] || exit 1
+  [ "$(hash_file "$WORK/grid.tsv")" = d535b8c2c5608bf571e17e1e5bed01addc67367a99631546703d98df96d64f58 ] || exit 61
+  printf 'grid=16641 rows=12 programs=15 grid_sha256=%s\n' "$(hash_file "$WORK/grid.tsv")"
+  rc=0
+  printf '2\n' | "$UP" > "$WORK/bad-input" || rc=$?
+  [ "$rc" = 2 ] && [ ! -s "$WORK/bad-input" ] || exit 1
+  while IFS= read -r pair; do
+    code=0
+    printf 'PROB%s' "$pair" | "$W" > "$WORK/probe" || code=$?
+    printf 'rc=%s ' "$code"
+    cat "$WORK/probe"
+  done < "$FIX/pairs.txt" > "$WORK/comparisons"
+  cmp "$WORK/comparisons" "$FIX/comparisons.log"
+  for malformed in 'AB/I' 'S/A' 'ABS/' '/ABS' 'I/A/I' 'ABX/ABS' 'A A/I'; do
+    rc=0
+    printf 'PROB%s' "$malformed" | "$W" > "$WORK/invalid" || rc=$?
+    [ "$rc" = 64 ] && grep -q '^ARTISAN_INVALID ' "$WORK/invalid" || exit 1
+  done
+  printf 'comparisons=8 malformed=7 original_missing_coordinate_rc=2\n'
+}
+
+# Local paper verification. No account, graph or attestation is involved.
+if [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ]; then
+  if [ "$ARTISAN" = 1 ]; then
+    STEM=artisan_symbolic_probes
+    MANIFEST=39103726a3a39ac7da7ac8ed833c6e32c6716f4a1f66a2cbbf07ac265d2ccc0d
+    CAPSULE=3582fe39131df1b723e7eea4d081c4d57f1a0e0496d82a5884159551704e5902
+    MODE=artisan
+    CONTROLS="FEW1 TRUN"
+    PREFIX=ARTISAN_REFUTED
+    DAMAGE='\0335'
+    SUMMARY="ARTISAN_REPLAY_PASS table grid comparisons profiles trace translator"
+  else
+    STEM=omega_immortal_wave1_kernel_omia
+    MANIFEST=de48dd05684702922774bcbd9371f10eda271edba9213845583c0b9baa3979a2
+    CAPSULE=ebda5b2e38fe9aeda571982dfb7563b881746546574196ec6670505fe169e4fd
+    MODE=reflection
+    CONTROLS="JOIN DROP"
+    PREFIX=REFUTED
+    DAMAGE='\0064'
+    SUMMARY="REFLECTION_REPLAY_PASS registry inclusion programs prefix trace translator"
+  fi
   FIX="$ROOT/replication/$STEM"
   BASE="$ROOT/paper/$STEM"
-  [ "$(hash_file "$FIX/INPUTS.sha256")" = de48dd05684702922774bcbd9371f10eda271edba9213845583c0b9baa3979a2 ] || exit 61
+  [ "$(hash_file "$FIX/INPUTS.sha256")" = "$MANIFEST" ] || exit 61
   if command -v sha256sum >/dev/null 2>&1; then
     (cd "$ROOT" && sha256sum -c "$FIX/INPUTS.sha256") >"$WORK/inputs"
   else
@@ -273,8 +335,9 @@ if [ "$REFLECTION" = 1 ]; then
   fi
   compile_native "$ROOT/src/omsci_$STEM.om" "$WORK/witness"
   compile_native "$ROOT/src/omsci_${STEM}_publish.om" "$WORK/publisher"
-  printf 'reflection host=%s/%s omc_sha256=%s witness_sha256=%s publisher_sha256=%s\n' \
-    "$OS" "$ARCH" "$(hash_file "$OMC_BIN")" "$(hash_file "$WORK/witness")" "$(hash_file "$WORK/publisher")"
+  if [ "$ARTISAN" = 1 ]; then verify_artisan_outputs; fi
+  printf '%s host=%s/%s omc_sha256=%s witness_sha256=%s publisher_sha256=%s\n' \
+    "$MODE" "$OS" "$ARCH" "$(hash_file "$OMC_BIN")" "$(hash_file "$WORK/witness")" "$(hash_file "$WORK/publisher")"
   "$WORK/witness" </dev/null >"$WORK/gates"
   cmp "$WORK/gates" "$FIX/witness.log"
   cat "$WORK/gates"
@@ -282,19 +345,19 @@ if [ "$REFLECTION" = 1 ]; then
   cmp "$WORK/result" "$FIX/result.log"
   printf TRCE | "$WORK/witness" >"$WORK/trace"
   cmp "$WORK/trace" "$FIX/chain.jsonl"
-  for request in JOIN DROP; do
+  for request in $CONTROLS; do
     rc=0
     printf %s "$request" | "$WORK/witness" >"$WORK/out" || rc=$?
     [ "$rc" = 76 ] || exit 1
-    grep '^REFUTED ' "$WORK/out"
+    grep "^$PREFIX " "$WORK/out"
   done
   printf CAPS | "$WORK/witness" >"$WORK/sealed"
   cmp "$BASE.omp" "$WORK/sealed"
-  [ "$(hash_file "$WORK/sealed")" = ebda5b2e38fe9aeda571982dfb7563b881746546574196ec6670505fe169e4fd ] || exit 61
+  [ "$(hash_file "$WORK/sealed")" = "$CAPSULE" ] || exit 61
   { printf VERI; cat "$WORK/sealed"; } | "$WORK/witness" >"$WORK/verdict"
   grep -F 'OMSC01_VERIFY: PASS' "$WORK/verdict"
   cp "$WORK/sealed" "$WORK/bad"
-  printf '\064' | dd of="$WORK/bad" bs=1 seek=64 conv=notrunc 2>/dev/null
+  printf '%b' "$DAMAGE" | dd of="$WORK/bad" bs=1 seek=64 conv=notrunc 2>/dev/null
   head -c 671 "$WORK/sealed" >"$WORK/short"
   { cat "$WORK/sealed"; printf x; } >"$WORK/long"
   for damage in bad short long; do
@@ -316,7 +379,7 @@ if [ "$REFLECTION" = 1 ]; then
       [ "$rc" = 61 ] && [ ! -s "$WORK/refusal" ] || exit 1
     done
   done
-  printf 'REFLECTION_REPLAY_PASS registry inclusion programs prefix trace translator omp_sha256=%s\n' "$(hash_file "$WORK/sealed")"
+  printf '%s omp_sha256=%s\n' "$SUMMARY" "$(hash_file "$WORK/sealed")"
   exit 0
 fi
 

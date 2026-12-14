@@ -362,6 +362,48 @@ audit_metadata:
     - { name: "neg_ctrl_prime_argmax_drop_false_claim", refuted: true }
 ```
 
+## Paper #602, One test for an Artisan composition and two for minimum cost
+
+[Published record](https://zenodo.org/records/25174025) · [Public file checks](replication/artisan_symbolic_probes/publication/README.md) · [Inspector](receipts/omega_inspector_artisan_symbolic_probes_checks.md) · [Replay](replication/artisan_symbolic_probes/REPRODUCE.md) · [Formal proof](proofs/ArtisanProbes.lean)
+
+The symbolic winner is identified by an input exactly when the first coordinate is at least two and the second exceeds half the first rounded up. For arbitrary programs in this grammar, two axis observations determine minimum cost. A single observation can fail even at cost three.
+
+The executable matched all 16,641 original outputs on the test square. The main proof includes 150 theorems with twelve controls. Both proof exports replay under Evidentia revision `7a69d1e8`. The stricter primitive check at `61ed15d6` accepts the Lean 4.33.1 export and rejects the 4.36.0 one. The separate integer certificate covers twelve implications with no axioms.
+
+```yaml
+audit_metadata:
+  paper_stem: artisan_symbolic_probes
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/ArtisanProbes.lean
+  lean_verified: true
+  lean_public_theorems: 150
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_small_x, broken_model: "The point (1,2) identifies the winner", refuted: true}
+    - {name: neg_ctrl_rounding, broken_model: "The point (1,3) identifies the winner", refuted: true}
+    - {name: neg_ctrl_shadow, broken_model: "The point (3,2) activates the second primitive after the first", refuted: true}
+    - {name: neg_ctrl_order, broken_model: "Reverse the ordered pair", refuted: true}
+    - {name: neg_ctrl_parallel, broken_model: "Add residuals in place of ordered execution", refuted: true}
+    - {name: neg_ctrl_too_few, broken_model: "Use row 09 alone for every tree through cost ten", refuted: true}
+    - {name: neg_ctrl_idempotent_par, broken_model: "Treat parallel duplication of A as idempotent", refuted: true}
+    - {name: neg_ctrl_round_to_zero, broken_model: "Round a negative half toward zero in a primitive", refuted: true}
+    - {name: neg_ctrl_two_steps, broken_model: "Accept the reverse program from its cost and nine correct rows", refuted: true}
+    - {name: neg_ctrl_cost_is_not_identity, broken_model: "Use minimum cost alone to identify a function", refuted: true}
+    - {name: neg_ctrl_three_costs, broken_model: "Use (1,1) to distinguish programs through cost three", refuted: true}
+    - {name: neg_ctrl_missing_zeros, broken_model: "Spend only four zeros to support distinct thresholds two and three", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: 3582fe39131df1b723e7eea4d081c4d57f1a0e0496d82a5884159551704e5902
+  omh08_x0: "0xa2a70b23b7b79453"
+  root_digest: "0x43ca4e2e91992d75"
+```
+
 ## Paper #601, When one program suffices for a reflected proof
 
 [Published record](https://zenodo.org/records/25172647) · [Public file checks](replication/omega_immortal_wave1_kernel_omia/publication/README.md) · [Inspector receipt](receipts/omega_inspector_omega_immortal_wave1_kernel_omia_checks.md) · [Proof and replay](replication/omega_immortal_wave1_kernel_omia/REPRODUCE.md)

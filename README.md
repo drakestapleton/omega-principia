@@ -12,7 +12,7 @@
 
 ## 1. Published research portfolio
 
-> Browse [605 sealed papers](docs/index.html) through paper [#601 on reflected proofs](#when-one-program-suffices-for-a-reflected-proof) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
+> Browse [606 sealed papers](docs/index.html) through paper [#602 on Artisan A9](#one-test-for-an-artisan-composition-and-two-for-minimum-cost) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -768,3 +768,18 @@ Give a program of length `n` the job of accepting inputs up to `n`. Then every n
 I prove that every derivation in this calculus supplies a finite list of programs. If another eligible program can always cover the inputs accepted by any two, one program suffices. Length tests have that property, so no derivation can cover an unbounded variable. With a different test, a program for zero and a program for positive numbers can settle the variable case together by induction. Neither works alone.
 
 Run `sh verify_node.sh --reflection` to replay the finite checks and the tamper controls. The [release record](replication/omega_immortal_wave1_kernel_omia/publication/README.md) separates the finite experiment from the proof for arbitrary assignments.
+
+## One test for an Artisan composition and two for minimum cost
+
+[Read Paper #602](paper/artisan_symbolic_probes.pdf) · [Zenodo 10.5281/zenodo.25174025](https://zenodo.org/records/25174025) · [Lean proofs](proofs/ArtisanProbes.lean) · [Run the comparison](replication/artisan_symbolic_probes/REPRODUCE.md)
+
+Three of the fifteen A9 programs pass all twelve public examples. Within the grammar of integer maps in the article, a single observation forces the winning function. Any tree sending `(2,2)` to `(-1,0)` has the same output on every input as A followed by B.
+
+Two other trees agree at `(2,2)` and have different minimum costs. Try both comparisons from this checkout.
+
+```sh
+sh run_collider.sh --artisan-probes ABSAS
+sh run_collider.sh --artisan-probes AAP AAPBS
+```
+
+The first agrees with the default target. The second returns exit 76 and shows how the outputs differ at `(1,3)`. The [release record](replication/artisan_symbolic_probes/publication/README.md) distinguishes the integer model from the machine checks. The [catalog replay](replication/registry_replay_602/README.md) covers the public links and totals.

@@ -1,3 +1,16 @@
+---
+audit_metadata:
+  scope: LoopShadows and LoopShadowsReal
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_107, broken_model: "The neighboring fraction exclusion still holds at denominator 107", refuted: true}
+    - {name: neg_ctrl_equal, broken_model: "Equal weights have the same strict sign at both endpoints", refuted: true}
+    - {name: neg_ctrl_curve, broken_model: "A nonzero curve with positive endpoint projections cannot have an interior zero", refuted: true}
+    - {name: neg_ctrl_alias, broken_model: "Different nonzero vectors always have independent directions", refuted: true}
+---
+
 # Public checks for Paper 608
 
 [Signed projections of paired winding responses](https://zenodo.org/records/25188834) is version 1.0.0, released on 14 December 2026. The [version DOI](https://doi.org/10.5281/zenodo.25188834) identifies this file set. The [concept DOI](https://doi.org/10.5281/zenodo.25188833) can follow later versions. The [Principia receipt](../../../paper/ym_loop_shadows.publication.json) records both identifiers.

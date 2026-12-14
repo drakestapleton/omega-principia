@@ -1,6 +1,6 @@
 # Omega Principia: Research Direction & Portfolio Control Sheet
 
-**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-14T11:18:05Z` (`docs/library-stats.json`, `docs/library.json`)
+**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-14T11:26:24Z` (`docs/library-stats.json`, `docs/library.json`)
 
 **What this unlocks:** Every verified paper in `omega-principia` feeds **Loop 1** (our zero-hallucination RLVR and SFT training corpus) and **Cortex / Programmable Intelligence**, while keeping paused pure-math pillars frozen for speculative runs and permanently deleting external outreach drafts. [Jump to the latest papers.](#8-new-releases)
 

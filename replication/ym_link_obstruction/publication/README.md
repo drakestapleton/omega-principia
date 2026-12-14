@@ -1,3 +1,16 @@
+---
+audit_metadata:
+  scope: PlaquetteUpdates and PlaquetteUpdatesReal
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_full, broken_model: "A full update leaves at least one side", refuted: true}
+    - {name: neg_ctrl_single, broken_model: "The sign mask 1 closes the plaquette", refuted: true}
+    - {name: neg_ctrl_equal, broken_model: "With four equal angles a single retained sign identifies the entire closing pattern", refuted: true}
+    - {name: neg_ctrl_unrestricted, broken_model: "The difference condition yields the ratio bound without an upper bound on variance", refuted: true}
+---
+
 # Public checks for Paper 606
 
 [Sign constraints for partial updates of a plaquette](https://zenodo.org/records/25188354) is version 1.0.0, released on 14 December 2026. The [version DOI](https://doi.org/10.5281/zenodo.25188354) identifies this file set. The [concept DOI](https://doi.org/10.5281/zenodo.25188353) can follow later versions. The [Principia receipt](../../../paper/ym_link_obstruction.publication.json) records both identifiers.

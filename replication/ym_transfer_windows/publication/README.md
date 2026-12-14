@@ -1,3 +1,16 @@
+---
+audit_metadata:
+  scope: TransferWindows and TransferWindowsReal
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_eighth, broken_model: "The eighth reading preserves the moment equality", refuted: true}
+    - {name: neg_ctrl_drop_tail, broken_model: "The seven atoms of the second table already have the full mass", refuted: true}
+    - {name: neg_ctrl_equal_atoms, broken_model: "The atomic parts agree at the first power before the tail correction", refuted: true}
+    - {name: neg_ctrl_extend, broken_model: "Equality persists through degree seven", refuted: true}
+---
+
 # Public checks for Paper 607
 
 [Moment matching in finite observation windows](https://zenodo.org/records/25188446) is version 1.0.0, released on 14 December 2026. The [version DOI](https://doi.org/10.5281/zenodo.25188446) identifies this file set. The [concept DOI](https://doi.org/10.5281/zenodo.25188445) can follow later versions. The [Principia receipt](../../../paper/ym_transfer_windows.publication.json) records both identifiers.

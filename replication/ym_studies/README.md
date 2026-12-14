@@ -1,3 +1,24 @@
+---
+audit_metadata:
+  scope: Papers 606, 607 and 608 core and companion statements
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: PlaquetteUpdates.neg_ctrl_full, broken_model: "A full update leaves at least one side", refuted: true}
+    - {name: PlaquetteUpdates.neg_ctrl_single, broken_model: "The sign mask 1 closes the plaquette", refuted: true}
+    - {name: PlaquetteUpdates.neg_ctrl_equal, broken_model: "With four equal angles a single retained sign identifies the entire closing pattern", refuted: true}
+    - {name: PlaquetteUpdates.neg_ctrl_unrestricted, broken_model: "The difference condition yields the ratio bound without an upper bound on variance", refuted: true}
+    - {name: TransferWindows.neg_ctrl_eighth, broken_model: "The eighth reading preserves the moment equality", refuted: true}
+    - {name: TransferWindows.neg_ctrl_drop_tail, broken_model: "The seven atoms of the second table already have the full mass", refuted: true}
+    - {name: TransferWindows.neg_ctrl_equal_atoms, broken_model: "The atomic parts agree at the first power before the tail correction", refuted: true}
+    - {name: TransferWindows.neg_ctrl_extend, broken_model: "Equality persists through degree seven", refuted: true}
+    - {name: LoopShadows.neg_ctrl_107, broken_model: "The neighboring fraction exclusion still holds at denominator 107", refuted: true}
+    - {name: LoopShadows.neg_ctrl_equal, broken_model: "Equal weights have the same strict sign at both endpoints", refuted: true}
+    - {name: LoopShadows.neg_ctrl_curve, broken_model: "A nonzero curve with positive endpoint projections cannot have an interior zero", refuted: true}
+    - {name: LoopShadows.neg_ctrl_alias, broken_model: "Different nonzero vectors always have independent directions", refuted: true}
+---
+
 # Three tests of a common response
 
 I started with two questions. If changing one input moves several readings, which readings carry the same information? Can a complex exponent distinguish cases that a real reading misses?
@@ -28,7 +49,7 @@ sh verify_node.sh --ym-windings
 
 I checked [the record identifiers and deposited files](identity.log) against the catalog and counted the named core and companion statements separately. Each public archive includes the supporting proofs. For the uniform projection test, the determinant comparison requires the derivative error as well as the value error.
 
-The same [Methods.zip](Methods.zip) accompanies each record. A single copy suffices. The three certificate archives contain disjoint sets of objects. To replay all of them unpack the four archives together. Follow the Linux ARM64 instructions in the extracted README.md, then run `bash replay/all-v6-command.txt` without any arguments. The full replay compares the assembled input terms, encoding, expected SHA-256, root, no-axiom check and ordered list of goals for each bundle. See [the first clean replay](recheck-zip.log) and [the final archive replay](recheck-final.log). The changes between those runs were confined to the checker build instructions and transcript. The counts of named goals overlap.
+The same [Methods.zip](Methods.zip) accompanies each record. A single copy suffices. The three certificate archives contain disjoint sets of objects. To replay all of them unpack the four archives together. Follow the Linux ARM64 instructions in the extracted README.md, then run `bash replay/all-v6-command.txt` without any arguments. The full replay compares the assembled input terms, encoding, expected SHA-256, root, no-axiom check and ordered list of goals for each bundle. See [the first clean replay](recheck-zip.log) and [the final archive replay](recheck-final.log). The changes between those runs were confined to the checker build instructions and transcript. The counts of named goals overlap. I rebuilt the checker and repeated [the combined Linux run](combined-public.log) using the three ZIP files downloaded from Zenodo. All 37 bundle names, reported goal counts and kernel receipts matched the earlier run.
 
 ## Check a proposed argument
 

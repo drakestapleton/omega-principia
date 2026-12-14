@@ -118,6 +118,8 @@ cmd_suite() {
       echo "[$suite_id] Running $gate_script (SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH)..."
       case "$suite_id:$gate_script" in
         om4d02_obstructions:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --om4d02) ;;
+        omega_strand_congruence:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --strand) ;;
+        omega_immortal_wave1_kernel_omia:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --reflection) ;;
         *) (cd "$ROOT" && sh "$gate_script") ;;
       esac
     fi

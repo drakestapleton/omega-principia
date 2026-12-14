@@ -12,7 +12,7 @@
 
 ## 1. Published research portfolio
 
-> Browse [604 sealed papers](docs/index.html) through paper [#600 on composed weight edits](#minimum-repairs-for-composed-weight-edits) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
+> Browse [605 sealed papers](docs/index.html) through paper [#601 on reflected proofs](#when-one-program-suffices-for-a-reflected-proof) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -758,3 +758,13 @@ I call an inclusion stable when it preserves every correct prediction after **an
 For a working language such as Neuralese, this raises a precise question. What would an agent have to remember to predict how a configuration will respond? Six visible answer patterns concealed 34 different responses to future enables. Given the visible pattern and a shared table, exactly four extra bits suffice in the worst case. This bound describes this experiment.
 
 Run `sh verify_node.sh --strand` to replay the public evidence. Follow the [rule history](receipts/strand_congruence/rules.tsv) from `4 → 20` to its failing continuation `68 → 84`. The [publication record](replication/strand_congruence/publication/README.md) connects the calculations to the deposited files.
+
+## When one program suffices for a reflected proof
+
+[Read Paper #601](paper/omega_immortal_wave1_kernel_omia.pdf) · [Zenodo 10.5281/zenodo.25172647](https://zenodo.org/records/25172647) · [Lean proof](proofs/ReflectionSupport.lean) · [Reproduction guide](replication/omega_immortal_wave1_kernel_omia/REPRODUCE.md) · [Download the replication archive](https://zenodo.org/records/25172647/files/02-ReflectionSupport-Replication.zip?download=1)
+
+Give a program of length `n` the job of accepting inputs up to `n`. Then every numeral has a program that accepts it. What happens when the input is a variable?
+
+I prove that every derivation in this calculus supplies a finite list of programs. If another eligible program can always cover the inputs accepted by any two, one program suffices. Length tests have that property, so no derivation can cover an unbounded variable. With a different test, a program for zero and a program for positive numbers can settle the variable case together by induction. Neither works alone.
+
+Run `sh verify_node.sh --reflection` to replay the finite checks and the tamper controls. The [release record](replication/omega_immortal_wave1_kernel_omia/publication/README.md) separates the finite experiment from the proof for arbitrary assignments.

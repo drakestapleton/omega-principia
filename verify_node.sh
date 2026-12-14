@@ -9,16 +9,22 @@ set -eu
 ATTEST=0
 STRAND=0
 MIND=0
+REFLECTION=0
 YANG_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --attest) ATTEST=1 ;;
     --om4d02) MIND=1 ;;
     --strand) STRAND=1 ;;
+    --reflection) REFLECTION=1 ;;
     --yang-series) YANG_ONLY=1 ;;
-    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --yang-series]" >&2; exit 2 ;;
+    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --yang-series]" >&2; exit 2 ;;
   esac
 done
+if [ "$REFLECTION" = 1 ] && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh --reflection" >&2
+  exit 2
+fi
 if [ "$YANG_ONLY" = 1 ] && [ "$#" -ne 1 ]; then
   echo "usage: sh verify_node.sh --yang-series" >&2
   exit 2
@@ -251,6 +257,66 @@ if [ "$STRAND" = 1 ]; then
   "$WORK/strand_bracket" 0 > "$WORK/weak" || status=$?
   [ "$status" = 62 ] || exit 1
   printf 'STRAND_CONGRUENCE_NODE_PASS capsule_sha256=%s tapes_sha256=%s\n' "$(hash_file "$CAP")" "$(hash_file "$WORK/tapes")"
+  exit 0
+fi
+
+# Standalone Wave 1 replay. No graph, account, or attestation is involved.
+if [ "$REFLECTION" = 1 ]; then
+  STEM=omega_immortal_wave1_kernel_omia
+  FIX="$ROOT/replication/$STEM"
+  BASE="$ROOT/paper/$STEM"
+  [ "$(hash_file "$FIX/INPUTS.sha256")" = de48dd05684702922774bcbd9371f10eda271edba9213845583c0b9baa3979a2 ] || exit 61
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$ROOT" && sha256sum -c "$FIX/INPUTS.sha256") >"$WORK/inputs"
+  else
+    (cd "$ROOT" && shasum -a 256 -c "$FIX/INPUTS.sha256") >"$WORK/inputs"
+  fi
+  compile_native "$ROOT/src/omsci_$STEM.om" "$WORK/witness"
+  compile_native "$ROOT/src/omsci_${STEM}_publish.om" "$WORK/publisher"
+  printf 'reflection host=%s/%s omc_sha256=%s witness_sha256=%s publisher_sha256=%s\n' \
+    "$OS" "$ARCH" "$(hash_file "$OMC_BIN")" "$(hash_file "$WORK/witness")" "$(hash_file "$WORK/publisher")"
+  "$WORK/witness" </dev/null >"$WORK/gates"
+  cmp "$WORK/gates" "$FIX/witness.log"
+  cat "$WORK/gates"
+  printf DATA | "$WORK/witness" >"$WORK/result"
+  cmp "$WORK/result" "$FIX/result.log"
+  printf TRCE | "$WORK/witness" >"$WORK/trace"
+  cmp "$WORK/trace" "$FIX/chain.jsonl"
+  for request in JOIN DROP; do
+    rc=0
+    printf %s "$request" | "$WORK/witness" >"$WORK/out" || rc=$?
+    [ "$rc" = 76 ] || exit 1
+    grep '^REFUTED ' "$WORK/out"
+  done
+  printf CAPS | "$WORK/witness" >"$WORK/sealed"
+  cmp "$BASE.omp" "$WORK/sealed"
+  [ "$(hash_file "$WORK/sealed")" = ebda5b2e38fe9aeda571982dfb7563b881746546574196ec6670505fe169e4fd ] || exit 61
+  { printf VERI; cat "$WORK/sealed"; } | "$WORK/witness" >"$WORK/verdict"
+  grep -F 'OMSC01_VERIFY: PASS' "$WORK/verdict"
+  cp "$WORK/sealed" "$WORK/bad"
+  printf '\064' | dd of="$WORK/bad" bs=1 seek=64 conv=notrunc 2>/dev/null
+  head -c 671 "$WORK/sealed" >"$WORK/short"
+  { cat "$WORK/sealed"; printf x; } >"$WORK/long"
+  for damage in bad short long; do
+    rc=0
+    { printf VERI; cat "$WORK/$damage"; } | "$WORK/witness" >"$WORK/refusal" || rc=$?
+    [ "$rc" = 61 ] || exit 1
+  done
+  for pair in TEX1:tex ZEN1:zenodo.json CFF1:cff; do
+    { printf '%s' "${pair%:*}"; cat "$WORK/sealed"; } | "$WORK/publisher" >"$WORK/out"
+    reference="$BASE.${pair#*:}"
+    if [ "$pair" = TEX1:tex ] && [ ! -f "$reference" ]; then
+      reference="$ROOT/01-$STEM.tex"
+    fi
+    cmp "$reference" "$WORK/out"
+    for damage in bad short long; do
+      rc=0
+      { printf '%s' "${pair%:*}"; cat "$WORK/$damage"; } | "$WORK/publisher" >"$WORK/refusal" || rc=$?
+      printf '%s_%s rc=%s\n' "${pair%:*}" "$damage" "$rc"
+      [ "$rc" = 61 ] && [ ! -s "$WORK/refusal" ] || exit 1
+    done
+  done
+  printf 'REFLECTION_REPLAY_PASS registry inclusion programs prefix trace translator omp_sha256=%s\n' "$(hash_file "$WORK/sealed")"
   exit 0
 fi
 

@@ -362,6 +362,48 @@ audit_metadata:
     - { name: "neg_ctrl_prime_argmax_drop_false_claim", refuted: true }
 ```
 
+## Paper #601, When one program suffices for a reflected proof
+
+[Published record](https://zenodo.org/records/25172647) · [Public file checks](replication/omega_immortal_wave1_kernel_omia/publication/README.md) · [Inspector receipt](receipts/omega_inspector_omega_immortal_wave1_kernel_omia_checks.md) · [Proof and replay](replication/omega_immortal_wave1_kernel_omia/REPRODUCE.md)
+
+In the original calculus the evaluator is a free field. A single active record for an index suffices. With a fixed evaluator, a finite list of eligible programs covers every reflected conclusion of a derivation. Directedness reduces the list to one program. The two-program induction example refutes that reduction without the hypothesis. These results concern the specified syntax and derivation rules.
+
+The archive contains 58 public theorems, including eight controls, and one private lemma in the main Lean unit. The independent integer check covers eight consequences. Its Evidentia proof has no axioms. The imported Lean proof uses the three standard axioms listed below. Requiring an empty axiom mask rejected the import with exit 73. A one-bit capsule change failed with exit 61 on the three physical hosts and under x86-64 QEMU.
+
+```yaml
+audit_metadata:
+  paper_stem: omega_immortal_wave1_kernel_omia
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/ReflectionSupport.lean
+  lean_verified: true
+  lean_public_theorems: 58
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_unreachable_label, broken_model: "Use any verified record even if its label has no preimage", refuted: true}
+    - {name: neg_ctrl_unverified, broken_model: "Use a record whose verification bit is false", refuted: true}
+    - {name: neg_ctrl_kind, broken_model: "Accept a refusal as a certificate", refuted: true}
+    - {name: neg_ctrl_nonconstant, broken_model: "Restrict a free evaluator at an active index to the predicate x = 0", refuted: true}
+    - {name: neg_ctrl_fixed_interpretation, broken_model: "An active index suffices under a fixed evaluator", refuted: true}
+    - {name: neg_ctrl_drop_direction, broken_model: "Combine two split witnesses without directedness", refuted: true}
+    - {name: neg_ctrl_infinite_extension, broken_model: "Pass every numeral and then infer the variable instance", refuted: true}
+    - {name: neg_ctrl_open_sum, broken_model: "Adding an unrestricted variable preserves a finite bound", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: ebda5b2e38fe9aeda571982dfb7563b881746546574196ec6670505fe169e4fd
+  omh08_x0: "0x9f6fa14a51f7c1d8"
+  root_digest: "0xc8f86ad5dc7a06c5"
+  doi: "10.5281/zenodo.25172647"
+  omp_sha256: "ebda5b2e38fe9aeda571982dfb7563b881746546574196ec6670505fe169e4fd"
+  archive_sha256: "9a2e3158e10e75e59d0d7a4938a87535aab8cc24291c5f73b918520d89771ef3"
+  lean433_import_root: "239a9ca405fcba13c5469456762278a7678a4b5cd7b4d146cb0be4140b8504e6"
+```
+
 - **Paper #31 — *A 45 KiB Zero-ROOT, Zero-CUDA Live CERN Open Data Discovery Engine on 48-SM Blackwell GB10* (`paper/cern_open_discovery.pdf`, `90 KiB`, `0` Overfull `\hbox`):**
   - **Live 5-Stage Discovery Pipeline (`WINDOW_ID=20261130T053506Z-482f0e`, `MICROKERNEL_SASS_PASS`, `payload_bytes=770048`, `sm=48`, `ctas=48`, `bx=160`, `nth=7680`, `NVIDIA_MODS=0`, `DMESG_BASE=1508 -> DMESG_AFTER=1508`, `XID_DELTA=0`, `fault=0x00000000`, `0` GPU↔CPU mismatches):**
     - Stage 1 (`src/omsci_cern_root_reader.om`, `45 KiB`): Native pure-`OM-2` `.root` (`TFile`/`TBasket` + RFC 1951 DEFLATE) & CSV ingestion of `1,609,254` real live CERN events across ATLAS 13 TeV (`4lep`, `GamGam`, `2lep`) + CMS Run 1 (`μ+μ−`, `e+e−`, `W→μν`, `W→eν`) in `1,883 ms` (`854.6k` events/s, zero ROOT C++, zero Python).

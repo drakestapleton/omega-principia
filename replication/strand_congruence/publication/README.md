@@ -20,7 +20,7 @@ The [complete release dry run](dryrun.log) required parent 25170635. It checked 
 
 * For all 31 downloads in one directory, use the `SHA256SUMS.txt` from Zenodo. Its exact bytes are [zenodo.sha256](zenodo.sha256).
 * Inside the ZIP, use the enclosed `SHA256SUMS.txt`. It covers 132 files. With the manifest there are [133 entries](archive-order.txt). See the [archive manifest](archive.sha256), [archive introduction](Archive-README.txt) and [file checks](check.log).
-* In a Principia checkout, run `shasum -a 256 -c replication/strand_congruence/INPUTS.sha256` from the project root. This [path mapping](../INPUTS.sha256) checks the same 132 files, placing the PDF and TeX under `paper/` and the introductory file here.
+* In a Principia checkout, run `shasum -a 256 -c replication/strand_congruence/INPUTS.sha256` from the project root. This [path mapping](../INPUTS.sha256) checks the same 132 files, placing the PDF and TeX under `paper/` and the introductory file here. The [original verifier](Archive-verify_node.sh.txt) preserves the exact release bytes after the shared root script gained another option. For a literal replay in a checkout, copy that file to `verify_node.sh` at the root of a disposable tree before running the command below.
 
 Then run `sh verify_node.sh --strand`. The [reproduction guide](../REPRODUCE.md) distinguishes replaying public evidence from running new inference with the separately held weights. [Mac](retest.log), [Spark CPU](spark-retest.log) and [Pi 5](pi-retest.log) replays exercised the extracted release. The [original live guide check](guide-live.log) tested a measured case. The selection notes and full tables include the unsuccessful transfer test.
 

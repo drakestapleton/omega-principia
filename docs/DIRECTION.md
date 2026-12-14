@@ -1,6 +1,6 @@
 # Omega Principia: Research Direction & Portfolio Control Sheet
 
-**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-14T01:01:39Z` (`docs/library-stats.json`, `docs/library.json`)
+**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-14T01:28:54Z` (`docs/library-stats.json`, `docs/library.json`)
 
 **What this unlocks:** Every verified paper in `omega-principia` feeds **Loop 1** (our zero-hallucination RLVR and SFT training corpus) and **Cortex / Programmable Intelligence**, while keeping paused pure-math pillars frozen for speculative runs and permanently deleting external outreach drafts.
 
@@ -12,12 +12,12 @@ Defaults: `FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`, `workload_kind=lattice-gauge-
 
 | Metric | Verified Count | Plain-English Verification Standard |
 |---|---:|---|
-| **Zenodo records** | **604** | Through **Paper #600**. The seven former gaps are filled. Shared historical numbers 478, 589, 590 and 591 retain their original citations. Each record has a distinct catalog ID and DOI. |
-| **Lean 4 theorems** | **82,832** | Sum of per-paper counts, including controls. Some papers share earlier results. |
-| **Broken-model controls** | **5,659** | Per-paper checks of false variants under the hypotheses in each proof. |
-| **Verification nodes** | **5 listed** | Consult each receipt for actual coverage. Paper #600 replayed on three physical hosts. Its Linux x86-64 component checks ran under QEMU on Spark. |
+| **Zenodo records** | **605** | Through **Paper #601**. The seven former gaps are filled. Shared historical numbers 478, 589, 590 and 591 retain their original citations. Each record has a distinct catalog ID and DOI. |
+| **Lean 4 theorems** | **82,890** | Sum of per-paper counts, including controls. Some papers share earlier results. |
+| **Broken-model controls** | **5,667** | Per-paper checks of false variants under the hypotheses in each proof. |
+| **Verification nodes** | **5 listed** | Consult each receipt for actual coverage. Paper #601 replayed on three physical hosts. Its Linux x86-64 component checks ran under QEMU on Spark. |
 | **Cortex-Supply Math** | **14** | Sealed `ACTIVE_DEPENDENCY` supply capsules (`specs/cortex_supply_math.tsv`, 434 Lean 4 theorems, audited by `src/omsci_cortex_supply_audit.om`) |
-| **Latest entry** | **Paper #600** | [Minimum Repairs for Composed Weight Edits](https://zenodo.org/records/25171756) establishes two exact costs of preserving correct predictions across further edits. |
+| **Latest entry** | **Paper #601** | [When one program suffices for a reflected proof](https://zenodo.org/records/25172647) explains when programs that handle individual inputs can give way to one program for every input. |
 
 ---
 
@@ -36,19 +36,19 @@ Three active pillars drive all current compute and engineering cycles:
 
 | Pillar | Papers | Share | Status | Plain-English Meaning |
 |---|---:|---:|---|---|
-| **Formal Foundations, Proof Theory & General Monograph** | 279 | 46.19% | `ARCHIVE` | Completed textbook bedrock across core math and physics, locked in as static Loop 1 training data. |
-| **Yang-Mills & Lattice Physics** | 169 | 27.98% | `ACTIVE` | 4D `SU(3)` mass-gap bounds, `beta = 6.00` block peeling, and 1-PFLOP GB10 lattice gauge runs (`FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`). |
-| **Combinatorics, Complexity Theory & Graph Colliders** | 57 | 9.44% | `PAUSED` | Circuit lower bounds, fast matrix multiplication, graph cycle colliders, and combinatorial design records (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
+| **Formal Foundations, Proof Theory & General Monograph** | 279 | 46.12% | `ARCHIVE` | Completed textbook bedrock across core math and physics, locked in as static Loop 1 training data. |
+| **Yang-Mills & Lattice Physics** | 169 | 27.93% | `ACTIVE` | 4D `SU(3)` mass-gap bounds, `beta = 6.00` block peeling, and 1-PFLOP GB10 lattice gauge runs (`FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`). |
+| **Combinatorics, Complexity Theory & Graph Colliders** | 57 | 9.42% | `PAUSED` | Circuit lower bounds, fast matrix multiplication, graph cycle colliders, and combinatorial design records (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
 | **Number Theory, BSD & Millennium Mathematics** | 24 | 3.97% | `PAUSED` | Elliptic-curve BSD colliders, prime-gap sieves, Riemann-Jensen checks, and Navier-Stokes shell bounds. |
 | **Quantum Sorting, Holographic Cones & Timeless Physics** | 22 | 3.64% | `PAUSED` | Super-Shannon quantum poset sorting, holographic entropy cone facets, and timeless constraint decoding (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
-| **Bare-Silicon Pure-Omega Systems & Drivers** | 27 | 4.47% | `ACTIVE` | Zero-C, zero-CUDA GPU kernels across Blackwell, Hopper, and CDNA3, `OMDRV01` proof-carrying OS drivers, superoptimization, `Bazinga` sync (`OMZG01`), ARMv9.2/WAF/TLS/STARK silicon layers (#27, #28, #31, #32, #33, #348), and Accelerated Cure GB10 (#589). |
-| **Cryptography, FHE, ZK-STARK & Information Security** | 14 | 2.32% | `ARCHIVE` | Audit-compliant 128-bit HES v1.1 RLWE/BFV (`N=4096`, `log2(Q)=107.99<=109`, `Depth=2`) and Goldilocks `F_{p^8}` FRI ZK-STARK engines (`extension_degree=8`, `conjectured_soundness_bits=204`, `proven_johnson_bits=102`). |
-| **Closed-Loop AI & Self-Play / RLVR** | 12 | 1.99% | `ACTIVE` | Local Spark GB10 & SM120 `sft_v2`/RLVR+Arboris training, closed-form projection edits (#588), zero-update identities (#598), stable retention under composition (#600), dual-language `turing-verify v3` (#350), 4-rung epistemic flywheel execution (#584), and leak-free compiler holdouts. |
-| **Total verified portfolio** | **604** | **100.00%** | **3 Active** | **208 papers in active pillars (34.44%), 103 paused (17.05%), 293 archived (48.51%).** |
+| **Bare-Silicon Pure-Omega Systems & Drivers** | 27 | 4.46% | `ACTIVE` | Zero-C, zero-CUDA GPU kernels across Blackwell, Hopper, and CDNA3, `OMDRV01` proof-carrying OS drivers, superoptimization, `Bazinga` sync (`OMZG01`), ARMv9.2/WAF/TLS/STARK silicon layers (#27, #28, #31, #32, #33, #348), and Accelerated Cure GB10 (#589). |
+| **Cryptography, FHE, ZK-STARK & Information Security** | 14 | 2.31% | `ARCHIVE` | Audit-compliant 128-bit HES v1.1 RLWE/BFV (`N=4096`, `log2(Q)=107.99<=109`, `Depth=2`) and Goldilocks `F_{p^8}` FRI ZK-STARK engines (`extension_degree=8`, `conjectured_soundness_bits=204`, `proven_johnson_bits=102`). |
+| **Closed-Loop AI & Self-Play / RLVR** | 13 | 2.15% | `ACTIVE` | Local Spark GB10 & SM120 `sft_v2`/RLVR+Arboris training, closed-form projection edits (#588), zero-update identities (#598), stable retention under composition (#600), proof by reflection (#601), dual-language `turing-verify v3` (#350), 4-rung epistemic flywheel execution (#584), and leak-free compiler holdouts. |
+| **Total verified portfolio** | **605** | **100.00%** | **3 Active** | **209 papers in active pillars (34.55%), 103 paused (17.02%), 293 archived (48.43%).** |
 
 ---
 
-## 4. Recent Momentum (Papers #570-#600 & Filled Slots #27-#350)
+## 4. Recent Momentum (Papers #570-#601 & Filled Slots #27-#350)
 
 The 7 previously open numbering slots were sealed on 2026-12-12 (`#27` [`10.5281/zenodo.25130592`](https://doi.org/10.5281/zenodo.25130592), `#28` [`10.5281/zenodo.25130665`](https://doi.org/10.5281/zenodo.25130665), `#31` [`10.5281/zenodo.25130879`](https://doi.org/10.5281/zenodo.25130879), `#32` [`10.5281/zenodo.25130976`](https://doi.org/10.5281/zenodo.25130976), `#33` [`10.5281/zenodo.25131062`](https://doi.org/10.5281/zenodo.25131062), `#348` [`10.5281/zenodo.25131287`](https://doi.org/10.5281/zenodo.25131287), `#350` [`10.5281/zenodo.25131425`](https://doi.org/10.5281/zenodo.25131425)), followed by Papers `#589-#591`:
 
@@ -80,6 +80,7 @@ The 7 previously open numbering slots were sealed on 2026-12-12 (`#27` [`10.5281
 | **#598** | Closed-Loop AI | A zero update preserves the Conductor baseline under explicit hypotheses. | [10.5281/zenodo.25143022](https://zenodo.org/records/25143022) |
 | **#599** | Bare-Silicon | The OM4D02 reader produces a shortest obstruction and three valid single omissions in a synthetic graph. | [10.5281/zenodo.25169460](https://zenodo.org/records/25169460) |
 | **#600** | Closed-Loop AI | One inclusion requires four corrections. Keeping all 705 stable rules requires sixteen. A conditional weight edit achieved that minimum on the development table and gained no correct predictions on a second text. | [10.5281/zenodo.25171756](https://zenodo.org/records/25171756) |
+| **#601** | Closed-Loop AI | A derivation supplies a finite list of programs. Directedness lets one eligible program cover every assignment. Without it two may be necessary, even with induction. | [10.5281/zenodo.25172647](https://zenodo.org/records/25172647) |
 
 ---
 

@@ -11,6 +11,7 @@ STRAND=0
 MIND=0
 REFLECTION=0
 ARTISAN=0
+REPLAYING=0
 BATCHED=0
 SORTING=0
 YANG_ONLY=0
@@ -19,14 +20,19 @@ for arg in "$@"; do
     --attest) ATTEST=1 ;;
     --om4d02) MIND=1 ;;
     --strand) STRAND=1 ;;
+    --replay-requests) REPLAYING=1 ;;
     --batch-schedules) BATCHED=1 ;;
     --sort-intervals) SORTING=1 ;;
     --artisan-probes) ARTISAN=1 ;;
     --reflection) REFLECTION=1 ;;
     --yang-series) YANG_ONLY=1 ;;
-    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --batch-schedules | --sort-intervals | --yang-series]" >&2; exit 2 ;;
+    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --replay-requests | --batch-schedules | --sort-intervals | --yang-series]" >&2; exit 2 ;;
   esac
 done
+if [ "$REPLAYING" = 1 ] && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh --replay-requests" >&2
+  exit 2
+fi
 if [ "$BATCHED" = 1 ] && [ "$#" -ne 1 ]; then
   echo "usage: sh verify_node.sh --batch-schedules" >&2
   exit 2
@@ -343,6 +349,73 @@ verify_sort_outputs() {
   printf 'programs=14 plans=20 malformed=10\n'
 }
 
+verify_request_outputs() {
+  data="$FIX/data"
+  compile_native "$FIX/software/project.om" "$WORK/project"
+  gzip -dc "$data/requests.trace.gz" >"$WORK/requests"
+  gzip -dc "$data/choices.log.gz" >"$WORK/choices"
+  for request in SOLV MASK TABL FULL; do
+    { printf %s "$request"; cat "$WORK/requests"; } | "$WORK/witness" >"$WORK/$request"
+  done
+  cmp "$WORK/SOLV" "$data/order.log"
+  cmp "$WORK/MASK" "$WORK/choices"
+  gzip -dc "$data/dense.log.gz" | cmp - "$WORK/FULL"
+  cmp "$WORK/TABL" "$data/blocks.lean.in"
+  sed -n '/^def table : List Block := /,/^  ]$/p' "$ROOT/proofs/ReplayRequests.lean" | cmp - "$WORK/TABL"
+  gzip -dc "$data/all.omev2.gz" >"$WORK/all"
+  gzip -dc "$data/set.omev2.gz" >"$WORK/set"
+  for trace in set target; do
+    slab="$WORK/set"
+    if [ "$trace" = target ]; then slab="$WORK/all"; fi
+    cat "$WORK/all" "$slab" | "$WORK/project" >"$WORK/$trace.trace"
+    cmp "$WORK/$trace.trace" "$data/$trace.trace"
+  done
+  { printf 'CERT822\n'; cat "$WORK/requests" "$WORK/set.trace" "$WORK/target.trace"; } | "$WORK/witness" >"$WORK/ranks"
+  cmp "$WORK/ranks" "$data/certificate.log"
+  grep '^EXCLUSIVE_RANK 0 ' "$WORK/ranks" | cut -d' ' -f3 | cmp - "$FIX/yang/plain.ids"
+  grep '^EXCLUSIVE_RANK 1 ' "$WORK/ranks" | cut -d' ' -f3 | cmp - "$FIX/yang/selected.ids"
+  grep -E '^(MINIMUM|RANK_CHECK_PASS)' "$WORK/ranks"
+  for plan in plain selected; do
+    sed -n "$(sed 's/$/p/' "$FIX/yang/$plan.ids")" "$FIX/yang/roots.txt" | cmp - "$FIX/yang/$plan.txt"
+  done
+  for list in singles atoms; do
+    cut -b1-64 "$FIX/receipts/$list.sha256" >"$WORK/a"
+    cut -b1-64 "$FIX/receipts/$list.verified" | cmp - "$WORK/a"
+  done
+  gzip -dc "$FIX/receipts/ingestions-numbered.log.gz" >"$WORK/ingested"
+  gzip -dc "$FIX/receipts/ingestions-spark.log.gz" | cmp - "$WORK/ingested"
+  # On a case-insensitive volume three request pairs shared filenames.
+  gzip -dc "$FIX/controls/case/colliding.trace.gz" >"$WORK/aliased"
+  { printf SOLV; cat "$WORK/aliased"; } | "$WORK/witness" >"$WORK/summary"
+  cmp "$WORK/summary" "$FIX/controls/case/collision-result.log"
+  grep -E '^(MASKS|ORDERED|FREE|CUTS) ' "$WORK/SOLV" >"$WORK/old"
+  grep -E '^(MASKS|ORDERED|FREE|CUTS) ' "$WORK/summary" | cmp - "$WORK/old"
+  rc=0
+  { printf MASK; cat "$WORK/aliased"; } | "$WORK/witness" >"$WORK/gap" || rc=$?
+  [ "$rc" = 76 ] || exit 1
+  cmp "$WORK/gap" "$FIX/controls/case/collision-choice.log"
+  echo "aliased_names rc=$rc"
+  printf 'DIFF822\n' >"$WORK/diff"
+  cat "$WORK/requests" >>"$WORK/diff"
+  sed -n '1,2p' "$FIX/receipts/apple-files.sha256" | cut -b1-64 >>"$WORK/diff"
+  gzip -dc "$data/omit.log.gz" "$data/branches.log.gz" >"$WORK/observations"
+  sed -nE 's@^([0-9a-f]{64})  (omit|branches)/one[.](ndjson|omev2)$@\1@p' "$WORK/observations" >>"$WORK/diff"
+  gzip -dc "$data/omissions.trace.gz" "$data/variants.trace.gz" >>"$WORK/diff"
+  "$WORK/witness" <"$WORK/diff" >"$WORK/actual"
+  cmp "$WORK/actual" "$data/comparison.log"
+  tail -3 "$WORK/actual"
+  printf 'DENS822\n' >"$WORK/extra"
+  cat "$WORK/requests" >>"$WORK/extra"
+  sed -n '1,2p' "$FIX/receipts/apple-files.sha256" | cut -b1-64 >>"$WORK/extra"
+  gzip -dc "$data/dense-exports.log.gz" >"$WORK/observations"
+  sed -nE 's@^([0-9a-f]{64})  dense/one[.](ndjson|omev2)$@\1@p' "$WORK/observations" >>"$WORK/extra"
+  gzip -dc "$data/dense.trace.gz" >>"$WORK/extra"
+  "$WORK/witness" <"$WORK/extra" >"$WORK/actual-full"
+  cmp "$WORK/actual-full" "$data/comparison-full.log"
+  grep '^COMPARED 1 ' "$WORK/actual-full"
+  echo "DENSE_BRANCHES_PASS"
+}
+
 verify_batch_outputs() {
   while IFS= read -r plan; do
     printf 'PLAN%s' "$plan" | "$WORK/witness" || exit 1
@@ -359,8 +432,17 @@ verify_batch_outputs() {
 }
 
 # Local paper verification. No account, graph or attestation is involved.
-if [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
-  if [ "$BATCHED" = 1 ]; then
+if [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
+  if [ "$REPLAYING" = 1 ]; then
+    STEM=replay_requests
+    MANIFEST=a396c0a6a21e037edcb705ac68563089afe040aaf7c40921ac9eef3f3fc3767d
+    CAPSULE=31255bd84d40d4ee00b23dcc61911d35f21c7d9220195bb73a3fbcc1780fc163
+    MODE=requests
+    CONTROLS="SETS DROP"
+    PREFIX=REQUEST_REFUTED
+    DAMAGE='\0347'
+    SUMMARY="REQUEST_REPLAY_PASS words minima rules exports trace translator"
+  elif [ "$BATCHED" = 1 ]; then
     STEM=weighted_batch_schedules
     MANIFEST=91456eec0b30a5d62464deed13f62f4270a1abb5477d528cc69d46a7bfeafadc
     CAPSULE=bda587578259018e3d0e1046e378553726db7509a38f8ea557893f481278b2c4
@@ -407,6 +489,7 @@ if [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORT
   fi
   compile_native "$ROOT/src/omsci_$STEM.om" "$WORK/witness"
   compile_native "$ROOT/src/omsci_${STEM}_publish.om" "$WORK/publisher"
+  if [ "$REPLAYING" = 1 ]; then verify_request_outputs; fi
   if [ "$BATCHED" = 1 ]; then verify_batch_outputs; fi
   if [ "$SORTING" = 1 ]; then verify_sort_outputs; fi
   if [ "$ARTISAN" = 1 ]; then verify_artisan_outputs; fi

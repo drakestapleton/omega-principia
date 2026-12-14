@@ -1779,3 +1779,51 @@ audit_metadata:
   archive_sha256: "180c4dfbead51fdc594be05c7403b4ae8fcab431d62b1645fbd145b14ebfb95b"
   lean433_import_root: "1bdec3ad77e37ca5e36f47ae808f77a2407874b89fac597545e2eda3dc9a7e5e"
 ```
+
+## Paper #605, Which requests reproduce a proof export?
+
+[Published record](https://zenodo.org/records/25177653) · [Public file checks](replication/replay_requests/publication/README.md) · [Inspector](receipts/omega_inspector_replay_requests_checks.md) · [Replay](replication/replay_requests/REPRODUCE.md) · [Formal proof](proofs/ReplayRequests.lean)
+
+I reduced the first-occurrence problem to an interval cover. For 822 requests from 29 public Lean modules I found a unique shortest list of 405 that recovers the order. All 822 single removals and both sets of 256 linked choices agreed with the predicted declaration sequences. The two digest comparisons agreed with the identity prediction in every trial. These byte checks are experimental.
+
+The solver ran on Mac, Spark, Pi 5 and Linux x86-64 under QEMU. Lean checked 118 public theorems including thirteen controls. The newer Evidentia kernel accepts the 4.33.1 import with standard axioms enabled and rejects the 4.36.0 definition of `Nat.div`. A separate native proof checks the counting formula from the five links with no imported axioms. Zinga verified that proof and the capsule offline.
+
+```yaml
+audit_metadata:
+  paper_stem: replay_requests
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/ReplayRequests.lean
+  lean_verified: true
+  lean_public_theorems: 118
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_order, broken_model: "Three requests in the given order reach the fourth rank", refuted: true}
+    - {name: neg_ctrl_free_one, broken_model: "One request suffices in free order", refuted: true}
+    - {name: neg_ctrl_set, broken_model: "The word (2,1) can introduce both ranks in order", refuted: true}
+    - {name: neg_ctrl_gap, broken_model: "A missing rank leaves threshold zero for (1,3)", refuted: true}
+    - {name: neg_ctrl_duplicate, broken_model: "A repeated rank requires no distinctness condition", refuted: true}
+    - {name: neg_ctrl_too_early, broken_model: "A request starting at two can advance a prefix of one", refuted: true}
+    - {name: neg_ctrl_optional, broken_model: "Keep 195 without 194", refuted: true}
+    - {name: neg_ctrl_independent, broken_model: "All eight flags can be chosen independently", refuted: true}
+    - {name: neg_ctrl_transitive, broken_model: "Keep 740 and 742 without 739", refuted: true}
+    - {name: neg_ctrl_intersection, broken_model: "Intersection always preserves a good prefix", refuted: true}
+    - {name: neg_ctrl_insert, broken_model: "An arbitrary insertion always preserves a good prefix", refuted: true}
+    - {name: neg_ctrl_delete, broken_model: "An arbitrary deletion always preserves a good prefix", refuted: true}
+    - {name: neg_ctrl_shorter, broken_model: "At most 404 requests regenerate the complete ordered trace", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: 31255bd84d40d4ee00b23dcc61911d35f21c7d9220195bb73a3fbcc1780fc163
+  omh08_x0: "0x97e56e98ee0ef5f7"
+  root_digest: "0x8d036980ba750d84"
+  doi: "10.5281/zenodo.25177653"
+  omp_sha256: "31255bd84d40d4ee00b23dcc61911d35f21c7d9220195bb73a3fbcc1780fc163"
+  archive_sha256: "cc47266b5594d205ab959c20c201c76ca79ddbb45178f65a9fce913a7092ebb5"
+  lean433_import_root: "140645849a86dee1276d3b321779ab9435c4364a9d0a6767510794af3bacd3bf"
+  native_count_root: "a91f832ebff72bee49d344883f480f60a799d410b55641ea963056e459e1baa9"
+```

@@ -12,7 +12,7 @@
 
 ## 1. Published research portfolio
 
-> Browse [608 sealed papers](docs/index.html) through paper [#604 on weighted batches](#four-schedules-suffice-for-a-weighted-batch-interval) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
+> Browse [609 sealed papers](docs/index.html) through paper [#605 on reproducing a proof export](#which-requests-reproduce-a-proof-export) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -813,3 +813,17 @@ sh run_collider.sh --batch-schedules '1100/1111/0011@24'
 ```
 
 Each column is a specialist. A positive digit is its load price and a zero means absence. The second command replaces the third batch. The last asks the first batch to start with specialist 2 and the last to end with 4. The returned order keeps 1 and then 3 loaded. Run `sh verify_node.sh --batch-schedules` for the [full checks](replication/weighted_batch_schedules/publication/README.md).
+
+## Which requests reproduce a proof export?
+
+[Read Paper #605](paper/replay_requests.pdf) · [Zenodo 10.5281/zenodo.25177653](https://zenodo.org/records/25177653) · [Lean proofs](proofs/ReplayRequests.lean) · [Replay and agent prompt](replication/replay_requests/REPRODUCE.md)
+
+I asked a proof exporter to reproduce a file that took 822 requests to generate. Just 284 requests give the same 4,814 declaration names, but one name arrives too early. The file passes the proof checker with a different root. A unique list of 405 requests recovers the original order. On two machines that list reproduced both files byte for byte.
+
+```sh
+sh run_collider.sh --replay-requests
+sh run_collider.sh --replay-requests --choices
+printf '4\n1 1\n1 2\n1 3\n1 4\n3 1 2 3\n' | sh run_collider.sh --replay-requests -
+```
+
+The last example takes four requests in the given order. Moving the last request to the front cuts that to two. For the real export, preserving the order of declarations takes at least 405 requests even when I can reorder the requests themselves. Five prerequisites determine which other requests I can put back. Run `sh verify_node.sh --replay-requests` for the [full checks](replication/replay_requests/publication/README.md).

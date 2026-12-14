@@ -121,6 +121,7 @@ cmd_suite() {
         omega_strand_congruence:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --strand) ;;
         omega_immortal_wave1_kernel_omia:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --reflection) ;;
         weighted_batch_schedules:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --batch-schedules) ;;
+        replay_requests:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --replay-requests) ;;
         sorting_interval_counts:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --sort-intervals) ;;
         artisan_symbolic_probes:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --artisan-probes) ;;
         *) (cd "$ROOT" && sh "$gate_script") ;;

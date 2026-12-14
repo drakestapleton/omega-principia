@@ -8,6 +8,7 @@
 # Usage:
 #   sh run_collider.sh                        # run full 3-problem sweep + all 3 negative controls
 #   sh run_collider.sh --shard <p> <s> <n>    # run shard s of n for problem p (1..3)
+#   sh run_collider.sh --replay-requests [--choices] [trace|-]  # default to the 822-request export
 #   sh run_collider.sh --batch-schedules 'rows[@xy][+dd=row]'  # select and edit a weighted schedule
 #   sh run_collider.sh --sort-intervals <counts> [erasures [pairs]]  # test a plan or construct one
 #   sh run_collider.sh --artisan-probes <postfix> [postfix]  # compare to ABS or the second tree
@@ -21,6 +22,25 @@ SU2_CMD=""
 DO_ATTEST=0
 DO_SUBMIT=0
 SEED_ID=0
+REPLAY=""
+REPLAY_INPUT=""
+if [ "${1:-}" = "--replay-requests" ]; then
+  REPLAY=SOLV
+  shift
+  if [ "${1:-}" = "--choices" ]; then REPLAY=MASK; shift; fi
+  if [ "$#" -gt 1 ] || { [ "$#" = 1 ] && [ "${1#--}" != "$1" ]; }; then
+    echo "usage: sh run_collider.sh --replay-requests [--choices] [trace|-]" >&2
+    exit 2
+  fi
+  if [ "$#" = 1 ]; then
+    REPLAY_INPUT="$1"
+    if [ "$1" != "-" ] && { [ ! -f "$1" ] || [ ! -r "$1" ]; }; then
+      echo "unreadable request trace" >&2
+      exit 66
+    fi
+    shift
+  fi
+fi
 BATCHED=0
 if [ "${1:-}" = "--batch-schedules" ]; then
   if [ "$#" -ne 2 ]; then
@@ -94,7 +114,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     *)
-      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest] | --om4d02 <slab> | --om4d02-control | --artisan-probes <postfix> [postfix] | --batch-schedules <plan> | --sort-intervals <counts> [erasures [pairs]]" >&2
+      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest] | --om4d02 <slab> | --om4d02-control | --artisan-probes <postfix> [postfix] | --replay-requests [--choices] [trace|-] | --batch-schedules <plan> | --sort-intervals <counts> [erasures [pairs]]" >&2
       exit 2
       ;;
   esac
@@ -196,6 +216,18 @@ compile_om() {
     chmod +x "$out"
   fi
 }
+
+if [ -n "$REPLAY" ]; then
+  compile_om "$ROOT/src/omsci_replay_requests.om" "$WORK/requests"
+  printf %s "$REPLAY" >"$WORK/in"
+  case "${REPLAY_INPUT-}" in
+    "") gzip -dc "$ROOT/replication/replay_requests/data/requests.trace.gz" >>"$WORK/in" ;;
+    -) cat >>"$WORK/in" ;;
+    *) cat <"$REPLAY_INPUT" >>"$WORK/in" ;;
+  esac
+  "$WORK/requests" <"$WORK/in"
+  exit 0
+fi
 
 if [ "$BATCHED" = 1 ]; then
   compile_om "$ROOT/src/omsci_weighted_batch_schedules.om" "$WORK/batches"

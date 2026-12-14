@@ -1553,3 +1553,53 @@ audit_metadata:
     - {name: neg_ctrl_nonzero_4cycle_interference_refutes_labeling, refuted: true}
     - {name: neg_ctrl_crc32c_single_bit_flip_detected, refuted: true}
 ```
+
+## Paper #600 — Minimum Repairs for Composed Weight Edits
+
+M. Drake Stapleton, 14 December 2026. [Preprint v1.0.1](https://zenodo.org/records/25171756) · [DOI 10.5281/zenodo.25171756](https://doi.org/10.5281/zenodo.25171756) · [Article](paper/omega_strand_congruence.pdf) · [How to reproduce it](replication/strand_congruence/REPRODUCE.md)
+
+I revised the layout to follow Papers #589 through #591. The [first edition](https://zenodo.org/records/25170635) and the revision share the same observations, proofs and capsule. The [layout test](receipts/strand_congruence/format.log) rejected the first edition and accepted all six revised pages.
+
+The [Collider log](receipts/strand_congruence/collider.log) records 9/9 gates for `DISC-20261214-002` at `eadc0dd3b28b0b68b9419da1bbabf7746556a220`. Its last gate is a dry run. I then deposited the Collider PDF with the full replication package. The [public download check](replication/strand_congruence/publication/verification.log) matched 31 files, all 133 ZIP entries and the default PDF preview. [Replay from the downloaded ZIP](replication/strand_congruence/publication/download-replay.log) ended in `STRAND_CONGRUENCE_NODE_PASS`.
+
+| Measured on the 128-mask development table | Corrected mask-position pairs | Lost correct pairs | Original stable rules retained | Newly stable |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 0 | 0 | 705/705 | 0 |
+| Group 488 at one eighth | 4 | 0 | 636/705 | 31 |
+| Group 683 at 64 times the original scale when 103 and 108 are on | 16 | 0 | 705/705 | 188 |
+
+All corrections concern the same position, 451. The two changes to strand 105 are alternatives. On the proof text the first changed no winners. The second made sixteen wrong-to-wrong changes. The conditional variant raised mean log loss on every affected block of both texts. I used the second text during development. The sealed panel remains outside this experiment.
+
+* [Lean 4](proofs/OmegaStrandCongruence.lean) checks the two minima for the stated table, response bounds and control statements. The [axiom report](receipts/strand_congruence/lean-standalone.log) covers 83 public theorems including ten controls. The [broken cases](receipts/strand_congruence/countermodels.log) failed as intended. The [native Evidentia extension](receipts/strand_congruence/repair-evidentia.log) passed with no axioms and a required root. It covers structural laws. Empirical winner and loss claims rest on the measured rows.
+* The frozen CPU Helix CK03 produced 1,088 of 2,048 mask and block rows directly. The remaining 960 reuse identical active inputs. The [score record](receipts/strand_congruence/scores.tsv) and [rule history](receipts/strand_congruence/rules.tsv) distinguish these measurements from the finite proofs. Physical replays ran on the Mac, Spark CPU and Pi 5. Linux x86-64 component checks used QEMU on Spark.
+* The [publication evidence](replication/strand_congruence/publication/README.md) records the two checksum scopes. The 672-byte OMSC01 capsule has SHA-256 `e13ca90e019f5bb12e66b6332448f8da097c469d063ae5368163e57ba9409862`, x0 `0x2f678da839a67a98` and root `0x8adc0905d0ad5e48`.
+
+```yaml
+audit_metadata:
+  paper_stem: omega_strand_congruence
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/OmegaStrandCongruence.lean
+  lean_verified: true
+  lean_public_theorems: 83
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_present_only, broken_model: "Equal winners identify the response", refuted: true}
+    - {name: neg_ctrl_three_bits, broken_model: "Three extra bits suffice", refuted: true}
+    - {name: neg_ctrl_six_probes, broken_model: "Six fixed tests suffice", refuted: true}
+    - {name: neg_ctrl_shallow, broken_model: "Three adaptive tests suffice", refuted: true}
+    - {name: neg_ctrl_pairs, broken_model: "Pairwise probes separate every class", refuted: true}
+    - {name: neg_ctrl_correctness, broken_model: "Correctness identifies all winners", refuted: true}
+    - {name: neg_ctrl_parent_only, broken_model: "A present gain survives every continuation", refuted: true}
+    - {name: neg_ctrl_equal_partition, broken_model: "The eighth preserves the partition", refuted: true}
+    - {name: neg_ctrl_fifteen, broken_model: "Fifteen changes preserve every required rule", refuted: true}
+    - {name: neg_ctrl_unconditional, broken_model: "The same always-on increment separates the required contrasts", refuted: true}
+  doi: "10.5281/zenodo.25171756"
+  omp_sha256: "e13ca90e019f5bb12e66b6332448f8da097c469d063ae5368163e57ba9409862"
+  archive_sha256: "9bd7cf3274807064f8c0ec380d59eca2a24dd9ce3e7cf3057b11d712f6d3e7aa"
+  evidentia_root: "94ebe91f5cf2fe8dda8803ebc12a347422abfca5d24409607c58dd562a4bda85"
+```

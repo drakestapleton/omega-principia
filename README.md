@@ -12,7 +12,7 @@
 
 ## 1. Published research portfolio
 
-> Browse [603 sealed papers](docs/index.html) through paper [#599 on OM4D02](#shortest-nonzero-walks-and-single-edge-omissions-in-om4d02) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
+> Browse [604 sealed papers](docs/index.html) through paper [#600 on composed weight edits](#minimum-repairs-for-composed-weight-edits) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -746,3 +746,15 @@ A ten-vertex graph passes every shorter walk test and still has no simultaneous 
 sh verify_node.sh --om4d02
 sh run_collider.sh --om4d02 replication/om4d02_obstructions/ring.om4d2
 ```
+
+## Minimum Repairs for Composed Weight Edits
+
+[Read Paper #600](paper/omega_strand_congruence.pdf) · [Zenodo preprint](https://doi.org/10.5281/zenodo.25171756) · [Download the replication archive](https://zenodo.org/records/25171756/files/02-Strand-Congruence-Replication.zip) · [Replay guide](replication/strand_congruence/REPRODUCE.md) · [Lean proof](proofs/OmegaStrandCongruence.lean)
+
+I gave two configurations of a frozen Helix model the same 512 predictions to make. They agreed on every winner. I then enabled strand 105 in both. One gained a correct prediction. The other lost one.
+
+I call an inclusion stable when it preserves every correct prediction after **any common set of additional switches**. In this seven-switch experiment, repairing one failed inclusion took at least four wrong-to-right corrections. Keeping all 705 previously stable inclusions as well required sixteen. A conditional scale change attained that minimum. All sixteen corrections were at position 451 under different configurations. The same change increased mean log loss on every affected block in both texts and gained no correct answers on the second text.
+
+For a working language such as Neuralese, this raises a precise question. What would an agent have to remember to predict how a configuration will respond? Six visible answer patterns concealed 34 different responses to future enables. Given the visible pattern and a shared table, exactly four extra bits suffice in the worst case. This bound describes this experiment.
+
+Run `sh verify_node.sh --strand` to replay the public evidence. Follow the [rule history](receipts/strand_congruence/rules.tsv) from `4 → 20` to its failing continuation `68 → 84`. The [publication record](replication/strand_congruence/publication/README.md) connects the calculations to the deposited files.

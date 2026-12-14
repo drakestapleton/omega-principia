@@ -1,6 +1,8 @@
 # Minimum Repairs for Composed Weight Edits
 
-M. Drake Stapleton, AIEN. Version 1.0.0, 14 December 2026 UTC.
+M. Drake Stapleton, AIEN. Version 1.0.1, 14 December 2026 UTC.
+
+This edition restores the standard two-column article layout used for Papers #589 through #591. It adds the ten OMSC01 frame values to the printed article. The [first edition](https://zenodo.org/records/25170635) and this edition have identical inputs, measurements, rule tables, proofs and capsule. I reran the publisher and replay checks for the revised typesetting.
 
 ## Start with a particular failure
 

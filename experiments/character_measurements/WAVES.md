@@ -2,6 +2,8 @@
 
 **Can we tell which integers are powers of a single prime by using the heights of zeros of the zeta function?** In a bounded experiment we got every decision right from 2 through 2,048. Keeping the calculation fixed gave the first false alarm at 2,541. A pair of examples at 4,092 and 4,096 proves that changing just the final threshold cannot fix every error.
 
+[Continue to the second experiment](resolution/README.md) to see what happens when we change the measurement itself. The original observations and counterexamples below are the starting point for that test.
+
 ## A staircase with an answer key
 
 Look at 8, 9 and 10. Eight is made entirely of twos, nine entirely of threes, and ten mixes twos and fives. Assign 8 the weight $\log 2$, assign 9 the weight $\log 3$, and give 10 zero weight. The logarithm is the natural logarithm throughout. A prime itself counts, with exponent one. This assignment is called the **von Mangoldt function**.

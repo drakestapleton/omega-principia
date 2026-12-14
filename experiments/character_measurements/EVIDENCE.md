@@ -13,6 +13,7 @@ The active workflow uses Omega for calculations and for proof checking. See [the
 | Byte identity | [Replay digests](evidence/replay.sha256) | All 53 generated output files from the Linux run matched the Mac outputs. These character and observation paths are populated by `make check`. |
 | Static inspection | [Three reports](evidence/Inspector.txt) | All three verdicts CLEAN. Heuristic counters remain visible. |
 | Zeta search and reconstruction | [Mac](evidence/MacWaves.txt) and [Linux](evidence/LinuxWaves.txt) | The third program reproduced the search, finite reconstruction and controls on each target. |
+| Longer search and neighbor correction | [Protocols, logs and proof terms](resolution/REPLAY.md) | The first 32,768 heights agree with Platt at nine places. On 5,120 new integers the corrected method retained all 546 positives with 411 false alarms. |
 | External heights | [Mac](evidence/MacExternal.txt) and [Linux](evidence/LinuxExternal.txt) | All first 16,384 selected heights agree with the LMFDB data rounded to nine decimal places. [Data provenance and differences](WAVES.md#finding-heights-offline). |
 | Thermal sweep | [Search and controls](sm121/thermal/README.md) | Both platforms reproduced the 288 readings, 12 choices and late comparison. |
 | OM-3 and OM-4 | [Apple](om34/evidence/Apple.txt) and [Linux](om34/evidence/Linux.txt) | Native proof, signed channels, all 42 public packets, two evidence tiers and their negative controls. The Linux log includes the original profile programs. |

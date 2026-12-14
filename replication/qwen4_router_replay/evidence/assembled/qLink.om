@@ -1,0 +1,865 @@
+om2
+note Qwen4 layer-zero trace verifier. No model build, network, or allocation beyond fixed arrays.
+global buf uchar 16777216
+global arg uchar 4096
+global digest uchar 32
+text hex0 "0123456789abcdef"
+text qw_pin "4fa8899fc8a5f5ed89d66d39182a147403c2622df44631dad27c5b111ba9df95"
+text qw_path "model.language_model.layers.0.mlp.experts."
+text qw_gs "gate_proj.weight_scale_inv\tF32\t4x16\t"
+text qw_us "up_proj.weight_scale_inv\tF32\t4x16\t"
+text qw_ds "down_proj.weight_scale_inv\tF32\t16x4\t"
+text qw_g "gate_proj.weight\tF8_E4M3\t512x2048\t"
+text qw_u "up_proj.weight\tF8_E4M3\t512x2048\t"
+text qw_d "down_proj.weight\tF8_E4M3\t2048x512\t"
+text qw_lm "lm_head.weight\tBF16\t248320x2048\t"
+text qw_emb "model.language_model.embed_tokens.weight\tBF16\t248320x2048\t"
+text qw_route "model.language_model.layers.0.mlp.gate.weight\tBF16\t256x2048\t"
+global qw_names ulong 64
+global qw_hashes ulong 192
+global qw_skin long 32
+global qw_j f64 8192
+global qw_label ulong 256
+global qw_pick ulong 32
+global qw_delta long 32
+global qw_w long 256
+global qw_edge long 1024
+global qw_all long 128
+global qw_hits ulong 256
+global qw_first ulong 256
+global qw_rank ulong 8192
+global qw_pair long 576
+global qw_stats ulong 64
+global qw_pos long 1024
+global qw_args ulong 24
+const qw_scale ulong 1000000000
+text qw_t "T\t"
+text qw_m "M\t"
+text qw_sr "J\t"
+text qw_c "C\t"
+text qw_e "E\t"
+text qw_rm "D\t"
+text qw_r "R\t"
+note Source IDs verified against the 32 exact byte records in q4/panel.tsv.
+global qid ulong 33
+global qarg uchar 16
+note Held word-pair retrieval. stdin = ids, signs, routes. fd3 is raw, fd4 is shard 32.
+global qr64_ids ulong 64
+global qr64_scores f64 409600
+global qr64_center f64 409600
+global qr64_sel ulong 512
+global qr64_raw uchar 18440
+global qr64_list ulong 64
+global qr64_inter ulong 4096
+global qr64_stats ulong 256
+global qr64_count ulong 256
+global qr64_res f64 4000
+global qr64_stats2 ulong 120
+text qr64_s "#S\tslot\ttoken\ttested\tfirst\tset\tboth\teither\treplayed\n"
+text qr64_f "#F\texpert\tcolumn\tsign_byte\tchanged_inputs\tfirst_mask\tset_mask\n"
+text qr64_route "slot\ttoken\tinput_byte\toutput_byte\trank\texpert\trouter_byte\tscore_f64_bits\tmass_ppb\tninth\tmargin_f64_bits\tevidence_sha256\n"
+text qr64_ranks "metric\tgoal\tquery\twant\tfirst\tstrictly_better\ttied_others\tfirst_tied_others\twanted_nano\tfirst_nano"
+text qr64_totals "metric\tgoal\teligible\tunique_first\tco_first\tmiss\tsum_strictly_better"
+text qr64_all "metric\tquery\tcandidate\tscore_x1e9\tf64_bits\tcommon_signs\tunion_signs"
+text qr64_sum "words\tdifferent_top1\tdifferent_top8\tmin_common\tmax_common\tshared_total\tsign_tests\tfirst_changes\tset_changes\tboth_changes\teither_changes\taddresses_active\taddresses_singleton"
+global qr64_incid ulong 8
+note Private map to physical CK03 token vectors. Bind the exact stream
+note by SHA256 before running. All token and feature IDs are zero based.
+global limits ulong 8
+global startc ulong 102400
+global lenc ulong 102400
+global counts0 ulong 8
+text appendix "alt"
+text head_top "OMEGA.TOKENS\t4096\t384\t144\t12582912\te09cd821fb35d237\n"
+text head_row "TOKEN\t"
+text head_end "TOTAL\t1024\t897\t3192\t3565\t3053\t45384\t10328\n"
+text hkey "ck26-tok-"
+text hterm "ck26token"
+text hsuffix "end"
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Buffered TSV output. Flush once per record.
+global linebuf uchar 4096
+global nline ulong 1
+fn emit c ulong to void
+  i = get nline 0
+  if ge i 4096
+    exit 70
+  end
+  put linebuf i uchar c
+  put nline 0 add i 1
+end
+
+fn literal s view uchar * to void
+  for i ulong len s
+    emit ulong get s i
+  end
+end
+
+fn eol to void
+  emit 10
+  n = get nline 0
+  w = write 1 linebuf 0 n
+  if ne w long n
+    exit 70
+  end
+  put nline 0 0
+end
+
+fn numfield v ulong to void
+  emit 9
+  p = ulong 1
+  while ge div v p 10 bound 20
+    p = mul p 10
+  end
+  while ne p 0 bound 20
+    emit add 48 rem div v p 10
+    p = div p 10
+  end
+end
+
+fn hexfield v ulong to void
+  emit 9
+  for i ulong 16
+    d = and shr v mul sub 15 i 4 15
+    if lt d 10
+      emit add 48 d
+    else
+      emit add 87 d
+    end
+  end
+end
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+fn read_stream to void
+  n = ulong 0
+  while lt n 16777215 bound 16777216
+    got = read 0 buf n sub 16777215 n
+    if lt got 0
+      exit 70
+    end
+    if eq got 0
+      put limits 1 n
+      ret
+    end
+    n = add n ulong got
+  end
+  exit 60
+end
+
+fn byte_in to ulong
+  i = get limits 0
+  if ge i get limits 1
+    exit 60
+  end
+  put limits 0 add i 1
+  ret ulong get buf i
+end
+
+fn expect s view uchar * to void
+  for i ulong len s
+    if ne byte_in ulong get s i
+      exit 61
+    end
+  end
+end
+
+fn decimal delim ulong top ulong to ulong
+  value = ulong 0
+  for i ulong 18
+    c = byte_in
+    if eq c delim
+      if or eq i 0 gt value top
+        exit 61
+      end
+      ret value
+    end
+    if or lt c 48 gt c 57
+      exit 61
+    end
+    value = add mul value 10 sub c 48
+  end
+  exit 61
+end
+
+fn hex_in delim ulong to ulong
+  v = ulong 0
+  for i ulong 16
+    c = byte_in
+    if and ge c 97 le c 102
+      c = sub c 87
+    else
+      if or lt c 48 gt c 57
+        exit 61
+      end
+      c = sub c 48
+    end
+    v = add mul v 16 c
+  end
+  if ne byte_in delim
+    exit 61
+  end
+  ret v
+end
+
+
+fn mix64 v ulong to ulong
+  a = add v 0x9e3779b97f4a7c15
+  b = mul xor a shr a 30 0xbf58476d1ce4e5b9
+  c = mul xor b shr b 27 0x94d049bb133111eb
+  ret xor c shr c 31
+end
+
+
+fn dec n ulong to void
+  p = ulong 1
+  while ge div n p 10 bound 20
+    p = mul p 10
+  end
+  while ne p 0 bound 20
+    emit add 48 rem div n p 10
+    p = div p 10
+  end
+end
+fn signed_in delimiter ulong to long
+  if eq get buf get limits 0 45
+    put limits 0 add get limits 0 1
+    ret sub long 0 long decimal delimiter 99999999999999
+  end
+  ret long decimal delimiter 99999999999999
+end
+
+fn sd value long to void
+  if lt value 0
+    emit 45
+    dec ulong sub long 0 value
+  else
+    dec ulong value
+  end
+end
+
+fn sf value long to void
+  emit 9
+  sd value
+end
+
+fn read_index ai ulong to ulong
+  n = argread ai arg 0 5
+  if or le n 0 gt n 4
+    exit 64
+  end
+  v = ulong 0
+  for j ulong ulong n
+    x = ulong get arg j
+    if or lt x 48 gt x 57
+      exit 64
+    end
+    v = add mul v 10 sub x 48
+  end
+  ret v
+end
+fn q_tokens to void
+  put qid 0 1
+  put qid 1 220
+  put qid 2 62
+  put qid 3 198
+  put qid 4 15
+  put qid 5 16
+  put qid 6 18
+  put qid 7 19
+  put qid 8 1272
+  put qid 9 1414
+  put qid 10 9679
+  put qid 11 5020
+  put qid 12 2855
+  put qid 13 12278
+  put qid 14 8481
+  put qid 15 3433
+  put qid 16 40207
+  put qid 17 12253
+  put qid 18 4341
+  put qid 19 2612
+  put qid 20 71968
+  put qid 21 16224
+  put qid 22 446
+  put qid 23 685
+  put qid 24 2829
+  put qid 25 1441
+  put qid 26 2282
+  put qid 27 2047
+  put qid 28 1246
+  put qid 29 1245
+  put qid 30 1787
+  put qid 31 1970
+  put qid 32 17
+end
+
+fn q_index ix ulong to ulong
+  size = argread ix qarg 0 4
+  if or le size 0 gt size 2
+    exit 64
+  end
+  n = ulong 0
+  for j ulong ulong size bound 2
+    c = ulong get qarg j
+    if or lt c 48 gt c 57
+      exit 64
+    end
+    n = add mul n 10 sub c 48
+  end
+  ret n
+end
+
+fn q_lm token ulong to ulong
+  ret add 60952 mul token 4096
+end
+
+fn q_emb token ulong to ulong
+  ret add 1017118720 q_lm token
+end
+
+fn q_gate ex ulong to ulong
+  ret add 24339840 mul ex 2097152
+end
+
+fn q_gs ex ulong to ulong
+  ret add 147424 mul ex 512
+end
+
+fn q_down ex ulong to ulong
+  ret add add ulong 513120 458752 mul ex 1048576
+end
+
+fn q_ds ex ulong to ulong
+  ret add 513120 mul ex 256
+end
+
+fn q_router ex ulong to ulong
+  ret add 46303800 mul ex 4096
+end
+fn qw_number expected ulong to void
+  if ne decimal 9 99999999999999 expected
+    exit 62
+  end
+end
+
+fn qw_wide delimiter ulong to ulong
+  v = ulong 0
+  for i ulong 21
+    c = byte_in
+    if eq c delimiter
+      if eq i 0
+        exit 62
+      end
+      ret v
+    end
+    if or lt c 48 gt c 57
+      exit 62
+    end
+    d = sub c 48
+    if or gt v 1844674407370955161 and eq v 1844674407370955161 gt d 5
+      exit 62
+    end
+    v = add mul v 10 d
+  end
+  exit 62
+end
+
+fn qw_skip delimiter ulong to void
+  for i ulong 220
+    x = byte_in
+    if eq x delimiter
+      ret
+    end
+    if or lt x 9 gt x 126
+      exit 62
+    end
+  end
+  exit 62
+end
+
+fn qw_scaled x f64 to long
+  if or ge x 90000.0f64 le x -90000.0f64
+    exit 75
+  end
+  if lt x 0.0f64
+    ret neg long add 0.5f64 mul neg x 1000000000.0f64
+  end
+  ret long add 0.5f64 mul x 1000000000.0f64
+end
+
+fn qw_checked bits ulong to f64
+  if eq and shr bits 52 2047 2047
+    exit 75
+  end
+  ret bitcast f64 bits
+end
+
+fn qr64_move fd int loc ulong n ulong to void
+  p = ulong 0
+  while lt p n bound 18440
+    next = pread fd qr64_raw p sub n p long add loc p
+    if le next 0
+      exit 70
+    end
+    p = add p ulong next
+  end
+end
+
+fn qr64_bits pos ulong to ulong
+  word = ulong 0
+  for i ulong 8
+    word = or word shl ulong get qr64_raw add pos i mul 8 i
+  end
+  ret word
+end
+
+fn qr64_bf dst ulong src ulong to void
+  qr64_move 4 src 4096
+  for j ulong 2048
+    k = mul j 2
+    x = or shl uint get qr64_raw k 16 shl uint get qr64_raw add k 1 24
+    if ge and x 0x7fffffff 0x7f800000
+      exit 75
+    end
+    put qr64_scores add dst j f64 bitcast f32 x
+  end
+end
+
+fn qr64_inputs to void
+  for i ulong 64
+    id = decimal 10 248319
+    for j ulong i bound 64
+      if eq id get qr64_ids j
+        exit 68
+      end
+    end
+    put qr64_ids i id
+    base = mul 6400 i
+    qr64_bf base q_emb id
+    qr64_bf add base 2048 q_lm id
+    qr64_move 3 mul i 18440 18440
+    if ne qr64_bits 18432 id
+      exit 69
+    end
+    for k ulong 2304
+      put qr64_scores add add base 4096 k qw_checked qr64_bits mul k 8
+    end
+  end
+  if ne pread 3 qr64_raw 0 1 1180160 0
+    exit 70
+  end
+end
+
+fn qr64_rank start ulong e ulong value f64 to ulong
+  n = ulong 0
+  for k ulong 256
+    z = get qr64_scores add start k
+    if or gt z value and eq z value lt k e
+      n = add n 1
+    end
+  end
+  ret n
+end
+
+fn qr64_routes to void
+  expect view qr64_route
+  for i ulong 64
+    start = add mul 6400 i 6144
+    tok = get qr64_ids i
+    for k ulong 8
+      qw_number i
+      qw_number tok
+      qw_number q_emb tok
+      qw_number q_lm tok
+      qw_number add k 1
+      e = decimal 9 255
+      put qr64_sel add mul 8 i k e
+      qw_number q_router e
+      logged = qw_wide 9
+      actual = get qr64_scores add start e
+      if ne logged bitcast ulong actual
+        exit 76
+      end
+      if ne k qr64_rank start e actual
+        exit 77
+      end
+      mass = decimal 9 1000000000
+      ninth = decimal 9 255
+      if ne qr64_rank start ninth get qr64_scores add start ninth 8
+        exit 77
+      end
+      margin = qw_wide 9
+      qw_skip 10
+    end
+  end
+  if ne get limits 0 get limits 1
+    exit 78
+  end
+end
+
+fn qr64_bump i ulong to void
+  put qr64_count i add 1 get qr64_count i
+end
+
+fn qr64_mask first ulong setmask ulong expected ulong to void
+  active = or first setmask
+  n = ulong 0
+  for i ulong 64
+    flag = shl ulong 1 i
+    if ne and active flag 0
+      put qr64_list n i
+      n = add n 1
+      k = mul i 4
+      qr64_bump add k 3
+      if ne and first flag 0
+        qr64_bump k
+      end
+      if ne and setmask flag 0
+        qr64_bump add k 1
+      end
+      if ne and and first setmask flag 0
+        qr64_bump add k 2
+      end
+    end
+  end
+  if or ne n expected eq n 0
+    exit 81
+  end
+  for x ulong n bound 64
+    for y ulong n bound 64
+      index = add mul get qr64_list x 64 get qr64_list y
+      put qr64_inter index add get qr64_inter index 1
+    end
+  end
+  put qr64_incid 4 add get qr64_incid 4 1
+  if eq n 1
+    put qr64_incid 5 add get qr64_incid 5 1
+  end
+end
+
+fn qr64_signs to void
+  expect view qr64_s
+  for i ulong 64
+    if or ne byte_in 83 ne byte_in 9
+      exit 72
+    end
+    qw_number i
+    qw_number get qr64_ids i
+    qw_number 524288
+    for j ulong 4
+      n = decimal 9 524288
+      put qr64_stats add mul i 4 j n
+      put qr64_incid j add get qr64_incid j n
+    end
+    done = decimal 10 524288
+    if lt done get qr64_stats add mul i 4 3
+      exit 73
+    end
+  end
+  expect view qr64_f
+  prev = ulong 0
+  while eq get buf get limits 0 70 bound 524288
+    if or ne byte_in 70 ne byte_in 9
+      exit 74
+    end
+    e = decimal 9 255
+    column = decimal 9 2047
+    offset = add add q_router e mul column 2 1
+    if le offset prev
+      exit 75
+    end
+    qw_number offset
+    prev = offset
+    n = decimal 9 64
+    f = qw_wide 9
+    m = qw_wide 10
+    qr64_mask f m n
+  end
+  for i ulong 256
+    if ne get qr64_count i get qr64_stats i
+      exit 82
+    end
+  end
+end
+fn qr64_center_rows offset ulong n ulong to void
+  for u ulong 40
+    base = add offset mul 6400 add 24 u
+    total = 0.0f64
+    for j ulong n bound 2048
+      total = add total get qr64_scores add base j
+    end
+    mean = div total f64 n
+    for j ulong n bound 2048
+      p = add base j
+      put qr64_center p sub get qr64_scores p mean
+    end
+  end
+  for j ulong n bound 2048
+    first = add add 153600 offset j
+    acc = 0.0f64
+    for u ulong 40
+      acc = add acc get qr64_center add first mul u 6400
+    end
+    center = div acc 40.0f64
+    for u ulong 40
+      k = add first mul u 6400
+      put qr64_center k sub get qr64_center k center
+    end
+  end
+end
+
+fn qr64_prod i ulong left ulong right ulong n ulong to f64
+  x = 0.0f64
+  y = 0.0f64
+  z = 0.0f64
+  for j ulong n bound 2048
+    p = get qr64_scores add left j
+    q = get qr64_scores add right j
+    if ge i 4
+      p = get qr64_center add left j
+      q = get qr64_center add right j
+    end
+    x = add x mul p p
+    y = add y mul q q
+    z = add z mul p q
+  end
+  if or le x 0.0f64 le y 0.0f64
+    exit 88
+  end
+  ret div z fsqrt mul x y
+end
+
+fn qr64_cos i ulong a ulong b ulong to f64
+  d = mul 2048 rem i 4
+  n = ulong 2048
+  if eq d 6144
+    n = 256
+  end
+  ret qr64_prod i add mul a 6400 d add mul b 6400 d n
+end
+
+fn qr64_overlap a ulong b ulong to ulong
+  n = ulong 0
+  for i ulong 8
+    for j ulong 8
+      if eq get qr64_sel add mul a 8 i get qr64_sel add mul b 8 j
+        n = add n 1
+      end
+    end
+  end
+  ret n
+end
+
+fn qr64_pair i ulong j ulong to ulong
+  ret get qr64_inter add mul i 64 j
+end
+
+fn qr64_sim k ulong i ulong j ulong to f64
+  if lt k 8
+    ret qr64_cos k i j
+  end
+  if eq k 8
+    ret f64 qr64_overlap i j
+  end
+  c = qr64_pair i j
+  u = sub add qr64_pair i i qr64_pair j j c
+  if eq u 0
+    ret -2.0f64
+  end
+  ret div f64 c f64 u
+end
+
+fn qr64_fill output bool to void
+  qr64_center_rows 0 2048
+  qr64_center_rows 2048 2048
+  qr64_center_rows 4096 2048
+  qr64_center_rows 6144 256
+  if output
+    literal view qr64_all
+    eol
+  end
+  for k ulong 10
+    for a ulong 20
+      i = add 24 mul a 2
+      for b ulong 20
+        j = add 25 mul b 2
+        val = qr64_sim k i j
+        put qr64_res add add mul k 400 mul a 20 b val
+        if output
+          dec k
+          numfield get qr64_ids i
+          numfield get qr64_ids j
+          sf qw_scaled val
+          numfield bitcast ulong val
+          inter = qr64_pair i j
+          numfield inter
+          numfield sub add qr64_pair i i qr64_pair j j inter
+          eol
+        end
+      end
+    end
+  end
+end
+
+fn qr64_stat n ulong v ulong to void
+  put qr64_stats2 n add get qr64_stats2 n v
+end
+
+fn qr64_choice base ulong a ulong goal ulong to void
+  best = -3.0f64
+  for j ulong 20
+    if or eq goal 0 ne j a
+      v = get qr64_res add base j
+      if gt v best
+        put qr64_stats2 100 j
+        put qr64_stats2 101 0
+        best = v
+      else
+        if eq v best
+          qr64_stat 101 1
+        end
+      end
+    end
+  end
+end
+
+fn qr64_count_rank base ulong wanted ulong goal ulong a ulong to void
+  put qr64_stats2 102 0
+  put qr64_stats2 103 0
+  target0 = get qr64_res add base wanted
+  for j ulong 20
+    if or eq goal 0 ne j a
+      v = get qr64_res add base j
+      if gt v target0
+        qr64_stat 102 1
+      end
+      if and ne j wanted eq v target0
+        qr64_stat 103 1
+      end
+    end
+  end
+end
+
+fn qr64_rank_one k ulong goal ulong a ulong output bool to void
+  base = add mul k 400 mul a 20
+  wanted = xor a goal
+  match = get qr64_res add base wanted
+  if eq match -2.0f64
+    ret
+  end
+  qr64_choice base a goal
+  qr64_count_rank base wanted goal a
+  first = get qr64_stats2 100
+  high = get qr64_stats2 102
+  ties = get qr64_stats2 103
+  if output
+    dec k
+    numfield goal
+    numfield get qr64_ids add 24 mul a 2
+    numfield get qr64_ids add 25 mul wanted 2
+    numfield get qr64_ids add 25 mul first 2
+    numfield high
+    numfield ties
+    numfield get qr64_stats2 101
+    sf qw_scaled match
+    sf qw_scaled get qr64_res add base first
+    eol
+  end
+  r = mul add mul k 2 goal 5
+  qr64_stat r 1
+  if eq high 0
+    if eq ties 0
+      qr64_stat add r 1 1
+    else
+      qr64_stat add r 2 1
+    end
+  else
+    qr64_stat add r 3 1
+  end
+  qr64_stat add r 4 high
+end
+
+fn qr64_report detailed bool to void
+  if detailed
+    literal view qr64_ranks
+  else
+    literal view qr64_totals
+  end
+  eol
+  for k ulong 10
+    for goal ulong 2
+      for a ulong 20
+        qr64_rank_one k goal a detailed
+      end
+      if eq detailed false
+        dec k
+        numfield goal
+        r = mul add mul k 2 goal 5
+        for t ulong 5
+          numfield get qr64_stats2 add r t
+        end
+        eol
+      end
+    end
+  end
+end
+
+fn qr64_sumup to void
+  changes = ulong 0
+  sets = ulong 0
+  low = ulong 8
+  high = ulong 0
+  total = ulong 0
+  for a ulong 20
+    i = add 24 mul a 2
+    if ne get qr64_sel mul i 8 get qr64_sel mul add i 1 8
+      changes = add changes 1
+    end
+    c = qr64_overlap i add i 1
+    if ne c 8
+      sets = add sets 1
+    end
+    if lt c low
+      low = c
+    end
+    if gt c high
+      high = c
+    end
+    total = add total c
+  end
+  literal view qr64_sum
+  eol
+  dec 20
+  numfield changes
+  numfield sets
+  numfield low
+  numfield high
+  numfield total
+  numfield mul ulong 64 524288
+  for i ulong 6
+    numfield get qr64_incid i
+  end
+  eol
+end
+
+fn main to int
+  if ne argcnt 2
+    ret 64
+  end
+  mode = q_index 1
+  if gt mode 3
+    ret 64
+  end
+  read_stream
+  qr64_inputs
+  qr64_signs
+  qr64_routes
+  if eq mode 3
+    qr64_sumup
+    ret 0
+  end
+  qr64_fill eq mode 2
+  if lt mode 2
+    qr64_report eq mode 0
+  end
+  ret 0
+end

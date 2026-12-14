@@ -1,0 +1,263 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Shared reader for the M13 CPU15M OLLMSP02 W4 envelope.
+note The driver checks the source SHA-256 separately. FNV is a wire check only.
+
+const QBASE ulong 0xa8c063795f3c9004
+const FNV0 ulong 14695981039346656037
+const FNV1 ulong 1099511628211
+global buf uchar 788529
+global arg uchar 4096
+note Diagnostic only. Input is the immutable CPU15M CK03, trusted SHA
+note checked by the caller on both sides. Emit only to private scratch.
+note Mode 0 is identity. Modes 1 and 2 clear one FFN output row or
+note one 32-row attention output in bank zero of physical layer two.
+note No change to optimizer state. Never use this image for training.
+global ctl ulong 8
+global stride ulong 10
+fn open_input ai ulong to int
+  n = argread ai arg 0 4096
+  if le n 0
+    exit 64
+  end
+  fd = fopen arg 0 ulong n 0 0
+  if lt fd 0
+    exit 70
+  end
+  ret int fd
+end
+
+fn chunk fd int off ulong n ulong to void
+  if gt n 788528
+    exit 60
+  end
+  got = pread fd buf 0 n long off
+  if ne got long n
+    exit 60
+  end
+end
+
+fn whole ai ulong n ulong to void
+  fd = open_input ai
+  got = pread fd buf 0 add n 1 0
+  cl = fclose fd
+  if ne got long n
+    exit 60
+  end
+end
+
+fn u32le p ulong to uint
+  low = or uint get buf p shl uint get buf add p 1 8
+  high = or uint get buf add p 2 shl uint get buf add p 3 8
+  ret or low shl high 16
+end
+
+fn u64le p ulong to ulong
+  ret or ulong u32le p shl ulong u32le add p 4 32
+end
+
+fn wire_hash off ulong n ulong to ulong
+  h = FNV0
+  for i ulong n
+    h = mul xor h ulong get buf add off i FNV1
+  end
+  ret h
+end
+
+fn scale_off block ulong to ulong
+  ret add 3152 mul block 20
+end
+
+fn strand ai ulong to ulong
+  whole ai 18512
+  if or ne u64le 0 3616478819487861839 ne u64le 8 QBASE
+    exit 62
+  end
+  if or ne u64le 16 8 ne u64le 24 384
+    exit 60
+  end
+  if or ne u64le 32 64 ne u64le 48 4
+    exit 60
+  end
+  if or ne u64le 56 18432 ne u64le 72 wire_hash 0 72
+    exit 61
+  end
+  if ne u64le 64 wire_hash 80 18432
+    exit 61
+  end
+  for b ulong 768
+    if ge u32le scale_off b uint 0x7f800000
+      exit 65
+    end
+  end
+  ret u64le 40
+end
+fn read_index ai ulong to ulong
+  n = argread ai arg 0 5
+  if or le n 0 gt n 4
+    exit 64
+  end
+  v = ulong 0
+  for j ulong ulong n
+    x = ulong get arg j
+    if or lt x 48 gt x 57
+      exit 64
+    end
+    v = add mul v 10 sub x 48
+  end
+  ret v
+end
+fn geometry to void
+  put stride 0 0
+  put stride 1 384
+  for i ulong 4
+    put stride add i 2 add get stride add i 1 mul ulong 384 384
+  end
+  put stride 6 add get stride 5 384
+  put stride 7 add get stride 6 mul ulong 384 1536
+  put stride 8 add get stride 7 mul ulong 1536 384
+  if ne get stride 8 1770240
+    exit 62
+  end
+end
+
+fn layer_start l ulong to ulong
+  ret add 13369488 mul l mul 8 get stride 8
+end
+
+note Two unique prelude and two coda layers. The four-layer core
+note reuses a single physical copy at each of three distinct calls.
+fn physical i ulong to ulong
+  if lt i 2
+    ret i
+  end
+  if lt i 14
+    ret add 2 rem sub i 2 4
+  end
+  ret sub i 8
+end
+fn choose mode ulong k ulong to void
+  geometry
+  if gt mode 2
+    exit 64
+  end
+  if eq mode 0
+    ret
+  end
+  index = ulong 7
+  count = ulong 3072
+  if eq mode 1
+    if ge k 1536
+      exit 64
+    end
+  else
+    if ge k 12
+      exit 64
+    end
+    index = 4
+    count = mul count 32
+  end
+  start = add layer_start 2 mul 8 get stride index
+  lo = add start mul k count
+  hi = add lo count
+  if gt hi layer_start 3
+    exit 63
+  end
+  put ctl 0 lo
+  put ctl 1 hi
+end
+
+fn prepare fd int to void
+  chunk fd 0 144
+  if or ne u64le 0 3688530847248174159 ne u64le 96 15833472
+    exit 62
+  end
+  if ne u64le 136 2944923881770306774
+    exit 62
+  end
+  if or ne u64le 112 2 or ne u64le 120 4 ne u64le 128 3
+    exit 62
+  end
+  size = add 144 mul 24 u64le 96
+  if ne pread fd buf 0 1 long size 0
+    exit 60
+  end
+  put ctl 2 size
+  put ctl 3 FNV0
+  put ctl 4 FNV0
+end
+
+fn hash_area n ulong which ulong to void
+  x = get ctl which
+  for i ulong n bound 524288
+    x = mul xor x ulong get buf i FNV1
+  end
+  put ctl which x
+end
+
+fn erase_part p ulong n ulong to void
+  a = get ctl 0
+  b = get ctl 1
+  if or ge p b le add p n a
+    ret
+  end
+  if lt a p
+    a = p
+  end
+  if gt b add p n
+    b = add p n
+  end
+  for i ulong sub b a bound 98304
+    put buf add sub a p i 0
+  end
+end
+
+fn payload fd int emit0 bool to void
+  pos = ulong 144
+  size = get ctl 2
+  while lt pos size bound 726
+    n = sub size pos
+    if gt n 524288
+      n = 524288
+    end
+    chunk fd pos n
+    if not emit0
+      hash_area n 3
+    end
+    erase_part pos n
+    if emit0
+      if ne write 1 buf 0 n long n
+        exit 70
+      end
+    else
+      hash_area n 4
+    end
+    pos = add pos n
+  end
+  if ne pos size
+    exit 60
+  end
+end
+
+fn main to int
+  if ne argcnt 4
+    ret 64
+  end
+  choose read_index 2 read_index 3
+  fd = open_input 1
+  prepare fd
+  payload fd false
+  if ne get ctl 3 2944923881770306774
+    ret 61
+  end
+  chunk fd 0 144
+  for j ulong 8
+    put buf add 136 j uchar and shr get ctl 4 mul j 8 255
+  end
+  if ne write 1 buf 0 144 144
+    ret 70
+  end
+  payload fd true
+  cl = fclose fd
+  ret 0
+end

@@ -12,7 +12,7 @@
 
 ## 1. Published research portfolio
 
-> Browse [612 sealed papers](docs/index.html) through paper [#608 on paired winding responses](#what-a-common-response-can-hide) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
+> Browse [614 sealed papers](docs/index.html) through paper [#610 on paired channel erasure and individual retention](#paired-channel-erasure-and-individual-retention) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -845,3 +845,27 @@ sh verify_node.sh --ym-link
 sh verify_node.sh --ym-windows
 sh verify_node.sh --ym-windings
 ```
+
+## When Can a Router Reuse a Single Row Test?
+
+[Read Paper #609](paper/qwen4_router_replay.pdf) · [Zenodo 10.5281/zenodo.25188254](https://zenodo.org/records/25188254) · [Replication ZIP](https://zenodo.org/records/25188254/files/02-RouterReplay-Replication.zip?download=1) · [Lean proofs](proofs/RouterReplay.lean) · [Reproduction guide](replication/qwen4_router_replay/REPRODUCE.md)
+
+I can reuse a saved one-row decision after some changes to its competitors. I show why eight leading rows can fall short and what a ninth protects. On 64 Qwen4 input forms I found 69,689 changes of winner or expert membership in 33,554,432 single-sign tests. The CPU timings apply to the measured scans and replays.
+
+```sh
+sh run_collider.sh --router-replay
+```
+
+I recorded the [public file checks](replication/qwen4_router_replay/publication/README.md) and the [inspector results](receipts/omega_inspector_qwen4_router_replay_checks.md).
+
+## Paired Channel Erasure and Individual Retention
+
+[Read Paper #610](paper/channel_retention.pdf) · [Zenodo 10.5281/zenodo.25188329](https://zenodo.org/records/25188329) · [Replication ZIP](https://zenodo.org/records/25188329/files/02-ChannelRetention-Replication.zip?download=1) · [Lean proofs](proofs/ChannelRetention.lean) · [Reproduction guide](replication/channel_retention/REPRODUCE.md)
+
+Two edits each got 114 of 256 predictions right. Only one kept all 113 earlier hits. I show where the other lost a prediction and why I rejected both later transfers. One transfer gained six hits and lost five. The extra hit in the total would have hidden those five losses.
+
+```sh
+sh run_collider.sh --channel-retention
+```
+
+I recorded the [public file checks](replication/channel_retention/publication/README.md) and the [inspector results](receipts/omega_inspector_channel_retention_checks.md).

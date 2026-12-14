@@ -1,0 +1,9 @@
+# Four-component interaction diagnostic
+
+This is a follow-up to CONTROLS.md after viewing its 50 outcomes. Inputs and choices are fixed before computing combinations. No new route, training, retuning, deployment or held-out claim. These four panels were used to select the cases. Unknown checkpoint exposure.
+
+Use all 16 masks of physical layer 2. Clear the selected outputs at all 256 positions on calls 2, 6 and 10. Bits 1, 2, 4 and 8 denote FFN 828, FFN 163, attention head 3, attention head 10. Recompute all later operations. Evaluate the frozen readout, the same local math strand and the same seven-member physics copy on every altered hidden state. Use the unmodified physics and NT prefixes and NT suffix blocks 1 and 2, in that order. Follow the original 47, 47, 83 and 195 labels as named examples only.
+
+Report the exact target and top competitor of each run, wins lost and gained, target margin against the original baseline competitor and against the current strongest alternative. For all six pairs test non-additivity on the original fixed competitor. Use D(A,B) = m(AB)-m(A)-m(B)+m(0), with m rounded to nanologits. Report signed sums, absolute maxima with earliest ties, and examples where both singles preserve a frozen success and the pair loses it. For every mask measure the copy effect conditional on the mask, against the unedited copy effect with the same rival. Preserve all 16 masks for higher-order queries. Accuracy and loss tests must use the real argmax. A score on the fixed competitor can disagree with argmax.
+
+Check the identity against all 98,304 residual entries per panel. Check the unmodified routes against external Helix. Check the four single masks against real scratch CK03 copies for physics prefix and NT block 2. Require identical Mac/Linux outputs. Reject an invalid mask, a token mixup and a missing panel. Monitor CPU only through shared pool locks.

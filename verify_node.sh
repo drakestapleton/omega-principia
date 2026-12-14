@@ -12,6 +12,8 @@ MIND=0
 REFLECTION=0
 ARTISAN=0
 REPLAYING=0
+ROUTER=0
+CHANNEL=0
 BATCHED=0
 SORTING=0
 YANG_ONLY=0
@@ -22,17 +24,23 @@ for arg in "$@"; do
     --om4d02) MIND=1 ;;
     --strand) STRAND=1 ;;
     --replay-requests) REPLAYING=1 ;;
+    --router-replay) ROUTER=1 ;;
+    --channel-retention) CHANNEL=1 ;;
     --batch-schedules) BATCHED=1 ;;
     --sort-intervals) SORTING=1 ;;
     --artisan-probes) ARTISAN=1 ;;
     --reflection) REFLECTION=1 ;;
     --yang-series) YANG_ONLY=1 ;;
     --ym-link|--ym-windows|--ym-windings) YM_TEST="$arg" ;;
-    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --replay-requests | --batch-schedules | --sort-intervals | --yang-series | --ym-link | --ym-windows | --ym-windings]" >&2; exit 2 ;;
+    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --router-replay | --channel-retention | --replay-requests | --batch-schedules | --sort-intervals | --yang-series | --ym-link | --ym-windows | --ym-windings]" >&2; exit 2 ;;
   esac
 done
 if [ -n "$YM_TEST" ] && [ "$#" -ne 1 ]; then
   echo "usage: sh verify_node.sh $YM_TEST" >&2
+  exit 2
+fi
+if { [ "$ROUTER" = 1 ] || [ "$CHANNEL" = 1 ]; } && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh --router-replay | --channel-retention" >&2
   exit 2
 fi
 if [ "$REPLAYING" = 1 ] && [ "$#" -ne 1 ]; then
@@ -437,8 +445,56 @@ verify_batch_outputs() {
   printf 'plans=21 malformed=21\n'
 }
 
+verify_router_tables() (
+  compile_native "$FIX/recount.om" "$WORK/recount"
+  compile_native "$FIX/evidence/assembled/qClock.om" "$WORK/aux"
+  cd "$FIX/evidence"
+  export LC_ALL=C
+  cat q4/sense/signs q4/sense/routes q4/sense/stats-mac/2.tsv q4/sense/stats-mac/1.tsv q4/review-mac/all q4/full.tsv q4/revisions/all > "$WORK/recount.in"
+  "$WORK/recount" < "$WORK/recount.in" > "$WORK/recount.out"
+  cmp "$WORK/recount.out" ../checks/recount.tsv
+  tail -2 "$WORK/recount.out"
+  LC_ALL=C sed '2s/524288/524287/' "$WORK/recount.in" > "$WORK/recount.bad"
+  rc=0; "$WORK/recount" < "$WORK/recount.bad" > "$WORK/recount.reject" || rc=$?
+  echo "recount altered rc=$rc"; test "$rc" = 76
+  head -c 727 "$WORK/recount.in" > "$WORK/recount.short"
+  rc=0; "$WORK/recount" < "$WORK/recount.short" > "$WORK/recount.reject" || rc=$?
+  echo "recount short rc=$rc"; test "$rc" = 60
+  for t in bench/scan/single bench/scan/book bench/intake/signs bench/intake/cortex bench/intake/digest; do
+    "$WORK/aux" 2 < "$t.raw" > "$WORK/medians"
+    cmp "$WORK/medians" "$t.tsv"
+    echo "$t"; tail -1 "$WORK/medians"
+  done
+  rc=0; "$WORK/aux" 2 </dev/null > "$WORK/rejected" || rc=$?
+  echo "qClock empty rc=$rc"; test "$rc" = 60
+)
+
+verify_channel_tables() (
+  compile_native "$FIX/recount.om" "$WORK/recount"
+  compile_native "$FIX/evidence/assembled/ultraCE.om" "$WORK/aux"
+  cd "$FIX/evidence"
+  export LC_ALL=C
+  cat hold/channel/check-mac/*.tsv hold/channel/result-mac/table.2 omega-loom/receipts/M13_TRANSFER_CHANGES.tsv omega-loom/receipts/M13_TRANSFER_BLOCKS.tsv hold/syntax/roles-mac.1 hold/span/summary-mac/part.2 hold/axes-mac/rows hold/turn/read-mac > "$WORK/recount.in"
+  "$WORK/recount" < "$WORK/recount.in" > "$WORK/recount.out"
+  cmp "$WORK/recount.out" ../checks/recount.tsv
+  tail -2 "$WORK/recount.out"
+  LC_ALL=C sed 's/LOST/GAIN/g' "$WORK/recount.in" > "$WORK/recount.bad"
+  rc=0; "$WORK/recount" < "$WORK/recount.bad" > "$WORK/recount.reject" || rc=$?
+  echo "recount altered rc=$rc"; test "$rc" = 76
+  head -c 727 "$WORK/recount.in" > "$WORK/recount.short"
+  rc=0; "$WORK/recount" < "$WORK/recount.short" > "$WORK/recount.reject" || rc=$?
+  echo "recount short rc=$rc"; test "$rc" = 60
+  cat omega-loom/receipts/M13_TRANSFER_CHANGES.tsv omega-loom/receipts/M13_TRANSFER_BLOCKS.tsv > "$WORK/events.in"
+  head -n 463 hold/refine/base-mac | cmp - "$WORK/events.in"
+  "$WORK/aux" < hold/refine/base-mac > "$WORK/refine"
+  cmp "$WORK/refine" hold/refine/full-mac
+  tail -2 "$WORK/refine"
+  rc=0; head -c 700 hold/refine/base-mac | "$WORK/aux" > "$WORK/rejected" || rc=$?
+  echo "ultraCE short rc=$rc"; test "$rc" = 60
+)
+
 # Local paper verification. No account, graph or attestation is involved.
-if [ -n "$YM_TEST" ] || [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
+if [ -n "$YM_TEST" ] || [ "$ROUTER" = 1 ] || [ "$CHANNEL" = 1 ] || [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
   if [ -n "$YM_TEST" ]; then
     PREFIX=YANG_REFUTED
     case "$YM_TEST" in
@@ -465,6 +521,24 @@ if [ -n "$YM_TEST" ] || [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLEC
         SUMMARY="YANG_WINDINGS_PASS calculation controls trace translator" ;;
     esac
     MODE="$STEM"
+  elif [ "$ROUTER" = 1 ]; then
+    STEM=qwen4_router_replay
+    MANIFEST=a6ffbad571d25988afa604af7960f98f66a50bd0a6837b6740fd792c3649735c
+    CAPSULE=488508a33ebbbacf39595f46981d8b997fbec677e0b08243aea7ef9b669bc0ce
+    MODE=router-replay
+    CONTROLS="EIGH TIES"
+    PREFIX=ROUTER_REFUTED
+    DAMAGE='\0372'
+    SUMMARY="ROUTER_REPLAY_PASS tables controls trace translator"
+  elif [ "$CHANNEL" = 1 ]; then
+    STEM=channel_retention
+    MANIFEST=e4629e629fa1b1a5bd65858a8b833bb66b78f714dc8c0f26f50ff9be0f77bddf
+    CAPSULE=11f8973b2ad22b23607de83cb4e3b9acf38454a2e5c76a76dbb7d2961c52ad57
+    MODE=channel-retention
+    CONTROLS="SWAP GAIN"
+    PREFIX=CHANNEL_REFUTED
+    DAMAGE='\0217'
+    SUMMARY="CHANNEL_REPLAY_PASS tables controls trace translator"
   elif [ "$REPLAYING" = 1 ]; then
     STEM=replay_requests
     MANIFEST=a396c0a6a21e037edcb705ac68563089afe040aaf7c40921ac9eef3f3fc3767d
@@ -521,6 +595,8 @@ if [ -n "$YM_TEST" ] || [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLEC
   fi
   compile_native "$ROOT/src/omsci_$STEM.om" "$WORK/witness"
   compile_native "$ROOT/src/omsci_${STEM}_publish.om" "$WORK/publisher"
+  if [ "$ROUTER" = 1 ]; then verify_router_tables; fi
+  if [ "$CHANNEL" = 1 ]; then verify_channel_tables; fi
   if [ "$REPLAYING" = 1 ]; then verify_request_outputs; fi
   if [ "$BATCHED" = 1 ]; then verify_batch_outputs; fi
   if [ "$SORTING" = 1 ]; then verify_sort_outputs; fi

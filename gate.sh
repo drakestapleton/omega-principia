@@ -14,6 +14,7 @@ case "${1:-}" in
   --ym-link|--ym-windows|--ym-windings) exec sh "$ROOT/verify_node.sh" "$@" ;;
 esac
 if [ "${1:-}" = "--reflection" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
+case "${1:-}" in --router-replay|--channel-retention) exec sh "$ROOT/verify_node.sh" "$@" ;; esac
 sh "$ROOT/verify_node.sh" --yang-series
 if [ "${1:-}" = "--yang-series" ]; then exit 0; fi
 sh "$ROOT/verify_node.sh" --om4d02
@@ -23,6 +24,8 @@ sh "$ROOT/verify_node.sh" --artisan-probes
 sh "$ROOT/verify_node.sh" --sort-intervals
 sh "$ROOT/verify_node.sh" --batch-schedules
 sh "$ROOT/verify_node.sh" --replay-requests
+sh "$ROOT/verify_node.sh" --router-replay
+sh "$ROOT/verify_node.sh" --channel-retention
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 mkdir -p "$ROOT/build" "$ROOT/paper"
@@ -2286,7 +2289,8 @@ echo "[6/6] Compiling formal PDF via tectonic (if installed) & checking the gate
 if command -v tectonic >/dev/null 2>&1; then
   # Render each new manuscript in isolation without changing its deposited PDF.
   for stem in omega_strand_congruence omega_immortal_wave1_kernel_omia artisan_symbolic_probes sorting_interval_counts weighted_batch_schedules replay_requests \
-      ym_link_obstruction ym_transfer_windows ym_loop_shadows; do
+      ym_link_obstruction ym_transfer_windows ym_loop_shadows \
+      qwen4_router_replay channel_retention; do
     (
       work=$(mktemp -d "$ROOT/build/article.XXXXXXXX")
       trap 'rm -rf "$work"' EXIT
@@ -2304,11 +2308,13 @@ if command -v tectonic >/dev/null 2>&1; then
         ym_link_obstruction) export SOURCE_DATE_EPOCH=1797244870 ;;
         ym_transfer_windows) export SOURCE_DATE_EPOCH=1797244900 ;;
         ym_loop_shadows) export SOURCE_DATE_EPOCH=1797244742 ;;
+        qwen4_router_replay) export SOURCE_DATE_EPOCH=1797244799 ;;
+        channel_retention) export SOURCE_DATE_EPOCH=1797245140 ;;
       esac
       tectonic --keep-logs --outdir "$work" "$ROOT/paper/$stem.tex" >/dev/null
       test -s "$work/$stem.pdf" && test -s "$work/$stem.log" || exit 1
       case "$stem" in
-        ym_link_obstruction|ym_transfer_windows|ym_loop_shadows)
+        ym_link_obstruction|ym_transfer_windows|ym_loop_shadows|qwen4_router_replay|channel_retention)
           cmp "$work/$stem.pdf" "$ROOT/paper/$stem.pdf" || exit 1 ;;
       esac
       if grep -F 'Overfull ' "$work/$stem.log" >/dev/null; then
@@ -2321,7 +2327,7 @@ if command -v tectonic >/dev/null 2>&1; then
         artisan_symbolic_probes) label=artisan_probes ;;
         sorting_interval_counts) label=sort_intervals ;;
         weighted_batch_schedules) label=batch_schedules ;;
-        replay_requests) label=replay_requests ;;
+        replay_requests|qwen4_router_replay|channel_retention) label="$stem" ;;
         ym_link_obstruction|ym_transfer_windows|ym_loop_shadows) label="$stem" ;;
       esac
       echo "  ${label}_pdf PASS (Paper 591 layout, rebuilt, zero overfull boxes)"
@@ -2524,6 +2530,14 @@ fi
     src/omsci_artisan_symbolic_probes.om src/omsci_artisan_symbolic_probes_publish.om \
     src/omsci_sorting_interval_counts.om src/omsci_sorting_interval_counts_publish.om \
     src/omsci_weighted_batch_schedules.om src/omsci_weighted_batch_schedules_publish.om \
+    src/omsci_qwen4_router_replay.om src/omsci_qwen4_router_replay_publish.om proofs/RouterReplay.lean \
+    paper/qwen4_router_replay.omp paper/qwen4_router_replay.tex paper/qwen4_router_replay.pdf paper/qwen4_router_replay.cff paper/qwen4_router_replay.zenodo.json \
+    receipts/omega_inspector_qwen4_router_replay_checks.md replication/qwen4_router_replay/INPUTS.sha256 replication/qwen4_router_replay/recount.om \
+    replication/qwen4_router_replay/chain.jsonl replication/qwen4_router_replay/result.log replication/qwen4_router_replay/witness.log \
+    src/omsci_channel_retention.om src/omsci_channel_retention_publish.om proofs/ChannelRetention.lean \
+    paper/channel_retention.omp paper/channel_retention.tex paper/channel_retention.pdf paper/channel_retention.cff paper/channel_retention.zenodo.json \
+    receipts/omega_inspector_channel_retention_checks.md replication/channel_retention/INPUTS.sha256 replication/channel_retention/recount.om \
+    replication/channel_retention/chain.jsonl replication/channel_retention/result.log replication/channel_retention/witness.log \
     src/omsci_replay_requests.om src/omsci_replay_requests_publish.om \
     proofs/ArtisanProbes.lean proofs/ArtisanProbes.espec proofs/ArtisanProbes.omev proofs/ArtisanProbes.omev2 \
     proofs/IntervalCounts.lean proofs/IntervalCounts.espec proofs/IntervalCounts.omev proofs/IntervalCounts.omev2 \

@@ -125,6 +125,8 @@ cmd_suite() {
         ym_link_obstruction:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --ym-link) ;;
         ym_transfer_windows:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --ym-windows) ;;
         ym_loop_shadows:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --ym-windings) ;;
+        qwen4_router_replay:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --router-replay) ;;
+        channel_retention:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --channel-retention) ;;
         sorting_interval_counts:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --sort-intervals) ;;
         artisan_symbolic_probes:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --artisan-probes) ;;
         *) (cd "$ROOT" && sh "$gate_script") ;;

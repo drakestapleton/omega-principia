@@ -1947,3 +1947,84 @@ audit_metadata:
   companion_file: replication/ym_loop_shadows/formal/LoopShadowsReal.lean
   native_bundles: replication/ym_loop_shadows/native/BUNDLES
 ```
+
+## Paper #609, When Can a Router Reuse a Single Row Test?
+
+[Published record](https://zenodo.org/records/25188254) · [Public file checks](replication/qwen4_router_replay/publication/README.md) · [Inspector](receipts/omega_inspector_qwen4_router_replay_checks.md) · [Replay](replication/qwen4_router_replay/REPRODUCE.md) · [Formal proof](proofs/RouterReplay.lean)
+
+I proved when a one-row decision survives edits to its competitors. The top-eight test needs nine unchanged leaders in the worst case when the tested row counts toward the bound. For Qwen4-35B-A3B-FP8 I recorded 69,689 changes of first place or top-eight membership in 33,554,432 one-sign tests on 64 forms. I also compared three chosen signs on a separate 512-rank panel. The archive includes the masks, physical address directory, paired CPU times and a synthetic checkpoint fixture.
+
+I reproduced the capsule on Apple Silicon, Spark CPU and Raspberry Pi 5. I used QEMU for Linux x86-64. Lean checked 43 named results including five broken-model controls. Evidentia `7a69d1e8` accepted both Lean exports. Kernel `61ed15d6` accepted the 4.33.1 export and refused the 4.36.0 export with status 75. The public replay uses the archived observations. I kept the model weights out of the release.
+
+```yaml
+audit_metadata:
+  paper_stem: qwen4_router_replay
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/RouterReplay.lean
+  lean_verified: true
+  lean_public_theorems: 43
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_eight, broken_model: "Eight leaders before the removal always protect a top eight test", refuted: true}
+    - {name: neg_ctrl_tied, broken_model: "The ID of a tied competitor is immaterial", refuted: true}
+    - {name: neg_ctrl_omit, broken_model: "Dropping a higher competitor leaves the rank unchanged", refuted: true}
+    - {name: neg_ctrl_unsigned, broken_model: "Negating a positive contribution can leave its score unchanged", refuted: true}
+    - {name: neg_ctrl_union, broken_model: "The two changed counts can be added without subtracting their intersection", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: 488508a33ebbbacf39595f46981d8b997fbec677e0b08243aea7ef9b669bc0ce
+  omh08_x0: "0xce4c0c84c052a6bf"
+  root_digest: "0x7d34fbcaf5652c26"
+  doi: "10.5281/zenodo.25188254"
+  omp_sha256: "488508a33ebbbacf39595f46981d8b997fbec677e0b08243aea7ef9b669bc0ce"
+  archive_sha256: "57a2c7b160a2a3d4beabce25c3a59e379714cde5a49cab178ca70ca12ae72f70"
+  lean433_import_root: "52f4724daa385b294741b6ac2047df0ff74a6ca8c5588b702e470de3d99833e1"
+```
+
+## Paper #610, Paired Channel Erasure and Individual Retention
+
+[Published record](https://zenodo.org/records/25188329) · [Public file checks](replication/channel_retention/publication/README.md) · [Inspector](receipts/omega_inspector_channel_retention_checks.md) · [Replay](replication/channel_retention/REPRODUCE.md) · [Formal proof](proofs/ChannelRetention.lean)
+
+I proved equality of two ways of erasing an attention coordinate in an integer projection. In a separate physical check on one CPU15M block all 32 pairs agreed. Twelve of 17 edits that lowered mean cross entropy lost prior hits. I rejected both distinct M13 transfers on the same 54,272 development labels. Math lost 13 and gained 13. Physics lost five and gained six. The archive keeps the complete window and change ledgers, the failed restorations and the assumptions behind the scalar bound.
+
+I reproduced the capsule on Apple Silicon, Spark CPU and Raspberry Pi 5. I used QEMU for Linux x86-64. Lean checked 73 named results including eight broken-model controls. Evidentia `7a69d1e8` accepted both Lean exports. Kernel `61ed15d6` accepted the 4.33.1 export and refused the 4.36.0 export with status 75. The public replay uses the archived observations. I installed neither transfer.
+
+```yaml
+audit_metadata:
+  paper_stem: channel_retention
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/ChannelRetention.lean
+  lean_verified: true
+  lean_public_theorems: 73
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_trade, broken_model: "An equal count guarantees preservation of the protected positions", refuted: true}
+    - {name: neg_ctrl_parent_only, broken_model: "A success unique to the parent can be ignored", refuted: true}
+    - {name: neg_ctrl_empty, broken_model: "An empty window passes by its scores alone", refuted: true}
+    - {name: neg_ctrl_net, broken_model: "Equal totals preclude a lost hit", refuted: true}
+    - {name: neg_ctrl_growth, broken_model: "A larger total precludes a lost hit", refuted: true}
+    - {name: neg_ctrl_both, broken_model: "The two interventions ending at 114 must have the same loss count", refuted: true}
+    - {name: neg_ctrl_keyword, broken_model: "The two keyword contexts give identical digit contrasts", refuted: true}
+    - {name: neg_ctrl_cancel, broken_model: "Three selected rounded terms alone recover the measured total", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: 11f8973b2ad22b23607de83cb4e3b9acf38454a2e5c76a76dbb7d2961c52ad57
+  omh08_x0: "0xdee781d8866074d7"
+  root_digest: "0xff72f177e40bf3bf"
+  doi: "10.5281/zenodo.25188329"
+  omp_sha256: "11f8973b2ad22b23607de83cb4e3b9acf38454a2e5c76a76dbb7d2961c52ad57"
+  archive_sha256: "5ae801d7e9eef7bd26fd7c4682cc963d39fed01b04b90189c47222902d35d6f8"
+  lean433_import_root: "0ac501802461d17ffd617cd48a27eee091177d72e5214ad442391445861fa50e"
+```

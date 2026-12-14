@@ -1,0 +1,9 @@
+# Which comparison changes sign?
+
+Use existing immutable digit tapes. In the frozen, math and physics readouts, measure the effect of switching only V3 from 3 to 4. Hold the other six paths at 3 (0 to 2) or at 4 (125 to 127). Cases are NT 84 text, NT 84 note, NT 89 text, NT 92 text, numbered 0, 1, 10, 16. The first pair was chosen for a known sign reversal and the last pair for replication. This is a post hoc description.
+
+Against each token other than quote, compare the change in the quote score with that token's change. Count improvements and regressions outside a two-nanologit deadband after rounding to nearest nanologit. Preserve ties, extrema, and contrasts to newline, space, underscore, 3, 4 and d. Reconstruct every change independently by dotting the final state difference into the corresponding output row, with absolute tolerance 1e-10. Check the full score hashes against the saved fixed-axis experiment. Numbers across the 4095 alternatives share the same activations. They are descriptive, with no independence assumption. This checks direction dependence only.
+
+# Historical square test
+
+Revisit Cortex Patterns 003 at mask 623, without any selection of faces. Verify the manifest. Use in order scope C5, scope C3, balanced C5 and balanced C3. A directed square has four edge transports. Its recorded defect is half the squared distance of the product from the identity, equal to one minus the real part for a unit quaternion. Test whether any endpoint came back at the opposite sign (defect 2), the identity (0), or even with nonpositive real part (defect at least 1). Bound the stored decimal values by truncation in units of 1e-18. Preserve extrema and coordinates. These checks concern the printed measurements. Distinguish synthetic controls, the input labels and the representation. No inference of intrinsic spin.

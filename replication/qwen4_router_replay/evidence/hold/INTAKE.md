@@ -1,0 +1,7 @@
+# Qwen4 decoder and repeat intake
+
+1. Freeze the single-token reference for 32 identified tokens and 512 separate token ranks. Capture first-layer input states, all router scores, expert choices and selected expert effects. Preserve earlier failures.
+2. In seeded Omega, locate weights from the actual safetensors headers, validate their storage and model layout, and reuse each shared coefficient across tokens. Keep the scalar order within each dot product. Use ordinary F64 operations with no contraction. Test cold reads and an exact cached replay. Refuse malformed layouts and stale evidence.
+3. Compare every output word on real shards. Test bad inputs, changed content, changed token selection and stale output. On Spark, pin one shared fast core, one warmup and nine alternating timed trials against the stock path on identical input, then an independent larger replay. Report selection overhead, output verification, and what the clock excludes. Use the same inexpensive path for the Cortex material.
+4. Emit typed, addressable, provenance-bound claims in a private package. Stage a disposable Cortex replay before live registration. Read back each relationship, exercise direct lookup and demonstrate a repeat run without duplicates or writes.
+5. Ship reusable .om code without weights, private pointers or private claims. Preserve scalar and optimized host evidence, focused proof obligations, replay instructions and an offline view. Follow project review rules.

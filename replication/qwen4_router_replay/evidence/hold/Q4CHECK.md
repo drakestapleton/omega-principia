@@ -1,0 +1,5 @@
+# Follow-up on three selected signs
+
+After inspecting the 32-input scan, test three fixed sign bits and no others on a separate deterministic set. They are router row and column (13,43) for a first-place change restricted to spin in the panel, (14,1430) for the widest observed effect, and (151,950) for the one first-place change for space-prefixed spin. Do not select again on the follow-up. Check both first place and membership in the selected eight. Directly rescore the edited BF16 rows and restore the bytes in memory for every case.
+
+Take 512 rank-file IDs. Start the zero-based sample t at 512 + 479t. Move right to the first unoccupied ID, excluding the entire 32-input panel and the two earlier Qwen4 probe schedules of 32 and 128. Require increasing IDs within the 248044 regular ranks. Run the same cold start stock path. Tokens chosen by rank are a deterministic comparison set. They are not natural prompts or an unbiased frequency sample. There is no claim of a sealed benchmark. Preserve all outcomes including zero switches. This test can disprove apparent exclusivity. It cannot demonstrate a semantic detector.

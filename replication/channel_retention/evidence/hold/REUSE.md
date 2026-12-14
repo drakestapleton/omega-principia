@@ -1,0 +1,9 @@
+# Does layer 3 head 7 push the same way on each visit?
+
+This is a conditional follow-up chosen after seeing the isolated effects of this head at A and B. It is exploratory. It cannot measure overall transfer. At A call 3 and call 7 had opposite effects, with the largest positive and negative isolated shifts among all 192 step and head pairs. At B the sign of the complete digit effect depended on an earlier name. The observed sign change motivates a joint test.
+
+Take the same A, B, B with earlier name/body 3/4, 4/3 and 3/3. In each pair the immediate digit is 3 in the recipient and 4 in the donor. Nothing else varies within the pair. Use the same saved inputs and the same fixed readouts as ATTENTION.md. Keep the single changed digit as the only position for substitution. Score at the fourth following space.
+
+Use all 128 subsets of seven switches. Bits 0, 1, 2, 3, 4 and 5 pick the donor key and value of layer 3 head 7 at calls 3, 7 and 11 respectively, in that order. Bit 6 picks all remaining paths together. Require both endpoints to agree with quoteTrace. Require every overlapping subset from the two original path sweeps to match exactly, including the hidden and logit hashes. Reject swapped pairs and split input arms.
+
+On the frozen route and the two copies, describe each switch's 64 conditional marginal effects by range, sign, winner changes and mean over all 7! addition orders. Compare this mean with uniform weighting of the 64 sets. Measure interactions by holding each companion switch out and then including it. Use integer nanologits, exact numerators and denominators, and order sums that telescope to the endpoints. Check a negative control against the player weights. Record which directions and which top choices survive across the specific five contexts only. The remaining paths form one player, so the attribution depends on the partition. There is no claim of invariance to a finer partition or to new text.

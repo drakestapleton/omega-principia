@@ -8,6 +8,8 @@
 # Usage:
 #   sh run_collider.sh                        # run full 3-problem sweep + all 3 negative controls
 #   sh run_collider.sh --shard <p> <s> <n>    # run shard s of n for problem p (1..3)
+#   sh run_collider.sh --router-replay       # audit Qwen4 sign masks and ranking decisions
+#   sh run_collider.sh --channel-retention   # audit CK03 channel edits and aligned losses
 #   sh run_collider.sh --replay-requests [--choices] [trace|-]  # default to the 822-request export
 #   sh run_collider.sh --batch-schedules 'rows[@xy][+dd=row]'  # select and edit a weighted schedule
 #   sh run_collider.sh --sort-intervals <counts> [erasures [pairs]]  # test a plan or construct one
@@ -16,6 +18,10 @@
 #   sh run_collider.sh --om4d02-control       # run the built-in counterexamples
 #   sh run_collider.sh --attest               # also attest node to https://interplane.io/strands/witness
 set -eu
+
+case "${1:-}" in
+  --router-replay|--channel-retention) exec sh "$(dirname "$0")/verify_node.sh" "$@" ;;
+esac
 
 SHARD_CMD=""
 SU2_CMD=""
@@ -114,7 +120,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     *)
-      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest] | --om4d02 <slab> | --om4d02-control | --artisan-probes <postfix> [postfix] | --replay-requests [--choices] [trace|-] | --batch-schedules <plan> | --sort-intervals <counts> [erasures [pairs]]" >&2
+      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest] | --om4d02 <slab> | --om4d02-control | --artisan-probes <postfix> [postfix] | --router-replay | --channel-retention | --replay-requests [--choices] [trace|-] | --batch-schedules <plan> | --sort-intervals <counts> [erasures [pairs]]" >&2
       exit 2
       ;;
   esac

@@ -2314,7 +2314,24 @@ if command -v tectonic >/dev/null 2>&1; then
       tectonic --keep-logs --outdir "$work" "$ROOT/paper/$stem.tex" >/dev/null
       test -s "$work/$stem.pdf" && test -s "$work/$stem.log" || exit 1
       case "$stem" in
-        ym_link_obstruction|ym_transfer_windows|ym_loop_shadows|qwen4_router_replay|channel_retention)
+        qwen4_router_replay)
+          # The deposited bytes and the TeX are fixed on every host. Two clean
+          # arm64 Mac builds have the same page 3 horizontal spacing variation.
+          # See replication/registry_replay_610/logs/position-audit.log.
+          (cd "$ROOT/paper" && shasum -a 256 -c - <<'PIN'
+f0c5e2a6cc083db6bf40bb842a29b8f8d6d6e18ab95c05c7231e6262324c0f4b  qwen4_router_replay.tex
+260d9ddbd534044917575000bb02b764eeee413f1d9087117fd570e43e9a4872  qwen4_router_replay.pdf
+PIN
+          ) || exit 1
+          if ! cmp -s "$work/$stem.pdf" "$ROOT/paper/$stem.pdf"; then
+            test "$OS/$ARCH" = Darwin/arm64 || exit 1
+            (cd "$work" && shasum -a 256 -c - <<'PIN'
+131affd265c1590f94d232b451b95a822a23001eb6142efecc4643b5b1015346  qwen4_router_replay.pdf
+PIN
+            ) || exit 1
+            echo "  qwen4_router_replay_pdf Darwin arm64 spacing variant verified"
+          fi ;;
+        ym_link_obstruction|ym_transfer_windows|ym_loop_shadows|channel_retention)
           cmp "$work/$stem.pdf" "$ROOT/paper/$stem.pdf" || exit 1 ;;
       esac
       if grep -F 'Overfull ' "$work/$stem.log" >/dev/null; then

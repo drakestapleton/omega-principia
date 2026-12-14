@@ -207,6 +207,7 @@ proofs: certify cut-certificate
 	$(MAKE) -C sm121 certify
 	$(MAKE) -C sm121/thermal certify
 	$(MAKE) -C om34 certify
+	$(MAKE) -C om34/five certify
 
 audit: check proofs
 
@@ -390,3 +391,4 @@ else
 	$(MAKE) -C sm121/thermal linux check certify V=../build/tcLive
 	$(MAKE) -C om34 linux check stages
 endif
+	$(MAKE) -C om34/five check

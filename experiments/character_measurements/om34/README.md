@@ -30,6 +30,10 @@ The arithmetic capability is the one supported by the stock W4 lowerer. Its stan
 
 This is a host replay of the SM121 instruction sequence with `verdict=NOT_RUN` for hardware. The proofs contain no claim about the compiler, physical execution, contour shifts, floating-point roundoff or the full Riemann theorem. The identities for two weights help interpret [a finite transfer operator or a pair of token scores](../LESSON.md). They do not determine the continuum mass gap or how training will proceed.
 
+## A second use of OM-4
+
+[Five Riemann exercises](five/README.md) have a separate record for the exact logical implications. One handles the choice between a missing answer and an assigned zero. Another shows how a bound for a zero and its reflection forces equality. The full `make native` target rebuilds these terms and tests a valid proof substitution.
+
 ## Replay
 
 Use absolute paths. The first path supplies the OM-3 and OM-4 tools and shared SHA-256 source from `omega-mv` at `619f2b1481dd5931717672326db9e995eec6d55b`. The second supplies `omega-evidentia` at `61ed15d6327b2b7d549f6ea6c8b55175175ea467`. The Makefile checks the specific source digests. The Linux profile tools use the seed shipped with that revision. The experiment program uses the earlier seed in the [main instructions](../README.md).

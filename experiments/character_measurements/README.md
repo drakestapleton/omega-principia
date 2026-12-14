@@ -76,6 +76,8 @@ The forecast process receives no hidden values. The last command uses the whole 
 
 The [OM-3 and OM-4 checks](om34/README.md) separate exact arithmetic from measurements. The 68-declaration library starts empty and requires zero axioms. The receiver checks every output word against a separate integer evaluation and binds the addition rule to the verified proof. The thermal grid has its own empirical record. [Evidence and scope](EVIDENCE.md) includes the earlier records and the limits of each check.
 
+Try [five short Riemann exercises](om34/five/README.md). One permits a zero denominator. See how changing the division convention affects the claim and why the limiting value needs a separate argument. The exercises have their own native certificate and five failing controls.
+
 The finite arithmetic example studies an ingredient of one Riemann proof. The matrix examples are finite products in SU(3). The pairwise score example uses synthetic logits. None establishes a continuum field theory or a law of model training.
 
 Drake Stapleton posed the cross-domain question. OpenAI Codex wrote and tested the programs, examples, independent checks and explanatory text for this experiment.

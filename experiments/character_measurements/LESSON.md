@@ -6,6 +6,8 @@ A hot piece of metal glows red. Heat it further and more of the light shifts tow
 
 Division asks a multiplication question. If 6 divided by 3 equals 2, that is because 3 times 2 equals 6. A value for 1 divided by 0 would have to satisfy 0 times that value equals 1. No ordinary number does. For 0 divided by 0, every ordinary number passes the multiplication test, so it picks no unique answer.
 
+[One Riemann exercise](om34/five/README.md) allows a denominator of zero. Try values closer and closer to the endpoint. The value assigned by a convention at a point can tell you very little about what happens nearby.
+
 The radiation problem comes from **adding too much**. In a cavity there are more and more ways for high-frequency waves to fit. Giving each wave mode the same average thermal energy makes the predicted energy per frequency grow like frequency squared. Extending the calculation to higher and higher frequencies sends the total to infinity. Every frequency used in that argument can be strictly positive.
 
 Planck’s 1900 model used energy elements proportional to frequency. In the modern interpretation, a high-frequency photon costs more energy, so at a given temperature very few are present. The high-frequency tail dies away. The classical divergence is the later textbook formulation known as the ultraviolet catastrophe. It illustrates one of the reasons quantum physics was needed. See the [Berkeley radiation calculation](https://bohr.physics.berkeley.edu/classes/221/notes/quantemf.pdf#page=13).

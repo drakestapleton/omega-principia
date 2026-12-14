@@ -6,6 +6,8 @@
 
 The active workflow uses Omega for calculations and for proof checking. See [the native build](om34/README.md#replay) for the one-command replay.
 
+The [two-band record](resolution/steps/bands/EVIDENCE.md) separates predictions at familiar positions from a test on new integers and a later study of endpoint effects. It includes two native Evidentia objects with 44 locally added theorems, six OM-4 capsules, the failed original endpoint and every scored estimate. [Compare the complete results](resolution/steps/bands/README.md).
+
 | Check | Files | Observed result |
 | --- | --- | --- |
 | Seeded Omega on Apple Silicon | [Build, checks and certificate](evidence/MacRun.txt) | Both units built for a64macos. Both signed binaries passed replay. |

@@ -4,6 +4,8 @@
 
 [Continue to the second experiment](resolution/README.md) to see what happens when we change the measurement itself. The original observations and counterexamples below are the starting point for that test.
 
+[Follow the missing power of three](resolution/steps/README.md) to see how an incorrect list can predict one reading surprisingly well. [Try a second band of frequencies](resolution/steps/bands/README.md) to test that list against measurements it never saw.
+
 ## A staircase with an answer key
 
 Look at 8, 9 and 10. Eight is made entirely of twos, nine entirely of threes, and ten mixes twos and fives. Assign 8 the weight $\log 2$, assign 9 the weight $\log 3$, and give 10 zero weight. The logarithm is the natural logarithm throughout. A prime itself counts, with exponent one. This assignment is called the **von Mangoldt function**.

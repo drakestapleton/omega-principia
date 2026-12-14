@@ -20,6 +20,7 @@ help:
 	@echo 'make mac or make linux OMC=/path/to/pin, then make check'
 	@echo 'make wave-mac or wave-linux, then wave-check and optionally compare-both'
 	@echo 'make proofs for native certificates, make native for the complete Omega replay (see om34/README.md)'
+	@echo 'make -C resolution/steps/bands check for the two-band comparison from saved observations'
 	@echo 'make -C resolution check for the chart and evidence, or make -C resolution replay for the new search and forecasts'
 
 $(B):
@@ -381,6 +382,7 @@ cut-data:
 native: native-base
 	$(MAKE) -C resolution replay
 	$(MAKE) -C resolution/steps replay
+	$(MAKE) -C resolution/steps/bands replay
 
 native-base:
 ifeq ($(shell uname -s),Darwin)

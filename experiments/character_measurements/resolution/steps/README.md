@@ -4,6 +4,8 @@ Nine threes multiplied together give 19,683. At this integer the true prime-powe
 
 This is a useful failure. We can change which list fits better by changing how we measure it. To try that yourself, [build the interactive guide](#replay) and switch from one reading to 33.
 
+[What brought 19,683 back?](bands/README.md) In the next experiment we froze both lists and asked each to predict a different set of frequencies. That result and the subsequent tests on new integers are separate from the original calculation below.
+
 ## What we asked before we checked the answers
 
 The [previous experiment](../README.md) mistook 10,938 for a prime power. Could a better way of combining the same information fix the mistake? We kept the 32,768 heights, the frequency window, the decision rule and the radius of 128. We fixed a [plan](PLAN.md) before computing the new arithmetic labels. We allowed the estimates to change more gradually, ran longer and tried carrying some of the last change forward.

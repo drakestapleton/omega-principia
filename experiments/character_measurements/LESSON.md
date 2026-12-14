@@ -22,7 +22,7 @@ $$
 I=\int_0^\infty \frac{u^3}{e^u-1}\,du.
 $$
 
-For every positive $u$, the fraction $1/(e^u-1)$ is the geometric series $e^{-u}+e^{-2u}+e^{-3u}+\cdots$. Multiplying by $u^3$ and integrating the $n$th term gives $6/n^4$. These terms are positive and the series of integrals converges. Our [Lean proof](proofs/Planck.lean) checks the interchange.
+For every positive $u$, the fraction $1/(e^u-1)$ is the geometric series $e^{-u}+e^{-2u}+e^{-3u}+\cdots$. Multiplying by $u^3$ and integrating the $n$th term gives $6/n^4$. These terms are positive and the series of integrals converges. Positivity permits the exchange of sum and integral by monotone convergence.
 
 $$
 I=6\left(1+\frac1{2^4}+\frac1{3^4}+\frac1{4^4}+\cdots\right)
@@ -45,6 +45,8 @@ Mathematicians extend the function beyond the region where that original sum con
 
 There are familiar zeros at $-2,-4,-6,\ldots$. The Riemann hypothesis says that **every other zero has first coordinate exactly 1/2**. The importance for primes comes from explicit formulas for weighted prime counts. A zero at $σ+it$ contributes an oscillating term with a scale involving $x^σ$. Pushing a zero to the right of one half would allow a larger fluctuation. Square-root scale here allows logarithmic factors and concerns aggregate counts. It does not give the next prime on demand.
 
+[Take the next step with Omega](sm121/thermal/README.md). A modified thermal curve gives a convergent integral on the line through one half. Two of its dips agree to nine decimals with separately calculated heights. The linked host replay runs on the CPU and carries `verdict=NOT_RUN` for hardware.
+
 The heat calculation uses a value at 4. It works without knowing where the zeros are. For the proof history and human explanations see [Rubinstein’s account of the argument by Alpöge and Claude and Sernau edition](https://www.math.uwaterloo.ca/~mrubinst/alpoge_claude_grh/). [Sutherland’s report on OpenAI’s extended proof](https://math.mit.edu/~drew/erh/index.html) distinguishes replay of the formal statements from the task of comparing their meaning to an informal claim. This package follows a finite part of the Sernau edition. It does not replay either entire proof.
 
 ### Listen for a prime power
@@ -57,14 +59,14 @@ Omega used 16,384 of those frequencies to estimate how far the staircase rises a
 
 Symmetry across a line allows two points on opposite sides. It cannot force either point to lie on the line. One proof strategy rules out every point to the right of the line first. Symmetry then does the rest.
 
-Here is the idea behind the [one-sided criterion](https://github.com/lsernau/grh-lean/blob/72fead102f663d5c7a407964a13dc0cf9d977207/grh/src/New/Reduction/Zeros/Criterion.lean#L31-L82).
+Here is the idea behind the [one-sided criterion](https://www.math.uwaterloo.ca/~mrubinst/alpoge_claude_grh/rh-outline.pdf#page=8).
 
 1. Suppose a zero lies to the right of one half. Put a line at $β$ strictly between them.
 2. Measure a weighted prime sum with an additional sign test, called a quadratic twist. In a transform of its remainder, the signal of a zero involves a difference of multiplicities. A matching twisted zero could hide it.
 3. The proof constructs a twist avoiding twisted zeros in the relevant region, so the original zero would have a detectable contribution there.
-4. A separate [upper bound on the remainder](https://github.com/lsernau/grh-lean/blob/72fead102f663d5c7a407964a13dc0cf9d977207/grh/src/New/Reduction/OneSidedBound.lean#L197-L264), combined with a positivity argument using Landau’s theorem, forces that contribution to vanish. A genuine zero would have positive multiplicity. That contradiction excludes it.
+4. A separate [upper bound on the remainder](https://www.math.uwaterloo.ca/~mrubinst/alpoge_claude_grh/rh-outline.pdf#page=41), combined with a positivity argument using Landau’s theorem, forces that contribution to vanish. A genuine zero would have positive multiplicity. That contradiction excludes it.
 
-Where does one half enter this estimate? One [construction](https://github.com/lsernau/grh-lean/blob/72fead102f663d5c7a407964a13dc0cf9d977207/grh/src/New/Reduction/Data/Existence.lean#L812-L835) chooses a number of lifts $m$ at the first power of two reaching $\sqrt x$. An [inequality](https://github.com/lsernau/grh-lean/blob/72fead102f663d5c7a407964a13dc0cf9d977207/grh/src/New/Reduction/OneSidedBound.lean#L26-L40) has a term with a factor $1/m$. The work of the proof includes controlling everything else so the whole upper bound eventually beats $x^{β-1}$ for each $β>1/2$. The little [scale table](evidence/scales.tsv) illustrates only the rounding of $m$. Choosing $m$ alone proves no zero exclusion.
+Where does one half enter this estimate? One [construction](https://www.math.uwaterloo.ca/~mrubinst/alpoge_claude_grh/rh-outline.pdf#page=41) uses a power of two $m$ between $\sqrt x$ and $2\sqrt x$ for the number of lifts. An [inequality](https://www.math.uwaterloo.ca/~mrubinst/alpoge_claude_grh/rh-outline.pdf#page=40) has a term with a factor $1/m$. The work of the proof includes controlling everything else so the whole upper bound eventually beats $x^{β-1}$ for each $β>1/2$. The little [scale table](evidence/scales.tsv) illustrates only the rounding of $m$. Choosing $m$ alone proves no zero exclusion.
 
 Try the finite experiment. Mark a number depending on whether it can be a square modulo each of seven primes. Count how often each test marks a member of a pair.
 
@@ -92,16 +94,3 @@ If four alternatives are equally likely, the effective number is four. If one ge
 [Run the switches](README.md) to see how another measurement can disambiguate a hidden effect, and how to recognize when the assumption that allowed that recovery has failed.
 
 **The common rule is to specify the measurement and its limits.** A shared identity lets a method travel between problems. Each problem still needs its own evidence that the assumptions apply.
-
-<details>
-<summary>Verification of the local mathematics</summary>
-
-```text
-sorry_count=0
-native_decide_count=0
-axioms=[propext, Classical.choice, Quot.sound]
-negative control rejected (Broken.lean, exit 1)
-```
-
-[Proof logs and scope](EVIDENCE.md)
-</details>

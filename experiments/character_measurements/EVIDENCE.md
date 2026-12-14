@@ -4,6 +4,8 @@
 
 ## What ran
 
+The active workflow uses Omega for calculations and for proof checking. See [the native build](om34/README.md#replay) for the one-command replay.
+
 | Check | Files | Observed result |
 | --- | --- | --- |
 | Seeded Omega on Apple Silicon | [Build, checks and certificate](evidence/MacRun.txt) | Both units built for a64macos. Both signed binaries passed replay. |
@@ -12,29 +14,29 @@
 | Static inspection | [Three reports](evidence/Inspector.txt) | All three verdicts CLEAN. Heuristic counters remain visible. |
 | Zeta search and reconstruction | [Mac](evidence/MacWaves.txt) and [Linux](evidence/LinuxWaves.txt) | The third program reproduced the search, finite reconstruction and controls on each target. |
 | External heights | [Mac](evidence/MacExternal.txt) and [Linux](evidence/LinuxExternal.txt) | All first 16,384 selected heights agree with the LMFDB data rounded to nine decimal places. [Data provenance and differences](WAVES.md#finding-heights-offline). |
-| Wave calculations | [Identities](proofs/Waves.lean), [axioms](evidence/Waves.txt), [audit](proofs/WaveAudit.lean) and [output](evidence/WaveAudit.txt) | 13 theorems. All 52,206 decisions agreed in an independent polar evaluation. |
+| Thermal sweep | [Search and controls](sm121/thermal/README.md) | Both platforms reproduced the 288 readings, 12 choices and late comparison. |
+| OM-3 and OM-4 | [Apple](om34/evidence/Apple.txt) and [Linux](om34/evidence/Linux.txt) | Native proof, signed channels, all 42 public packets, two evidence tiers and their negative controls. The Linux log includes the original profile programs. |
 | Native cutoff check | [Certificate](proofs/Cut.omev2), [Mac](evidence/MacCut.txt) and [Linux](evidence/LinuxCut.txt) | Monotone decision rule, 23 declarations, zero axioms. A reversed decision was rejected. |
 | SM121 arithmetic | [Code, test data, offline and proof logs](sm121/README.md) | Both platforms agreed on 29 batches of sign changes and a separate basis test. The recombined estimates kept every decision. The SM121 hardware status is `verdict=NOT_RUN` in this replay. |
+| Native Evidentia | [Certificate](proofs/Butterfly.omev2), [success](evidence/MacNative.txt), [rejection](evidence/MacNegative.txt), [Linux build and replay](evidence/LinuxNative.txt) | 45 declarations including dependencies, zero declared axioms. The deliberately wrong extension was rejected with exit 76. |
+
+The two compiler identities are separate. The unmodified Linux seed is from `omega-mv` commit `6c562dd1f7ab01fd9a2638e74a7330ec4c941ad8`, SHA-256 `34d611ca0415eab1728d3234911d90e74af17ba9ab0c581d559f48274d7ca6d3`. The Mac compiler SHA-256 is `31e72871859828e19493d7395b9c70ff52e6f318bf1a8739863536d1897e2a72`. The three input units are identical across machines except for the Mac target line that the build prepends. The Omega compiler connection returned a closed transport. The runs here invoked the actual compilers and checkers directly.
+
+The inspector was run in strict mode, SHA-256 `a2bc244449fd22d66e9d87d41766e32a3c5f154a2ae1143ecd14350b12c9b53d`. Its register estimates include two warnings in observations and five in waves. Both compilers accepted the units. The XOR tests form mask parity or inspect selected bits. The bounded reads and writes have been checked separately. The `stress` fixture reaches nine axes, the two signed input limits and a large sum of squares. The all-positive fixture exercises the maximum third moment. These are finite checks of the programs.
+
+## Earlier evidence
+
+These files record the independent checks at revision `144a78ff`. They are preserved with the original reports. The active Omega targets do not invoke them, import their terms or rely on their verdicts. Earlier results about the full real integral, analytic estimates and arbitrary dimensions have wider scope than the new native certificates.
+
+| Earlier check | Files | Scope |
+| --- | --- | --- |
+| Wave calculations | [Identities](proofs/Waves.lean), [axioms](evidence/Waves.txt), [audit](proofs/WaveAudit.lean) and [output](evidence/WaveAudit.txt) | 13 theorems. All 52,206 decisions agreed in an independent polar evaluation. |
 | Character mathematics | [Source](proofs/Characters.lean) and [axioms](evidence/Lean.txt) | Orthogonality, inversion, energy, complement ambiguity, error, conditional recovery and lower bound on binary probes. |
 | Radiation | [Source](proofs/Planck.lean) and [axioms](evidence/Planck.txt) | Division test, low-frequency bound, classical cutoff, expansion, integral and value at 4, ratio at 2 and 4, tail estimates. |
 | Concentration | [Source](proofs/Participation.lean) and [axioms](evidence/Participation.txt) | Positive denominators, collision identity, bounds, scaling, transfer ratio, two-token threshold and lost direction. |
 | Independent data audit | [Source](proofs/Audit.lean) and [output](evidence/Audit.txt) | Prime-power labels and enclosures, seven filters, heat tables, dense trace products, counts and thresholds. |
 | Broken identity | [Source](proofs/Broken.lean) and [diagnostic](evidence/LeanNegative.txt) | A character and its complement were falsely equated at one odd point. The kernel rejected the proof. |
-| Native Evidentia | [Certificate](proofs/Butterfly.omev2), [success](evidence/MacNative.txt), [rejection](evidence/MacNegative.txt), [Linux build and replay](evidence/LinuxNative.txt) | 45 declarations including dependencies, zero declared axioms. The deliberately wrong extension was rejected with exit 76. |
-
-The two compiler identities are separate. The unmodified Linux seed is from `omega-mv` commit `6c562dd1f7ab01fd9a2638e74a7330ec4c941ad8`, SHA-256 `34d611ca0415eab1728d3234911d90e74af17ba9ab0c581d559f48274d7ca6d3`. The Mac compiler SHA-256 is `31e72871859828e19493d7395b9c70ff52e6f318bf1a8739863536d1897e2a72`. The three input units are identical across machines except for the Mac target line that the build prepends. The configured Omega and Lean MCP connections returned a closed transport. The runs here invoked the actual compilers and checkers directly.
-
-The inspector was run in strict mode, SHA-256 `a2bc244449fd22d66e9d87d41766e32a3c5f154a2ae1143ecd14350b12c9b53d`. Its register estimates include two warnings in observations and five in waves. Both compilers accepted the units. The XOR tests form mask parity or inspect selected bits. The bounded reads and writes have been checked separately. The `stress` fixture reaches nine axes, the two signed input limits and a large sum of squares. The all-positive fixture exercises the maximum third moment. These are finite checks of the programs.
-
-## Independent proof replay
-
-Run the following with `lean` provided by elan and an existing mathlib checkout at `81a5d257c8e410db227a6665ed08f64fea08e997`, built with Lean 4.32.0. Set `MATH_PROJECT` to the directory of a Lake project with that dependency and full absolute paths in its `LEAN_PATH`.
-
-```sh
-export LEAN_PATH="$(cd "$MATH_PROJECT" && lake env printenv LEAN_PATH)"
-make proofs
-make wave-audit
-```
+| Tensor model | [Source](sm121/proofs/TensorCheck.lean), [report](sm121/evidence/TensorCheck.txt), [replay](sm121/evidence/ProofReplay.txt), [broken model](sm121/proofs/BrokenTensor.lean) and [rejections](sm121/evidence/BrokenTensor.txt) | Nine checks of index, radix, bound and threshold statements. |
 
 Mathlib gives division a total definition at zero. That convention does not make multiplication by zero invertible. The two elementary statements at the start of Planck.lean ask directly about the solutions of $0q=1$ and $0q=0$. The radiation proof uses strictly positive frequencies and indices starting at one. Its shift from Mathlib’s all-natural series discards an index-zero term defined there as zero. Every operational denominator in `count` is checked using positive input mass.
 
@@ -58,7 +60,7 @@ make cut-certificate EV="$EV" EV_BIN="$EV_BIN"
 
 The recipe appends the [sign and pair-addition declarations](proofs/Butterfly.evp) to the pinned induction and arithmetic specifications. It regenerates the certificate, compares bytes, requires root `8497412dbc4f42c11d9c4f7471221a625e0c9d3be6e8b34f6941d028f69cdf21` with no axioms, and runs the [wrong equation](proofs/Wrong.evp). The Mac kernel reports its self-hash as unavailable. The independently measured SHA-256 values on Mac are `7116637600b01018aa408f8173043f7c81c4499fddca6e3a5ede07f27e89ad72` for the store and `c67e9f1498eeacaec47315fc9113022805a9ac28a2b9bdfdbd10fb4446554bdc` for the kernel.
 
-The [separate cutoff check](WAVES.md#verification-boundary) covers the implication used in the longer prime-power test. The first native certificate covers the switch product and natural-number identities used by a sum/difference step. Full arbitrary-dimensional reconstruction, the analytic identities, and equivalence of machine code to the mathematical model remain outside that certificate. The first two have the independent proofs above. There is no end-to-end compiler proof here.
+The [separate cutoff check](WAVES.md#verification-boundary) covers the implication used in the longer prime-power test. The first native certificate covers the switch product and natural-number identities used by a sum/difference step. Full arbitrary-dimensional reconstruction, the analytic identities, and equivalence of machine code to the mathematical model remain outside that certificate. Their earlier proof records are archived above. There is no end-to-end compiler proof here.
 
 ## How to inspect a failure
 

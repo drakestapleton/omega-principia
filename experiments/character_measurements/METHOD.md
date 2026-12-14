@@ -104,7 +104,7 @@ For $j=1,\ldots,2048$, let $n=1+18480j$ and $x=1+18480·2048$. The omitted $n=1$
 
 A rows 1 and 2 count primes and all prime powers respectively by signature. Rows 3 and 4 count the first prime in each of the paired signatures in the [lesson](LESSON.md). These are counts of observations at each signature. In the matrix rows the bits instead specify interventions. The ordering and transform work for both meanings.
 
-W rows 9 and 10 enclose the histogram of $\log p\,(x-n)/(nx)$, including every $p^e$ in the progression. Rows 11 and 12 concern the first prime pair, rows 13 and 14 the second. The filter $1-(n/d)$ with Legendre symbol $(n/d)$ is exactly twice the indicator of a set bit in these data. Sum the included bins with that nonnegative weight. Algebraically this is $W_0-W_{2^i}$ on each endpoint separately. Arbitrary signed Walsh components of the lower and upper histograms need not be lower and upper bounds for a component of the true histogram. [The independent check](proofs/Audit.lean) compares all seven filter intervals. This computes the finite sum before the asymptotic main term and constant are subtracted.
+W rows 9 and 10 enclose the histogram of $\log p\,(x-n)/(nx)$, including every $p^e$ in the progression. Rows 11 and 12 concern the first prime pair, rows 13 and 14 the second. The filter $1-(n/d)$ with Legendre symbol $(n/d)$ is exactly twice the indicator of a set bit in these data. Sum the included bins with that nonnegative weight. Algebraically this is $W_0-W_{2^i}$ on each endpoint separately. Arbitrary signed Walsh components of the lower and upper histograms need not be lower and upper bounds for a component of the true histogram. [The earlier audit record](EVIDENCE.md#earlier-evidence) covers all seven filter intervals. This computes the finite sum before the asymptotic main term and constant are subtracted.
 
 Write $p=2^j t$ with $1\le t<2$, set $z=(t-1)/(t+1)$, and evaluate $2\sum_{i=0}^{10}z^{2i+1}/(2i+1)$ with outward rounding at scale $10^9$. Evaluate $\log 2$ using $z=1/3$. The omitted tail is bounded by $2z^{23}/(1-z^2)<10^{-9}$. The weight calculation converts to trillionths by splitting quotient and remainder before multiplying by 1000. The independent audit uses arbitrary-size integers, 21 rational terms and a tighter interval.
 
@@ -115,16 +115,3 @@ A rows 5 and 6 give real and imaginary parts of the unnormalized trace for seven
 For row 6, $\operatorname{Im}\operatorname{tr}=-2(-1)^{|x|}$. The even-only prediction is $-2$ and every odd value is $+2$. Its only high coefficient is $-256$ at mask 127. The seven additional probes recover all other odd values. The mixed rows have three and six high coefficients respectively and cause abstentions.
 
 For the thermal integral, the direct sum includes all integers up to $M$ and the Euler product includes every prime up to $M$. The latter includes even larger integers whose prime factors are all small. Its missing terms form a subset of the direct sum’s missing terms. In either construction the omitted positive tail of $\zeta(4)$ is at most $1/(3M^3)$ by integral comparison. The product uses $P\leftarrow P+P/(p^4-1)$ with outward rounding. Both enclosures are finally multiplied by six.
-
-<details>
-<summary>Verification of the local mathematics</summary>
-
-```text
-sorry_count=0
-native_decide_count=0
-axioms=[propext, Classical.choice, Quot.sound]
-negative control rejected (Broken.lean, exit 1)
-```
-
-[Proof logs and scope](EVIDENCE.md)
-</details>

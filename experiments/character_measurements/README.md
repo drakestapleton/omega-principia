@@ -1,6 +1,6 @@
 # What a measurement can hide
 
-**Three seeded Omega programs let you run the same question on prime numbers, thermal radiation, matrices and model scores. What survives when you keep only part of the data?**
+**Seeded Omega programs let you run the same question on prime numbers, thermal radiation, matrices and model scores. What survives when you keep only part of the data?**
 
 Try this before opening a proof. Two boxes contain numbers. You can ask for the total, then for the sum of the squares.
 
@@ -13,6 +13,10 @@ Any calculation using only the first two answers must give the same result for A
 
 [Start with the physics and the primes](LESSON.md) · [Input formats and mathematics](METHOD.md) · [Evidence and limits](EVIDENCE.md)
 
+## Can a heat curve tell us where to look?
+
+[Try the search](sm121/thermal/README.md). A wave that repeats when you multiply the frequency can almost cancel against a particular combination of two thermal spectra. Starting with heights 1 through 24, Omega followed the deepest two dips to 14.13472514175 and 21.02203963875. Both agree with an earlier calculation to nine decimal places. [OM-3 preserves both sides of each sum](om34/README.md). You can see how much disappeared when the two sides cancelled.
+
 ## Can the zeros tell us where the primes are?
 
 [Read prime powers from the zeros](WAVES.md). Omega found 16,384 heights and used them to estimate the jumps in a weighted count. An average of cutoffs found all 340 prime powers through 2,048 with zero false alarms. Apply exactly the same test to the next 2,048 integers and 167 false alarms appear. Two particular integers show why simply changing the threshold cannot repair the longer run.
@@ -20,6 +24,8 @@ Any calculation using only the first two answers must give the same result for A
 [Recombine the zeros on SM121](sm121/README.md). Group the contributions into 128 blocks and add them with a matrix of signs. The first row keeps the original signs and all 4,095 decisions. The other rows ask how many prime powers we would recognize if we reversed half the blocks. Even the best of these 127 alternatives makes 1,031 mistakes. The SM121 hardware status is `verdict=NOT_RUN` in this replay.
 
 ## Run it
+
+For the full CPU replay use `make native` with [the pinned Omega sources](om34/README.md#replay). To rebuild only the model certificates, use `make proofs`. To try just the first two programs, follow the short examples below.
 
 On an Apple Silicon Mac with the seeded Omega compiler at `~/.local/bin/omc`, run these commands from this directory.
 
@@ -68,21 +74,8 @@ The forecast process receives no hidden values. The last command uses the whole 
 
 ## What has been checked
 
-The [general character identities](proofs/Characters.lean), [Planck integral](proofs/Planck.lean), [concentration formulas](proofs/Participation.lean) and [finite reconstruction identities](proofs/Waves.lean) have independent Lean proofs. The [native certificate](proofs/Butterfly.omev2) checks the smaller sign and addition identities described in [the evidence record](EVIDENCE.md). [A second certificate](proofs/Cut.omev2) checks the monotone decision rule. The executables and the proofs are separate artifacts. This experiment uses established mathematics and makes no priority claim.
+The [OM-3 and OM-4 checks](om34/README.md) separate exact arithmetic from measurements. The 68-declaration library starts empty and requires zero axioms. The receiver checks every output word against a separate integer evaluation and binds the addition rule to the verified proof. The thermal grid has its own empirical record. [Evidence and scope](EVIDENCE.md) includes the earlier records and the limits of each check.
 
 The finite arithmetic example studies an ingredient of one Riemann proof. The matrix examples are finite products in SU(3). The pairwise score example uses synthetic logits. None establishes a continuum field theory or a law of model training.
 
 Drake Stapleton posed the cross-domain question. OpenAI Codex wrote and tested the programs, examples, independent checks and explanatory text for this experiment.
-
-<details>
-<summary>Verification of the local mathematics</summary>
-
-```text
-sorry_count=0
-native_decide_count=0
-axioms=[propext, Classical.choice, Quot.sound]
-negative control rejected (Broken.lean, exit 1)
-```
-
-[Proof logs and scope](EVIDENCE.md)
-</details>

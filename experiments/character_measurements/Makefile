@@ -1,4 +1,5 @@
 # Host build, invocation, comparison and digest collection only.
+.NOTPARALLEL:
 B := build
 R := $(B)/replay
 C := $(B)/characters
@@ -7,15 +8,18 @@ MAC_OMC ?= $(HOME)/.local/bin/omc
 OMC ?= ./omc
 PIN := 34d611ca0415eab1728d3234911d90e74af17ba9ab0c581d559f48274d7ca6d3
 EV ?= $(HOME)/workspace/omega-evidentia
+ifeq ($(shell uname -s),Darwin)
+EV_BIN ?= $(EV)/build/macos
+else
 EV_BIN ?= $(EV)/build
+endif
 EV_ROOT := 8497412dbc4f42c11d9c4f7471221a625e0c9d3be6e8b34f6941d028f69cdf21
-LEAN := lean +leanprover/lean4:v4.32.0 -j2
 
 .PHONY: help mac linux inspect check negative certify proofs audit
 help:
 	@echo 'make mac or make linux OMC=/path/to/pin, then make check'
-	@echo 'make wave-mac or wave-linux, then wave-check and optionally wave-audit or compare-both'
-	@echo 'make inspect, make certify EV=... EV_BIN=..., make proofs (see README)'
+	@echo 'make wave-mac or wave-linux, then wave-check and optionally compare-both'
+	@echo 'make proofs for native certificates, make native for the complete Omega replay (see om34/README.md)'
 
 $(B):
 	mkdir -p $(B)
@@ -198,22 +202,13 @@ certificate:
 	env -i PATH=/usr/bin:/bin $(EV_BIN)/evidentia_kernel_v2 --verify-v2 $(CERT)/bad.omev2 --no-axioms; test $$? = 76
 	@echo 'PASS native certificate plus deliberately false equation'
 
-audit: | $(B)
-	$(LEAN) --run proofs/Audit.lean > $(B)/Audit.txt
-	cmp $(B)/Audit.txt evidence/Audit.txt
-	@cat $(B)/Audit.txt
+# Every active certificate is rebuilt from native declarations.
+proofs: certify cut-certificate
+	$(MAKE) -C sm121 certify
+	$(MAKE) -C sm121/thermal certify
+	$(MAKE) -C om34 certify
 
-proofs: audit
-	cd proofs && $(LEAN) -o ../$(B)/Characters.olean Characters.lean > ../$(B)/Lean.txt
-	cmp $(B)/Lean.txt evidence/Lean.txt
-	cd proofs && $(LEAN) Planck.lean > ../$(B)/Planck.txt
-	cmp $(B)/Planck.txt evidence/Planck.txt
-	cd proofs && $(LEAN) Participation.lean > ../$(B)/Participation.txt
-	cmp $(B)/Participation.txt evidence/Participation.txt
-	cd proofs && LEAN_PATH="../$(B):$$LEAN_PATH" $(LEAN) Broken.lean > ../$(B)/LeanNegative.txt 2>&1; test $$? = 1
-	sed '1,/^Raw negative diagnostic$$/d' evidence/LeanNegative.txt | cmp - $(B)/LeanNegative.txt
-	@echo 'PASS independent Lean proofs, axiom reports, data audit and false equality control'
-
+audit: check proofs
 
 # The height search uses bounded chunks. The reference is optional and
 # only the separate compare-table target reads it.
@@ -361,15 +356,7 @@ compare-both: compare-table compare-platt
 	cmp $(H)/second-taper-mask evidence/waves/taper-errors.tsv
 	@echo 'PASS second source, identical sharp and averaged decisions at all cutoffs'
 
-LEANC := leanc +leanprover/lean4:v4.32.0
-wave-audit: | $(B)
-	cd proofs && $(LEAN) Waves.lean > ../$(B)/Waves.txt
-	cmp $(B)/Waves.txt evidence/Waves.txt
-	$(LEAN) -c $(B)/WaveAudit.c proofs/WaveAudit.lean
-	$(LEANC) -O2 -o $(B)/WaveAudit $(B)/WaveAudit.c
-	$(B)/WaveAudit > $(B)/WaveAudit.txt
-	cmp $(B)/WaveAudit.txt evidence/WaveAudit.txt
-	@cat $(B)/WaveAudit.txt
+wave-audit: wave-check cut-certificate
 
 CUT_ROOT := 7333a0cac7f6af42615713ede676eddd39f5a035a0428ee2a3b2338f35955e20
 .PHONY: cut-certificate cut-data
@@ -386,3 +373,20 @@ cut-data:
 	env -i PATH=/usr/bin:/bin $(EV_BIN)/evidentia_store author $(CERT)/bad.evp $(CERT)/bad.omev2
 	env -i PATH=/usr/bin:/bin $(EV_BIN)/evidentia_kernel_v2 --verify-v2 $(CERT)/bad.omev2 --no-axioms; test $$? = 76
 	@echo 'PASS monotone cutoff certificate and deliberately reversed prediction'
+
+# Native CPU replay. No target here submits a job to a device.
+.PHONY: native
+native:
+ifeq ($(shell uname -s),Darwin)
+	$(MAKE) mac wave-mac
+	$(MAKE) check wave-check certify cut-certificate
+	$(MAKE) -C sm121 mac check certify
+	$(MAKE) -C sm121/thermal mac check certify
+	$(MAKE) -C om34 mac check
+else
+	$(MAKE) linux wave-linux
+	$(MAKE) check wave-check certify cut-certificate
+	$(MAKE) -C sm121 linux check-linux certify
+	$(MAKE) -C sm121/thermal linux check certify V=../build/tcLive
+	$(MAKE) -C om34 linux check stages
+endif

@@ -58,7 +58,7 @@ On the added range, averaging improved mean error and recovered $4096=2^{12}$ bu
 | 4,092 | Divisible by 2 and 3 | 2.157196550 |
 | 4,096 | A power of 2 | 0.793891209 |
 
-The first row is the first false positive. Its immediate neighbors, 2,540 and 2,542, had estimated rises of −0.522280138 and −0.525130422, with actual rise zero in both cases. In the last two rows the wrong integer has the larger score. Any rule of the form “accept if score exceeds the cutoff” that accepts 4,096 also accepts 4,092. A divisibility measurement separates them immediately. [The independent check](proofs/WaveAudit.lean) checks the recorded values. [The proof](proofs/Waves.lean) verifies the two arithmetic facts and the impossibility for every real cutoff using those two values. It concerns one finite approximation.
+The first row is the first false positive. Its immediate neighbors, 2,540 and 2,542, had estimated rises of −0.522280138 and −0.525130422, with actual rise zero in both cases. In the last two rows the wrong integer has the larger score. Any rule of the form “accept if score exceeds the cutoff” that accepts 4,096 also accepts 4,092. A divisibility measurement separates them immediately. The [native cutoff certificate](proofs/Cut.evp) checks the implication between the two threshold decisions. The scores themselves come from this finite calculation.
 
 ## What the equation does
 
@@ -82,7 +82,7 @@ For a positive cutoff $N$ define $S_N(x)=x-\frac12\log(1-x^{-2})+\sum_{j=1}^N Q(
 
 ## Finding heights offline
 
-[The seeded source](waves.om) takes no table of zeros as input to its search. The [alternating series for zeta](https://dlmf.nist.gov/25.2#E3) is useful at real part one half. We add terms of eta with alternating signs, scale 1/√n and phase −t log n. We divide by 1 − 2^(1−s). This denominator has squared magnitude greater than 4/25 on the line, as checked in [Waves.lean](proofs/Waves.lean).
+[The seeded source](waves.om) takes no table of zeros as input to its search. The [alternating series for zeta](https://dlmf.nist.gov/25.2#E3) is useful at real part one half. We add terms of eta with alternating signs, scale 1/√n and phase −t log n. We divide by 1 − 2^(1−s). The rotating term has magnitude √2, so the denominator has magnitude at least √2 − 1.
 
 Two numerical searches share that identity. Their approximation errors need not be independent.
 
@@ -154,19 +154,6 @@ The 12 score fields are group, method, true positives, false positives, false ne
 
 ## Verification boundary
 
-With the [toolchain and absolute Lean path](EVIDENCE.md) in place, run `make wave-audit`. It checks [13 theorems and their axiom reports](evidence/Waves.txt) and compiles the independent Lean executable with the Lean toolchain. [The data audit](evidence/WaveAudit.txt) checks every factor using a sieve and repeated powers, every error mask and all 144 score rows. It recomputes all 52,206 predictions in polar form, including the controls. The two evaluations differ by at most one unit in the ninth decimal place. Every decision agrees. The audit is a numerical cross-check.
+The active `make wave-audit` runs the finite Omega replay and the native decision certificate. The [OM-3 receiver](om34/README.md) independently recomputes each matrix output from signed bytes. [Earlier records](EVIDENCE.md#earlier-evidence) include a separate polar evaluation of 52,206 predictions.
 
 Run `make cut-certificate EV="$EV" EV_BIN="$EV_BIN"` for the [native finite check](proofs/Cut.evp). It covers the Boolean implication used when a lower score passes a monotone threshold. It allows neither score, just the larger, or both scores to pass. It rejects the claim that the smaller can pass alone. [Mac](evidence/MacCut.txt) and [Linux](evidence/LinuxCut.txt) accepted the same 23-declaration [certificate](proofs/Cut.omev2) with no axioms and rejected the [broken extension](proofs/BadCut.evp) with exit 76. The numeric witnesses and the analytic identities are checked independently of that certificate. Execution of the floating-point code, the analytic continuation of zeta and the full explicit formula have no end-to-end proof here.
-
-<details>
-<summary>Verification of the local mathematics</summary>
-
-```text
-sorry_count=0
-native_decide_count=0
-axioms=[propext, Classical.choice, Quot.sound]
-negative control rejected (Broken.lean, exit 1)
-```
-
-[Proof logs and scope](EVIDENCE.md)
-</details>

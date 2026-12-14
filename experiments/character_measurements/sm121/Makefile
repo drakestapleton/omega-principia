@@ -1,5 +1,6 @@
 # Seeded Omega programs. The default target prints help. No target submits to a device.
 .DEFAULT_GOAL := help
+.NOTPARALLEL:
 B := build
 C := ../build/characters
 A := ../evidence/waves
@@ -8,9 +9,12 @@ MAC_OMC ?= $(HOME)/.local/bin/omc
 PIN := 34d611ca0415eab1728d3234911d90e74af17ba9ab0c581d559f48274d7ca6d3
 KERNEL := 4ccc9d00c9b7773fcdd146fbce8de2536d15f2ea684d6d480677925ac6593068
 EV ?= $(HOME)/workspace/omega-evidentia
+ifeq ($(shell uname -s),Darwin)
+EV_BIN ?= $(EV)/build/macos
+else
 EV_BIN ?= $(EV)/build
+endif
 DIGIT_ROOT := 745bbaaa959d395bf4b68ffd1e95e059885cc2528b649af6723e9269653c0f9b
-LEAN := lean +leanprover/lean4:v4.32.0 -j2
 UNITS := tcEmit tcPacket tcDry tcZeta
 SEQ := aa ab ac ad ae af ag ah ai aj ak al am an ao ap aq ar as at au av aw ax ay az ba bb bc
 R := $(B)/tcDry
@@ -122,18 +126,7 @@ negative:
 	sed '$$s/0$$/1/' $(B)/grade.in | $(Z) C >/dev/null; test $$? = 92
 	@echo "PASS changed instruction, frame, bounds, stale and damaged returns, height, ordering, sum and padding controls"
 
-proof: | $(B)
-	! grep -En '(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide)([^[:alnum:]_]|$$)' proofs/*.lean
-	cd proofs && $(LEAN) TensorCheck.lean > ../$(B)/TensorCheck.txt
-	cmp $(B)/TensorCheck.txt evidence/TensorCheck.txt
-	cd proofs && { $(LEAN) BrokenTensor.lean > ../$(B)/BrokenTensor.raw 2>&1; test $$? = 1; }
-	test "$$(grep -c 'is false' $(B)/BrokenTensor.raw)" = 2
-	printf '%s\n' 'The nine positive statements and their axiom reports are in TensorCheck.txt' \
-	    'sorry_count=0' 'native_decide_count=0' 'axioms=[propext, Classical.choice, Quot.sound]' \
-	    'negative control rejected (BrokenTensor.lean, exit 1)' 'Raw negative diagnostic' > $(B)/BrokenTensor.txt
-	cat $(B)/BrokenTensor.raw >> $(B)/BrokenTensor.txt
-	cmp $(B)/BrokenTensor.txt evidence/BrokenTensor.txt
-	@echo "PASS nine axiom reports and two deliberately false statements"
+proof: certify
 
 certify: | $(B)
 	@dir=$$(mktemp -d $(B)/digits.XXXXXXXX) && $(MAKE) --no-print-directory digit-data CERT="$$dir"

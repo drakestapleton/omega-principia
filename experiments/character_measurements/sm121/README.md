@@ -6,6 +6,8 @@ The first test asks how much of [the arithmetic reconstruction](../WAVES.md) sur
 
 The offline replay carries `verdict=NOT_RUN` for hardware. It interprets the exact kernel bytes on both hosts. A separate hardware result requires a live device receipt.
 
+The [thermal sweep](thermal/README.md) also uses this matrix. A second [Omega receiver](../om34/README.md) checks the raw bytes by reconstructing each coordinate from its physical slot and accumulating the two halves with OM-3 witnesses.
+
 ## From frequencies to a matrix
 
 [tcZeta.om](tcZeta.om) reads the earlier [locally generated heights](../evidence/waves/search.tsv), in order. It forms the endpoint differences of each conjugate pair and applies the average over the last 8,192 cutoffs by direct weights. The host uses seeded Omega and binary64 for that work. The first 8,192 pairs receive full weight. At index $j$ from 8,193 through 16,384 the weight is $(16385-j)/8192$.
@@ -59,21 +61,8 @@ The Makefile contains no live submission target. The Linux check verifies that t
 
 ### Independent checks
 
-[TensorCheck.lean](proofs/TensorCheck.lean) proves signed decomposition, bounded sums, recombination, a left inverse for every output position, a conditional rounding bound and threshold stability at the measured reference margin. With the [absolute Lean path from the parent](../EVIDENCE.md#independent-proof-replay), run `make proof`. [Nine axiom reports](evidence/TensorCheck.txt) · [Replay](evidence/ProofReplay.txt) · [False statements](proofs/BrokenTensor.lean) · [Rejections](evidence/BrokenTensor.txt).
+Run `make proof` for the native three-digit proof alone. The [OM-4 capability](../om34/Channels.om4cap) binds the more general four-channel addition law to its proof. The [earlier record](../EVIDENCE.md#earlier-evidence) preserves the previous index and threshold reports.
 
 The [native proof](proofs/Digit.evp) verifies the additive identity for three natural components at any base. Apply it separately to positive and negative parts. Use the [parent Evidentia installation](../EVIDENCE.md#native-certificate-replay) and run `make certify EV="$EV" EV_BIN="$EV_BIN"`. The [42-declaration certificate](proofs/Digit.omev2) has no axioms. Its root is `745bbaaa959d395bf4b68ffd1e95e059885cc2528b649af6723e9269653c0f9b`. [Apple](evidence/AppleCertificate.txt) and [Linux](evidence/LinuxCertificate.txt) also rejected the [dropped-high-digit claim](proofs/Lost.evp) with exit 76. These proofs concern mathematical models. The compiler, floating-point endpoint evaluation and hardware are checked by execution where indicated.
 
 Drake Stapleton requested direct SM121 use. OpenAI Codex wrote the experiment, checks and report using the existing Omega code cited above.
-
-<details>
-<summary>Verification of the local mathematics</summary>
-
-```text
-sorry_count=0
-native_decide_count=0
-axioms=[propext, Classical.choice, Quot.sound]
-negative control rejected (BrokenTensor.lean, exit 1)
-```
-
-[Proof logs and scope](../EVIDENCE.md)
-</details>

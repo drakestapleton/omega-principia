@@ -1,0 +1,515 @@
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+fn readStream to ulong
+  n = ulong 0
+  while lt n len input bound 838860
+    got = read 0 input n sub len input n
+    if lt got 0
+      exit 74
+    end
+    if eq got 0
+      ret n
+    end
+    n = add n ulong got
+  end
+  exit 65
+end
+
+fn requireHash start ulong size ulong pin view uchar * to void
+  cb_sha_reset
+  cur = ulong 0
+  while lt cur size bound 8
+    n = sub size cur
+    if gt n 65536
+      n = 65536
+    end
+    for i ulong n bound 65536
+      put cb_chunk1 i get input add start add cur i
+    end
+    cb_sha_push_chunk 0 n
+    cur = add cur n
+  end
+  cb_sha_finish
+  for i ulong 64
+    if ne get cb_shex i get pin i
+      exit 61
+    end
+  end
+end
+
+fn matches start ulong key view uchar * to bool
+  for j ulong len key bound 64
+    if ne get input add start j get key j
+      ret false
+    end
+  end
+  ret true
+end
+
+fn readLE start ulong count ulong to ulong
+  a = ulong 0
+  for i ulong count bound 8
+    a = or a shl ulong get input add start i mul i 8
+  end
+  ret a
+end
+
+fn proofField specLen ulong to void
+  lines = ulong 0
+  start = ulong 0
+  for i ulong specLen bound 4096
+    if eq get input i 10
+      if ge sub i start len prefix
+        if matches start prefix
+          lines = add lines 1
+          if ne sub i start add len prefix 64
+            exit 61
+          end
+          for j ulong 64
+            if ne get input add add start len prefix j get cb_shex j
+              exit 61
+            end
+          end
+        end
+      end
+      start = add i 1
+    end
+  end
+  if ne lines 1
+    exit 61
+  end
+end
+
+fn sampleCheck count ulong to int
+  if ne count add ulong 1328 15945
+    ret 65
+  end
+  requireHash 0 1328 samplePin
+  requireHash 1328 15945 gridPin
+  proofField 1328
+  if ne write 1 observations 0 len observations long len observations
+    ret 74
+  end
+  ret 0
+end
+
+fn checkBundle count ulong to ulong
+  cert = add SPEC_SIZE 128
+  span = add cert CERT_SIZE
+  if lt count span
+    exit 65
+  end
+  requireHash 0 SPEC_SIZE textPin
+  requireHash SPEC_SIZE 128 capPin
+  if not matches SPEC_SIZE magic
+    exit 61
+  end
+  if ne readLE add SPEC_SIZE 6 2 65281
+    exit 76
+  end
+  if ne readLE add SPEC_SIZE 8 2 514
+    exit 73
+  end
+  if ne readLE add SPEC_SIZE 20 4 LIMIT
+    exit 74
+  end
+  if ne readLE add SPEC_SIZE 24 4 LIMIT
+    exit 74
+  end
+  requireHash cert CERT_SIZE proofPin
+  for j ulong 32
+    if ne get cb_sdig j get input add add SPEC_SIZE 40 j
+      exit 61
+    end
+  end
+  proofField SPEC_SIZE
+  ret span
+end
+
+fn step to ulong
+  i = get state 0
+  if ge i get state 1
+    exit 65
+  end
+  put state 0 add i 1
+  ret ulong get input i
+end
+
+fn number delim ulong to long
+  c = step
+  minus = eq c 45
+  if minus
+    c = step
+  end
+  if or lt c 48 gt c 57
+    exit 65
+  end
+  a = sub c 48
+  if eq a 0
+    if minus
+      exit 65
+    end
+    if ne step delim
+      exit 65
+    end
+    ret 0
+  end
+  for j ulong 8
+    b = step
+    if eq b delim
+      if minus
+        ret neg long a
+      end
+      ret long a
+    end
+    if or lt b 48 gt b 57
+      exit 65
+    end
+    a = add mul a 10 sub b 48
+    if gt a 16777215
+      exit 65
+    end
+  end
+  exit 65
+end
+
+note Remainders give signed magnitudes in base 256. Each input appears
+note three times. Every parsed integer has at most 24 magnitude bits.
+fn parseRows start ulong stop ulong to void
+  put state 0 start
+  put state 1 stop
+  for j ulong 144
+    if ne number 9 long add j 1
+      exit 65
+    end
+    if ne number 9 7
+      exit 65
+    end
+    for k ulong 128
+      sep = ulong 9
+      if eq k 127
+        sep = 10
+      end
+      x = number sep
+      put original add mul j 128 k x
+      for p ulong 3
+        a = add mul add mul p 144 j 128 k
+        put parts a rem x 256
+        x = div x 256
+      end
+      if ne x 0
+        exit 75
+      end
+    end
+  end
+  if ne get state 0 stop
+    exit 65
+  end
+end
+
+note Generate every sign from H(2n) = [[H,H],[H,-H]].
+note The origin stores 0 for plus. No parity table or client code is used.
+fn signs to void
+  put ref 0 0
+  n = ulong 1
+  for level ulong 7
+    for r ulong n bound 64
+      for k ulong n bound 64
+        i = add mul r 128 k
+        s = get ref i
+        put ref add i n s
+        put ref add i mul 128 n s
+        put ref add i mul 129 n sub uchar 1 s
+      end
+    end
+    n = mul n 2
+  end
+end
+
+note Split one dot product into two 64-item W4 inputs. These are exact
+note integer digit planes. There is no algebraic rejection or truncation
+note inside the plane. Upstream rounding is outside this assertion.
+fn halfSum row ulong offset ulong start ulong to ulong
+  pos = ulong 0
+  negative = ulong 0
+  for b ulong 64
+    k = add start b
+    z = get parts add offset k
+    if ne get ref add mul row 128 k 0
+      z = neg z
+    end
+    if lt z 0
+      negative = add negative ulong neg z
+    else
+      pos = add pos ulong z
+    end
+  end
+  if gt add pos negative 16320
+    exit 75
+  end
+  if eq start 0
+    put g_wa 0 pos
+    put g_wa 1 negative
+    put g_wa 2 0
+    put g_wa 3 0
+  else
+    put g_wb 0 pos
+    put g_wb 1 negative
+    put g_wb 2 0
+    put g_wb 3 0
+  end
+  ret add pos negative
+end
+
+fn witness row ulong offset ulong to long
+  left = halfSum row offset 0
+  right = halfSum row offset 64
+  if gt add left right LIMIT
+    exit 75
+  end
+  w4_add_globals
+  p = get g_wc 0
+  n = get g_wc 1
+  alg = get g_wc 2
+  trunc = get g_wc 3
+  mass = w4_total p n alg trunc
+  if ne mass add left right
+    exit 76
+  end
+  if ne w4_live p n mass
+    exit 76
+  end
+  for j ulong 4
+    put totals j add get totals j get g_wc j
+  end
+  put totals 4 add get totals 4 w4_tension p n
+  if gt mass get totals 5
+    put totals 5 mass
+  end
+  if eq p n
+    if gt mass 0
+      put totals 6 add get totals 6 1
+    end
+  end
+  ret w4_net p n
+end
+
+note Encode the unique exact binary32 integer entirely by shifts.
+fn expected z long to ulong
+  if eq z 0
+    ret 0
+  end
+  f = ulong 0
+  if lt z 0
+    z = neg z
+    f = 2147483648
+  end
+  e = ulong 150
+  v = ulong z
+  while lt v 8388608 bound 24
+    v = mul v 2
+    e = sub e 1
+  end
+  ret or f or shl e 23 sub v 8388608
+end
+
+fn collectPlane planeCol ulong net long to void
+  j = rem planeCol 144
+  scale = shl long 1 mul div planeCol 144 8
+  put zeroColumn j add get zeroColumn j mul net scale
+end
+
+note Invert the lane layout starting from each received word. The
+note independent producer starts instead from the mathematical coordinate.
+fn checkWord i ulong addr ulong to void
+  tile = div i 128
+  frag = rem div i 32 4
+  lane = rem i 32
+  row = mul rem tile 8 16
+  row = add row mul div frag 2 8
+  row = add row div lane 4
+  planeCol = mul div tile 8 8
+  planeCol = add planeCol mul rem lane 4 2
+  planeCol = add planeCol rem frag 2
+  idx = add mul planeCol 128 row
+  if ge idx 55296
+    exit 95
+  end
+  if ne get taken idx 0
+    exit 95
+  end
+  put taken idx 1
+  net = witness row mul planeCol 128
+  if eq row 0
+    collectPlane planeCol net
+  end
+  if ne readLE add addr mul i 4 4 expected net
+    exit 94
+  end
+end
+
+fn push c ulong to void
+  n = get printN 0
+  if ge n 256
+    exit 70
+  end
+  put report n uchar c
+  put printN 0 add n 1
+end
+
+fn writeCount num ulong to void
+  if ne get printN 0 0
+    push 9
+  end
+  d = ulong 1
+  while ge div num d 10 bound 20
+    d = mul d 10
+  end
+  while ne d 0 bound 20
+    push add 48 rem div num d 10
+    d = div d 10
+  end
+end
+
+fn sendLine to void
+  push 10
+  if ne write 1 report 0 get printN 0 long get printN 0
+    exit 74
+  end
+  put printN 0 0
+end
+
+fn signedCount z long to void
+  push 9
+  if lt z 0
+    push 45
+    z = neg z
+  end
+  d = ulong 1
+  v = ulong z
+  while ge div v d 10 bound 20
+    d = mul d 10
+  end
+  while ne d 0 bound 20
+    push add 48 rem div v d 10
+    d = div d 10
+  end
+end
+
+note Each row has three base-one-million signed limbs, each holding
+note 128 blocks. A reconstructed block has magnitude strictly below 10^18.
+fn oneBlock start ulong i ulong to long
+  a = add mul start 128 i
+  v = long 0
+  for j ulong 3
+    q = get original add a mul sub 2 j 128
+    if or gt q 999999 lt q -999999
+      exit 83
+    end
+    if or and lt v 0 gt q 0 and gt v 0 lt q 0
+      exit 83
+    end
+    v = add mul v 1000000 q
+  end
+  ret v
+end
+
+note Reconstruct the net independently from the received zeroth sign rows.
+fn fromOutput start ulong to long
+  h = get zeroColumn add start 2
+  if or gt h 7800000 lt h -7800000
+    exit 83
+  end
+  middleSum = add get zeroColumn add start 1 mul h 1000000
+  ret add get zeroColumn start mul middleSum 1000000
+end
+
+fn balance line ulong to void
+  start = mul line 3
+  pos = ulong 0
+  negs = ulong 0
+  for k ulong 128
+    block = oneBlock start k
+    if lt block 0
+      negs = add negs ulong neg block
+    else
+      pos = add pos ulong block
+    end
+    if gt add pos negs 7800000000000000000
+      exit 83
+    end
+  end
+  net = fromOutput start
+  if ne net w4_net pos negs
+    exit 94
+  end
+  writeCount pos
+  writeCount negs
+  signedCount net
+end
+
+fn heatReport to void
+  for i ulong 24
+    writeCount i
+    balance mul i 2
+    balance add mul i 2 1
+    sendLine
+  end
+end
+
+fn main to int
+  if ne argcnt 2
+    ret 64
+  end
+  if ne argread 1 flag 0 2 1
+    ret 64
+  end
+  cmd = ulong get flag 0
+  if eq cmd 69
+    ret sampleCheck readStream
+  end
+  if and ne cmd 65 and ne cmd 82 ne cmd 72
+    ret 64
+  end
+  count = readStream
+  payload = checkBundle count
+  if eq cmd 65
+    if ne count payload
+      ret 65
+    end
+    if ne write 1 success 0 len success long len success
+      ret 74
+    end
+    ret 0
+  end
+  if le count add payload add RESPONSE 1792
+    ret 65
+  end
+  requireHash payload 1792 codePin
+  addr = sub count RESPONSE
+  parseRows add payload 1792 addr
+  signs
+  for i ulong 55296
+    checkWord i addr
+  end
+  for i ulong 55296
+    if ne get taken i 1
+      ret 95
+    end
+  end
+  if eq cmd 72
+    heatReport
+    ret 0
+  end
+  for i ulong len live bound 32
+    push ulong get live i
+  end
+  writeCount 55296
+  for i ulong 7
+    writeCount get totals i
+  end
+  push 10
+  if ne write 1 report 0 get printN 0 long get printN 0
+    ret 74
+  end
+  ret 0
+end

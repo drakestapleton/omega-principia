@@ -1,0 +1,596 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note Find dips from the log-frequency transform of B(x)-B(2x)/4.
+note Input is round and two midpoint ticks. N and S also take 144 transformed rows.
+global cli uchar 2
+global wire uchar 262144
+global cursor ulong 2
+global linebuf uchar 4096
+global fill ulong 1
+global mid ulong 2
+global tick ulong 24
+global mass f64 24
+global realSum f64 24
+global imagSum f64 24
+global pieces long 768
+global proj long 144
+global kun f64 16384
+global kre f64 16384
+global kim f64 16384
+global picks ulong 2
+
+note Reduced Taylor series from the companion waves unit.
+const PI_C        f64   3.1415926535897932
+const TWO_PI_C    f64   6.2831853071795865
+const HALF_PI_C   f64   1.5707963267948966
+const LN2_C       f64   0.6931471805599453
+const TICKS       ulong 100000000000
+const SCALE       f64   1000000000000000.0
+const RAD         ulong 1000000
+fn trig_reduce x f64 to f64
+  q = long div x TWO_PI_C
+  r = sub x mul f64 q TWO_PI_C
+  if gt r PI_C
+    r = sub r TWO_PI_C
+  end
+  if lt r neg PI_C
+    r = add r TWO_PI_C
+  end
+  ret r
+end
+
+fn fcos_core r f64 to f64
+  r2 = neg mul r r
+  t = 1.0f64
+  acc = 1.0f64
+  for i ulong 12
+    d1 = f64 mul add i 1 2
+    d2 = sub d1 1.0f64
+    t = div mul t r2 mul d1 d2
+    acc = add acc t
+  end
+  ret acc
+end
+
+fn fsin_core r f64 to f64
+  r2 = neg mul r r
+  t = r
+  acc = r
+  for i ulong 12
+    d1 = f64 add mul add i 1 2 1
+    d2 = sub d1 1.0f64
+    t = div mul t r2 mul d1 d2
+    acc = add acc t
+  end
+  ret acc
+end
+
+fn fcos x f64 to f64
+  r = trig_reduce x
+  if gt r HALF_PI_C
+    ret neg fcos_core sub PI_C r
+  end
+  if lt r neg HALF_PI_C
+    ret neg fcos_core add PI_C r
+  end
+  ret fcos_core r
+end
+
+fn fsin x f64 to f64
+  r = trig_reduce x
+  if gt r HALF_PI_C
+    ret fsin_core sub PI_C r
+  end
+  if lt r neg HALF_PI_C
+    ret fsin_core sub neg PI_C r
+  end
+  ret fsin_core r
+end
+
+
+note Read a bounded stream. Every row must end with LF, including the last one.
+fn loadInput to void
+  n = ulong 0
+  while lt n 262144 bound 262144
+    r = read 0 wire n sub 262144 n
+    if lt r 0
+      exit 74
+    end
+    if eq r 0
+      if eq n 0
+        exit 65
+      end
+      put cursor 1 n
+      ret
+    end
+    n = add n ulong r
+  end
+  exit 65
+end
+
+fn peek to ulong
+  i = get cursor 0
+  if ge i get cursor 1
+    exit 65
+  end
+  ret ulong get wire i
+end
+
+fn advance to void
+  put cursor 0 add get cursor 0 1
+end
+
+note All numeric limits are below 10^16. One extra digit fits a ulong before rejection.
+fn natural cap ulong last bool to ulong
+  x = ulong 0
+  for j ulong 18
+    c = peek
+    advance
+    if or lt c 48 gt c 57
+      if eq j 0
+        exit 65
+      end
+      if last
+        if ne c 10
+          exit 65
+        end
+      else
+        if and ne c 9 ne c 32
+          exit 65
+        end
+      end
+      ret x
+    end
+    x = add mul x 10 sub c 48
+    if gt x cap
+      exit 65
+    end
+  end
+  exit 65
+end
+
+fn integerIn cap ulong last bool to long
+  if eq peek 45
+    advance
+    ret neg long natural cap last
+  end
+  ret long natural cap last
+end
+
+fn emit c ulong to void
+  i = get fill 0
+  if ge i len linebuf
+    exit 70
+  end
+  put linebuf i uchar c
+  put fill 0 add i 1
+end
+
+fn finish to void
+  emit 10
+  n = get fill 0
+  i = ulong 0
+  while lt i n bound 32768
+    r = write 1 linebuf i sub n i
+    if le r 0
+      exit 74
+    end
+    i = add i ulong r
+  end
+  put fill 0 0
+end
+
+fn digits v ulong to void
+  p = ulong 1
+  while ge div v p 10 bound 20
+    p = mul p 10
+  end
+  while ne p 0 bound 20
+    emit add 48 rem div v p 10
+    p = div p 10
+  end
+end
+
+fn cellOut v ulong to void
+  emit 9
+  digits v
+end
+
+fn magnitude v long to ulong
+  if lt v 0
+    ret ulong neg v
+  end
+  ret ulong v
+end
+
+fn signedField v long to void
+  emit 9
+  if lt v 0
+    emit 45
+  end
+  digits magnitude v
+end
+
+
+fn opCode to ulong
+  if ne argcnt 2
+    exit 64
+  end
+  if ne argread 1 cli 0 2 1
+    exit 64
+  end
+  ret ulong get cli 0
+end
+
+fn endInput to void
+  if ne get cursor 0 get cursor 1
+    exit 65
+  end
+end
+
+note Here exp is called only for arguments between -200 and 9.
+fn fex x f64 to f64
+  if or lt x neg 200.0f64 gt x 9.0f64
+    exit 79
+  end
+  k = long div x LN2_C
+  r = sub x mul f64 k LN2_C
+  term = 1.0f64
+  total = 1.0f64
+  for j ulong 17
+    term = div mul term r f64 add j 1
+    total = add total term
+  end
+  factor = bitcast f64 shl ulong add k 1023 52
+  ret mul total factor
+end
+
+fn ray s ulong to f64
+  if eq s 11
+    ret 1.4375f64
+  end
+  ret 1.375f64
+end
+
+fn count s ulong to ulong
+  if eq s 11
+    ret 128
+  end
+  ret 64
+end
+
+fn onePoint i ulong u f64 h f64 ax f64 ph f64 to void
+  put kun i u
+  if gt ax 60.0f64
+    put kre i 0.0f64
+    put kim i 0.0f64
+    ret
+  end
+  z = fex neg ax
+  r = mul z fcos ph
+  p = mul z fsin ph
+  v = add 1.0f64 r
+  d = add mul v v mul p p
+  if not gt d 0.01f64
+    exit 81
+  end
+  w = div mul h fex mul 0.5f64 u d
+  put kre i mul w add r mul z z
+  put kim i neg mul w p
+end
+
+fn makeGrid s ulong to void
+  n = mul 128 count s
+  h = div 96.0f64 f64 n
+  ct = fcos ray s
+  st = fsin ray s
+  for i ulong n bound 16384
+    u = sub mul h add f64 i 0.5f64 88.0f64
+    x = fex u
+    onePoint i u h mul x ct mul x st
+  end
+end
+
+fn split v f64 idx ulong to void
+  if not le fabs v 50.0f64
+    exit 82
+  end
+  m = ulong add 0.5f64 mul fabs v SCALE
+  for j ulong 3
+    b = long rem m RAD
+    if lt v 0.0f64
+      b = neg b
+    end
+    put pieces add idx mul j 128 b
+    m = div m RAD
+  end
+  if ne m 0
+    exit 82
+  end
+end
+
+fn rotateR k ulong c f64 d f64 to f64
+  ret sub mul get kre k c mul get kim k d
+end
+
+fn rotateI k ulong c f64 d f64 to f64
+  ret add mul get kre k d mul get kim k c
+end
+
+fn integrate b ulong t f64 lenB ulong angle f64 to void
+  xx = 0.0f64
+  yy = 0.0f64
+  for w ulong lenB bound 128
+    k = add mul b lenB w
+    p = add mul t get kun k angle
+    c = fcos p
+    d = fsin p
+    xx = add xx rotateR k c d
+    yy = add yy rotateI k c d
+  end
+  split xx b
+  split yy add b 384
+end
+
+fn packet s ulong to void
+  makeGrid s
+  lenB = count s
+  angle = mul 0.5f64 ray s
+  for j ulong 24
+    t = div f64 get tick j f64 TICKS
+    for b ulong 128
+      integrate b t lenB angle
+    end
+    for m ulong 6
+      digits add add mul j 6 m 1
+      cellOut 7
+      for row ulong 128
+        signedField get pieces add mul m 128 row
+      end
+      finish
+    end
+  end
+end
+
+fn inputState to ulong
+  s = natural 11 false
+  a = natural 2400000000000 false
+  b = natural 2400000000000 true
+  if eq s 0
+    if ne or a b 0
+      exit 66
+    end
+    for j ulong 24
+      put tick j mul TICKS add j 1
+    end
+    ret 0
+  end
+  if or lt a TICKS or le b a gt b mul TICKS 24
+    exit 66
+  end
+  put mid 0 a
+  put mid 1 b
+  step = TICKS
+  for k ulong s bound 11
+    step = div step 10
+  end
+  for j ulong 24
+    c = get mid div j 12
+    i = rem j 12
+    t = ulong 0
+    if eq s 11
+      t = sub add c mul i 5000000000 25000000000
+    else
+      t = sub add c mul i step div mul 11 step 2
+    end
+    if or lt t TICKS gt t mul TICKS 24
+      exit 66
+    end
+    put tick j t
+  end
+  ret s
+end
+
+note Unweighted projection only. All other rows are independently checked outside.
+fn restore i ulong to f64
+  low = get proj i
+  cent = get proj add i 1
+  high = get proj add i 2
+  if gt magnitude high 7800000
+    exit 83
+  end
+  v = add low mul 1000000 add cent mul 1000000 high
+  ret div f64 v SCALE
+end
+
+fn normal s ulong t f64 to f64
+  zz = sub 3.0f64 mul mul 2.0f64 fsqrt 2.0f64 fcos mul t LN2_C
+  small = fex neg mul t TWO_PI_C
+  scale = fex mul sub HALF_PI_C ray s t
+  ret mul scale fsqrt div add 1.0f64 small mul TWO_PI_C zz
+end
+
+fn measure s ulong to void
+  for r ulong 144
+    if ne natural 144 false add r 1
+      exit 67
+    end
+    if ne natural 7 false 7
+      exit 67
+    end
+    put proj r integerIn 127999872 false
+    for m ulong 127
+      ignored = integerIn 127999872 eq m 126
+    end
+  end
+  endInput
+  for j ulong 24
+    t = div f64 get tick j f64 TICKS
+    x = restore mul j 6
+    y = restore add mul j 6 3
+    amp = normal s t
+    put realSum j mul x amp
+    put imagSum j mul y amp
+    mag = mul amp fsqrt add mul x x mul y y
+    if not le mag 20.0f64
+      exit 85
+    end
+    put mass j mag
+  end
+end
+
+fn tickOut v f64 to long
+  r = long add 0.5f64 mul fabs v SCALE
+  if lt v 0.0f64
+    ret neg r
+  end
+  ret r
+end
+
+fn printGrid s ulong to void
+  for j ulong 24
+    digits s
+    cellOut j
+    cellOut get tick j
+    signedField tickOut get realSum j
+    signedField tickOut get imagSum j
+    signedField tickOut get mass j
+    finish
+  end
+end
+
+fn localMin j ulong to bool
+  v = get mass j
+  ret and lt v get mass sub j 1 lt v get mass add j 1
+end
+
+fn trough from ulong to ulong
+  best = from
+  for j ulong 11
+    k = add add from j 1
+    if lt get mass k get mass best
+      best = k
+    end
+  end
+  if or eq best from eq best add from 11
+    exit 86
+  end
+  for i ulong 12
+    k = add from i
+    if and ne k best eq get mass k get mass best
+      exit 86
+    end
+  end
+  ret best
+end
+
+fn initial to void
+  best = ulong 24
+  second = ulong 24
+  lo = 21.0f64
+  hi = 21.0f64
+  for i ulong 22
+    j = add i 1
+    if localMin j
+      v = get mass j
+      if lt v lo
+        hi = lo
+        second = best
+        best = j
+        lo = v
+      else
+        if lt v hi
+          second = j
+          hi = v
+        end
+      end
+    end
+  end
+  if or eq second 24 eq hi lo
+    exit 87
+  end
+  if lt best second
+    put picks 0 best
+    put picks 1 second
+  else
+    put picks 0 second
+    put picks 1 best
+  end
+end
+
+fn choose s ulong to void
+  if eq s 0
+    initial
+  else
+    for j ulong 2
+      found = trough mul j 12
+      put picks j found
+      if eq s 11
+        if or ne rem found 12 5 ge get mass found 0.00000001f64
+          exit 88
+        end
+        if or le get mass sub found 1 0.001f64 le get mass add found 1 0.001f64
+          exit 89
+        end
+      end
+    end
+  end
+  digits add s 1
+  cellOut get tick get picks 0
+  cellOut get tick get picks 1
+  finish
+end
+
+note Compare the locked second-ray decision, only after the search is complete.
+fn compareOnly to void
+  if ne natural 12 false 12
+    exit 91
+  end
+  put mid 0 natural 2400000000000 false
+  put mid 1 natural 2400000000000 true
+  if or lt get mid 0 TICKS le get mid 1 get mid 0
+    exit 91
+  end
+  for j ulong 2
+    ref = natural 24000000000 false
+    flag = natural 1 true
+    x = get mid j
+    y = div add x 50 100
+    if or ne y ref ne flag 0
+      exit 92
+    end
+  end
+  endInput
+  for j ulong 2
+    digits add 1 j
+    cellOut get mid j
+    cellOut div add get mid j 50 100
+    finish
+  end
+end
+
+fn main to int
+  what = opCode
+  if eq what 67
+    loadInput
+    compareOnly
+    ret 0
+  end
+  if and ne what 66 and ne what 83 ne what 78
+    ret 64
+  end
+  loadInput
+  s = inputState
+  if eq what 66
+    endInput
+    packet s
+  else
+    measure s
+    if eq what 78
+      choose s
+    else
+      printGrid s
+    end
+  end
+  ret 0
+end

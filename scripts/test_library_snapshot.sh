@@ -116,3 +116,61 @@ reconcile_principia_forge
 [ -f "$DIRTY" ]
 [ "$(wc -l <"$HOME/calls")" -eq 4 ]
 echo "PASS source changed during refresh queued a new snapshot"
+
+# Keep the Principia library count distinct from the author's public set
+# when a refresh fails partway through, even if a partial page exists.
+mkdir -p "$WORK/interplane.io"/{content,scripts,tests/fixtures/zenodo}
+saved="$WORK/interplane.io/content/papers.snapshot"
+fixtures="$WORK/interplane.io/tests/fixtures/zenodo"
+cat >"$WORK/interplane.io/scripts/fetch-papers.sh" <<'FETCH'
+set -eu
+[ "$1" = --save ]
+mkdir -p "$2"
+echo 'new page' >"$2/response-1.json"
+cp "$HOME/live" "$3"
+[ -e "$HOME/online" ]
+FETCH
+cat >"$HOME/previous" <<'SAVED'
+orcid 0009-0002-6890-7111
+fetched 2026-12-12
+records 2
+record 10.5281/zenodo.1
+record 10.5281/zenodo.2
+SAVED
+cp "$HOME/previous" "$saved"
+sed -e 's/12-12/12-13/' -e 's/records 2/records 3/' "$saved" >"$HOME/live"
+echo 'record 10.5281/zenodo.3' >>"$HOME/live"
+echo 'old page' >"$fixtures/response-2.json"
+LIVE_DOIS=1 TOTAL_PAPERS=1 LATEST_PAPER_NUM=1 TOTAL_LEAN=3 TOTAL_CTRLS=1 VERIFIED_NODES=1
+check_author_stats() {
+  principia_library_stats
+  jq -e --arg head "$PRINCIPIA_HEAD" --argjson authors "$1" '
+    .orcid_zenodo_papers == $authors and .source_commit == $head and
+    .total_library_papers == 1 and .live_zenodo_dois == 1' "$WORK/library-stats.json" >/dev/null
+}
+principia_author_snapshot
+[ "$FETCHED_DATE" = 2026-12-12 ]
+check_author_stats 2
+cmp "$saved" "$HOME/previous"
+[ -f "$fixtures/response-2.json" ] && [ ! -e "$WORK/zenodo-fx" ] || exit 1
+echo "PASS saved author total retained without trusting partial live evidence"
+ORCID_PAPERS=
+if principia_library_stats; then echo 'Empty author count accepted' >&2; exit 1; fi
+for bad in 's/records 2/records 0/' 's/records 2/records 1/' 's/zenodo.2/zenodo.1/' '/^fetched /d' 's/7111/7171/' 's/zenodo.2/zenodo.X/'; do
+  sed "$bad" "$HOME/previous" >"$saved"
+  if principia_author_snapshot; then echo "Unexpected snapshot acceptance $bad" >&2; exit 1; fi
+done
+[ ! -e "$WORK/zenodo-fx" ]
+echo "PASS zero, mismatched, duplicate, undated, wrong author and malformed snapshots refused"
+: >"$saved"
+if principia_author_snapshot; then echo 'Empty snapshot accepted' >&2; exit 1; fi
+echo "PASS missing author data stops statistics publication"
+cp "$HOME/previous" "$saved"
+touch "$HOME/online"
+principia_author_snapshot
+check_author_stats 3
+[ "$FETCHED_DATE" = 2026-12-13 ]
+cmp "$saved" "$HOME/live"
+cmp "$fixtures/response-1.json" "$WORK/zenodo-fx/response-1.json"
+[ ! -e "$fixtures/response-2.json" ]
+echo "PASS live author total, date, snapshot and fixtures advance together"

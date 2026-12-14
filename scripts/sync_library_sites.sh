@@ -118,8 +118,61 @@ reconcile_principia_forge() {
   echo "FORGE_STORE_SYNC_OK omega-principia=${current:0:7}"
 }
 
+# Choose the same author snapshot for the statistics and for both sites.
+# Only a successful refresh may contribute live DOI evidence or replace
+# the committed fixtures. The library is just a subset of the author's work.
+principia_author_snapshot() {
+  local saved="$WORK/interplane.io/content/papers.snapshot" selected source count
+  selected="$saved"
+  source=saved
+  if sh "$WORK/interplane.io/scripts/fetch-papers.sh" --save "$WORK/fetched-pages" "$WORK/papers.snapshot" 2>&1; then
+    selected="$WORK/papers.snapshot"
+    source=live
+  fi
+  [ -s "$selected" ] || return 1
+  ORCID_PAPERS="$(sed -n 's/^records //p' "$selected")" || return 1
+  FETCHED_DATE="$(sed -n 's/^fetched //p' "$selected")" || return 1
+  [[ "$ORCID_PAPERS" =~ ^[1-9][0-9]*$ && "$FETCHED_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+  [ "$(sed -n 's/^orcid //p' "$selected")" = 0009-0002-6890-7111 ] || return 1
+  [ "$(grep -c '^record ' "$selected")" = "$ORCID_PAPERS" ] || return 1
+  count="$(sed -n 's|^record \(10\.5281/zenodo\.[0-9][0-9]*\)$|\1|p' "$selected" | LC_ALL=C sort -u | wc -l | tr -d ' ')" || return 1
+  [ "$count" = "$ORCID_PAPERS" ] || return 1
+  if [ "$source" = live ]; then
+    [ -s "$WORK/fetched-pages/response-1.json" ] || return 1
+    mv "$WORK/fetched-pages" "$WORK/zenodo-fx" || return 1
+    cp "$selected" "$saved" || return 1
+    rm -f "$WORK/interplane.io/tests/fixtures/zenodo"/response-*.json || return 1
+    cp "$WORK/zenodo-fx"/response-*.json "$WORK/interplane.io/tests/fixtures/zenodo/" || return 1
+  fi
+  echo "ORCID_ZENODO_PAPERS=$ORCID_PAPERS FETCHED_DATE=$FETCHED_DATE SOURCE=$source"
+}
+
+principia_library_stats() {
+  [[ "${ORCID_PAPERS:-}" =~ ^[1-9][0-9]*$ ]] || return 1
+  local NOW_UTC
+  NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
+  python3 - "$WORK/library-stats.json" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$NOW_UTC" "$PRINCIPIA_HEAD" <<'PYSTATS'
+import json, sys
+out_p, live_dois, total_papers, latest_num, lean, ctrls, nodes, orcid_p, now_utc, head = sys.argv[1:]
+doc = {
+    "live_zenodo_dois": int(live_dois),
+    "total_library_papers": int(total_papers),
+    "latest_paper_number": int(latest_num),
+    "lean_theorems": int(lean),
+    "broken_model_controls": int(ctrls),
+    "verification_nodes": int(nodes),
+    "orcid_zenodo_papers": int(orcid_p),
+    "updated_utc": now_utc,
+    "source_commit": head,
+}
+with open(out_p, "w") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+PYSTATS
+}
+
 run_sync_once() {
-local WORK SYNC_FAIL
+local WORK SYNC_FAIL ORCID_PAPERS FETCHED_DATE
 SYNC_FAIL=0
 WORK="$(mktemp -d /tmp/omega-lib-autosync.XXXXXX)"
 trap 'rm -rf "$WORK"' RETURN
@@ -128,15 +181,8 @@ echo "=== [1/5] Reading canonical omega-principia manifest & checking live Zenod
 principia_snapshot || return 1
 TODAY_UTC="$(date -u +%Y-%m-%d)"
 
-# Clone interplane.io early so Step [1/4] and Step [3/4] share ONE 22-request Zenodo ORCID bulk
-# fetch (~15s total, zero 429 rate-limit storms) instead of 480+ serial per-URL curls (~8 min).
-git clone -q "$INTERPLANE_GIT" "$WORK/interplane.io"
-ORCID_PAPERS=""
-FETCHED_DATE=""
-if sh "$WORK/interplane.io/scripts/fetch-papers.sh" --save "$WORK/zenodo-fx" "$WORK/papers.snapshot" 2>&1; then
-  ORCID_PAPERS="$(awk '/^records /{print $2; exit}' "$WORK/papers.snapshot")"
-  FETCHED_DATE="$(awk '/^fetched /{print $2; exit}' "$WORK/papers.snapshot")"
-fi
+git clone -q "$INTERPLANE_GIT" "$WORK/interplane.io" || return 1
+principia_author_snapshot || { echo "Invalid Zenodo author snapshot" >&2; return 1; }
 
 # Verify live HTTP 200 on every Zenodo DOI in library.json:
 #   1) Any record ID present in the live Zenodo ORCID bulk API response is verified live (0 extra requests).
@@ -177,7 +223,7 @@ data = json.load(open(lib_path))
 urls = [p["zenodo_url"] for p in data["papers"] if p.get("zenodo_url")]
 now = time.time()
 
-# Index all live record IDs returned by the Zenodo ORCID bulk API (22 pages = ~532 records)
+# Index the live record IDs from this refresh only.
 live_orcid_ids = set()
 if os.path.isdir(fx_dir):
     for fp in sorted(glob.glob(os.path.join(fx_dir, "response-*.json"))):
@@ -286,28 +332,10 @@ if [ "$current" != "$PRINCIPIA_HEAD" ]; then
   return 0
 fi
 
-# Build canonical machine-readable library-stats.json and sync atomically to hub drakestapleton.com
-NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-python3 - "$WORK/library-stats.json" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "${ORCID_PAPERS:-0}" "$NOW_UTC" "$PRINCIPIA_HEAD" <<'PYSTATS'
-import json, sys
-out_p, live_dois, total_papers, latest_num, lean, ctrls, nodes, orcid_p, now_utc, head = sys.argv[1:]
-doc = {
-    "live_zenodo_dois": int(live_dois),
-    "total_library_papers": int(total_papers),
-    "latest_paper_number": int(latest_num),
-    "lean_theorems": int(lean),
-    "broken_model_controls": int(ctrls),
-    "verification_nodes": int(nodes),
-    "orcid_zenodo_papers": int(orcid_p) if str(orcid_p).isdigit() and int(orcid_p) > 0 else int(live_dois),
-    "updated_utc": now_utc,
-    "source_commit": head,
-}
-with open(out_p, "w") as f:
-    json.dump(doc, f, indent=2)
-    f.write("\n")
-PYSTATS
-scp -q -o ConnectTimeout=8 "$WORK/library-stats.json" hub:/var/www/drakestapleton.com/library-stats.json.tmp
-ssh -o BatchMode=yes -o ConnectTimeout=8 hub "chmod 644 /var/www/drakestapleton.com/library-stats.json.tmp && mv -f /var/www/drakestapleton.com/library-stats.json.tmp /var/www/drakestapleton.com/library-stats.json"
+# Upload only after both counts have been resolved from their own inputs.
+principia_library_stats || return 1
+scp -q -o ConnectTimeout=8 "$WORK/library-stats.json" hub:/var/www/drakestapleton.com/library-stats.json.tmp || return 1
+ssh -o BatchMode=yes -o ConnectTimeout=8 hub "chmod 644 /var/www/drakestapleton.com/library-stats.json.tmp && mv -f /var/www/drakestapleton.com/library-stats.json.tmp /var/www/drakestapleton.com/library-stats.json" || return 1
 echo "DRAKESTAPLETON_STATS_SYNC_OK dois=${LIVE_DOIS} latest=${LATEST_PAPER_NUM}"
 
 echo "=== [2/5] Syncing Forge store project omega-principia on Spark & hub ==="
@@ -324,18 +352,6 @@ if [ -n "$NEW_CSHA" ] && [ "$NEW_CSHA" != "$CUR_CSHA" ]; then
 fi
 
 echo "=== [3/5] Auto-syncing interplane.io (/library/, /, /papers/) ==="
-if [ -n "$ORCID_PAPERS" ] && [ "$ORCID_PAPERS" -gt 0 ] 2>/dev/null && [ -s "$WORK/papers.snapshot" ]; then
-  cp "$WORK/papers.snapshot" "$WORK/interplane.io/content/papers.snapshot"
-  if [ -f "$WORK/zenodo-fx/response-1.json" ]; then
-    rm -f "$WORK/interplane.io/tests/fixtures/zenodo"/response-*.json
-    cp "$WORK/zenodo-fx"/response-*.json "$WORK/interplane.io/tests/fixtures/zenodo/"
-  fi
-fi
-if [ -z "$ORCID_PAPERS" ]; then
-  ORCID_PAPERS="$(awk '/^records /{print $2; exit}' "$WORK/interplane.io/content/papers.snapshot")"
-  FETCHED_DATE="$(awk '/^fetched /{print $2; exit}' "$WORK/interplane.io/content/papers.snapshot")"
-fi
-echo "ORCID_ZENODO_PAPERS=$ORCID_PAPERS FETCHED_DATE=$FETCHED_DATE"
 
 python3 - "$WORK/library.html" "$WORK/interplane.io" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$FETCHED_DATE" "$WORK/library-stats.json" <<'PYEOF'
 import json, os, re, sys

@@ -380,6 +380,7 @@ cut-data:
 .PHONY: native native-base
 native: native-base
 	$(MAKE) -C resolution replay
+	$(MAKE) -C resolution/steps replay
 
 native-base:
 ifeq ($(shell uname -s),Darwin)

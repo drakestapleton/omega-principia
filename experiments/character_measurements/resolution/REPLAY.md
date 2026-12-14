@@ -72,6 +72,10 @@ The [native source](proofs/Window.evp) adds ten statements to shared induction a
 
 The [Window capsule](Window.om4cap) carries a tier 2 proof claim. The [Neighbors capsule](Neighbors.om4cap) carries a tier 1 observation through 15,360. [bind.om](bind.om) checks the exact text, binary objects, digests, evidence and associated source or protocol. Linux also [recreates the two OM-4 objects](logs/Linux-capsules.txt) and rejects an inflated tier, self-certification and extension of the claim beyond the measured range.
 
+## Follow the next test
+
+From here, `make -s -C steps replay` extends the calculation through 20,480, checks the earlier predictions at their original endpoint and builds a second offline guide. The [fourth plan](steps/PLAN.md) and [evidence record](steps/EVIDENCE.md) describe its fresh integers, the lost power of three and the exact scope of the proofs. The top-level `make native` runs this after the three experiments above.
+
 ## Optional independent tables
 
 Neither source feeds the prediction. To repeat the recorded reference comparisons with matching downloads, run

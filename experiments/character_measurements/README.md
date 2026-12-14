@@ -23,6 +23,8 @@ Any calculation using only the first two answers must give the same result for A
 
 [Between two primes](resolution/README.md) asks why 10,938 looks like a prime power. With 32,768 heights and a way to estimate what each neighbor contributed, Omega kept all 546 prime powers on the next 5,120 integers and cut false alarms from 1,972 to 411. The first one left is exactly halfway between two primes. [Generate the interactive guide](resolution/REPLAY.md) with `make -C resolution check`.
 
+[The missing power of three](resolution/steps/README.md) follows the same readings through 20,480. A longer reconstruction corrected 1,539 mistakes on another 5,120 integers and introduced five. The new method missed 19,683, even though its estimated list reproduced the reading there more closely than the true list. Use `make -C resolution/steps check` to compare the fit over one reading or many.
+
 [Recombine the zeros on SM121](sm121/README.md). Group the contributions into 128 blocks and add them with a matrix of signs. The first row keeps the original signs and all 4,095 decisions. The other rows ask how many prime powers we would recognize if we reversed half the blocks. Even the best of these 127 alternatives makes 1,031 mistakes. The SM121 hardware status is `verdict=NOT_RUN` in this replay.
 
 ## Run it

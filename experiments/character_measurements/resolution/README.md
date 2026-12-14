@@ -6,6 +6,8 @@ We tried to predict how much of each reading came from its neighbors. On the **5
 
 Run `make -s check` here with the [pinned tools](REPLAY.md). Open `reading.html` in the directory printed by Make. You can switch between the raw observation, the correction and its controls. The plots are generated offline from the checked scores in [local-P.tsv](evidence/local-P.tsv).
 
+The [follow-up experiment](steps/README.md) revisits 10,938. More rounds with smaller corrections resolved it. The new method then missed a power of three at 19,683. Its failure shows how a close fit can conceal a wrong answer.
+
 ## What is being measured?
 
 A prime power is a number like $11$, $11^2$ or $11^4$. Give each the weight $\log 11$, using the natural logarithm. Give an integer with two distinct prime factors zero. This is the von Mangoldt function $\Lambda$. The smallest positive weight is $\log 2$. We kept the [earlier decision rule](../WAVES.md) throughout. Round the estimate to nine places and call it positive if it strictly exceeds 0.346573590.

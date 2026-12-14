@@ -12,7 +12,7 @@
 
 ## 1. Published research portfolio
 
-> Browse [609 sealed papers](docs/index.html) through paper [#605 on reproducing a proof export](#which-requests-reproduce-a-proof-export) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
+> Browse [612 sealed papers](docs/index.html) through paper [#608 on paired winding responses](#what-a-common-response-can-hide) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -827,3 +827,21 @@ printf '4\n1 1\n1 2\n1 3\n1 4\n3 1 2 3\n' | sh run_collider.sh --replay-requests
 ```
 
 The last example takes four requests in the given order. Moving the last request to the front cuts that to two. For the real export, preserving the order of declarations takes at least 405 requests even when I can reorder the requests themselves. Five prerequisites determine which other requests I can put back. Run `sh verify_node.sh --replay-requests` for the [full checks](replication/replay_requests/publication/README.md).
+
+## What a common response can hide
+
+I moved one input and compared several readings. In one experiment two readings moved together under the first change and in opposite directions under the second. In another, all individual exponential means agreed even with complex exponents. Multiplying the two readings from the same loop exposed the change.
+
+| Paper | Question and result | Evidence |
+|---|---|---|
+| [606. Sign constraints for partial updates of a plaquette](paper/ym_link_obstruction.pdf) | I find two closing sign patterns that differ on every side. Keeping even one side rules out a change between them under exact closure. | [Zenodo](https://zenodo.org/records/25188354) · [Core proof](proofs/PlaquetteUpdates.lean) · [Reproduce](replication/ym_link_obstruction/REPRODUCE.md) |
+| [607. Moment matching in finite observation windows](paper/ym_transfer_windows.pdf) | I match all seven consecutive readings in two comparison processes whose gaps differ. A correlation at lag seven separates them. | [Zenodo](https://zenodo.org/records/25188446) · [Core proof](proofs/TransferWindows.lean) · [Reproduce](replication/ym_transfer_windows/REPRODUCE.md) |
+| [608. Signed projections of paired winding responses](paper/ym_loop_shadows.pdf) | I compare two windings on the same loop. A projection with weights 28 and 17 keeps a sign that either coordinate alone can lose. | [Zenodo](https://zenodo.org/records/25188834) · [Core proof](proofs/LoopShadows.lean) · [Reproduce](replication/ym_loop_shadows/REPRODUCE.md) |
+
+[Follow the three experiments](replication/ym_studies/README.md) for the 37 Evidentia bundles, the continuous arguments that still need review and the tests that rule out particular approaches. The citation audit gives 96 paths of 61 papers each. Their length does not certify any implication. None of these results establishes a continuum mass gap.
+
+```sh
+sh verify_node.sh --ym-link
+sh verify_node.sh --ym-windows
+sh verify_node.sh --ym-windings
+```

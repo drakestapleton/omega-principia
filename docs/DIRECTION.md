@@ -1,6 +1,6 @@
 # Omega Principia: Research Direction & Portfolio Control Sheet
 
-**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-14T05:55:12Z` (`docs/library-stats.json`, `docs/library.json`)
+**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-14T11:18:05Z` (`docs/library-stats.json`, `docs/library.json`)
 
 **What this unlocks:** Every verified paper in `omega-principia` feeds **Loop 1** (our zero-hallucination RLVR and SFT training corpus) and **Cortex / Programmable Intelligence**, while keeping paused pure-math pillars frozen for speculative runs and permanently deleting external outreach drafts. [Jump to the latest papers.](#8-new-releases)
 
@@ -12,12 +12,12 @@ Defaults: `FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`, `workload_kind=lattice-gauge-
 
 | Metric | Verified Count | Plain-English Verification Standard |
 |---|---:|---|
-| **Zenodo records** | **609** | Through **Paper #605**. The seven former gaps are filled. Shared historical numbers 478, 589, 590 and 591 retain their original citations. Each record has a distinct catalog ID and DOI. |
-| **Lean 4 theorems** | **83,359** | Sum of per-paper counts, including controls. Some papers share earlier results. |
-| **Broken-model controls** | **5,716** | Per-paper checks of false variants under the hypotheses in each proof. |
-| **Verification nodes** | **5 listed** | Consult each receipt for actual coverage. Paper #605 replayed on three physical hosts. Its Linux x86-64 component checks ran under QEMU on Spark. |
+| **Zenodo records** | **612** | Through **Paper #608**. The seven former gaps are filled. Shared historical numbers 478, 589, 590 and 591 retain their original citations. Each record has a distinct catalog ID and DOI. |
+| **Lean 4 theorems** | **83,421** | Sum of per-paper counts, including controls. Some papers share earlier results. |
+| **Broken-model controls** | **5,728** | Per-paper checks of false variants under the hypotheses in each proof. |
+| **Verification nodes** | **5 listed** | Each receipt specifies its coverage. Papers #606 to #608 ran on Apple Silicon, Spark CPU and Pi 5. Their x86-64 component checks used QEMU. |
 | **Cortex-Supply Math** | **14** | Sealed `ACTIVE_DEPENDENCY` supply capsules (`specs/cortex_supply_math.tsv`, 434 Lean 4 theorems, audited by `src/omsci_cortex_supply_audit.om`) |
-| **Latest entry** | **Paper #605** | [Which requests reproduce a proof export?](https://zenodo.org/records/25177653) gives the unique shortest list of requests for an export of 4,814 declarations. |
+| **Latest entry** | **Paper #608** | [Signed projections of paired winding responses](https://zenodo.org/records/25188834). I give two one-loop laws with matching separate exponential means. I can distinguish them by measuring two windings on the same draw. |
 
 ---
 
@@ -36,15 +36,15 @@ Three active pillars drive all current compute and engineering cycles:
 
 | Pillar | Papers | Share | Status | Plain-English Meaning |
 |---|---:|---:|---|---|
-| **Formal Foundations, Proof Theory & General Monograph** | 279 | 45.81% | `ARCHIVE` | Completed textbook bedrock across core math and physics, locked in as static Loop 1 training data. |
-| **Yang-Mills & Lattice Physics** | 169 | 27.75% | `ACTIVE` | 4D `SU(3)` mass-gap bounds, `beta = 6.00` block peeling, and 1-PFLOP GB10 lattice gauge runs (`FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`). |
-| **Combinatorics, Complexity Theory & Graph Colliders** | 57 | 9.36% | `PAUSED` | Circuit lower bounds, fast matrix multiplication, graph cycle colliders, and combinatorial design records (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
-| **Number Theory, BSD & Millennium Mathematics** | 24 | 3.94% | `PAUSED` | Elliptic-curve BSD colliders, prime-gap sieves, Riemann-Jensen checks, and Navier-Stokes shell bounds. |
-| **Quantum Sorting, Holographic Cones & Timeless Physics** | 22 | 3.61% | `PAUSED` | Super-Shannon quantum poset sorting, holographic entropy cone facets, and timeless constraint decoding (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
-| **Bare-Silicon Pure-Omega Systems & Drivers** | 28 | 4.60% | `ACTIVE` | Zero-C, zero-CUDA GPU kernels across Blackwell, Hopper, and CDNA3, `OMDRV01` proof-carrying OS drivers, superoptimization, `Bazinga` sync (`OMZG01`), ARMv9.2/WAF/TLS/STARK silicon layers (#27, #28, #31, #32, #33, #348), Accelerated Cure GB10 (#589), OM4D02 (#599) and proof export order (#605). |
-| **Cryptography, FHE, ZK-STARK & Information Security** | 14 | 2.30% | `ARCHIVE` | Audit-compliant 128-bit HES v1.1 RLWE/BFV (`N=4096`, `log2(Q)=107.99<=109`, `Depth=2`) and Goldilocks `F_{p^8}` FRI ZK-STARK engines (`extension_degree=8`, `conjectured_soundness_bits=204`, `proven_johnson_bits=102`). |
-| **Closed-Loop AI & Self-Play / RLVR** | 16 | 2.63% | `ACTIVE` | Local Spark GB10 & SM120 `sft_v2`/RLVR+Arboris training, closed-form projection edits (#588), zero-update identities (#598), stable retention under composition (#600), proof by reflection (#601), Artisan A9 tests (#602), sorting certificates (#603), weighted batch schedules (#604), dual-language `turing-verify v3` (#350), 4-rung epistemic flywheel execution (#584), and leak-free compiler holdouts. |
-| **Total verified portfolio** | **609** | **100.00%** | **3 Active** | **213 papers in active pillars (34.98%), 103 paused (16.91%), 293 archived (48.11%).** |
+| **Formal Foundations, Proof Theory & General Monograph** | 279 | 45.59% | `ARCHIVE` | Completed textbook bedrock across core math and physics, locked in as static Loop 1 training data. |
+| **Yang-Mills & Lattice Physics** | 172 | 28.10% | `ACTIVE` | I test local updates, limits of finite histories and complex loop measurements. The continuum mass gap remains open. |
+| **Combinatorics, Complexity Theory & Graph Colliders** | 57 | 9.31% | `PAUSED` | Circuit lower bounds, fast matrix multiplication, graph cycle colliders, and combinatorial design records (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
+| **Number Theory, BSD & Millennium Mathematics** | 24 | 3.92% | `PAUSED` | Elliptic-curve BSD colliders, prime-gap sieves, Riemann-Jensen checks, and Navier-Stokes shell bounds. |
+| **Quantum Sorting, Holographic Cones & Timeless Physics** | 22 | 3.59% | `PAUSED` | Super-Shannon quantum poset sorting, holographic entropy cone facets, and timeless constraint decoding (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
+| **Bare-Silicon Pure-Omega Systems & Drivers** | 28 | 4.58% | `ACTIVE` | Zero-C, zero-CUDA GPU kernels across Blackwell, Hopper, and CDNA3, `OMDRV01` proof-carrying OS drivers, superoptimization, `Bazinga` sync (`OMZG01`), ARMv9.2/WAF/TLS/STARK silicon layers (#27, #28, #31, #32, #33, #348), Accelerated Cure GB10 (#589), OM4D02 (#599) and proof export order (#605). |
+| **Cryptography, FHE, ZK-STARK & Information Security** | 14 | 2.29% | `ARCHIVE` | Audit-compliant 128-bit HES v1.1 RLWE/BFV (`N=4096`, `log2(Q)=107.99<=109`, `Depth=2`) and Goldilocks `F_{p^8}` FRI ZK-STARK engines (`extension_degree=8`, `conjectured_soundness_bits=204`, `proven_johnson_bits=102`). |
+| **Closed-Loop AI & Self-Play / RLVR** | 16 | 2.61% | `ACTIVE` | Local Spark GB10 & SM120 `sft_v2`/RLVR+Arboris training, closed-form projection edits (#588), zero-update identities (#598), stable retention under composition (#600), proof by reflection (#601), Artisan A9 tests (#602), sorting certificates (#603), weighted batch schedules (#604), dual-language `turing-verify v3` (#350), 4-rung epistemic flywheel execution (#584), and leak-free compiler holdouts. |
+| **Total verified portfolio** | **612** | **100.00%** | **3 Active** | **216 papers in active pillars (35.29%), 103 paused (16.83%), 293 archived (47.88%).** |
 
 ---
 
@@ -137,3 +137,6 @@ STEER: set <pillar-or-track> -> RETIRED  (halts all work permanently, cancels op
 | **#603** | Closed-Loop AI | For an ordered prefix I find the minimum number of interval counts that rule out every rival, including when answers can go missing. | [10.5281/zenodo.25174894](https://zenodo.org/records/25174894) |
 | **#604** | Closed-Loop AI | I give a four-choice rule for weighted batch schedules, show why three choices can fail and prove coverage for the alternating planner. | [10.5281/zenodo.25176017](https://zenodo.org/records/25176017) |
 | **#605** | Bare-Silicon | I give a unique shortest list of 405 requests that reproduces an 822-request export. The 284 that recover the same set give a different root. | [10.5281/zenodo.25177653](https://zenodo.org/records/25177653) |
+| **#606** | Yang-Mills | I find two closing sign patterns that differ on every side. Keeping even one side rules out a change between them under exact closure. | [10.5281/zenodo.25188354](https://zenodo.org/records/25188354) |
+| **#607** | Yang-Mills | I match all seven consecutive readings in two comparison processes whose gaps differ. A correlation at lag seven separates them. | [10.5281/zenodo.25188446](https://zenodo.org/records/25188446) |
+| **#608** | Yang-Mills | I compare two windings on the same loop. A projection with weights 28 and 17 keeps a sign that either coordinate alone can lose. | [10.5281/zenodo.25188834](https://zenodo.org/records/25188834) |

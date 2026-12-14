@@ -10,6 +10,9 @@ if [ "${1:-}" = "--artisan-probes" ]; then exec sh "$ROOT/verify_node.sh" "$@"; 
 if [ "${1:-}" = "--sort-intervals" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
 if [ "${1:-}" = "--batch-schedules" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
 if [ "${1:-}" = "--replay-requests" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
+case "${1:-}" in
+  --ym-link|--ym-windows|--ym-windings) exec sh "$ROOT/verify_node.sh" "$@" ;;
+esac
 if [ "${1:-}" = "--reflection" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
 sh "$ROOT/verify_node.sh" --yang-series
 if [ "${1:-}" = "--yang-series" ]; then exit 0; fi
@@ -2282,7 +2285,8 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & checking the gate outputs..."
 if command -v tectonic >/dev/null 2>&1; then
   # Render each new manuscript in isolation without changing its deposited PDF.
-  for stem in omega_strand_congruence omega_immortal_wave1_kernel_omia artisan_symbolic_probes sorting_interval_counts weighted_batch_schedules replay_requests; do
+  for stem in omega_strand_congruence omega_immortal_wave1_kernel_omia artisan_symbolic_probes sorting_interval_counts weighted_batch_schedules replay_requests \
+      ym_link_obstruction ym_transfer_windows ym_loop_shadows; do
     (
       work=$(mktemp -d "$ROOT/build/article.XXXXXXXX")
       trap 'rm -rf "$work"' EXIT
@@ -2295,8 +2299,18 @@ if command -v tectonic >/dev/null 2>&1; then
         } > "$work/$item.layout"
       done
       cmp "$work/datacenter_gpu_h2h_moe_122b_om2.layout" "$work/$stem.layout" || exit 1
+      # Reproduce the creation time of each reviewed Discovery Collider PDF.
+      case "$stem" in
+        ym_link_obstruction) export SOURCE_DATE_EPOCH=1797244870 ;;
+        ym_transfer_windows) export SOURCE_DATE_EPOCH=1797244900 ;;
+        ym_loop_shadows) export SOURCE_DATE_EPOCH=1797244742 ;;
+      esac
       tectonic --keep-logs --outdir "$work" "$ROOT/paper/$stem.tex" >/dev/null
       test -s "$work/$stem.pdf" && test -s "$work/$stem.log" || exit 1
+      case "$stem" in
+        ym_link_obstruction|ym_transfer_windows|ym_loop_shadows)
+          cmp "$work/$stem.pdf" "$ROOT/paper/$stem.pdf" || exit 1 ;;
+      esac
       if grep -F 'Overfull ' "$work/$stem.log" >/dev/null; then
         echo "FAIL: $stem exceeds a typesetting box" >&2
         exit 1
@@ -2308,6 +2322,7 @@ if command -v tectonic >/dev/null 2>&1; then
         sorting_interval_counts) label=sort_intervals ;;
         weighted_batch_schedules) label=batch_schedules ;;
         replay_requests) label=replay_requests ;;
+        ym_link_obstruction|ym_transfer_windows|ym_loop_shadows) label="$stem" ;;
       esac
       echo "  ${label}_pdf PASS (Paper 591 layout, rebuilt, zero overfull boxes)"
     )
@@ -2526,6 +2541,22 @@ fi
     replication/sorting_interval_counts/chain.jsonl replication/sorting_interval_counts/*.log \
     replication/weighted_batch_schedules/chain.jsonl replication/weighted_batch_schedules/*.log \
     replication/replay_requests/chain.jsonl replication/replay_requests/*.log \
+    replication/ym_studies/Methods.zip replication/ym_studies/citationGraph.om \
+    src/omsci_ym_link_obstruction.om src/omsci_ym_link_obstruction_publish.om \
+    proofs/PlaquetteUpdates.lean replication/ym_link_obstruction/formal/PlaquetteUpdatesReal.lean \
+    paper/ym_link_obstruction.omp paper/ym_link_obstruction.tex paper/ym_link_obstruction.pdf paper/ym_link_obstruction.cff paper/ym_link_obstruction.zenodo.json \
+    receipts/omega_inspector_ym_link_obstruction_checks.md replication/ym_link_obstruction/INPUTS.sha256 replication/ym_link_obstruction/chain.jsonl \
+    replication/ym_link_obstruction/*.log replication/ym_link_obstruction/controls/*.log replication/ym_link_obstruction/native/*.zip \
+    src/omsci_ym_transfer_windows.om src/omsci_ym_transfer_windows_publish.om \
+    proofs/TransferWindows.lean replication/ym_transfer_windows/formal/TransferWindowsReal.lean \
+    paper/ym_transfer_windows.omp paper/ym_transfer_windows.tex paper/ym_transfer_windows.pdf paper/ym_transfer_windows.cff paper/ym_transfer_windows.zenodo.json \
+    receipts/omega_inspector_ym_transfer_windows_checks.md replication/ym_transfer_windows/INPUTS.sha256 replication/ym_transfer_windows/chain.jsonl \
+    replication/ym_transfer_windows/*.log replication/ym_transfer_windows/controls/*.log replication/ym_transfer_windows/native/*.zip \
+    src/omsci_ym_loop_shadows.om src/omsci_ym_loop_shadows_publish.om \
+    proofs/LoopShadows.lean replication/ym_loop_shadows/formal/LoopShadowsReal.lean \
+    paper/ym_loop_shadows.omp paper/ym_loop_shadows.tex paper/ym_loop_shadows.pdf paper/ym_loop_shadows.cff paper/ym_loop_shadows.zenodo.json \
+    receipts/omega_inspector_ym_loop_shadows_checks.md replication/ym_loop_shadows/INPUTS.sha256 replication/ym_loop_shadows/chain.jsonl \
+    replication/ym_loop_shadows/*.log replication/ym_loop_shadows/controls/*.log replication/ym_loop_shadows/native/*.zip \
     src/omsci_omega_conductor_zero_baseline_rank1.om src/omsci_omega_conductor_zero_baseline_rank1_publish.om \
     proofs/OmegaConductorZeroBaselineRank1Law.lean receipts/omega_inspector_omega_conductor_zero_baseline_rank1_checks.md \
     paper/omega_conductor_zero_baseline_rank1.* replication/omega_conductor_zero_baseline_rank1/*.log \

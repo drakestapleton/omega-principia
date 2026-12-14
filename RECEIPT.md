@@ -1827,3 +1827,123 @@ audit_metadata:
   lean433_import_root: "140645849a86dee1276d3b321779ab9435c4364a9d0a6767510794af3bacd3bf"
   native_count_root: "a91f832ebff72bee49d344883f480f60a799d410b55641ea963056e459e1baa9"
 ```
+
+## Paper #606, Sign constraints for partial updates of a plaquette
+
+[Published record](https://zenodo.org/records/25188354) · [Public file checks](replication/ym_link_obstruction/publication/README.md) · [Inspector receipt](receipts/omega_inspector_ym_link_obstruction_checks.md) · [Reproduction](replication/ym_link_obstruction/REPRODUCE.md)
+
+The sign masks 3 and 12 close. They disagree outside each nonempty proper block in at least one surviving coordinate. A full replacement leaves no survivor. With four equal angles the same first sign can belong to distinct closing masks. The upper and lower estimates for the heat bath still require their stated analytic inputs.
+
+I ran the short native test on Apple Silicon, Spark and Pi 5. The separate x86-64 replay used QEMU 8.2.2 on Spark. The core total includes four refutations. [5 further statements](replication/ym_link_obstruction/formal/PlaquetteUpdatesReal.lean) use Mathlib. The [Evidentia replay](replication/ym_studies/recheck-final.log) checks the encoded goals with zero declared axioms. Its goal count includes intermediate steps.
+
+```yaml
+audit_metadata:
+  paper_stem: ym_link_obstruction
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/PlaquetteUpdates.lean
+  lean_verified: true
+  lean_public_theorems: 21
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_full, broken_model: "A full update leaves at least one side", refuted: true}
+    - {name: neg_ctrl_single, broken_model: "The sign mask 1 closes the plaquette", refuted: true}
+    - {name: neg_ctrl_equal, broken_model: "With four equal angles a single retained sign identifies the entire closing pattern", refuted: true}
+    - {name: neg_ctrl_unrestricted, broken_model: "The difference condition yields the ratio bound without an upper bound on variance", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: 62415eb88a842ab6153e3b234ddf21bad2092174d18f2339b708d6c0d29c368b
+  omh08_x0: "0x33dcf998e24fbe6f"
+  root_digest: "0x5897e8853f0ea5e9"
+  doi: "10.5281/zenodo.25188354"
+  omp_sha256: "62415eb88a842ab6153e3b234ddf21bad2092174d18f2339b708d6c0d29c368b"
+  archive_sha256: "b55503d926a0f276dbfe78e35166a94b659bd989a127e0c66d493d0ecb48f832"
+  companion_theorems: 5
+  companion_file: replication/ym_link_obstruction/formal/PlaquetteUpdatesReal.lean
+  native_bundles: replication/ym_link_obstruction/native/BUNDLES
+```
+
+## Paper #607, Moment matching in finite observation windows
+
+[Published record](https://zenodo.org/records/25188446) · [Public file checks](replication/ym_transfer_windows/publication/README.md) · [Inspector receipt](receipts/omega_inspector_ym_transfer_windows_checks.md) · [Reproduction](replication/ym_transfer_windows/REPRODUCE.md)
+
+The two corrected moment lists agree from degree zero through six and differ at seven. There are 16,384 visible words and 64 change masks. The short witness checks the class sizes. The separate native study compares the probability of each word class, and the operator interpretation is derived in the article.
+
+I ran the short native test on Apple Silicon, Spark and Pi 5. The separate x86-64 replay used QEMU 8.2.2 on Spark. The core total includes four refutations. [4 further statements](replication/ym_transfer_windows/formal/TransferWindowsReal.lean) use Mathlib. The [Evidentia replay](replication/ym_studies/recheck-final.log) checks the encoded goals with zero declared axioms. Its goal count includes intermediate steps.
+
+```yaml
+audit_metadata:
+  paper_stem: ym_transfer_windows
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/TransferWindows.lean
+  lean_verified: true
+  lean_public_theorems: 18
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_eighth, broken_model: "The eighth reading preserves the moment equality", refuted: true}
+    - {name: neg_ctrl_drop_tail, broken_model: "The seven atoms of the second table already have the full mass", refuted: true}
+    - {name: neg_ctrl_equal_atoms, broken_model: "The atomic parts agree at the first power before the tail correction", refuted: true}
+    - {name: neg_ctrl_extend, broken_model: "Equality persists through degree seven", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: 7d5b4d29f1d8f06a6481d7bfdf9181ea8bc0f376f4c8f52f13665ab2f285f18d
+  omh08_x0: "0xce3f80d2eeb001e3"
+  root_digest: "0x543e54faa659460a"
+  doi: "10.5281/zenodo.25188446"
+  omp_sha256: "7d5b4d29f1d8f06a6481d7bfdf9181ea8bc0f376f4c8f52f13665ab2f285f18d"
+  archive_sha256: "03c110bf83cafa21bfcbf5115fa17d506279397e701584087a24804e0625d5ba"
+  companion_theorems: 4
+  companion_file: replication/ym_transfer_windows/formal/TransferWindowsReal.lean
+  native_bundles: replication/ym_transfer_windows/native/BUNDLES
+```
+
+## Paper #608, Signed projections of paired winding responses
+
+[Published record](https://zenodo.org/records/25188834) · [Public file checks](replication/ym_loop_shadows/publication/README.md) · [Inspector receipt](receipts/omega_inspector_ym_loop_shadows_checks.md) · [Reproduction](replication/ym_loop_shadows/REPRODUCE.md)
+
+The 19 signed Bernstein controls have 171 strictly oriented pairs. Weights 28 and 17 give negative projections on all controls. Equal weights give opposite endpoint signs. Extension to the exact curve requires the derivative and remainder estimates in the article.
+
+I ran the short native test on Apple Silicon, Spark and Pi 5. The separate x86-64 replay used QEMU 8.2.2 on Spark. The core total includes four refutations. [5 further statements](replication/ym_loop_shadows/formal/LoopShadowsReal.lean) use Mathlib. The [Evidentia replay](replication/ym_studies/recheck-final.log) checks the encoded goals with zero declared axioms. Its goal count includes intermediate steps.
+
+```yaml
+audit_metadata:
+  paper_stem: ym_loop_shadows
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/LoopShadows.lean
+  lean_verified: true
+  lean_public_theorems: 23
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_107, broken_model: "The neighboring fraction exclusion still holds at denominator 107", refuted: true}
+    - {name: neg_ctrl_equal, broken_model: "Equal weights have the same strict sign at both endpoints", refuted: true}
+    - {name: neg_ctrl_curve, broken_model: "A nonzero curve with positive endpoint projections cannot have an interior zero", refuted: true}
+    - {name: neg_ctrl_alias, broken_model: "Different nonzero vectors always have independent directions", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: 89437864e159aad0588b43868db3b2b5b805afcb54bf6f4eccfb8c4a8446e792
+  omh08_x0: "0x798f7b91291c376f"
+  root_digest: "0xfe067ae07dc4d983"
+  doi: "10.5281/zenodo.25188834"
+  omp_sha256: "89437864e159aad0588b43868db3b2b5b805afcb54bf6f4eccfb8c4a8446e792"
+  archive_sha256: "ee9e674181a0e3919a130efd6d0bc297cffe4ad0b86c19bbd008e7864b2d57a0"
+  companion_theorems: 5
+  companion_file: replication/ym_loop_shadows/formal/LoopShadowsReal.lean
+  native_bundles: replication/ym_loop_shadows/native/BUNDLES
+```

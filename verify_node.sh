@@ -15,6 +15,7 @@ REPLAYING=0
 BATCHED=0
 SORTING=0
 YANG_ONLY=0
+YM_TEST=
 for arg in "$@"; do
   case "$arg" in
     --attest) ATTEST=1 ;;
@@ -26,9 +27,14 @@ for arg in "$@"; do
     --artisan-probes) ARTISAN=1 ;;
     --reflection) REFLECTION=1 ;;
     --yang-series) YANG_ONLY=1 ;;
-    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --replay-requests | --batch-schedules | --sort-intervals | --yang-series]" >&2; exit 2 ;;
+    --ym-link|--ym-windows|--ym-windings) YM_TEST="$arg" ;;
+    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --replay-requests | --batch-schedules | --sort-intervals | --yang-series | --ym-link | --ym-windows | --ym-windings]" >&2; exit 2 ;;
   esac
 done
+if [ -n "$YM_TEST" ] && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh $YM_TEST" >&2
+  exit 2
+fi
 if [ "$REPLAYING" = 1 ] && [ "$#" -ne 1 ]; then
   echo "usage: sh verify_node.sh --replay-requests" >&2
   exit 2
@@ -432,8 +438,34 @@ verify_batch_outputs() {
 }
 
 # Local paper verification. No account, graph or attestation is involved.
-if [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
-  if [ "$REPLAYING" = 1 ]; then
+if [ -n "$YM_TEST" ] || [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
+  if [ -n "$YM_TEST" ]; then
+    PREFIX=YANG_REFUTED
+    case "$YM_TEST" in
+      --ym-link)
+        STEM=ym_link_obstruction
+        MANIFEST=608b504b699e1007a0da092b957f6f48576276ad8ce1641ec2f671ad16e34c3b
+        CAPSULE=62415eb88a842ab6153e3b234ddf21bad2092174d18f2339b708d6c0d29c368b
+        CONTROLS="FULL FLAT"
+        DAMAGE='\0030'
+        SUMMARY="YANG_PLAQUETTE_PASS calculation controls trace translator" ;;
+      --ym-windows)
+        STEM=ym_transfer_windows
+        MANIFEST=e087b2fa580b6ebed653e1201709a5a6ad6ed500c88ae098f4cefdca0899ab7f
+        CAPSULE=7d5b4d29f1d8f06a6481d7bfdf9181ea8bc0f376f4c8f52f13665ab2f285f18d
+        CONTROLS="DROP NEXT"
+        DAMAGE='\0123'
+        SUMMARY="YANG_WINDOWS_PASS calculation controls trace translator" ;;
+      --ym-windings)
+        STEM=ym_loop_shadows
+        MANIFEST=313e0da5d366e5724970d7957f4d2a84a8e169594d83cdd752f7eb4049feda64
+        CAPSULE=89437864e159aad0588b43868db3b2b5b805afcb54bf6f4eccfb8c4a8446e792
+        CONTROLS="CAPX EQUA"
+        DAMAGE='\0356'
+        SUMMARY="YANG_WINDINGS_PASS calculation controls trace translator" ;;
+    esac
+    MODE="$STEM"
+  elif [ "$REPLAYING" = 1 ]; then
     STEM=replay_requests
     MANIFEST=a396c0a6a21e037edcb705ac68563089afe040aaf7c40921ac9eef3f3fc3767d
     CAPSULE=31255bd84d40d4ee00b23dcc61911d35f21c7d9220195bb73a3fbcc1780fc163
@@ -507,6 +539,9 @@ if [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$AR
     printf %s "$request" | "$WORK/witness" >"$WORK/out" || rc=$?
     [ "$rc" = 76 ] || exit 1
     grep "^$PREFIX " "$WORK/out"
+    if [ -n "$YM_TEST" ]; then
+      cmp "$WORK/out" "$FIX/controls/$request.log"
+    fi
   done
   printf CAPS | "$WORK/witness" >"$WORK/sealed"
   cmp "$BASE.omp" "$WORK/sealed"
@@ -517,6 +552,21 @@ if [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$AR
   printf '%b' "$DAMAGE" | dd of="$WORK/bad" bs=1 seek=64 conv=notrunc 2>/dev/null
   head -c 671 "$WORK/sealed" >"$WORK/short"
   { cat "$WORK/sealed"; printf x; } >"$WORK/long"
+  if [ -n "$YM_TEST" ]; then
+    # Reject a short command, a wrong command and a damaged header.
+    { printf N; tail -c +2 "$WORK/sealed"; } >"$WORK/header"
+    for bad_input in 'DAT' 'NOPE' 'CAPS+' 'TRCE+' 'VERI'; do
+      rc=0
+      printf %s "$bad_input" | "$WORK/witness" >"$WORK/refusal" || rc=$?
+      [ "$rc" = 61 ] && [ ! -s "$WORK/refusal" ] || exit 1
+    done
+    rc=0
+    { printf VERI; cat "$WORK/header"; } | "$WORK/witness" >"$WORK/refusal" || rc=$?
+    [ "$rc" = 61 ] || exit 1
+    rc=0
+    { printf NOPE; cat "$WORK/sealed"; } | "$WORK/publisher" >"$WORK/refusal" || rc=$?
+    [ "$rc" = 61 ] && [ ! -s "$WORK/refusal" ] || exit 1
+  fi
   for damage in bad short long; do
     rc=0
     { printf VERI; cat "$WORK/$damage"; } | "$WORK/witness" >"$WORK/refusal" || rc=$?
@@ -529,6 +579,16 @@ if [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$AR
       reference="$ROOT/01-$STEM.tex"
     fi
     cmp "$reference" "$WORK/out"
+    if [ -n "$YM_TEST" ] && [ "$pair" = TEX1:tex ]; then
+      grep -Fqx '\documentclass[10pt,twocolumn]{article}' "$reference"
+      grep -Fqx '\usepackage[margin=0.52in]{geometry}' "$reference"
+      grep -Fqx '\maketitle' "$reference"
+      grep -Fqx '\begin{abstract}' "$reference"
+      sed -n 's/^OMSC01_VERIFY: PASS omh08_\(x0=0x[0-9a-f]*\) root_digest=\(0x[0-9a-f]*\)$/\1 \2/p' "$WORK/verdict" >"$WORK/digests"
+      read -r x0 digest <"$WORK/digests"
+      grep -Fq "$x0" "$reference"
+      grep -Fq "root=$digest" "$reference"
+    fi
     for damage in bad short long; do
       rc=0
       { printf '%s' "${pair%:*}"; cat "$WORK/$damage"; } | "$WORK/publisher" >"$WORK/refusal" || rc=$?
@@ -537,6 +597,9 @@ if [ "$REPLAYING" = 1 ] || [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$AR
     done
   done
   printf '%s omp_sha256=%s\n' "$SUMMARY" "$(hash_file "$WORK/sealed")"
+  if [ -n "$YM_TEST" ]; then
+    echo "YANG_SERIES_PASS $OS $ARCH $STEM $(hash_file "$WORK/sealed")"
+  fi
   exit 0
 fi
 
@@ -817,6 +880,9 @@ verify_yang_series() (
   done
 )
 verify_yang_series
+for study in --ym-link --ym-windows --ym-windings; do
+  OMC="$OMC_BIN" sh "$ROOT/verify_node.sh" "$study"
+done
 if [ "$YANG_ONLY" = 1 ]; then exit 0; fi
 
 compile_bg "$ROOT/src/omsci_core.om"        "$WORK/omsci_core"

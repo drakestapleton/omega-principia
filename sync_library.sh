@@ -650,7 +650,8 @@ $ROOT/paper/om4d02_obstructions.omp
 $ROOT/paper/omega_strand_congruence.omp
 $ROOT/paper/omega_immortal_wave1_kernel_omia.omp
 $ROOT/paper/artisan_symbolic_probes.omp
-$ROOT/paper/sorting_interval_counts.omp"
+$ROOT/paper/sorting_interval_counts.omp
+$ROOT/paper/weighted_batch_schedules.omp"
 
 ensure_library_gen
 
@@ -675,7 +676,7 @@ if [ "${1:-}" = "--test-capsules" ]; then
   echo "  library_pos_ctrl PASS capsules=$CAP_COUNT bytes=$bytes"
   # Index 424 was the first entry after the old full verification loop.
   # Flip the low bit of the stage 2 index, leaving both header digests intact.
-  for slot in 114 424 481 482 579 580 581 582 589 590 591 592 593 594 595 596 597 598 599 600 601 602 603 604 605 606; do
+  for slot in 114 424 481 482 579 580 581 582 589 590 591 592 593 594 595 596 597 598 599 600 601 602 603 604 605 606 607; do
     cp "$check_dir/valid" "$check_dir/bad"
     printf '\003' | dd of="$check_dir/bad" bs=1 seek=$((slot * 672 + 160)) count=1 conv=notrunc 2>/dev/null
     rc=0

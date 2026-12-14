@@ -11,6 +11,7 @@ STRAND=0
 MIND=0
 REFLECTION=0
 ARTISAN=0
+BATCHED=0
 SORTING=0
 YANG_ONLY=0
 for arg in "$@"; do
@@ -18,13 +19,18 @@ for arg in "$@"; do
     --attest) ATTEST=1 ;;
     --om4d02) MIND=1 ;;
     --strand) STRAND=1 ;;
+    --batch-schedules) BATCHED=1 ;;
     --sort-intervals) SORTING=1 ;;
     --artisan-probes) ARTISAN=1 ;;
     --reflection) REFLECTION=1 ;;
     --yang-series) YANG_ONLY=1 ;;
-    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --sort-intervals | --yang-series]" >&2; exit 2 ;;
+    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --batch-schedules | --sort-intervals | --yang-series]" >&2; exit 2 ;;
   esac
 done
+if [ "$BATCHED" = 1 ] && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh --batch-schedules" >&2
+  exit 2
+fi
 if [ "$SORTING" = 1 ] && [ "$#" -ne 1 ]; then
   echo "usage: sh verify_node.sh --sort-intervals" >&2
   exit 2
@@ -337,9 +343,33 @@ verify_sort_outputs() {
   printf 'programs=14 plans=20 malformed=10\n'
 }
 
+verify_batch_outputs() {
+  while IFS= read -r plan; do
+    printf 'PLAN%s' "$plan" | "$WORK/witness" || exit 1
+  done <"$FIX/plans.txt" >"$WORK/plans.log"
+  cmp "$WORK/plans.log" "$FIX/plans.log"
+  while IFS= read -r malformed; do
+    rc=0
+    printf 'PLAN%s' "$malformed" | "$WORK/witness" >"$WORK/invalid" || rc=$?
+    [ "$rc" = 64 ] && grep -q '^BATCH_INVALID ' "$WORK/invalid" || exit 1
+    printf '%s rc=%s\n' "$malformed" "$rc"
+  done <"$FIX/malformed.txt" >"$WORK/malformed.log"
+  cmp "$WORK/malformed.log" "$FIX/malformed.log"
+  printf 'plans=21 malformed=21\n'
+}
+
 # Local paper verification. No account, graph or attestation is involved.
-if [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
-  if [ "$SORTING" = 1 ]; then
+if [ "$BATCHED" = 1 ] || [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
+  if [ "$BATCHED" = 1 ]; then
+    STEM=weighted_batch_schedules
+    MANIFEST=91456eec0b30a5d62464deed13f62f4270a1abb5477d528cc69d46a7bfeafadc
+    CAPSULE=bda587578259018e3d0e1046e378553726db7509a38f8ea557893f481278b2c4
+    MODE=batches
+    CONTROLS="LOAD FOUR"
+    PREFIX=BATCH_REFUTED
+    DAMAGE='\0242'
+    SUMMARY="BATCH_REPLAY_PASS intervals orders weighted_edits serpentine trace translator"
+  elif [ "$SORTING" = 1 ]; then
     STEM=sorting_interval_counts
     MANIFEST=af619c8084394704004620edc12112532520556a506f8566627d17d1af7ec6ae
     CAPSULE=1236203c32bb8e2602ea7a4c2e540d28a5dde2deb830288614d196f0cdb00b6b
@@ -377,6 +407,7 @@ if [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
   fi
   compile_native "$ROOT/src/omsci_$STEM.om" "$WORK/witness"
   compile_native "$ROOT/src/omsci_${STEM}_publish.om" "$WORK/publisher"
+  if [ "$BATCHED" = 1 ]; then verify_batch_outputs; fi
   if [ "$SORTING" = 1 ]; then verify_sort_outputs; fi
   if [ "$ARTISAN" = 1 ]; then verify_artisan_outputs; fi
   printf '%s host=%s/%s omc_sha256=%s witness_sha256=%s publisher_sha256=%s\n' \

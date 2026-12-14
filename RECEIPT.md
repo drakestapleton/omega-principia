@@ -1733,3 +1733,49 @@ audit_metadata:
   archive_sha256: "0da8248bff22581854ef4ab26d61b4e59a808556b2c503d7479648e08db4df14"
   lean433_import_root: "8bc32b819842e3ceb86a52d2e7ed229d2b98ab8a77879ae1243150925e58b4e3"
 ```
+
+## Paper #604, Four schedules suffice for a weighted batch interval
+
+[Published record](https://zenodo.org/records/25176017) · [Public file checks](replication/weighted_batch_schedules/publication/README.md) · [Inspector](receipts/omega_inspector_weighted_batch_schedules_checks.md) · [Replay](replication/weighted_batch_schedules/REPRODUCE.md) · [Formal proof](proofs/BatchSchedules.lean)
+
+I show how to retain four partial schedules for any interval of boundaries in the one-resident model. The proof compares actual schedules under every pair of outside requirements. It also establishes coverage and optimal length for the alternating planner when every batch needs every specialist.
+
+The planner agreed with direct enumeration on 775,257 requests across 70,602 inputs. All 67,380 edits agreed with full rebuilds. The witness and translator ran on Mac, Spark and Pi 5 and under x86-64 emulation with QEMU. The Lean development has 84 public theorems including twelve controls. Both versioned proof exports reproduce. The newer Evidentia kernel accepts the 4.33.1 import with standard axioms enabled and rejects the 4.36.0 definition of `Nat.div`. A separate integer certificate proves eleven consequences without axioms.
+
+```yaml
+audit_metadata:
+  paper_stem: weighted_batch_schedules
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/BatchSchedules.lean
+  lean_verified: true
+  lean_public_theorems: 84
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_three, broken_model: "Keep only three partial schedules on every interval", refuted: true}
+    - {name: neg_ctrl_return, broken_model: "Begin and end a nonsingleton with the same specialist", refuted: true}
+    - {name: neg_ctrl_single, broken_model: "Forbid an equal positive start and end even on a singleton", refuted: true}
+    - {name: neg_ctrl_load_count, broken_model: "Minimizing the number of loads always minimizes cost", refuted: true}
+    - {name: neg_ctrl_pairwise, broken_model: "Treat consecutive nonempty intersections as jointly feasible", refuted: true}
+    - {name: neg_ctrl_highest, broken_model: "Keep only a highest scoring row and a fresh start", refuted: true}
+    - {name: neg_ctrl_reset, broken_model: "Require a carry at every boundary with a common specialist", refuted: true}
+    - {name: neg_ctrl_reprice, broken_model: "Keep the saving fixed when the price of a load changes", refuted: true}
+    - {name: neg_ctrl_short, broken_model: "Serve three batches of seventeen with 48 positions", refuted: true}
+    - {name: neg_ctrl_length, broken_model: "Accept any word of the correct length", refuted: true}
+    - {name: neg_ctrl_no_overlap, broken_model: "Charge seventeen loads three times as a lower bound", refuted: true}
+    - {name: neg_ctrl_constant_stride, broken_model: "Start consecutive windows a full batch width apart", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: bda587578259018e3d0e1046e378553726db7509a38f8ea557893f481278b2c4
+  omh08_x0: "0x0db7ce2ae81626bc"
+  root_digest: "0x95e41aaa1b69d468"
+  doi: "10.5281/zenodo.25176017"
+  omp_sha256: "bda587578259018e3d0e1046e378553726db7509a38f8ea557893f481278b2c4"
+  archive_sha256: "180c4dfbead51fdc594be05c7403b4ae8fcab431d62b1645fbd145b14ebfb95b"
+  lean433_import_root: "1bdec3ad77e37ca5e36f47ae808f77a2407874b89fac597545e2eda3dc9a7e5e"
+```

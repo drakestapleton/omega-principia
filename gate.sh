@@ -8,6 +8,7 @@ if [ "${1:-}" = "--strand" ]; then exec sh "$ROOT/verify_node.sh" --strand; fi
 if [ "${1:-}" = "--om4d02" ]; then exec sh "$ROOT/verify_node.sh" --om4d02; fi
 if [ "${1:-}" = "--artisan-probes" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
 if [ "${1:-}" = "--sort-intervals" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
+if [ "${1:-}" = "--batch-schedules" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
 if [ "${1:-}" = "--reflection" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
 sh "$ROOT/verify_node.sh" --yang-series
 if [ "${1:-}" = "--yang-series" ]; then exit 0; fi
@@ -16,6 +17,7 @@ sh "$ROOT/verify_node.sh" --strand
 sh "$ROOT/verify_node.sh" --reflection
 sh "$ROOT/verify_node.sh" --artisan-probes
 sh "$ROOT/verify_node.sh" --sort-intervals
+sh "$ROOT/verify_node.sh" --batch-schedules
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 mkdir -p "$ROOT/build" "$ROOT/paper"
@@ -2278,7 +2280,7 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & checking the gate outputs..."
 if command -v tectonic >/dev/null 2>&1; then
   # Render each new manuscript in isolation without changing its deposited PDF.
-  for stem in omega_strand_congruence omega_immortal_wave1_kernel_omia artisan_symbolic_probes sorting_interval_counts; do
+  for stem in omega_strand_congruence omega_immortal_wave1_kernel_omia artisan_symbolic_probes sorting_interval_counts weighted_batch_schedules; do
     (
       work=$(mktemp -d "$ROOT/build/article.XXXXXXXX")
       trap 'rm -rf "$work"' EXIT
@@ -2302,6 +2304,7 @@ if command -v tectonic >/dev/null 2>&1; then
         omega_immortal_wave1_kernel_omia) label=reflection ;;
         artisan_symbolic_probes) label=artisan_probes ;;
         sorting_interval_counts) label=sort_intervals ;;
+        weighted_batch_schedules) label=batch_schedules ;;
       esac
       echo "  ${label}_pdf PASS (Paper 591 layout, rebuilt, zero overfull boxes)"
     )
@@ -2502,14 +2505,19 @@ fi
     replication/omega_immortal_wave1_kernel_omia/chain.jsonl replication/omega_immortal_wave1_kernel_omia/*.log \
     src/omsci_artisan_symbolic_probes.om src/omsci_artisan_symbolic_probes_publish.om \
     src/omsci_sorting_interval_counts.om src/omsci_sorting_interval_counts_publish.om \
+    src/omsci_weighted_batch_schedules.om src/omsci_weighted_batch_schedules_publish.om \
     proofs/ArtisanProbes.lean proofs/ArtisanProbes.espec proofs/ArtisanProbes.omev proofs/ArtisanProbes.omev2 \
     proofs/IntervalCounts.lean proofs/IntervalCounts.espec proofs/IntervalCounts.omev proofs/IntervalCounts.omev2 \
+    proofs/BatchSchedules.lean proofs/BatchSchedules.espec proofs/BatchSchedules.omev proofs/BatchSchedules.omev2 \
     paper/artisan_symbolic_probes.omp paper/artisan_symbolic_probes.tex paper/artisan_symbolic_probes.pdf paper/artisan_symbolic_probes.cff paper/artisan_symbolic_probes.zenodo.json \
     paper/sorting_interval_counts.omp paper/sorting_interval_counts.tex paper/sorting_interval_counts.pdf paper/sorting_interval_counts.cff paper/sorting_interval_counts.zenodo.json \
+    paper/weighted_batch_schedules.omp paper/weighted_batch_schedules.tex paper/weighted_batch_schedules.pdf paper/weighted_batch_schedules.cff paper/weighted_batch_schedules.zenodo.json \
     receipts/omega_inspector_artisan_symbolic_probes_checks.md replication/artisan_symbolic_probes/INPUTS.sha256 \
     receipts/omega_inspector_sorting_interval_counts_checks.md replication/sorting_interval_counts/INPUTS.sha256 \
+    receipts/omega_inspector_weighted_batch_schedules_checks.md replication/weighted_batch_schedules/INPUTS.sha256 \
     replication/artisan_symbolic_probes/chain.jsonl replication/artisan_symbolic_probes/*.log \
     replication/sorting_interval_counts/chain.jsonl replication/sorting_interval_counts/*.log \
+    replication/weighted_batch_schedules/chain.jsonl replication/weighted_batch_schedules/*.log \
     src/omsci_omega_conductor_zero_baseline_rank1.om src/omsci_omega_conductor_zero_baseline_rank1_publish.om \
     proofs/OmegaConductorZeroBaselineRank1Law.lean receipts/omega_inspector_omega_conductor_zero_baseline_rank1_checks.md \
     paper/omega_conductor_zero_baseline_rank1.* replication/omega_conductor_zero_baseline_rank1/*.log \

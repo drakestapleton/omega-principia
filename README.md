@@ -12,7 +12,7 @@
 
 ## 1. Published research portfolio
 
-> Browse [607 sealed papers](docs/index.html) through paper [#603 on interval counts](#how-many-interval-counts-certify-a-sorted-output) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
+> Browse [608 sealed papers](docs/index.html) through paper [#604 on weighted batches](#four-schedules-suffice-for-a-weighted-batch-interval) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -799,3 +799,17 @@ sh run_collider.sh --sort-intervals 1010 0 021324
 ```
 
 Each digit gives one bin count. The first two plans need four and five observations respectively. The last command checks the three width-two intervals. It returns 76 with a different histogram giving exactly the same answers. Run `sh verify_node.sh --sort-intervals` for the [complete replay](replication/sorting_interval_counts/publication/README.md).
+
+## Four schedules suffice for a weighted batch interval
+
+[Read Paper #604](paper/weighted_batch_schedules.pdf) · [Zenodo 10.5281/zenodo.25176017](https://zenodo.org/records/25176017) · [Lean proofs](proofs/BatchSchedules.lean) · [Replay and agent prompt](replication/weighted_batch_schedules/REPRODUCE.md)
+
+A specialist can stay loaded between batches. When the third batch becomes expensive, an order with five loads costs 13 and beats every order with four loads. I give a rule for keeping four partial schedules so that one will still work optimally when the neighbors change. An interval of three batches can need all four choices.
+
+```sh
+sh run_collider.sh --batch-schedules '100/110/101/100'
+sh run_collider.sh --batch-schedules '100/110/101/100+03=909'
+sh run_collider.sh --batch-schedules '1100/1111/0011@24'
+```
+
+Each column is a specialist. A positive digit is its load price and a zero means absence. The second command replaces the third batch. The last asks the first batch to start with specialist 2 and the last to end with 4. The returned order keeps 1 and then 3 loaded. Run `sh verify_node.sh --batch-schedules` for the [full checks](replication/weighted_batch_schedules/publication/README.md).

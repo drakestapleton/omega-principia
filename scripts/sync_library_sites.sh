@@ -7,6 +7,8 @@
 set -euo pipefail
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+# Do not retain the post-update file descriptor during a long site build.
+exec 8>&-
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
 LOCK="${OMEGA_LIB_SYNC_LOCK:-/tmp/omega-library-autosync.lock}"
@@ -27,6 +29,95 @@ AIENOS_GIT="${AIENOS_GIT:-$HOME/git/aienos.com.git}"
 FORGE_GIT="${FORGE_GIT:-$HOME/git/interplane-forge.git}"
 OMEGA_MV_GIT="${OMEGA_MV_GIT:-$HOME/git/omega-mv.git}"
 
+# The library takes minutes to build. A post-update may have published
+# another head meanwhile. Never label today's mirror with an older build.
+principia_head() {
+  git --git-dir="$PRINCIPIA_GIT" rev-parse --verify 'refs/heads/main^{commit}'
+}
+
+principia_snapshot() {
+  local file output
+  PRINCIPIA_HEAD="$(principia_head)" || return 1
+  for file in library.json index.html owl-library.css owl-search.js; do
+    output="$file"
+    if [ "$file" = index.html ]; then output=library.html; fi
+    git --git-dir="$PRINCIPIA_GIT" show "$PRINCIPIA_HEAD:docs/$file" >"$WORK/$output" || return 1
+  done
+}
+
+# Materialize only the blobs named by the verifier at this same revision.
+principia_canon() {
+  local entry
+  git --git-dir="$PRINCIPIA_GIT" show "$PRINCIPIA_HEAD:verify_node.sh" >"$WORK/verify_node.sh" || return 1
+  sed -n '/^CAPSULES="$/,/^"$/p' "$WORK/verify_node.sh" >"$WORK/capsules.list" || return 1
+  [ "$(tail -1 "$WORK/capsules.list")" = '"' ] || return 1
+  sed '1d;$d' "$WORK/capsules.list" >"$WORK/blobs.list" || return 1
+  [ -s "$WORK/blobs.list" ] || return 1
+  while IFS= read -r entry; do
+    [[ "$entry" =~ ^\$ROOT/paper/[a-zA-Z0-9_]+\.omp$ ]] || return 1
+    git --git-dir="$PRINCIPIA_GIT" cat-file blob "$PRINCIPIA_HEAD:${entry#*/}" || return 1
+  done <"$WORK/blobs.list" >"$WORK/omp_canon.bin"
+  [ -s "$WORK/omp_canon.bin" ]
+}
+
+# A stale public row can be repaired only for this identity and branch.
+# An inaccessible mirror or a different visibility is not a stale hash.
+principia_public_row() {
+  local row="$1" expected="$2"
+  [ "$(printf '%s\n' "$row" | cut -f1-3,5-)" = "$(printf '%s\n' "$expected" | cut -f1-3,5-)" ]
+}
+
+# Check both bare refs and the four catalog entries that advertise them.
+principia_rows_match() {
+  local expected="$1" project="$2" row="$3" hub ref own catalog remote
+  ref="$(git --git-dir="$project/repo.git" rev-parse --verify refs/heads/main)" || return 2
+  own="$(cat "$project/catalog.row")" || return 2
+  catalog="$(grep '^omega-principia[[:space:]]' "$HOME/interplane-store-owner/catalog.tsv")" || return 2
+  principia_public_row "$own" "$row" && principia_public_row "$catalog" "$row" || return 2
+  hub="$(ssh -n -o BatchMode=yes -o ConnectTimeout=8 hub '
+    set -e
+    cd /var/lib/interplane-forge/store
+    git --git-dir=projects/omega-principia/repo.git rev-parse --verify refs/heads/main
+    cat projects/omega-principia/catalog.row
+    grep "^omega-principia[[:space:]]" catalog.tsv
+  ')" || return 2
+  [ "$(printf '%s\n' "$hub" | wc -l)" -eq 3 ] || return 2
+  while IFS= read -r remote; do
+    principia_public_row "$remote" "$row" || return 2
+  done < <(printf '%s\n' "$hub" | tail -2)
+  [ "$ref" = "$expected" ] && [ "$own" = "$row" ] && [ "$catalog" = "$row" ] &&
+    [ "$hub" = "$(printf '%s\n%s\n%s' "$expected" "$row" "$row")" ]
+}
+
+reconcile_principia_forge() {
+  local project="$HOME/interplane-store-owner/projects/omega-principia"
+  local id row current published
+  [ -d "$project/repo.git" ] || return 0
+  current="$(principia_head)" || return 1
+  id="$(sha256sum "$project/records/1")" || return 1
+  id="${id%% *}"
+  row="$(printf 'omega-principia\t%s\tmain\t%s\tpublic' "$id" "$current")"
+  if principia_rows_match "$current" "$project" "$row"; then
+    echo "FORGE_STORE_MATCH omega-principia=${current:0:7}"
+    return 0
+  else
+    [ "$?" = 1 ] || return 1
+    # Delegate to the same locked publisher as git's post-update hook.
+    # A mirror refresh may repair a stale ref, never a visibility change.
+    [ "$PRINCIPIA_GIT" -ef "$HOME/git/omega-principia.git" ] || return 1
+    [ "$(git --git-dir="$PRINCIPIA_GIT" symbolic-ref HEAD)" = refs/heads/main ] || return 1
+    "$HOME/.local/lib/bazinga-git/sync-forge-store.sh" omega-principia || return 1
+  fi
+  published="$(principia_head)" || return 1
+  if [ "$current" != "$published" ]; then
+    touch "$DIRTY" || return 1
+    echo "FORGE_STORE_RETRY main moved during refresh"
+    return 0
+  fi
+  principia_rows_match "$current" "$project" "$row" || return 1
+  echo "FORGE_STORE_SYNC_OK omega-principia=${current:0:7}"
+}
+
 run_sync_once() {
 local WORK SYNC_FAIL
 SYNC_FAIL=0
@@ -34,11 +125,7 @@ WORK="$(mktemp -d /tmp/omega-lib-autosync.XXXXXX)"
 trap 'rm -rf "$WORK"' RETURN
 
 echo "=== [1/5] Reading canonical omega-principia manifest & checking live Zenodo DOIs ==="
-git --git-dir="$PRINCIPIA_GIT" show main:docs/library.json > "$WORK/library.json"
-git --git-dir="$PRINCIPIA_GIT" show main:docs/index.html > "$WORK/library.html"
-git --git-dir="$PRINCIPIA_GIT" show main:docs/owl-library.css > "$WORK/owl-library.css"
-git --git-dir="$PRINCIPIA_GIT" show main:docs/owl-search.js > "$WORK/owl-search.js"
-PRINCIPIA_HEAD="$(git --git-dir="$PRINCIPIA_GIT" rev-parse refs/heads/main)"
+principia_snapshot || return 1
 TODAY_UTC="$(date -u +%Y-%m-%d)"
 
 # Clone interplane.io early so Step [1/4] and Step [3/4] share ONE 22-request Zenodo ORCID bulk
@@ -189,6 +276,16 @@ if [ "$LIVE_DOIS" -lt "$TOTAL_PAPERS" ]; then
   return 1
 fi
 
+# Skip superseded inputs before the first upload. The existing coalescing
+# loop will read the next commit. No additional worker is needed.
+local current
+current="$(principia_head)" || return 1
+if [ "$current" != "$PRINCIPIA_HEAD" ]; then
+  touch "$DIRTY" || return 1
+  echo "OMEGA_LIBRARY_SUPERSEDED $PRINCIPIA_HEAD -> $current"
+  return 0
+fi
+
 # Build canonical machine-readable library-stats.json and sync atomically to hub drakestapleton.com
 NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 python3 - "$WORK/library-stats.json" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "${ORCID_PAPERS:-0}" "$NOW_UTC" "$PRINCIPIA_HEAD" <<'PYSTATS'
@@ -214,54 +311,10 @@ ssh -o BatchMode=yes -o ConnectTimeout=8 hub "chmod 644 /var/www/drakestapleton.
 echo "DRAKESTAPLETON_STATS_SYNC_OK dois=${LIVE_DOIS} latest=${LATEST_PAPER_NUM}"
 
 echo "=== [2/5] Syncing Forge store project omega-principia on Spark & hub ==="
-STORE_P="$HOME/interplane-store-owner/projects/omega-principia"
-if [ -d "$STORE_P/repo.git" ]; then
-  CUR_STORE_HEAD="$(git --git-dir="$STORE_P/repo.git" rev-parse refs/heads/main 2>/dev/null || echo "")"
-  if [ "$CUR_STORE_HEAD" != "$PRINCIPIA_HEAD" ]; then
-    git --git-dir="$STORE_P/repo.git" fetch -q "$PRINCIPIA_GIT" +refs/heads/main:refs/heads/main
-    ID="$(sha256sum "$STORE_P/records/1" | awk '{print $1}')"
-    printf 'omega-principia\t%s\tmain\t%s\tpublic\n' "$ID" "$PRINCIPIA_HEAD" > "$STORE_P/catalog.row"
-    ROW="$(cat "$STORE_P/catalog.row")"
-    python3 - "$HOME/interplane-store-owner/catalog.tsv" "$ROW" <<'PYEOF'
-import os, sys
-cat_path, row = sys.argv[1], sys.argv[2]
-lines = [l.rstrip("\n") for l in open(cat_path) if l.strip()]
-out = [row if l.split("\t")[0] == "omega-principia" else l for l in lines]
-tmp = cat_path + ".new"
-with open(tmp, "w") as f:
-    for l in out: f.write(l + "\n")
-os.replace(tmp, cat_path)
-PYEOF
-    rsync -a --delete "$STORE_P/" "hub:/var/lib/interplane-forge/store/projects/omega-principia/"
-    ssh -o BatchMode=yes -o ConnectTimeout=8 hub "python3 - '/var/lib/interplane-forge/store/catalog.tsv' '$ROW'" <<'PYEOF'
-import os, sys
-cat_path, row = sys.argv[1], sys.argv[2]
-lines = [l.rstrip("\n") for l in open(cat_path) if l.strip()]
-out = [row if l.split("\t")[0] == "omega-principia" else l for l in lines]
-tmp = cat_path + ".new"
-with open(tmp, "w") as f:
-    for l in out: f.write(l + "\n")
-os.replace(tmp, cat_path)
-PYEOF
-    curl -sS -o /dev/null -H "Host: interplane.io" http://127.0.0.1:18480/drakestapleton/omega-principia || true
-    ssh -o BatchMode=yes -o ConnectTimeout=8 hub 'curl -sS -o /dev/null -H "Host: interplane.io" http://127.0.0.1:18480/drakestapleton/omega-principia || true'
-    echo "FORGE_STORE_SYNC_OK omega-principia=${PRINCIPIA_HEAD:0:7}"
-  fi
-fi
+reconcile_principia_forge || { echo "FORGE_STORE_SYNC_FAILED omega-principia" >&2; return 1; }
 
 # Auto-refresh Pi 5 hub /mnt/omega-sd/om-strand-hub/omp_canon.bin whenever verify_node.sh capsules change
-git --git-dir="$PRINCIPIA_GIT" show main:verify_node.sh > "$WORK/verify_node.sh"
-python3 - "$PRINCIPIA_GIT" "$WORK/verify_node.sh" "$WORK/omp_canon.bin" <<'PYCAN'
-import re, subprocess, sys
-git_dir, vn, out_p = sys.argv[1], sys.argv[2], sys.argv[3]
-s = open(vn).read()
-m = re.search(r"CAPSULES=\"(.*?)\"", s, re.S)
-rels = [l.strip().replace("$ROOT/", "") for l in m.group(1).splitlines() if l.strip()]
-buf = bytearray()
-for r in rels:
-    buf.extend(subprocess.check_output(["git", f"--git-dir={git_dir}", "show", f"main:{r}"]))
-open(out_p, "wb").write(buf)
-PYCAN
+principia_canon || return 1
 NEW_CSHA="$(sha256sum "$WORK/omp_canon.bin" | awk '{print $1}')"
 CUR_CSHA="$(ssh -o BatchMode=yes -o ConnectTimeout=8 hub "sha256sum /mnt/omega-sd/om-strand-hub/omp_canon.bin 2>/dev/null | awk '{print \$1}'" || echo "")"
 if [ -n "$NEW_CSHA" ] && [ "$NEW_CSHA" != "$CUR_CSHA" ]; then
@@ -1023,10 +1076,17 @@ else
 fi
 
 echo "=== [5/5] Auto-minting Per-Idea Repos & publishing Dynamic Idea Pages (/ideas/) to Pi 5 hub ==="
-if WORK="$WORK" PRINCIPIA_GIT="$PRINCIPIA_GIT" FORGE_GIT="$FORGE_GIT" bash -euo pipefail -c '
+current="$(principia_head)" || return 1
+if [ "$current" != "$PRINCIPIA_HEAD" ]; then
+  touch "$DIRTY" || return 1
+  echo "OMEGA_LIBRARY_SUPERSEDED $PRINCIPIA_HEAD -> $current"
+  return "$SYNC_FAIL"
+fi
+if WORK="$WORK" PRINCIPIA_GIT="$PRINCIPIA_GIT" PRINCIPIA_HEAD="$PRINCIPIA_HEAD" FORGE_GIT="$FORGE_GIT" bash -euo pipefail -c '
   OMC_IDEAS="${OMEGA_OMC:-$HOME/omega-mv/seed/out/omc}"
   [ -x "$OMC_IDEAS" ] || { echo "IDEAS_AUTOSYNC_SKIP: missing $OMC_IDEAS" >&2; exit 1; }
-  git clone -q --depth 1 "$PRINCIPIA_GIT" "$WORK/omega-principia"
+  git clone -q --no-checkout "$PRINCIPIA_GIT" "$WORK/omega-principia"
+  git -C "$WORK/omega-principia" checkout -q --detach "$PRINCIPIA_HEAD"
   git clone -q --depth 1 "$FORGE_GIT" "$WORK/interplane-forge"
   mkdir -p "$WORK/ideas-out"
   OMC="$OMC_IDEAS" sh "$WORK/interplane-forge/ideas/publish.sh" \
@@ -1035,6 +1095,10 @@ if WORK="$WORK" PRINCIPIA_GIT="$PRINCIPIA_GIT" FORGE_GIT="$FORGE_GIT" bash -euo 
   # Auto-mint any new/updated per-idea repos (preserving hive-not-swarm & excluded repos) BEFORE flipping ideas/current
   MINTER="$WORK/interplane-forge/ideas/mint_idea_repos.sh"
   if [ -x "$MINTER" ]; then
+    # The minter rewrites the whole local catalog from its startup copy.
+    # Unlock before calling the helpers that acquire this same lock.
+    exec 8>>"${XDG_RUNTIME_DIR:-/tmp}/bazinga-forge-store.lock"
+    flock -w 120 8
     BEFORE_CAT="$WORK/spark-catalog-before.tsv"
     cp -p "$HOME/interplane-store-owner/catalog.tsv" "$BEFORE_CAT"
     MINT_OUT="$("$MINTER" --ideas-dir "$WORK/ideas-out/current" --principia-dir "$WORK/omega-principia" --no-hub-sync)"
@@ -1056,19 +1120,25 @@ for k, v in sorted(new.items()):
         print(k)
 PYDIFF
     )
+    NEW_ROWS="$(wc -l < "$HOME/interplane-store-owner/catalog.tsv")"
+    exec 8>&-
     if [ "${#CHANGED_SLUGS[@]}" -gt 0 ]; then
       SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=15"
       for s in "${CHANGED_SLUGS[@]}"; do
         "$HOME/.local/lib/bazinga-git/sync-to-hub.sh" "$s"
         "$HOME/.local/lib/bazinga-git/sync-forge-store.sh" "$s"
       done
-      # Atomically sync updated Spark catalog.tsv to hub (guarding against accidental >2000 or <100 rows)
-      NEW_ROWS="$(wc -l < "$HOME/interplane-store-owner/catalog.tsv")"
-      if [ "$NEW_ROWS" -ge 100 ] && [ "$NEW_ROWS" -le 2000 ]; then
-        scp -q $SSH_OPTS "$HOME/interplane-store-owner/catalog.tsv" "hub:/var/lib/interplane-forge/store/catalog.tsv.autosync.$$"
-        ssh -n $SSH_OPTS hub "mv -f /var/lib/interplane-forge/store/catalog.tsv.autosync.$$ /var/lib/interplane-forge/store/catalog.tsv"
-        ssh -n $SSH_OPTS hub "curl -sS -o /dev/null -H \"Host: interplane.io\" http://127.0.0.1:18480/explore || true"
-      fi
+      # Serialize the size check and the full transfer with project pushes.
+      (
+        exec 8>>"${XDG_RUNTIME_DIR:-/tmp}/bazinga-forge-store.lock"
+        flock -w 120 8
+        NEW_ROWS="$(wc -l < "$HOME/interplane-store-owner/catalog.tsv")"
+        if [ "$NEW_ROWS" -ge 100 ] && [ "$NEW_ROWS" -le 2000 ]; then
+          scp -q $SSH_OPTS "$HOME/interplane-store-owner/catalog.tsv" "hub:/var/lib/interplane-forge/store/catalog.tsv.autosync.$$"
+          ssh -n $SSH_OPTS hub "mv -f /var/lib/interplane-forge/store/catalog.tsv.autosync.$$ /var/lib/interplane-forge/store/catalog.tsv"
+        fi
+      )
+      ssh -n $SSH_OPTS hub "curl -sS -o /dev/null -H \"Host: interplane.io\" http://127.0.0.1:18480/explore || true"
       echo "IDEAS_MINTER_SYNC_OK changed=${#CHANGED_SLUGS[@]} total_rows=$NEW_ROWS"
     fi
   fi

@@ -1,8 +1,8 @@
 # Omega Principia: Research Direction & Portfolio Control Sheet
 
-**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-14T05:41:18Z` (`docs/library-stats.json`, `docs/library.json`)
+**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-14T05:55:12Z` (`docs/library-stats.json`, `docs/library.json`)
 
-**What this unlocks:** Every verified paper in `omega-principia` feeds **Loop 1** (our zero-hallucination RLVR and SFT training corpus) and **Cortex / Programmable Intelligence**, while keeping paused pure-math pillars frozen for speculative runs and permanently deleting external outreach drafts.
+**What this unlocks:** Every verified paper in `omega-principia` feeds **Loop 1** (our zero-hallucination RLVR and SFT training corpus) and **Cortex / Programmable Intelligence**, while keeping paused pure-math pillars frozen for speculative runs and permanently deleting external outreach drafts. [Jump to the latest papers.](#8-new-releases)
 
 Defaults: `FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`, `workload_kind=lattice-gauge-rlvr-moe-inference`, `payload_bytes=1048576`, `sorry_count=0`, `native_decide_count=0`, `axioms=[propext, Classical.choice, Quot.sound]`, `negative_controls: [neg_ctrl_crown_s3_impossible_in_1p1d, neg_ctrl_integer_welch_achievability_false, neg_ctrl_low_lambda_allows_invalid, neg_ctrl_2group_orbit3_refuted, neg_ctrl_15p_fails_k64_uncancelled]`, `N=4096`, `log2(Q)=107.99`, `Depth=2`, `extension_degree=8`, `F_{p^8}`, `conjectured_soundness_bits=204`, `proven_johnson_bits=102`.
 
@@ -48,9 +48,9 @@ Three active pillars drive all current compute and engineering cycles:
 
 ---
 
-## 4. Recent Momentum (Papers #570-#605 & Filled Slots #27-#350)
+## 4. Papers #570–#601 and the seven filled slots
 
-The 7 previously open numbering slots were sealed on 2026-12-12 (`#27` [`10.5281/zenodo.25130592`](https://doi.org/10.5281/zenodo.25130592), `#28` [`10.5281/zenodo.25130665`](https://doi.org/10.5281/zenodo.25130665), `#31` [`10.5281/zenodo.25130879`](https://doi.org/10.5281/zenodo.25130879), `#32` [`10.5281/zenodo.25130976`](https://doi.org/10.5281/zenodo.25130976), `#33` [`10.5281/zenodo.25131062`](https://doi.org/10.5281/zenodo.25131062), `#348` [`10.5281/zenodo.25131287`](https://doi.org/10.5281/zenodo.25131287), `#350` [`10.5281/zenodo.25131425`](https://doi.org/10.5281/zenodo.25131425)), followed by Papers `#589-#591`:
+See [new releases](#8-new-releases) for Paper #602 onward. On 2026-12-12 we filled the seven open slots (`#27` [`10.5281/zenodo.25130592`](https://doi.org/10.5281/zenodo.25130592), `#28` [`10.5281/zenodo.25130665`](https://doi.org/10.5281/zenodo.25130665), `#31` [`10.5281/zenodo.25130879`](https://doi.org/10.5281/zenodo.25130879), `#32` [`10.5281/zenodo.25130976`](https://doi.org/10.5281/zenodo.25130976), `#33` [`10.5281/zenodo.25131062`](https://doi.org/10.5281/zenodo.25131062), `#348` [`10.5281/zenodo.25131287`](https://doi.org/10.5281/zenodo.25131287), `#350` [`10.5281/zenodo.25131425`](https://doi.org/10.5281/zenodo.25131425)).
 
 | Paper | Track | Plain-English Result | Live Zenodo DOI |
 |---|---|---|---|
@@ -81,10 +81,6 @@ The 7 previously open numbering slots were sealed on 2026-12-12 (`#27` [`10.5281
 | **#599** | Bare-Silicon | The OM4D02 reader produces a shortest obstruction and three valid single omissions in a synthetic graph. | [10.5281/zenodo.25169460](https://zenodo.org/records/25169460) |
 | **#600** | Closed-Loop AI | One inclusion requires four corrections. Keeping all 705 stable rules requires sixteen. A conditional weight edit achieved that minimum on the development table and gained no correct predictions on a second text. | [10.5281/zenodo.25171756](https://zenodo.org/records/25171756) |
 | **#601** | Closed-Loop AI | A derivation supplies a finite list of programs. Directedness lets one eligible program cover every assignment. Without it two may be necessary, even with induction. | [10.5281/zenodo.25172647](https://zenodo.org/records/25172647) |
-| **#602** | Closed-Loop AI | In the A9 integer grammar, the output at (2,2) identifies the winning function. Finding minimum cost takes two inputs in the worst case. | [10.5281/zenodo.25174025](https://zenodo.org/records/25174025) |
-| **#603** | Closed-Loop AI | For an ordered prefix I find the minimum number of interval counts that rule out every rival, including when answers can go missing. | [10.5281/zenodo.25174894](https://zenodo.org/records/25174894) |
-| **#604** | Closed-Loop AI | I give a four-choice rule for weighted batch schedules, show why three choices can fail and prove coverage for the alternating planner. | [10.5281/zenodo.25176017](https://zenodo.org/records/25176017) |
-| **#605** | Bare-Silicon | I give a unique shortest list of 405 requests that reproduces an 822-request export. The 284 that recover the same set give a different root. | [10.5281/zenodo.25177653](https://zenodo.org/records/25177653) |
 
 ---
 
@@ -128,3 +124,16 @@ STEER: set <pillar-or-track> -> ACTIVE   (unlocks Spark GB10 compute, new experi
 STEER: set <pillar-or-track> -> PAUSED   (freezes new runs and preprints; keeps sealed .omp capsules in the corpus)
 STEER: set <pillar-or-track> -> RETIRED  (halts all work permanently, cancels open tickets, and excludes from active queues)
 ```
+
+---
+
+## 8. New releases
+
+<!-- Add subsequent papers here. Mind4D cites the policy lines above by line number. -->
+
+| Paper | Track | Plain-English Result | Live Zenodo DOI |
+|---|---|---|---|
+| **#602** | Closed-Loop AI | In the A9 integer grammar, the output at (2,2) identifies the winning function. Finding minimum cost takes two inputs in the worst case. | [10.5281/zenodo.25174025](https://zenodo.org/records/25174025) |
+| **#603** | Closed-Loop AI | For an ordered prefix I find the minimum number of interval counts that rule out every rival, including when answers can go missing. | [10.5281/zenodo.25174894](https://zenodo.org/records/25174894) |
+| **#604** | Closed-Loop AI | I give a four-choice rule for weighted batch schedules, show why three choices can fail and prove coverage for the alternating planner. | [10.5281/zenodo.25176017](https://zenodo.org/records/25176017) |
+| **#605** | Bare-Silicon | I give a unique shortest list of 405 requests that reproduces an 822-request export. The 284 that recover the same set give a different root. | [10.5281/zenodo.25177653](https://zenodo.org/records/25177653) |

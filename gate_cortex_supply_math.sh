@@ -20,6 +20,24 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+# Mind4D cites these decisions by line number. Keep new rows in section 8.
+check_mind4d_policy_lines() {
+  sed -n '87p' "$1" | grep -Fq 'Cortex-Supply Math Active Dependencies' &&
+  sed -n '112p' "$1" | grep -Fq 'Papers #67-#69' &&
+  sed -n '113p' "$1" | grep -Fq 'External Outreach Drafts' &&
+  sed -n '114p' "$1" | grep -Fq 'DRA-714'
+}
+check_mind4d_policy_lines "$DIR_MD" || {
+  echo "FAIL Mind4D policy references moved in DIRECTION.md. Append papers in section 8." >&2
+  exit 1
+}
+{ printf '\n'; cat "$DIR_MD"; } >"$TMPDIR_GATE/shifted.md"
+if check_mind4d_policy_lines "$TMPDIR_GATE/shifted.md"; then
+  echo "FAIL shifted Mind4D policy references accepted" >&2
+  exit 1
+fi
+echo "PASS Mind4D policy lines 87, 112-114 and shifted-file control"
+
 echo "=== [1/7] omega-inspector strict scan on $SRC ==="
 SCAN_JSON=$("$INSPECTOR" scan "$SRC" --strict --json)
 echo "$SCAN_JSON"
@@ -61,7 +79,11 @@ TAMPER_OMP="$TMPDIR_GATE/tamper_inspector.omp"
 cp "$REPO_ROOT/paper/causal_lightcone_entropy.omp" "$TAMPER_OMP"
 ORIG_HEX=$(od -An -tx1 -N1 -j664 "$TAMPER_OMP" | tr -d ' \n')
 FLIP_HEX=$(printf '%02x' $(( 0x$ORIG_HEX ^ 1 )))
-printf "\\x$FLIP_HEX" | dd of="$TAMPER_OMP" bs=1 seek=664 count=1 conv=notrunc status=none
+FLIP_OCT=$(printf '%03o' "0x$FLIP_HEX")
+printf '%b' "\\0$FLIP_OCT" | dd of="$TAMPER_OMP" bs=1 seek=664 count=1 conv=notrunc status=none
+READ_BACK=$(od -An -tx1 -N1 -j664 "$TAMPER_OMP" | tr -d ' \n')
+test "$READ_BACK" = "$FLIP_HEX"
+echo "PASS one-bit mutation at offset 664 0x$ORIG_HEX -> 0x$READ_BACK"
 set +e
 "$INSPECTOR" verify-capsule "$TAMPER_OMP" > "$TMPDIR_GATE/tamper_insp.out" 2>&1
 INSP_NC_RC=$?

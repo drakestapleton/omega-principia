@@ -1989,7 +1989,7 @@ audit_metadata:
 
 ## Paper #610, Paired Channel Erasure and Individual Retention
 
-[Published record](https://zenodo.org/records/25188329) · [Public file checks](replication/channel_retention/publication/README.md) · [Inspector](receipts/omega_inspector_channel_retention_checks.md) · [Replay](replication/channel_retention/REPRODUCE.md) · [Formal proof](proofs/ChannelRetention.lean)
+[Published record](https://zenodo.org/records/25188329) · [Public file checks](replication/channel_retention/publication/README.md) · [Inspector](receipts/omega_inspector_channel_retention_checks.md) · [Replay](replication/channel_retention/REPRODUCE.md) · [Formal proof](proofs/ChannelRetention.lean) · [Combined Library replay](replication/registry_replay_610/README.md)
 
 I proved equality of two ways of erasing an attention coordinate in an integer projection. In a separate physical check on one CPU15M block all 32 pairs agreed. Twelve of 17 edits that lowered mean cross entropy lost prior hits. I rejected both distinct M13 transfers on the same 54,272 development labels. Math lost 13 and gained 13. Physics lost five and gained six. The archive keeps the complete window and change ledgers, the failed restorations and the assumptions behind the scalar bound.
 

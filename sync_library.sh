@@ -635,7 +635,18 @@ $ROOT/paper/omkp_v2_stark_omk01.omp
 $ROOT/paper/turing_verify_v3_protocol.omp
 $ROOT/paper/accelerated_cure_oncology_gb10.omp
 $ROOT/paper/cross_vendor_datacenter_gpu_om2.omp
-$ROOT/paper/datacenter_gpu_h2h_moe_122b_om2.omp"
+$ROOT/paper/datacenter_gpu_h2h_moe_122b_om2.omp
+$ROOT/paper/ym_transfer_contraction.omp
+$ROOT/paper/ym_local_loop.omp
+$ROOT/paper/ym_plaquette_covariance.omp
+$ROOT/paper/ym_sparse_gap.omp
+$ROOT/paper/ym_thermal_gram.omp
+$ROOT/paper/ym_three_archives.omp
+$ROOT/paper/ym_score.omp
+$ROOT/paper/ym_support.omp
+$ROOT/paper/ym_volume.omp
+$ROOT/paper/omega_conductor_zero_baseline_rank1.omp
+$ROOT/paper/om4d02_obstructions.omp"
 
 ensure_library_gen
 
@@ -647,6 +658,32 @@ for c in $CAPSULES; do
   fi
   CAP_COUNT=$((CAP_COUNT + 1))
 done
+
+# Exercise the exact ordered stream used to generate the catalog.
+if [ "${1:-}" = "--test-capsules" ]; then
+  check_dir="$(mktemp -d)"
+  trap 'rm -rf "$check_dir"' EXIT
+  cat $CAPSULES > "$check_dir/valid"
+  bytes="$(wc -c < "$check_dir/valid" | tr -d ' ')"
+  test "$bytes" -eq "$((CAP_COUNT * 672))"
+  { printf HTML; cat "$check_dir/valid"; } | "$ROOT/build/omsci_library_gen" > "$check_dir/output"
+  test -s "$check_dir/output"
+  echo "  library_pos_ctrl PASS capsules=$CAP_COUNT bytes=$bytes"
+  # Index 424 was the first entry after the old full verification loop.
+  # Flip the low bit of the stage 2 index, leaving both header digests intact.
+  for slot in 114 424 481 482 579 580 581 582 589 590 591 592 593 594 595 596 597 598 599 600 601 602; do
+    cp "$check_dir/valid" "$check_dir/bad"
+    printf '\003' | dd of="$check_dir/bad" bs=1 seek=$((slot * 672 + 160)) count=1 conv=notrunc 2>/dev/null
+    rc=0
+    { printf HTML; cat "$check_dir/bad"; } | "$ROOT/build/omsci_library_gen" > "$check_dir/output" || rc=$?
+    if [ "$rc" -ne 61 ] || [ -s "$check_dir/output" ]; then
+      echo "FAIL: catalog accepted altered capsule at index $slot (rc=$rc)" >&2
+      exit 1
+    fi
+    echo "  library_neg_ctrl PASS index=$slot rc=61 bytes_emitted=0"
+  done
+  exit 0
+fi
 
 { printf 'HTML'; cat $CAPSULES; } | "$ROOT/build/omsci_library_gen" > "$ROOT/docs/index.html.tmp.$$"
 mv -f "$ROOT/docs/index.html.tmp.$$" "$ROOT/docs/index.html"

@@ -116,7 +116,10 @@ cmd_suite() {
       echo "  $suite_id PASS"
     else
       echo "[$suite_id] Running $gate_script (SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH)..."
-      (cd "$ROOT" && sh "$gate_script")
+      case "$suite_id:$gate_script" in
+        om4d02_obstructions:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --om4d02) ;;
+        *) (cd "$ROOT" && sh "$gate_script") ;;
+      esac
     fi
   done < "$MANIFEST"
   if [ "$matched" -eq 0 ]; then

@@ -19,7 +19,7 @@
 # Usage:
 #   sh publish_bundle.sh --self-test
 #   sh publish_bundle.sh [--dry-run] [--zenodo-only | --alphaxiv-only] [--sandbox | --draft]
-#                        [--new-concept] [--parent-id <id>] [--allow-no-om] [--allow-stack-litany]
+#                        [--new-concept] [--parent-id <id>] [--resume-first-draft <id>] [--allow-no-om] [--allow-stack-litany]
 #                        [--attach <file>]... [--pdf <p>] [--tex <t>] [--capsule <c>]
 #                        [--meta <m>] [--pub-record <r>]
 #                        <stem> <lean_file> [alphaxiv_slug]
@@ -44,6 +44,7 @@ ALLOW_STACK_LITANY="0"
 SANDBOX_MODE="0"
 DRAFT_ONLY="0"
 PARENT_ID_OVERRIDE=""
+RESUME_FIRST=""
 PDF_OVERRIDE=""
 TEX_OVERRIDE=""
 CAPSULE_OVERRIDE=""
@@ -66,6 +67,35 @@ hash_file_sha256() {
     shasum -a 256 "$1" | awk '{print $1}'
   fi
 }
+
+# The deposit API reports an MD5 transport checksum. Keep the independent
+# SHA-256 manifest and also compare the bytes Zenodo received before minting.
+verify_zenodo_transfers() (
+  listing="$1"
+  uploads="$2"
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    name="$(basename "$file")"
+    size="$(wc -c < "$file" | tr -d ' ')"
+    if command -v md5sum >/dev/null 2>&1; then
+      digest="$(md5sum < "$file" | awk '{print $1}')"
+    elif command -v md5 >/dev/null 2>&1; then
+      digest="$(md5 -q "$file")"
+    else
+      echo "FAIL: md5sum or md5 is required for the Zenodo transfer check" >&2
+      exit 72
+    fi
+    if ! jq -e --arg name "$name" --argjson size "$size" --arg digest "$digest" '
+      [.[] | select(.filename == $name)] |
+      length == 1 and .[0].filesize == $size and
+      ($digest | test("^[0-9a-f]{32}$")) and
+      ((.[0].checksum // "" | ascii_downcase | sub("^md5:"; "")) == $digest)
+    ' "$listing" >/dev/null; then
+      echo "FAIL: Zenodo byte count or transfer checksum mismatch for $name" >&2
+      exit 72
+    fi
+  done < "$uploads"
+)
 
 # Check for disallowed manifest filenames, missing/0-byte files, and basename collisions
 validate_upload_list() {
@@ -663,6 +693,32 @@ is_unsubmitted_newversion_draft() {
   ' "$djson" >/dev/null 2>&1
 }
 
+# Explicit recovery only. The first upload can end before a receipt exists.
+# Match the exact unpublished draft, its reserved DOI and local article.
+check_first_draft() (
+  jq -e --arg id "$2" --slurpfile meta "$3" '
+    def identity: {title,description,creators,version,license,upload_type,
+      publication_type,access_right,keywords,publication_date};
+    .submitted == false and .state == "unsubmitted" and
+    (.id|tostring) == $id and (.metadata.prereserve_doi.recid|tostring) == $id and
+    .metadata.prereserve_doi.doi == ("10.5281/zenodo."+$id) and
+    (.links.bucket|test("^https://zenodo[.]org/api/files/[a-fA-F0-9-]+$")) and
+    (.metadata|identity) == ($meta[0].metadata|identity)
+  ' "$1" >/dev/null
+)
+
+# Search the publishing account as well as local receipts. A first attempt
+# can leave a draft even if the connection dropped before we learned its ID.
+check_first_title() (
+  jq -er --slurpfile meta "$2" '
+    def normalized: ascii_downcase | gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");
+    ($meta[0].metadata.title | normalized) as $title |
+    if type != "array" or ($title | length) == 0 then error("invalid deposition search")
+    else [ .[] | select(((.metadata.title // .title // "") | normalized) == $title) | .id ] end |
+    if length == 0 then "clear" else "match" end
+  ' "$1"
+)
+
 # Rate-limit aware Zenodo API request helper (never leaks token; respects HTTP 429 Retry-After & 5xx backoff)
 zen_api_req() {
   cfg="$1"
@@ -677,10 +733,13 @@ zen_api_req() {
   while [ "$attempt" -lt 5 ]; do
     : > "$hdr_file"
     if [ -n "$data_file" ]; then
-      code="$(curl -sS -K "$cfg" --connect-timeout 15 --max-time 60 \
+      # A large replica can take more than a minute after 100 Continue.
+      limit=60
+      [ "$content_type" != application/octet-stream ] || limit=900
+      code="$(curl -sS -K "$cfg" --connect-timeout 15 --max-time "$limit" \
         -D "$hdr_file" -o "$out_body" -w '%{http_code}' \
-        -X "$method" -H "Content-Type: $content_type" \
-        --data-binary @"$data_file" "$url" 2>/dev/null)" || true
+        -X "$method" -H "Expect:" -H "Content-Type: $content_type" \
+        --data-binary @"$data_file" "$url" 2>/dev/null)" || code=000
     elif [ "$method" = "GET" ]; then
       code="$(curl -sSL -K "$cfg" --connect-timeout 15 --max-time 60 \
         -D "$hdr_file" -o "$out_body" -w '%{http_code}' \
@@ -702,6 +761,12 @@ zen_api_req() {
     fi
     case "$code" in
       000*|500|502|503|504)
+        # A dropped reply can follow a successful create or publish.
+        # Check the account before issuing another non-idempotent request.
+        if [ "$method" = POST ]; then
+          echo "WARN: Zenodo POST result uncertain (HTTP $code). Check existing records before retrying." >&2
+          break
+        fi
         wait_s=$((5 * (attempt + 1)))
         echo "WARN: Zenodo transient HTTP $code on $method $url; sleeping ${wait_s}s (attempt $((attempt + 1))/5)" >&2
         sleep "$wait_s"
@@ -779,6 +844,9 @@ while [ $# -gt 0 ]; do
     --allow-stack-litany)   ALLOW_STACK_LITANY="1"; shift ;;
     --sandbox)              SANDBOX_MODE="1"; DRAFT_ONLY="1"; shift ;;
     --draft)                DRAFT_ONLY="1"; shift ;;
+    --resume-first-draft)
+      case "${2:-}" in ''|*[!0-9]*) echo "FAIL: --resume-first-draft requires a numeric id" >&2; exit 64 ;; esac
+      RESUME_FIRST="$2"; shift 2 ;;
     --parent-id)            PARENT_ID_OVERRIDE="${2:-}"; shift 2 ;;
     --pdf)                  PDF_OVERRIDE="${2:-}"; shift 2 ;;
     --tex)                  TEX_OVERRIDE="${2:-}"; shift 2 ;;
@@ -880,6 +948,39 @@ EOF
   build_and_verify_sums_from_list "$TMP_ST/SHA256SUMS.txt" "$FULL_LIST" 1
   lines="$(wc -l < "$TMP_ST/SHA256SUMS.txt" | tr -d ' ')"
   [ "$lines" -eq 10 ] || { echo "FAIL: expected 10 lines in SHA256SUMS.txt, got $lines" >&2; exit 1; }
+
+  # A correct filename alone must not admit the wrong bytes.
+  printf abc > "$TMP_ST/transport.txt"
+  printf '%s\n' "$TMP_ST/transport.txt" > "$TMP_ST/transport-list"
+  printf '%s\n' '[{"filename":"transport.txt","filesize":3,"checksum":"900150983cd24fb0d6963f7d28e17f72"}]' > "$TMP_ST/transport.json"
+  verify_zenodo_transfers "$TMP_ST/transport.json" "$TMP_ST/transport-list"
+  for changed in abd abcd; do
+    printf '%s' "$changed" > "$TMP_ST/transport.txt"
+    rc=0
+    verify_zenodo_transfers "$TMP_ST/transport.json" "$TMP_ST/transport-list" 2>/dev/null || rc=$?
+    [ "$rc" = 72 ] || { echo "FAIL: corrupt upload passed the transport check" >&2; exit 1; }
+  done
+  echo "ZENODO_TRANSFER_SELFTEST: PASS (correct bytes, same size corruption, changed size)"
+
+  printf '%s\n' '{"id":421,"submitted":false,"state":"unsubmitted","links":{"bucket":"https://zenodo.org/api/files/abe-01"},"metadata":{"title":"Draft A","prereserve_doi":{"recid":421,"doi":"10.5281/zenodo.421"}}}' > "$TMP_ST/resume.json"
+  check_first_draft "$TMP_ST/resume.json" 421 "$TMP_ST/resume.json"
+  for change in '.id=422' '.submitted=true' '.state="done"' '.metadata.title="Draft B"' '.metadata.prereserve_doi.recid=422' '.links.bucket="https://example.org"'; do
+    jq "$change" "$TMP_ST/resume.json" > "$TMP_ST/other.json"
+    if check_first_draft "$TMP_ST/other.json" 421 "$TMP_ST/resume.json"; then
+      echo "FAIL: mismatched recovery draft passed" >&2; exit 1
+    fi
+  done
+  echo "ZENODO_RESUME_SELFTEST: PASS (same unpublished article and six refusals)"
+  jq -s . "$TMP_ST/resume.json" > "$TMP_ST/matches.json"
+  test "$(check_first_title "$TMP_ST/matches.json" "$TMP_ST/resume.json")" = match
+  jq '.[0].metadata.title = "  DRAFT  a  " | .[0].submitted = true' "$TMP_ST/matches.json" > "$TMP_ST/published.json"
+  test "$(check_first_title "$TMP_ST/published.json" "$TMP_ST/resume.json")" = match
+  jq '.[0].metadata.title = "Article B"' "$TMP_ST/matches.json" > "$TMP_ST/unrelated.json"
+  test "$(check_first_title "$TMP_ST/unrelated.json" "$TMP_ST/resume.json")" = clear
+  if check_first_title "$TMP_ST/resume.json" "$TMP_ST/resume.json" >/dev/null 2>&1; then
+    echo "FAIL: malformed deposition search passed" >&2; exit 1
+  fi
+  echo "ZENODO_FIRST_TITLE_SELFTEST: PASS (draft, published, unrelated and malformed)"
 
   # Test 3: Negative control A — partial SHA256SUMS.txt (missing one .om file) MUST fail closed
   grep -v 'omsci_helper\.om' "$TMP_ST/SHA256SUMS.txt" > "$TMP_ST/sums_partial.txt"
@@ -1109,7 +1210,7 @@ LEAN_FILE="${2:-}"
 SLUG="${3:-unused}"
 
 if [ -z "$STEM" ] || [ -z "$LEAN_FILE" ]; then
-  echo "Usage: $0 [--self-test] [--dry-run] [--zenodo-only | --alphaxiv-only] [--sandbox | --draft] [--new-concept] [--parent-id <id>] [--allow-no-om] [--attach <f>]... <stem> <lean_file> [alphaxiv_slug]" >&2
+  echo "Usage: $0 [--self-test] [--dry-run] [--zenodo-only | --alphaxiv-only] [--sandbox | --draft] [--new-concept] [--parent-id <id>] [--resume-first-draft <id>] [--allow-no-om] [--attach <f>]... <stem> <lean_file> [alphaxiv_slug]" >&2
   exit 2
 fi
 
@@ -1232,6 +1333,14 @@ if [ "$NEW_CONCEPT" = "0" ]; then
   fi
 fi
 
+if [ -n "$RESUME_FIRST" ]; then
+  if [ "$ZENODO_ONLY" != 1 ] || [ "$DRAFT_ONLY" != 0 ] || [ "$NEW_CONCEPT" != 0 ] ||
+      [ -n "$PREV_ID" ] || [ -e "$PUB_RECORD" ]; then
+    echo "FAIL: resume requires --zenodo-only, an interrupted first deposition and no local receipt" >&2
+    exit 64
+  fi
+fi
+
 # Dry-run exits cleanly after verifying all local artifacts, .om files, SHA256SUMS.txt, metadata, and OM-2 gatekeeper
 if [ "$DRY_RUN" = "1" ]; then
   strip_flag=0
@@ -1322,7 +1431,18 @@ if [ "$ALPHAXIV_ONLY" = "0" ]; then
   (umask 077; printf 'header = "Authorization: Bearer %s"\n' "$ZEN_TOKEN" > "$ZEN_CFG")
 
   PREV_CONCEPT_ID=""
-  if [ -n "$PREV_ID" ] && [ "$SANDBOX_MODE" = "0" ]; then
+  if [ -n "$RESUME_FIRST" ]; then
+    DEP_ID="$RESUME_FIRST"
+    normalize_meta_json "$META_JSON" "$TMP_PUB/meta_norm.json" 0
+    d_code="$(zen_api_req "$ZEN_CFG" GET "$ZEN_EP/$DEP_ID" "$TMP_PUB/dep.json")"
+    if [ "$d_code" != 200 ] || ! check_first_draft "$TMP_PUB/dep.json" "$DEP_ID" "$TMP_PUB/meta_norm.json"; then
+      echo "FAIL: resume id, state, reserved DOI, bucket or article mismatch" >&2
+      exit 70
+    fi
+    BUCKET="$(jq -r '.links.bucket' "$TMP_PUB/dep.json")"
+    jq -e '.files | select(type=="array")' "$TMP_PUB/dep.json" > "$TMP_PUB/existing.json"
+    echo "[$STEM] Resuming verified Zenodo draft id=$DEP_ID"
+  elif [ -n "$PREV_ID" ] && [ "$SANDBOX_MODE" = "0" ]; then
     # Probe parent first: resolve latest published version via GET -L links.latest, and only reuse a genuine unsubmitted draft
     echo "[$STEM] Probing previous Zenodo deposition id=$PREV_ID ..."
     probe_code="$(zen_api_req "$ZEN_CFG" GET "$ZEN_EP/$PREV_ID" "$TMP_PUB/prev_probe.json")"
@@ -1423,6 +1543,16 @@ if [ "$ALPHAXIV_ONLY" = "0" ]; then
     fi
   else
     normalize_meta_json "$META_JSON" "$TMP_PUB/meta_norm.json" 0
+    if [ "$NEW_CONCEPT" = 0 ] && [ "$SANDBOX_MODE" = 0 ] && [ "$DRAFT_ONLY" = 0 ]; then
+      phrase="$(jq -er '.metadata.title | @json' "$TMP_PUB/meta_norm.json")"
+      query="$(uri_encode "title:$phrase")"
+      search_code="$(zen_api_req "$ZEN_CFG" GET "$ZEN_EP?q=$query&size=100" "$TMP_PUB/first_search.json")"
+      if [ "$search_code" != 200 ] || [ "$(check_first_title "$TMP_PUB/first_search.json" "$TMP_PUB/meta_norm.json")" != clear ]; then
+        echo "FAIL: first publication title is in use or account search failed (HTTP $search_code). Check the existing draft or record before retrying." >&2
+        exit 70
+      fi
+      echo "[$STEM] No matching title in the publishing account."
+    fi
     echo "[$STEM] Creating new Zenodo deposit at $ZEN_EP ..."
     c_code="$(zen_api_req "$ZEN_CFG" POST "$ZEN_EP" "$TMP_PUB/dep.json" "$TMP_PUB/meta_norm.json" "application/json")"
     if [ "$c_code" != "200" ] && [ "$c_code" != "201" ]; then
@@ -1442,8 +1572,21 @@ if [ "$ALPHAXIV_ONLY" = "0" ]; then
   UPLOAD_ALL="$TMP_PUB/upload_all.txt"
   cat "$ATTACH_LIST" > "$UPLOAD_ALL"
   printf '%s\n' "$SUMS_FILE" >> "$UPLOAD_ALL"
+  if [ -n "$RESUME_FIRST" ]; then
+    : > "$TMP_PUB/present"
+    while IFS= read -r f; do
+      if jq -e --arg name "$(basename "$f")" 'any(.filename==$name)' "$TMP_PUB/existing.json" >/dev/null; then
+        printf '%s\n' "$f" >> "$TMP_PUB/present"
+      fi
+    done < "$UPLOAD_ALL"
+    if [ "$(wc -l < "$TMP_PUB/present")" -ne "$(jq length "$TMP_PUB/existing.json")" ]; then
+      echo "FAIL: unexpected or duplicate file in recovery draft" >&2; exit 72
+    fi
+    verify_zenodo_transfers "$TMP_PUB/existing.json" "$TMP_PUB/present"
+  fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    if [ -n "$RESUME_FIRST" ] && grep -Fxq -- "$f" "$TMP_PUB/present"; then continue; fi
     bn="$(basename "$f")"
     enc_bn="$(uri_encode "$bn")"
     echo "[$STEM] Uploading $bn to Zenodo..."
@@ -1466,6 +1609,10 @@ if [ "$ALPHAXIV_ONLY" = "0" ]; then
     diff -u "$TMP_PUB/local_bns.txt" "$TMP_PUB/remote_bns.txt" >&2 || true
     exit 72
   fi
+
+  verify_zenodo_transfers "$TMP_PUB/verify_files.json" "$UPLOAD_ALL"
+  (verify_sums_manifest "$SUMS_FILE" "$ATTACH_LIST" 1)
+  echo "[$STEM] Zenodo draft file sizes, transport checksums and local SHA-256 manifest verified"
 
   if [ "$DRAFT_ONLY" = "1" ] || [ "$ZEN_ACTION" != "MINT_LIVE_DOI" ]; then
     PRE_DOI="$(jq -r '.metadata.prereserve_doi.doi // ""' "$TMP_PUB/dep.json")"

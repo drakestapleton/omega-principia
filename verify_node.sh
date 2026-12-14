@@ -8,13 +8,19 @@ set -eu
 
 ATTEST=0
 MIND=0
+YANG_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --attest) ATTEST=1 ;;
     --om4d02) MIND=1 ;;
-    *) echo "usage: sh verify_node.sh [--attest | --om4d02]" >&2; exit 2 ;;
+    --yang-series) YANG_ONLY=1 ;;
+    *) echo "usage: sh verify_node.sh [--attest | --om4d02 | --yang-series]" >&2; exit 2 ;;
   esac
 done
+if [ "$YANG_ONLY" = 1 ] && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh --yang-series" >&2
+  exit 2
+fi
 if [ "$MIND" = 1 ] && [ "$#" -ne 1 ]; then
   echo "usage: sh verify_node.sh --om4d02" >&2
   exit 2
@@ -125,6 +131,10 @@ compile_native() {
 # The focused lane uses only public fixtures. Keep it separate from --attest.
 if [ "$MIND" = 1 ]; then
   FIX="$ROOT/replication/om4d02_obstructions"
+  if [ "$(hash_file "$FIX/INPUTS.sha256")" != e2c2fcaf305cc44417df893dc0eb7997d9ae82a427c5229c4c24fdd0604a330d ]; then
+    echo "OM4D02 input manifest does not match the witness" >&2
+    exit 61
+  fi
   cat "$ROOT/src/omsci_om4d02_defs.om" "$ROOT/src/omsci_om4d02_reader.om" \
       "$ROOT/src/omsci_om4d02_collider.om" > "$WORK/om4d02.om"
   compile_native "$WORK/om4d02.om" "$WORK/om4d02"
@@ -163,7 +173,43 @@ if [ "$MIND" = 1 ]; then
   printf 'NEGATIVE\n' | "$WORK/om4d02" > "$WORK/refusal" 2>"$WORK/diagnostic" || code=$?
   printf 'refusal=false_pair_claim rc=%s\n' "$code"
   [ "$code" = 76 ] && [ ! -s "$WORK/refusal" ] || exit 1
-  echo "OM4D02_REPLAY_PASS ring control input_guards"
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$ROOT" && sha256sum -c "$FIX/INPUTS.sha256") > "$WORK/inputs"
+  else
+    (cd "$ROOT" && shasum -a 256 -c "$FIX/INPUTS.sha256") > "$WORK/inputs"
+  fi
+  BASE="$ROOT/paper/om4d02_obstructions"
+  compile_native "$ROOT/src/omsci_om4d02_obstructions.om" "$WORK/witness"
+  compile_native "$ROOT/src/omsci_om4d02_obstructions_publish.om" "$WORK/publisher"
+  "$WORK/witness" </dev/null > "$WORK/gates"
+  cmp "$WORK/gates" "$FIX/witness.log"
+  cat "$WORK/gates"
+  printf CAPS | "$WORK/witness" > "$WORK/sealed"
+  cmp "$BASE.omp" "$WORK/sealed"
+  [ "$(hash_file "$WORK/sealed")" = 7504594b541c78f16803bd379d08301cc93a851e59e34ee21d76f08d1d47fa6d ] || exit 61
+  printf TRCE | "$WORK/witness" > "$WORK/events"
+  cmp "$FIX/chain.jsonl" "$WORK/events"
+  { printf VERI; cat "$WORK/sealed"; } | "$WORK/witness" > "$WORK/verdict"
+  grep -F 'OMSC01_VERIFY: PASS' "$WORK/verdict"
+  cp "$WORK/sealed" "$WORK/bad"
+  printf '\045' | dd of="$WORK/bad" bs=1 seek=64 conv=notrunc 2>/dev/null
+  code=0
+  { printf VERI; cat "$WORK/bad"; } | "$WORK/witness" > "$WORK/refusal" || code=$?
+  [ "$code" = 61 ] || exit 1
+  for pair in TEX1:tex ZEN1:zenodo.json CFF1:cff; do
+    { printf '%s' "${pair%:*}"; cat "$WORK/sealed"; } | "$WORK/publisher" > "$WORK/projection"
+    reference="$BASE.${pair#*:}"
+    # The standalone Zenodo ZIP puts the article and its source first.
+    if [ "$pair" = TEX1:tex ] && [ ! -f "$reference" ]; then
+      reference="$ROOT/01-om4d02_obstructions.tex"
+    fi
+    cmp "$reference" "$WORK/projection"
+    code=0
+    { printf '%s' "${pair%:*}"; cat "$WORK/bad"; } | "$WORK/publisher" > "$WORK/refusal" || code=$?
+    printf 'tampered_%s rc=%s\n' "${pair%:*}" "$code"
+    [ "$code" = 61 ] && [ ! -s "$WORK/refusal" ] || exit 1
+  done
+  printf 'OM4D02_REPLAY_PASS ring control input_guards witness trace translator omp_sha256=%s\n' "$(hash_file "$WORK/sealed")"
   exit 0
 fi
 
@@ -187,6 +233,179 @@ wait_compiles() {
     exit 1
   fi
 }
+
+# The first six papers share a reader. Rebuild each capsule from its own
+# packet, then compare all three projections with the checked-in artifacts.
+# Rechecking the mathematical proofs is separate, as described per preprint.
+verify_yang_series() (
+  set -eu
+  evidence="$ROOT/experiments/yang_series"
+  reader="$WORK/omsci_yang_series"
+  compile_native "$ROOT/src/omsci_yang_series.om" "$reader"
+  compile_native "$ROOT/src/su3_shift_collider.om" "$WORK/shift"
+  "$WORK/shift" </dev/null > "$WORK/shift-table"
+  cmp "$evidence/shift.txt" "$WORK/shift-table"
+  for control in L:62 X:63 XX:61 q:61; do
+    rc=0
+    printf '%s' "${control%:*}" | "$WORK/shift" > "$WORK/bad-shift" || rc=$?
+    if [ "$rc" -ne "${control#*:}" ] || [ -s "$WORK/bad-shift" ]; then
+      echo "Invalid response to shift control $control" >&2
+      exit 1
+    fi
+  done
+  for item in ym_transfer_contraction:YangContraction \
+      ym_local_loop:YangLocalLoop \
+      ym_plaquette_covariance:YangPlaquette \
+      ym_sparse_gap:YangSparseGap \
+      ym_thermal_gram:YangThermalGram \
+      ym_three_archives:YangThreeArchives \
+      ym_score:YangScore \
+      ym_support:YangSupport \
+      ym_volume:YangVolume; do
+    stem=${item%:*}
+    unit=${item#*:}
+    packet="$evidence/$stem.packet"
+    cap="$ROOT/paper/$stem.omp"
+    emitter="$WORK/omsci_${stem}_publish"
+    controls="$ROOT/proofs/YangSeriesControls.lean"
+    if [ "$stem" = ym_score ]; then
+      controls="$ROOT/proofs/YangScoreControls.lean"
+      reader="$WORK/omsci_ym_score"
+      compile_native "$ROOT/src/omsci_ym_score.om" "$reader"
+      compile_native "$ROOT/src/su3_score_collider.om" "$WORK/score"
+      "$WORK/score" </dev/null > "$WORK/rates"
+      cmp "$evidence/score.txt" "$WORK/rates"
+      sed -n '1p;2p;2145p;5002p;5454,5456p' "$WORK/rates" > "$WORK/compact"
+      printf S | "$WORK/score" > "$WORK/summary"
+      cmp "$WORK/compact" "$WORK/summary"
+      for control in L:62 X:63 XX:61 SS:61 q:61; do
+        rc=0
+        printf '%s' "${control%:*}" | "$WORK/score" > "$WORK/rejected" || rc=$?
+        if [ "$rc" -ne "${control#*:}" ] || [ -s "$WORK/rejected" ]; then
+          echo "Invalid response to score control $control" >&2
+          exit 1
+        fi
+      done
+      for input in "$ROOT/proofs/YangScoreRates.lean" "$ROOT/src/su3_score_collider.om" \
+          "$evidence/score.txt" "$evidence/score-controls.txt" "$evidence/colliders.txt" \
+          "$evidence/score-verify.txt"; do
+        grep -Fqx "$(hash_file "$input")  ${input##*/}" "$packet"
+      done
+      rc=0
+      { printf SHOW; sed 's/^998531$/998530/' "$packet"; } | "$reader" > "$WORK/lower" || rc=$?
+      if [ "$rc" -ne 108 ] || [ -s "$WORK/lower" ]; then
+        echo "Invalid response to reduced score bound" >&2
+        exit 1
+      fi
+    elif [ "$stem" = ym_support ]; then
+      controls="$ROOT/proofs/YangSupportControls.lean"
+      reader="$WORK/omsci_ym_support"
+      compile_native "$ROOT/src/omsci_ym_support.om" "$reader"
+      compile_native "$ROOT/src/su3_support_collider.om" "$WORK/support"
+      "$WORK/support" < "$evidence/$stem/fixed.in" > "$WORK/fixed"
+      "$WORK/support" < "$evidence/$stem/refit.in" > "$WORK/refit"
+      cmp "$evidence/support.txt" "$WORK/fixed"
+      cmp "$evidence/support-archive.txt" "$WORK/refit"
+      for input in "$ROOT/src/su3_support_collider.om" "$evidence/support.txt" \
+          "$evidence/support-archive.txt" "$evidence/support-controls.txt" \
+          "$evidence/colliders.txt" "$evidence/support-verify.txt"; do
+        grep -Fqx "$(hash_file "$input")  ${input##*/}" "$packet"
+      done
+      for fault in '27:73' '26:74' '98:75' '224:78' '182:79'; do
+        rc=0
+        sed "${fault%:*}s/.*/0/" "$evidence/$stem/refit.in" > "$WORK/modified"
+        "$WORK/support" < "$WORK/modified" > "$WORK/rejected" || rc=$?
+        if [ "$rc" -ne "${fault#*:}" ] || [ -s "$WORK/rejected" ]; then
+          echo "Invalid response to support control $fault" >&2
+          exit 1
+        fi
+      done
+      rc=0
+      { printf SHOW; sed 's/^570179944703185$/570179944703184/' "$packet"; } | "$reader" > "$WORK/lower" || rc=$?
+      if [ "$rc" -ne 108 ] || [ -s "$WORK/lower" ]; then
+        echo "Invalid response to reduced support ceiling" >&2
+        exit 1
+      fi
+      rc=0
+      { printf SHOW; sed 's/^COLLIDER_HOST/cOLLIDER_HOST/' "$packet"; } | "$reader" > "$WORK/altered" || rc=$?
+      if [ "$rc" -ne 61 ] || [ -s "$WORK/altered" ]; then
+        echo "Altered support receipt passed the packet digest check" >&2
+        exit 1
+      fi
+    elif [ "$stem" = ym_volume ]; then
+      controls="$ROOT/proofs/YangVolumeControls.lean"
+      reader="$WORK/omsci_ym_volume"
+      compile_native "$ROOT/src/omsci_ym_volume.om" "$reader"
+      compile_native "$ROOT/src/su3_volume_collider.om" "$WORK/volume"
+      "$WORK/volume" </dev/null > "$WORK/volume.txt"
+      cmp "$evidence/volume.txt" "$WORK/volume.txt"
+      printf L | "$WORK/volume" > "$WORK/rows.lean"
+      cmp "$evidence/$stem/SU3VolumeRows.lean" "$WORK/rows.lean"
+      printf 'Q 0 6 1 4\n' | "$WORK/volume" > "$WORK/query"
+      printf '0 6 1 4 143\n' | cmp - "$WORK/query"
+      for input in "$ROOT/src/su3_volume_collider.om" "$evidence/volume.txt" \
+          "$evidence/$stem/SU3VolumeRows.lean" "$evidence/volume-controls.txt" \
+          "$evidence/colliders.txt" "$evidence/volume-verify.txt"; do
+        grep -Fqx "$(hash_file "$input")  ${input##*/}" "$packet"
+      done
+      for fault in 'D:66' 'Q 0 6 0 4\n:61' 'Q 1 0 8 129\n:61' 'Q 0 0 1 4\n:61' 'Q 0 6 1 4\nX:61'; do
+        rc=0
+        printf '%b' "${fault%:*}" | "$WORK/volume" > "$WORK/rejected" || rc=$?
+        if [ "$rc" -ne "${fault#*:}" ] || [ -s "$WORK/rejected" ]; then
+          echo "Invalid response to volume control $fault" >&2
+          exit 1
+        fi
+      done
+      for spec in 's/^0 6 1 4 143$/0 6 1 4 142/:108' 's/^COLLIDER_HOST/cOLLIDER_HOST/:61'; do
+        rc=0
+        { printf SHOW; sed "${spec%:*}" "$packet"; } | "$reader" > "$WORK/rejected" || rc=$?
+        if [ "$rc" -ne "${spec#*:}" ] || [ -s "$WORK/rejected" ]; then
+          echo "Altered volume certificate passed control $spec" >&2
+          exit 1
+        fi
+      done
+    else
+      reader="$WORK/omsci_yang_series"
+    fi
+    for input in "$controls" "$ROOT/proofs/$unit.lean" "$evidence/$unit.txt"; do
+      grep -Fqx "$(hash_file "$input")  ${input##*/}" "$packet"
+    done
+    { printf SHOW; cat "$packet"; } | "$reader" > "$WORK/report"
+    cmp "$evidence/$stem.witness.txt" "$WORK/report"
+    grep -Fq " sha256=$(hash_file "$packet") " "$WORK/report"
+    { printf CAPS; cat "$packet"; } | "$reader" > "$WORK/series.omp"
+    cmp "$cap" "$WORK/series.omp"
+    { printf VERI; cat "$cap"; } | "$reader"
+    compile_native "$ROOT/src/omsci_${stem}_publish.om" "$emitter"
+    for spec in TEX1:tex ZEN1:zenodo.json CFF1:cff; do
+      { printf '%s' "${spec%:*}"; cat "$cap"; } | "$emitter" > "$WORK/emitted"
+      cmp "$ROOT/paper/$stem.${spec#*:}" "$WORK/emitted"
+    done
+    # The public SU(3) papers use the Principia two-column article. Compare
+    # the printed receipt against the regenerated witness, not a stored copy.
+    tex="$ROOT/paper/$stem.tex"
+    grep -Fqx '\documentclass[10pt,twocolumn]{article}' "$tex"
+    grep -Fqx '\usepackage[margin=0.55in]{geometry}' "$tex"
+    grep -Fqx '\maketitle' "$tex"
+    grep -Fqx '\begin{abstract}' "$tex"
+    grep -Fqx '\end{abstract}' "$tex"
+    stamp="$(sed -n 's/^YANG01 .* \(x0=0x[0-9a-f]*\) \(root=0x[0-9a-f]*\) .*/OMSC01: \1 | \2/p' "$WORK/report")"
+    if [ -z "$stamp" ] || ! grep -Fq "$stamp" "$tex"; then
+      echo "Incorrect printed capsule identity for $stem" >&2
+      exit 1
+    fi
+    # 'N' differs by one bit from the leading 'O'.
+    rc=0
+    { printf TEX1N; tail -c +2 "$cap"; } | "$emitter" > "$WORK/rejected" || rc=$?
+    if [ "$rc" != 61 ] || [ -s "$WORK/rejected" ]; then
+      echo "Invalid capsule accepted for $stem" >&2
+      exit 1
+    fi
+    echo "YANG_SERIES_PASS $OS $ARCH $stem $(hash_file "$cap")"
+  done
+)
+verify_yang_series
+if [ "$YANG_ONLY" = 1 ]; then exit 0; fi
 
 compile_bg "$ROOT/src/omsci_core.om"        "$WORK/omsci_core"
 compile_bg "$ROOT/src/omega_pnp.om"         "$WORK/omega_pnp"

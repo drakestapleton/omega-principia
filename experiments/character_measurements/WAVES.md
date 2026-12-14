@@ -114,7 +114,7 @@ make wave-linux OMC=/path/to/seed/out/omc
 make wave-check LIMIT="timeout 150"
 ```
 
-The Linux compiler hash is required by the Makefile. The Mac output is signed ad hoc. See [Mac](evidence/MacWaves.txt) and [Linux](evidence/LinuxWaves.txt) for both compiler hashes, target and output hashes. Negative controls include malformed and duplicate rows, overlarge residuals, a damaged height, a mismatched label and changed order. All generated rows are checked against the saved files. To verify a supplied copy against the saved hashes, use `shasum -a 256 -c SHA256SUMS.txt`.
+The Linux compiler hash is required by the Makefile. The Mac output is signed ad hoc. See [Mac](evidence/MacWaves.txt) and [Linux](evidence/LinuxWaves.txt) for both compiler hashes, target and output hashes. Negative controls include malformed and duplicate rows, overlarge residuals, a damaged height, a mismatched label and changed order. All generated rows are checked against the saved files. To verify a supplied copy against the saved hashes, use `shasum -a 256 -c experiment.sha256`.
 
 After a build, the reference checks can be run separately with the two original plain-text downloads. The URLs are for data only. They are never consulted by the prediction targets.
 

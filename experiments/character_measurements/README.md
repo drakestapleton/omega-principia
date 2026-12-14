@@ -36,7 +36,7 @@ make check
 sha256sum -c evidence/replay.sha256
 ```
 
-For an independent byte comparison on macOS, use `shasum -a 256 -c evidence/replay.sha256` after the checks. Verify the saved source and evidence with `shasum -a 256 -c SHA256SUMS.txt`. The checks need no network or model files. All numerical work in these three programs uses seeded Omega. The Makefile builds them, runs them and compares their outputs. The independent proof and data checks have [separate instructions](EVIDENCE.md).
+For an independent byte comparison on macOS, use `shasum -a 256 -c evidence/replay.sha256` after the checks. Verify the saved source and evidence with `shasum -a 256 -c experiment.sha256`. The checks need no network or model files. All numerical work in these three programs uses seeded Omega. The Makefile builds them, runs them and compares their outputs. The independent proof and data checks have [separate instructions](EVIDENCE.md).
 
 For the zero search and arithmetic reconstruction run `make wave-mac` on the Mac or `make wave-linux OMC=/path/to/seed/out/omc` on Linux, then `make wave-check`. The [full instructions](WAVES.md#reproduce) include the optional external data checks.
 

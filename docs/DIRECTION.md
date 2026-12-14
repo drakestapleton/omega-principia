@@ -1,6 +1,6 @@
 # Omega Principia: Research Direction & Portfolio Control Sheet
 
-**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-13T07:45:18Z` (`docs/library-stats.json`, `docs/library.json`)
+**Owner:** M. Drake Stapleton | **Canonical Sync:** `2026-12-13T23:51:25Z` (`docs/library-stats.json`, `docs/library.json`)
 
 **What this unlocks:** Every verified paper in `omega-principia` feeds **Loop 1** (our zero-hallucination RLVR and SFT training corpus) and **Cortex / Programmable Intelligence**, while keeping paused pure-math pillars frozen for speculative runs and permanently deleting external outreach drafts.
 
@@ -12,12 +12,12 @@ Defaults: `FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`, `workload_kind=lattice-gauge-
 
 | Metric | Verified Count | Plain-English Verification Standard |
 |---|---:|---|
-| **Live Zenodo Papers** | **592** | Published with live Zenodo DOIs through **Paper #591** (all 7 previously open numbering slots `#27, #28, #31, #32, #33, #348, #350` are now filled) |
-| **Lean 4 Theorems** | **82,186** | Machine-checked with `0 sorry`, `0 native_decide`, `axioms=[propext, Classical.choice, Quot.sound]` |
-| **Negative Controls** | **5,593** | Deliberately broken models (`negative_controls`: 5,593 total across archive) and mutated inputs proved and tested to fail closed |
-| **Verification Nodes** | **5** | Bit-exact 672-byte `.omp` capsule parity across Apple Silicon, DGX Spark GB10, Pi 5, GitHub x86-64, and GitLab x86-64 |
+| **Zenodo records** | **603** | Through **Paper #599**. The seven former gaps are filled. Shared historical numbers 478, 589, 590 and 591 retain their original citations. Each record has a distinct catalog ID and DOI. |
+| **Lean 4 theorems** | **82,749** | Sum of per-paper counts, including controls. Some papers share earlier results. |
+| **Broken-model controls** | **5,649** | Per-paper checks of false variants under the hypotheses in each proof. |
+| **Verification nodes** | **5 listed** | Consult each receipt for actual coverage. OM4D02 ran on three physical hosts and used QEMU on Spark for Linux x86-64 component checks. |
 | **Cortex-Supply Math** | **14** | Sealed `ACTIVE_DEPENDENCY` supply capsules (`specs/cortex_supply_math.tsv`, 434 Lean 4 theorems, audited by `src/omsci_cortex_supply_audit.om`) |
-| **Latest Milestone** | **Paper #591** | Cross-Vendor Datacenter GPU Head-to-Head, 128K Resident Serving, Blackwell Ultra ABI & 122-Billion Sparse-MoE ([`10.5281/zenodo.25147237`](https://doi.org/10.5281/zenodo.25147237)) |
+| **Latest entry** | **Paper #599** | A shortest nonzero walk and a test for single omissions in an OM4D02 graph ([10.5281/zenodo.25169460](https://zenodo.org/records/25169460)). |
 
 ---
 
@@ -36,19 +36,19 @@ Three active pillars drive all current compute and engineering cycles:
 
 | Pillar | Papers | Share | Status | Plain-English Meaning |
 |---|---:|---:|---|---|
-| **Formal Foundations, Proof Theory & General Monograph** | 279 | 47.13% | `ARCHIVE` | Completed textbook bedrock across core math and physics, locked in as static Loop 1 training data. |
-| **Yang-Mills & Lattice Physics** | 160 | 27.03% | `ACTIVE` | 4D `SU(3)` mass-gap bounds, `beta = 6.00` block peeling, and 1-PFLOP GB10 lattice gauge runs (`FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`). |
-| **Combinatorics, Complexity Theory & Graph Colliders** | 57 | 9.63% | `PAUSED` | Circuit lower bounds, fast matrix multiplication, graph cycle colliders, and combinatorial design records (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
-| **Number Theory, BSD & Millennium Mathematics** | 24 | 4.05% | `PAUSED` | Elliptic-curve BSD colliders, prime-gap sieves, Riemann-Jensen checks, and Navier-Stokes shell bounds. |
-| **Quantum Sorting, Holographic Cones & Timeless Physics** | 22 | 3.72% | `PAUSED` | Super-Shannon quantum poset sorting, holographic entropy cone facets, and timeless constraint decoding (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
-| **Bare-Silicon Pure-Omega Systems & Drivers** | 26 | 4.39% | `ACTIVE` | Zero-C, zero-CUDA GPU kernels across Blackwell, Hopper, and CDNA3, `OMDRV01` proof-carrying OS drivers, superoptimization, `Bazinga` sync (`OMZG01`), ARMv9.2/WAF/TLS/STARK silicon layers (#27, #28, #31, #32, #33, #348), and Accelerated Cure GB10 (#589). |
-| **Cryptography, FHE, ZK-STARK & Information Security** | 14 | 2.36% | `ARCHIVE` | Audit-compliant 128-bit HES v1.1 RLWE/BFV (`N=4096`, `log2(Q)=107.99<=109`, `Depth=2`) and Goldilocks `F_{p^8}` FRI ZK-STARK engines (`extension_degree=8`, `conjectured_soundness_bits=204`, `proven_johnson_bits=102`). |
-| **Closed-Loop AI & Self-Play / RLVR** | 10 | 1.69% | `ACTIVE` | Local Spark GB10 & SM120 `sft_v2`/RLVR+Arboris training, closed-form projection edits (#588), dual-language `turing-verify v3` (#350), 4-rung epistemic flywheel execution (#584), and leak-free compiler holdouts. |
-| **Total Verified Portfolio** | **592** | **100.00%** | **3 Active** | **196 papers in active pillars (33.11%), 103 paused (17.40%), 293 archived as corpus bedrock (49.49%).** |
+| **Formal Foundations, Proof Theory & General Monograph** | 279 | 46.27% | `ARCHIVE` | Completed textbook bedrock across core math and physics, locked in as static Loop 1 training data. |
+| **Yang-Mills & Lattice Physics** | 169 | 28.03% | `ACTIVE` | 4D `SU(3)` mass-gap bounds, `beta = 6.00` block peeling, and 1-PFLOP GB10 lattice gauge runs (`FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`). |
+| **Combinatorics, Complexity Theory & Graph Colliders** | 57 | 9.45% | `PAUSED` | Circuit lower bounds, fast matrix multiplication, graph cycle colliders, and combinatorial design records (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
+| **Number Theory, BSD & Millennium Mathematics** | 24 | 3.98% | `PAUSED` | Elliptic-curve BSD colliders, prime-gap sieves, Riemann-Jensen checks, and Navier-Stokes shell bounds. |
+| **Quantum Sorting, Holographic Cones & Timeless Physics** | 22 | 3.65% | `PAUSED` | Super-Shannon quantum poset sorting, holographic entropy cone facets, and timeless constraint decoding (selected sealed capsules supply Cortex via Section 5 `ACTIVE_DEPENDENCY`). |
+| **Bare-Silicon Pure-Omega Systems & Drivers** | 27 | 4.48% | `ACTIVE` | Zero-C, zero-CUDA GPU kernels across Blackwell, Hopper, and CDNA3, `OMDRV01` proof-carrying OS drivers, superoptimization, `Bazinga` sync (`OMZG01`), ARMv9.2/WAF/TLS/STARK silicon layers (#27, #28, #31, #32, #33, #348), and Accelerated Cure GB10 (#589). |
+| **Cryptography, FHE, ZK-STARK & Information Security** | 14 | 2.32% | `ARCHIVE` | Audit-compliant 128-bit HES v1.1 RLWE/BFV (`N=4096`, `log2(Q)=107.99<=109`, `Depth=2`) and Goldilocks `F_{p^8}` FRI ZK-STARK engines (`extension_degree=8`, `conjectured_soundness_bits=204`, `proven_johnson_bits=102`). |
+| **Closed-Loop AI & Self-Play / RLVR** | 11 | 1.82% | `ACTIVE` | Local Spark GB10 & SM120 `sft_v2`/RLVR+Arboris training, closed-form projection edits (#588), dual-language `turing-verify v3` (#350), 4-rung epistemic flywheel execution (#584), and leak-free compiler holdouts. |
+| **Total verified portfolio** | **603** | **100.00%** | **3 Active** | **207 papers in active pillars (34.33%), 103 paused (17.08%), 293 archived (48.59%).** |
 
 ---
 
-## 4. Recent Momentum (Papers #570-#591 & Filled Slots #27-#350)
+## 4. Recent Momentum (Papers #570-#599 & Filled Slots #27-#350)
 
 The 7 previously open numbering slots were sealed on 2026-12-12 (`#27` [`10.5281/zenodo.25130592`](https://doi.org/10.5281/zenodo.25130592), `#28` [`10.5281/zenodo.25130665`](https://doi.org/10.5281/zenodo.25130665), `#31` [`10.5281/zenodo.25130879`](https://doi.org/10.5281/zenodo.25130879), `#32` [`10.5281/zenodo.25130976`](https://doi.org/10.5281/zenodo.25130976), `#33` [`10.5281/zenodo.25131062`](https://doi.org/10.5281/zenodo.25131062), `#348` [`10.5281/zenodo.25131287`](https://doi.org/10.5281/zenodo.25131287), `#350` [`10.5281/zenodo.25131425`](https://doi.org/10.5281/zenodo.25131425)), followed by Papers `#589-#591`:
 
@@ -76,6 +76,9 @@ The 7 previously open numbering slots were sealed on 2026-12-12 (`#27` [`10.5281
 | **#589** | Bare-Silicon | Accelerated Cure leak-proof oncology combination pipeline over DepMap/PRISM/ALMANAC/PDB/CT.gov/OpenFDA (`+29,457.69` net Turings on 587,537 holdouts, `6.59x` active selection, `983.96` TFLOP/s GB10 VFIO `FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`, `payload_bytes=1048576`, `17` Lean 4 decls). | [`10.5281/zenodo.25138329`](https://doi.org/10.5281/zenodo.25138329) |
 | **#590** | Bare-Silicon | Single Pure-OM-2 compiler driving live Qwen3.8 27-billion FP8 inference on AMD CDNA3 (MI300X `90.114` / MI325X `107.570` tok/s) and NVIDIA Hopper H100/H200 (`19.985` tok/s, `824.5` GB/s HBM3, `FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`, `payload_bytes=1048576`, `$2.72` total spend, `16` Lean 4 decls). | [`10.5281/zenodo.25139353`](https://doi.org/10.5281/zenodo.25139353) |
 | **#591** | Bare-Silicon | Cross-vendor datacenter GPU H2H vs vLLM & SGLang (MI325X `108.426` tok/s from `1.01` MB static ELF), 128K resident serving, B=8 `158.74` tok/s, B300 `sm_103` ABI verified, and 122-billion Sparse-MoE (`40.20` tok/s MI325X, 64/64 H200/MI325X 35-billion parity, `FULL_WORKLOAD_GPU_PASS`, `XID_DELTA=0`, `payload_bytes=1048576`, `24` Lean 4 decls). | [`10.5281/zenodo.25147237`](https://doi.org/10.5281/zenodo.25147237) |
+| **#589 to #597** | Yang-Mills | Nine lattice papers cover transfer bounds, thermal ratios, and limits of spectral inference. The first three share numbers with earlier papers. | [Nine individual records](../RECEIPT.md#periodic-su3-wilson-series-12-december-2026) |
+| **#598** | Closed-Loop AI | A zero update preserves the Conductor baseline under explicit hypotheses. | [10.5281/zenodo.25143022](https://zenodo.org/records/25143022) |
+| **#599** | Bare-Silicon | The OM4D02 reader produces a shortest obstruction and three valid single omissions in a synthetic graph. | [10.5281/zenodo.25169460](https://zenodo.org/records/25169460) |
 
 ---
 

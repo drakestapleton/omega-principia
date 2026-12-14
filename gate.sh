@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 if [ "${1:-}" = "--strand" ]; then exec sh "$ROOT/verify_node.sh" --strand; fi
 if [ "${1:-}" = "--om4d02" ]; then exec sh "$ROOT/verify_node.sh" --om4d02; fi
 if [ "${1:-}" = "--artisan-probes" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
+if [ "${1:-}" = "--sort-intervals" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
 if [ "${1:-}" = "--reflection" ]; then exec sh "$ROOT/verify_node.sh" "$@"; fi
 sh "$ROOT/verify_node.sh" --yang-series
 if [ "${1:-}" = "--yang-series" ]; then exit 0; fi
@@ -14,6 +15,7 @@ sh "$ROOT/verify_node.sh" --om4d02
 sh "$ROOT/verify_node.sh" --strand
 sh "$ROOT/verify_node.sh" --reflection
 sh "$ROOT/verify_node.sh" --artisan-probes
+sh "$ROOT/verify_node.sh" --sort-intervals
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 mkdir -p "$ROOT/build" "$ROOT/paper"
@@ -2276,7 +2278,7 @@ echo "  alphaxiv_neg_ctrl_unconfirmed_discard PASS rc=67"
 echo "[6/6] Compiling formal PDF via tectonic (if installed) & checking the gate outputs..."
 if command -v tectonic >/dev/null 2>&1; then
   # Render each new manuscript in isolation without changing its deposited PDF.
-  for stem in omega_strand_congruence omega_immortal_wave1_kernel_omia artisan_symbolic_probes; do
+  for stem in omega_strand_congruence omega_immortal_wave1_kernel_omia artisan_symbolic_probes sorting_interval_counts; do
     (
       work=$(mktemp -d "$ROOT/build/article.XXXXXXXX")
       trap 'rm -rf "$work"' EXIT
@@ -2299,12 +2301,185 @@ if command -v tectonic >/dev/null 2>&1; then
         omega_strand_congruence) label=strand ;;
         omega_immortal_wave1_kernel_omia) label=reflection ;;
         artisan_symbolic_probes) label=artisan_probes ;;
+        sorting_interval_counts) label=sort_intervals ;;
       esac
       echo "  ${label}_pdf PASS (Paper 591 layout, rebuilt, zero overfull boxes)"
     )
   done
-  (cd "$ROOT/paper" && tectonic paper.tex >/dev/null && tectonic vpvnp_audit.tex >/dev/null && tectonic silicon_collider.tex >/dev/null && tectonic pnp_witt_frontier.tex >/dev/null && tectonic pnp_quadrillion_cumulant.tex >/dev/null && tectonic omega_principia.tex >/dev/null && tectonic continuation_collider.tex >/dev/null && tectonic zero_c_edge_tls13.tex >/dev/null && tectonic driverless_smmu_vfio_gb10.tex >/dev/null && tectonic non_english_om2_droids.tex >/dev/null && tectonic wave_particle_loop.tex >/dev/null && tectonic bell_compression_collider.tex >/dev/null && tectonic clockfree_layers.tex >/dev/null && tectonic omega_trace_debugger.tex >/dev/null && tectonic clockfree_sorting_collider.tex >/dev/null && tectonic omega_pnp_debugger.tex >/dev/null && tectonic photon_pair_collider.tex >/dev/null && tectonic causal_lightcone_entropy.tex >/dev/null && tectonic lhc_silicon_collider.tex >/dev/null && tectonic point_of_failure_collider.tex >/dev/null && tectonic super_shannon_quantum_sorting.tex >/dev/null && tectonic quantum_circuit_decoherence_lookahead.tex >/dev/null && tectonic clockfree_lfp_hc.tex >/dev/null && tectonic subtour_elimination_lfp.tex >/dev/null && tectonic millennium_math_collider.tex >/dev/null && tectonic bsd_collider.tex >/dev/null && tectonic ultrametric_bipartite_collider.tex >/dev/null && tectonic open_kissing_collider.tex >/dev/null && tectonic bsd_cassels_tate_4selmer.tex >/dev/null && tectonic mcsp_witt_ghost_collider.tex >/dev/null && tectonic matmul4x4_hensel_collider.tex >/dev/null && tectonic su2_wilson_rg_tomography_collider.tex >/dev/null && tectonic bsd_noncm_murmuration_harmonics.tex >/dev/null && tectonic navier_stokes_biot_savart_collider.tex >/dev/null && tectonic asymmetric_bipartite_witt_collider.tex >/dev/null && tectonic ramsey_circulant_paley_collider.tex >/dev/null && tectonic bsd_cubic_twist_3selmer.tex >/dev/null && tectonic golomb_sidon_ruler_collider.tex >/dev/null && tectonic hadamard_williamson_collider.tex >/dev/null && tectonic van_der_waerden_schur_collider.tex >/dev/null && tectonic collatz_2adic_parity_cycle_collider.tex >/dev/null && tectonic pell_cf_class_number_collider.tex >/dev/null && tectonic mertens_chebyshev_prime_collider.tex >/dev/null && tectonic waring_sums_of_powers_collider.tex >/dev/null && tectonic partition_ramanujan_congruence_collider.tex >/dev/null && tectonic bsd_rank4_higher_derivatives.tex >/dev/null && tectonic discrete_quantum_tur_collider.tex >/dev/null && tectonic integer_welch_superposition_collider.tex >/dev/null && tectonic omega_million_uring_collider.tex >/dev/null && tectonic matmul_universal_lb.tex >/dev/null && tectonic hec_n6_seven_new_facet_orbits.tex >/dev/null && tectonic qec_stabilizer_world_records.tex >/dev/null && tectonic matmul_dyadic_world_records.tex >/dev/null && tectonic vpvnp_1pflop_collider.tex >/dev/null && tectonic vpvnp_frontier_extensions.tex >/dev/null && tectonic hec_n7_nine_new_facet_orbits.tex >/dev/null && tectonic substrate_intelligence_empirical_collider.tex >/dev/null && tectonic vpvnp_borda_hilbert_frontier.tex >/dev/null && tectonic andw_nine_cwc_world_records.tex >/dev/null && tectonic ips_boolean_bridge.tex >/dev/null && tectonic neural_timeless_om2_code_decoder.tex >/dev/null && tectonic valiant_rigidity_barriers.tex >/dev/null && tectonic cat0_metric_frontier.tex >/dev/null && tectonic riemann_jensen_debruijn_newman_collider.tex >/dev/null && tectonic smolensky_williams_ac0p.tex >/dev/null && tectonic yang_mills_crossover_canyon_collider.tex >/dev/null && tectonic hec_n8_five_new_facet_orbits.tex >/dev/null && tectonic flag_k7_matrix_lifting.tex >/dev/null && tectonic navier_stokes_dyadic_bkm_collider.tex >/dev/null && tectonic yang_mills_su3_mass_gap_collider.tex >/dev/null && tectonic gct_kronecker_spd_collider.tex >/dev/null && tectonic bsd_higher_rank_regulator_collider.tex >/dev/null && tectonic yang_mills_multi_scale_rg_transfer_collider.tex >/dev/null && tectonic monotone_kw_razborov_tardos_collider.tex >/dev/null && tectonic autocorr_sidon_sector_sdp.tex >/dev/null && tectonic hodge_algebraic_cycles_collider.tex >/dev/null && tectonic yang_mills_uv_asymptotic_freedom_collider.tex >/dev/null && tectonic pvsnp_algebrization_mcsp_barriers_collider.tex >/dev/null && tectonic abc_szpiro_ramanujan_satotate_collider.tex >/dev/null && tectonic pvsnp_proof_complexity_tfnp_collider.tex >/dev/null && tectonic collatz_syracuse_steiner_cycle_collider.tex >/dev/null && tectonic yang_mills_bpst_instanton_bogomolny_collider.tex >/dev/null && tectonic matmul_tensor_rank_and_lower_bound_breakthrough.tex >/dev/null && tectonic yang_mills_4d_closed_surface_canyon_breakthrough.tex >/dev/null && tectonic riemann_jensen_d4_d5_d6_high_shift_cert.tex >/dev/null && tectonic yang_mills_4d_su3_closed_surface_canyon_breakthrough.tex >/dev/null && tectonic navier_stokes_high_shell_blowup_cert.tex >/dev/null && tectonic boolean_multiplicative_complexity_exact_cert.tex >/dev/null && tectonic omega_singularity_fabric.tex >/dev/null && tectonic trillion_droid_om2_fabric.tex >/dev/null && tectonic hec_n8_deep_frontier_and_n9_first_orbit.tex >/dev/null && tectonic hec_n9_first_orbits.tex >/dev/null && tectonic fmm_zt_additions_collider.tex >/dev/null && tectonic brouwer_cwc_d12_world_records.tex >/dev/null && tectonic signed_difference_sets_29_world_records.tex >/dev/null && tectonic fmm_zt_additions_wave2_collider.tex >/dev/null && tectonic omzk01_goldilocks_fp2_stark.tex >/dev/null && tectonic labs_17_world_records_n228_268.tex >/dev/null && tectonic labs_16_world_records_n270_300.tex >/dev/null && tectonic omfhe01_rlwe_bfv_n4096_depth2.tex >/dev/null && tectonic butson_hadamard_bh46_bh74_6.tex >/dev/null && tectonic labs_14_world_records_n318_391.tex >/dev/null && tectonic omfhe02_rlwe_bfv_n8192_depth4.tex >/dev/null && tectonic labs_10_world_records_n204_537.tex >/dev/null && tectonic omzk03_labs234_fp2_stark.tex >/dev/null && tectonic butson_hadamard_bh122_6.tex >/dev/null && tectonic labs_8_world_records_n235_442.tex >/dev/null && tectonic omzk04_bh46_fp2_stark.tex >/dev/null && tectonic omfhe03_labs235_depth2_bfv.tex >/dev/null && tectonic can_ca333_t4_k24_v3_world_record.tex >/dev/null && tectonic labs_7_world_records_n528_586.tex >/dev/null && tectonic omzk05_bh122_fp2_stark.tex >/dev/null && tectonic omzk06_can333_fp2_stark.tex >/dev/null && tectonic omfhe04_rlwe_bfv_n16384_depth6.tex >/dev/null && tectonic butson_hadamard_bh202_6.tex >/dev/null && tectonic butson_hadamard_bh110_bh146_6.tex >/dev/null && tectonic can_ca270_t4_k18_v3_world_record.tex >/dev/null && tectonic omzk07_labs586_fp2_stark.tex >/dev/null && tectonic wormhole_world_network.tex >/dev/null && tectonic wormhole_cross_isa_dag.tex >/dev/null && tectonic wormhole_zk_fhe_world.tex >/dev/null && tectonic butson_hadamard_bh190_6.tex >/dev/null && tectonic can_ca887_t4_k23_v4_world_record.tex >/dev/null && tectonic labs_high_merit_n225_n226_world_records.tex >/dev/null && tectonic qls_six_maxcard_nonclassical_46_202.tex >/dev/null && tectonic labs_n108_n118_direct_beats.tex >/dev/null && tectonic butson_hadamard_bh242_6_nonkronecker.tex >/dev/null && tectonic qecc_252_228_5_and_general_bh_qls_laws.tex >/dev/null && tectonic pte10_eisenstein_ideal_world_record.tex >/dev/null && tectonic can_ca335_k25_ca336_k26_t4_v3_world_records.tex >/dev/null && tectonic qecc_252_210_7_d7_world_record.tex >/dev/null && tectonic pte10_zsqrt6_class_number2_pair.tex >/dev/null && tectonic pte10_zsqrt2_final_gap_world_record.tex >/dev/null && tectonic qecc_252_220_6_d6_world_record.tex >/dev/null && tectonic qecc_248_216_6_d6_world_record.tex >/dev/null && tectonic fmm_3x3x9_r63_cr207_world_record.tex >/dev/null && tectonic fmm_4x5x5_r76_cr251_world_record.tex >/dev/null && tectonic fmm_3x3x10_r69_cr258_world_record.tex >/dev/null && tectonic fmm_2x2xp_shared_u_quad_world_records.tex >/dev/null && tectonic qecc_248_208_7_d7_world_record.tex >/dev/null && tectonic qecc_252_204_8_d8_world_record.tex >/dev/null && tectonic fmm_2x3xp_hyperoctahedral_triple_records.tex >/dev/null && tectonic pte10_real_quadratic_pell_trio.tex >/dev/null && tectonic labs_17_world_records_n314_n588.tex >/dev/null && tectonic qecc_231_183_8_d8_world_record.tex >/dev/null && tectonic omega_genesis_v1.tex >/dev/null && tectonic can_t5_v3_ca904_ca770_world_records.tex >/dev/null && tectonic circulant_ramanujan_sos_certificates.tex >/dev/null && tectonic fmm_strict_rank_9x16x32_2685_world_records.tex >/dev/null && tectonic anti_subtour_chain_wall.tex >/dev/null && tectonic free_hcompat_2sat_v11.tex >/dev/null && tectonic ood_directed_tour_v12.tex >/dev/null && tectonic active_pipeline_invention_v13.tex >/dev/null && tectonic phase_transition_exact_bnb_v14.tex >/dev/null && tectonic blossom_snark_exact_bnb_v15.tex >/dev/null && tectonic single_portal_triangle_contraction_ce15.tex >/dev/null && tectonic brouwer_cwc_d12_wave2_world_records.tex >/dev/null && tectonic three_edge_cut_contraction_v16.tex >/dev/null && tectonic four_cut_transfer_cdcl_giants_v17.tex >/dev/null && tectonic asymmetric_tsp_chain_bounds_v18.tex >/dev/null && tectonic gap_gated_closed_atsp_v19.tex >/dev/null && tectonic ten_family_active_meta_invention_v20.tex >/dev/null && tectonic directed_hypohamiltonian_discovery_v21.tex >/dev/null)
-  echo "  tectonic_pdf PASS (150/150 gate PDFs built: fmm_strict_rank_9x16x32_2685_world_records=$(ls -lh "$ROOT/paper/fmm_strict_rank_9x16x32_2685_world_records.pdf" | awk '{print $5}'))"
+  # The reported count comes from the same list as the build.
+  (
+    cd "$ROOT/paper" || exit 1
+    set -- \
+      paper.tex \
+      vpvnp_audit.tex \
+      silicon_collider.tex \
+      pnp_witt_frontier.tex \
+      pnp_quadrillion_cumulant.tex \
+      omega_principia.tex \
+      continuation_collider.tex \
+      zero_c_edge_tls13.tex \
+      driverless_smmu_vfio_gb10.tex \
+      non_english_om2_droids.tex \
+      wave_particle_loop.tex \
+      bell_compression_collider.tex \
+      clockfree_layers.tex \
+      omega_trace_debugger.tex \
+      clockfree_sorting_collider.tex \
+      omega_pnp_debugger.tex \
+      photon_pair_collider.tex \
+      causal_lightcone_entropy.tex \
+      lhc_silicon_collider.tex \
+      point_of_failure_collider.tex \
+      super_shannon_quantum_sorting.tex \
+      quantum_circuit_decoherence_lookahead.tex \
+      clockfree_lfp_hc.tex \
+      subtour_elimination_lfp.tex \
+      millennium_math_collider.tex \
+      bsd_collider.tex \
+      ultrametric_bipartite_collider.tex \
+      open_kissing_collider.tex \
+      bsd_cassels_tate_4selmer.tex \
+      mcsp_witt_ghost_collider.tex \
+      matmul4x4_hensel_collider.tex \
+      su2_wilson_rg_tomography_collider.tex \
+      bsd_noncm_murmuration_harmonics.tex \
+      navier_stokes_biot_savart_collider.tex \
+      asymmetric_bipartite_witt_collider.tex \
+      ramsey_circulant_paley_collider.tex \
+      bsd_cubic_twist_3selmer.tex \
+      golomb_sidon_ruler_collider.tex \
+      hadamard_williamson_collider.tex \
+      van_der_waerden_schur_collider.tex \
+      collatz_2adic_parity_cycle_collider.tex \
+      pell_cf_class_number_collider.tex \
+      mertens_chebyshev_prime_collider.tex \
+      waring_sums_of_powers_collider.tex \
+      partition_ramanujan_congruence_collider.tex \
+      bsd_rank4_higher_derivatives.tex \
+      discrete_quantum_tur_collider.tex \
+      integer_welch_superposition_collider.tex \
+      omega_million_uring_collider.tex \
+      matmul_universal_lb.tex \
+      hec_n6_seven_new_facet_orbits.tex \
+      qec_stabilizer_world_records.tex \
+      matmul_dyadic_world_records.tex \
+      vpvnp_1pflop_collider.tex \
+      vpvnp_frontier_extensions.tex \
+      hec_n7_nine_new_facet_orbits.tex \
+      substrate_intelligence_empirical_collider.tex \
+      vpvnp_borda_hilbert_frontier.tex \
+      andw_nine_cwc_world_records.tex \
+      ips_boolean_bridge.tex \
+      neural_timeless_om2_code_decoder.tex \
+      valiant_rigidity_barriers.tex \
+      cat0_metric_frontier.tex \
+      riemann_jensen_debruijn_newman_collider.tex \
+      smolensky_williams_ac0p.tex \
+      yang_mills_crossover_canyon_collider.tex \
+      hec_n8_five_new_facet_orbits.tex \
+      flag_k7_matrix_lifting.tex \
+      navier_stokes_dyadic_bkm_collider.tex \
+      yang_mills_su3_mass_gap_collider.tex \
+      gct_kronecker_spd_collider.tex \
+      bsd_higher_rank_regulator_collider.tex \
+      yang_mills_multi_scale_rg_transfer_collider.tex \
+      monotone_kw_razborov_tardos_collider.tex \
+      autocorr_sidon_sector_sdp.tex \
+      hodge_algebraic_cycles_collider.tex \
+      yang_mills_uv_asymptotic_freedom_collider.tex \
+      pvsnp_algebrization_mcsp_barriers_collider.tex \
+      abc_szpiro_ramanujan_satotate_collider.tex \
+      pvsnp_proof_complexity_tfnp_collider.tex \
+      collatz_syracuse_steiner_cycle_collider.tex \
+      yang_mills_bpst_instanton_bogomolny_collider.tex \
+      matmul_tensor_rank_and_lower_bound_breakthrough.tex \
+      yang_mills_4d_closed_surface_canyon_breakthrough.tex \
+      riemann_jensen_d4_d5_d6_high_shift_cert.tex \
+      yang_mills_4d_su3_closed_surface_canyon_breakthrough.tex \
+      navier_stokes_high_shell_blowup_cert.tex \
+      boolean_multiplicative_complexity_exact_cert.tex \
+      omega_singularity_fabric.tex \
+      trillion_droid_om2_fabric.tex \
+      hec_n8_deep_frontier_and_n9_first_orbit.tex \
+      hec_n9_first_orbits.tex \
+      fmm_zt_additions_collider.tex \
+      brouwer_cwc_d12_world_records.tex \
+      signed_difference_sets_29_world_records.tex \
+      fmm_zt_additions_wave2_collider.tex \
+      omzk01_goldilocks_fp2_stark.tex \
+      labs_17_world_records_n228_268.tex \
+      labs_16_world_records_n270_300.tex \
+      omfhe01_rlwe_bfv_n4096_depth2.tex \
+      butson_hadamard_bh46_bh74_6.tex \
+      labs_14_world_records_n318_391.tex \
+      omfhe02_rlwe_bfv_n8192_depth4.tex \
+      labs_10_world_records_n204_537.tex \
+      omzk03_labs234_fp2_stark.tex \
+      butson_hadamard_bh122_6.tex \
+      labs_8_world_records_n235_442.tex \
+      omzk04_bh46_fp2_stark.tex \
+      omfhe03_labs235_depth2_bfv.tex \
+      can_ca333_t4_k24_v3_world_record.tex \
+      labs_7_world_records_n528_586.tex \
+      omzk05_bh122_fp2_stark.tex \
+      omzk06_can333_fp2_stark.tex \
+      omfhe04_rlwe_bfv_n16384_depth6.tex \
+      butson_hadamard_bh202_6.tex \
+      butson_hadamard_bh110_bh146_6.tex \
+      can_ca270_t4_k18_v3_world_record.tex \
+      omzk07_labs586_fp2_stark.tex \
+      wormhole_world_network.tex \
+      wormhole_cross_isa_dag.tex \
+      wormhole_zk_fhe_world.tex \
+      butson_hadamard_bh190_6.tex \
+      can_ca887_t4_k23_v4_world_record.tex \
+      labs_high_merit_n225_n226_world_records.tex \
+      qls_six_maxcard_nonclassical_46_202.tex \
+      labs_n108_n118_direct_beats.tex \
+      butson_hadamard_bh242_6_nonkronecker.tex \
+      qecc_252_228_5_and_general_bh_qls_laws.tex \
+      pte10_eisenstein_ideal_world_record.tex \
+      can_ca335_k25_ca336_k26_t4_v3_world_records.tex \
+      qecc_252_210_7_d7_world_record.tex \
+      pte10_zsqrt6_class_number2_pair.tex \
+      pte10_zsqrt2_final_gap_world_record.tex \
+      qecc_252_220_6_d6_world_record.tex \
+      qecc_248_216_6_d6_world_record.tex \
+      fmm_3x3x9_r63_cr207_world_record.tex \
+      fmm_4x5x5_r76_cr251_world_record.tex \
+      fmm_3x3x10_r69_cr258_world_record.tex \
+      fmm_2x2xp_shared_u_quad_world_records.tex \
+      qecc_248_208_7_d7_world_record.tex \
+      qecc_252_204_8_d8_world_record.tex \
+      fmm_2x3xp_hyperoctahedral_triple_records.tex \
+      pte10_real_quadratic_pell_trio.tex \
+      labs_17_world_records_n314_n588.tex \
+      qecc_231_183_8_d8_world_record.tex \
+      omega_genesis_v1.tex \
+      can_t5_v3_ca904_ca770_world_records.tex \
+      circulant_ramanujan_sos_certificates.tex \
+      fmm_strict_rank_9x16x32_2685_world_records.tex \
+      anti_subtour_chain_wall.tex \
+      free_hcompat_2sat_v11.tex \
+      ood_directed_tour_v12.tex \
+      active_pipeline_invention_v13.tex \
+      phase_transition_exact_bnb_v14.tex \
+      blossom_snark_exact_bnb_v15.tex \
+      single_portal_triangle_contraction_ce15.tex \
+      brouwer_cwc_d12_wave2_world_records.tex \
+      three_edge_cut_contraction_v16.tex \
+      four_cut_transfer_cdcl_giants_v17.tex \
+      asymmetric_tsp_chain_bounds_v18.tex \
+      gap_gated_closed_atsp_v19.tex \
+      ten_family_active_meta_invention_v20.tex \
+      directed_hypohamiltonian_discovery_v21.tex
+    for manuscript do
+      tectonic "$manuscript" >/dev/null || exit 1
+      test -s "${manuscript%.tex}.pdf" || exit 1
+    done
+    printf '  tectonic_pdf PASS (%s/%s from the batch list, separate article checks above)\n' "$#" "$#"
+  ) || exit 1
+
 else
   echo "  tectonic_pdf SKIPPED (tectonic not installed on this host)"
 fi
@@ -2326,10 +2501,15 @@ fi
     receipts/omega_inspector_omega_immortal_wave1_kernel_omia_checks.md replication/omega_immortal_wave1_kernel_omia/INPUTS.sha256 \
     replication/omega_immortal_wave1_kernel_omia/chain.jsonl replication/omega_immortal_wave1_kernel_omia/*.log \
     src/omsci_artisan_symbolic_probes.om src/omsci_artisan_symbolic_probes_publish.om \
+    src/omsci_sorting_interval_counts.om src/omsci_sorting_interval_counts_publish.om \
     proofs/ArtisanProbes.lean proofs/ArtisanProbes.espec proofs/ArtisanProbes.omev proofs/ArtisanProbes.omev2 \
+    proofs/IntervalCounts.lean proofs/IntervalCounts.espec proofs/IntervalCounts.omev proofs/IntervalCounts.omev2 \
     paper/artisan_symbolic_probes.omp paper/artisan_symbolic_probes.tex paper/artisan_symbolic_probes.pdf paper/artisan_symbolic_probes.cff paper/artisan_symbolic_probes.zenodo.json \
+    paper/sorting_interval_counts.omp paper/sorting_interval_counts.tex paper/sorting_interval_counts.pdf paper/sorting_interval_counts.cff paper/sorting_interval_counts.zenodo.json \
     receipts/omega_inspector_artisan_symbolic_probes_checks.md replication/artisan_symbolic_probes/INPUTS.sha256 \
+    receipts/omega_inspector_sorting_interval_counts_checks.md replication/sorting_interval_counts/INPUTS.sha256 \
     replication/artisan_symbolic_probes/chain.jsonl replication/artisan_symbolic_probes/*.log \
+    replication/sorting_interval_counts/chain.jsonl replication/sorting_interval_counts/*.log \
     src/omsci_omega_conductor_zero_baseline_rank1.om src/omsci_omega_conductor_zero_baseline_rank1_publish.om \
     proofs/OmegaConductorZeroBaselineRank1Law.lean receipts/omega_inspector_omega_conductor_zero_baseline_rank1_checks.md \
     paper/omega_conductor_zero_baseline_rank1.* replication/omega_conductor_zero_baseline_rank1/*.log \

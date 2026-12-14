@@ -8,6 +8,7 @@
 # Usage:
 #   sh run_collider.sh                        # run full 3-problem sweep + all 3 negative controls
 #   sh run_collider.sh --shard <p> <s> <n>    # run shard s of n for problem p (1..3)
+#   sh run_collider.sh --sort-intervals <counts> [erasures [pairs]]  # test a plan or construct one
 #   sh run_collider.sh --artisan-probes <postfix> [postfix]  # compare to ABS or the second tree
 #   sh run_collider.sh --om4d02 <slab>        # verify a Mind4D v2 graph and emit a JSON report
 #   sh run_collider.sh --om4d02-control       # run the built-in counterexamples
@@ -19,6 +20,19 @@ SU2_CMD=""
 DO_ATTEST=0
 DO_SUBMIT=0
 SEED_ID=0
+SORTING=0
+if [ "${1:-}" = "--sort-intervals" ]; then
+  if [ "$#" -lt 2 ] || [ "$#" -gt 4 ]; then
+    echo "usage: sh run_collider.sh --sort-intervals <counts> [erasures [pairs]]" >&2
+    exit 2
+  fi
+  SORTING=1
+  # Preserve empty pair lists. Field separators belong to the wire format.
+  case "$2${3-}${4-}" in */*) echo "unexpected / in interval input" >&2; exit 64 ;; esac
+  PLAN="$2/${3-0}"
+  if [ "$#" = 4 ]; then PLAN="$PLAN/$4"; fi
+  shift "$#"
+fi
 ARTISAN=0
 if [ "${1:-}" = "--artisan-probes" ]; then
   if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
@@ -69,7 +83,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     *)
-      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest] | --om4d02 <slab> | --om4d02-control | --artisan-probes <postfix> [postfix]" >&2
+      echo "usage: sh run_collider.sh [--shard <p:1..3> <s> <n>] [--su2 <L:4|6> <beta_m> <sweeps>] [--attest] | --om4d02 <slab> | --om4d02-control | --artisan-probes <postfix> [postfix] | --sort-intervals <counts> [erasures [pairs]]" >&2
       exit 2
       ;;
   esac
@@ -171,6 +185,12 @@ compile_om() {
     chmod +x "$out"
   fi
 }
+
+if [ "$SORTING" = 1 ]; then
+  compile_om "$ROOT/src/omsci_sorting_interval_counts.om" "$WORK/counts"
+  printf 'PLAN%s' "$PLAN" | "$WORK/counts"
+  exit 0
+fi
 
 if [ "$ARTISAN" = 1 ]; then
   compile_om "$ROOT/src/omsci_artisan_symbolic_probes.om" "$WORK/artisan"

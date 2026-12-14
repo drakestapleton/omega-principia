@@ -11,18 +11,24 @@ STRAND=0
 MIND=0
 REFLECTION=0
 ARTISAN=0
+SORTING=0
 YANG_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --attest) ATTEST=1 ;;
     --om4d02) MIND=1 ;;
     --strand) STRAND=1 ;;
+    --sort-intervals) SORTING=1 ;;
     --artisan-probes) ARTISAN=1 ;;
     --reflection) REFLECTION=1 ;;
     --yang-series) YANG_ONLY=1 ;;
-    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --yang-series]" >&2; exit 2 ;;
+    *) echo "usage: sh verify_node.sh [--attest | --strand | --om4d02 | --reflection | --artisan-probes | --sort-intervals | --yang-series]" >&2; exit 2 ;;
   esac
 done
+if [ "$SORTING" = 1 ] && [ "$#" -ne 1 ]; then
+  echo "usage: sh verify_node.sh --sort-intervals" >&2
+  exit 2
+fi
 if [ "$ARTISAN" = 1 ] && [ "$#" -ne 1 ]; then
   echo "usage: sh verify_node.sh --artisan-probes" >&2
   exit 2
@@ -304,9 +310,45 @@ verify_artisan_outputs() {
   printf 'comparisons=8 malformed=7 original_missing_coordinate_rc=2\n'
 }
 
+verify_sort_outputs() {
+  H="$FIX/harness"
+  # Rebuild the actual public programs. The archived generator has its own compiler pin.
+  for h in correct8 correct32 missing8 missing32 suffix8 suffix32 order8 order32 loss8 loss32 \
+    correct8extra correct32extra missing8extra missing32extra; do
+    compile_native "$H/$h.om" "$WORK/$h"
+    rc=0
+    "$WORK/$h" </dev/null >"$WORK/sort-out" || rc=$?
+    printf '%s rc=%s\n' "$h" "$rc"
+    cat "$WORK/sort-out"
+  done >"$WORK/generated.log"
+  cmp "$WORK/generated.log" "$H/expected.log"
+  while IFS= read -r plan; do
+    rc=0
+    printf 'PLAN%s' "$plan" | "$WORK/witness" >"$WORK/counts" || rc=$?
+    printf 'rc=%s ' "$rc"
+    cat "$WORK/counts"
+  done <"$FIX/plans.txt" >"$WORK/plans.log"
+  cmp "$WORK/plans.log" "$FIX/plans.log"
+  for malformed in /0 1234567890123/0 11 11/ 11/10 11/1/1 11/1/32 11/1/21 11/1/0a 11/1//; do
+    rc=0
+    printf 'PLAN%s' "$malformed" | "$WORK/witness" >"$WORK/invalid" || rc=$?
+    [ "$rc" = 64 ] && grep -q '^INTERVAL_INVALID ' "$WORK/invalid" || exit 1
+  done
+  printf 'programs=14 plans=20 malformed=10\n'
+}
+
 # Local paper verification. No account, graph or attestation is involved.
-if [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ]; then
-  if [ "$ARTISAN" = 1 ]; then
+if [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ] || [ "$SORTING" = 1 ]; then
+  if [ "$SORTING" = 1 ]; then
+    STEM=sorting_interval_counts
+    MANIFEST=af619c8084394704004620edc12112532520556a506f8566627d17d1af7ec6ae
+    CAPSULE=1236203c32bb8e2602ea7a4c2e540d28a5dde2deb830288614d196f0cdb00b6b
+    MODE=intervals
+    CONTROLS="SAME WIDE"
+    PREFIX=INTERVAL_REFUTED
+    DAMAGE='\0351'
+    SUMMARY="INTERVAL_REPLAY_PASS panel length_four plans cuts erasures trace translator"
+  elif [ "$ARTISAN" = 1 ]; then
     STEM=artisan_symbolic_probes
     MANIFEST=39103726a3a39ac7da7ac8ed833c6e32c6716f4a1f66a2cbbf07ac265d2ccc0d
     CAPSULE=3582fe39131df1b723e7eea4d081c4d57f1a0e0496d82a5884159551704e5902
@@ -335,6 +377,7 @@ if [ "$REFLECTION" = 1 ] || [ "$ARTISAN" = 1 ]; then
   fi
   compile_native "$ROOT/src/omsci_$STEM.om" "$WORK/witness"
   compile_native "$ROOT/src/omsci_${STEM}_publish.om" "$WORK/publisher"
+  if [ "$SORTING" = 1 ]; then verify_sort_outputs; fi
   if [ "$ARTISAN" = 1 ]; then verify_artisan_outputs; fi
   printf '%s host=%s/%s omc_sha256=%s witness_sha256=%s publisher_sha256=%s\n' \
     "$MODE" "$OS" "$ARCH" "$(hash_file "$OMC_BIN")" "$(hash_file "$WORK/witness")" "$(hash_file "$WORK/publisher")"

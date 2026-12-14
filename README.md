@@ -12,7 +12,7 @@
 
 ## 1. Published research portfolio
 
-> Browse [606 sealed papers](docs/index.html) through paper [#602 on Artisan A9](#one-test-for-an-artisan-composition-and-two-for-minimum-cost) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
+> Browse [607 sealed papers](docs/index.html) through paper [#603 on interval counts](#how-many-interval-counts-certify-a-sorted-output) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -783,3 +783,19 @@ sh run_collider.sh --artisan-probes AAP AAPBS
 ```
 
 The first agrees with the default target. The second returns exit 76 and shows how the outputs differ at `(1,3)`. The [release record](replication/artisan_symbolic_probes/publication/README.md) distinguishes the integer model from the machine checks. The [catalog replay](replication/registry_replay_602/README.md) covers the public links and totals.
+
+## How many interval counts certify a sorted output?
+
+[Read Paper #603](paper/sorting_interval_counts.pdf) · [Zenodo 10.5281/zenodo.25174894](https://zenodo.org/records/25174894) · [Lean proofs](proofs/IntervalCounts.lean) · [Replay and agent prompt](replication/sorting_interval_counts/REPRODUCE.md)
+
+Two programs pass the same twelve public sorting examples. One skips every input of length four. I use the checker for a single invocation to ask a different question. Once length, tail and order are known, how many counts prove a permutation?
+
+When a bin is empty, checking each distinct input value once is optimal. When one answer may go missing, two sets of three values in the same alphabet can need different numbers of checks.
+
+```sh
+sh run_collider.sh --sort-intervals 11100 1
+sh run_collider.sh --sort-intervals 10101 1
+sh run_collider.sh --sort-intervals 1010 0 021324
+```
+
+Each digit gives one bin count. The first two plans need four and five observations respectively. The last command checks the three width-two intervals. It returns 76 with a different histogram giving exactly the same answers. Run `sh verify_node.sh --sort-intervals` for the [complete replay](replication/sorting_interval_counts/publication/README.md).

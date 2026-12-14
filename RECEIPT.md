@@ -362,90 +362,6 @@ audit_metadata:
     - { name: "neg_ctrl_prime_argmax_drop_false_claim", refuted: true }
 ```
 
-## Paper #602, One test for an Artisan composition and two for minimum cost
-
-[Published record](https://zenodo.org/records/25174025) · [Public file checks](replication/artisan_symbolic_probes/publication/README.md) · [Inspector](receipts/omega_inspector_artisan_symbolic_probes_checks.md) · [Replay](replication/artisan_symbolic_probes/REPRODUCE.md) · [Formal proof](proofs/ArtisanProbes.lean)
-
-The symbolic winner is identified by an input exactly when the first coordinate is at least two and the second exceeds half the first rounded up. For arbitrary programs in this grammar, two axis observations determine minimum cost. A single observation can fail even at cost three.
-
-The executable matched all 16,641 original outputs on the test square. The main proof includes 150 theorems with twelve controls. Both proof exports replay under Evidentia revision `7a69d1e8`. The stricter primitive check at `61ed15d6` accepts the Lean 4.33.1 export and rejects the 4.36.0 one. The separate integer certificate covers twelve implications with no axioms.
-
-```yaml
-audit_metadata:
-  paper_stem: artisan_symbolic_probes
-  audit_floor: "2026-11-28"
-  checked_on: "2026-12-14"
-  status: VERIFIED
-  hardware_scope: CPU_ONLY
-  lean_file: proofs/ArtisanProbes.lean
-  lean_verified: true
-  lean_public_theorems: 150
-  sorry_count: 0
-  native_decide_count: 0
-  axioms: [propext, Classical.choice, Quot.sound]
-  broken_model_controls:
-    - {name: neg_ctrl_small_x, broken_model: "The point (1,2) identifies the winner", refuted: true}
-    - {name: neg_ctrl_rounding, broken_model: "The point (1,3) identifies the winner", refuted: true}
-    - {name: neg_ctrl_shadow, broken_model: "The point (3,2) activates the second primitive after the first", refuted: true}
-    - {name: neg_ctrl_order, broken_model: "Reverse the ordered pair", refuted: true}
-    - {name: neg_ctrl_parallel, broken_model: "Add residuals in place of ordered execution", refuted: true}
-    - {name: neg_ctrl_too_few, broken_model: "Use row 09 alone for every tree through cost ten", refuted: true}
-    - {name: neg_ctrl_idempotent_par, broken_model: "Treat parallel duplication of A as idempotent", refuted: true}
-    - {name: neg_ctrl_round_to_zero, broken_model: "Round a negative half toward zero in a primitive", refuted: true}
-    - {name: neg_ctrl_two_steps, broken_model: "Accept the reverse program from its cost and nine correct rows", refuted: true}
-    - {name: neg_ctrl_cost_is_not_identity, broken_model: "Use minimum cost alone to identify a function", refuted: true}
-    - {name: neg_ctrl_three_costs, broken_model: "Use (1,1) to distinguish programs through cost three", refuted: true}
-    - {name: neg_ctrl_missing_zeros, broken_model: "Spend only four zeros to support distinct thresholds two and three", refuted: true}
-  omc_target_audit:
-    witness: CLEAN
-    publisher: CLEAN
-  capsule_sha256: 3582fe39131df1b723e7eea4d081c4d57f1a0e0496d82a5884159551704e5902
-  omh08_x0: "0xa2a70b23b7b79453"
-  root_digest: "0x43ca4e2e91992d75"
-```
-
-## Paper #601, When one program suffices for a reflected proof
-
-[Published record](https://zenodo.org/records/25172647) · [Public file checks](replication/omega_immortal_wave1_kernel_omia/publication/README.md) · [Inspector receipt](receipts/omega_inspector_omega_immortal_wave1_kernel_omia_checks.md) · [Proof and replay](replication/omega_immortal_wave1_kernel_omia/REPRODUCE.md)
-
-In the original calculus the evaluator is a free field. A single active record for an index suffices. With a fixed evaluator, a finite list of eligible programs covers every reflected conclusion of a derivation. Directedness reduces the list to one program. The two-program induction example refutes that reduction without the hypothesis. These results concern the specified syntax and derivation rules.
-
-The archive contains 58 public theorems, including eight controls, and one private lemma in the main Lean unit. The independent integer check covers eight consequences. Its Evidentia proof has no axioms. The imported Lean proof uses the three standard axioms listed below. Requiring an empty axiom mask rejected the import with exit 73. A one-bit capsule change failed with exit 61 on the three physical hosts and under x86-64 QEMU.
-
-```yaml
-audit_metadata:
-  paper_stem: omega_immortal_wave1_kernel_omia
-  audit_floor: "2026-11-28"
-  checked_on: "2026-12-14"
-  status: VERIFIED
-  hardware_scope: CPU_ONLY
-  lean_file: proofs/ReflectionSupport.lean
-  lean_verified: true
-  lean_public_theorems: 58
-  sorry_count: 0
-  native_decide_count: 0
-  axioms: [propext, Classical.choice, Quot.sound]
-  broken_model_controls:
-    - {name: neg_ctrl_unreachable_label, broken_model: "Use any verified record even if its label has no preimage", refuted: true}
-    - {name: neg_ctrl_unverified, broken_model: "Use a record whose verification bit is false", refuted: true}
-    - {name: neg_ctrl_kind, broken_model: "Accept a refusal as a certificate", refuted: true}
-    - {name: neg_ctrl_nonconstant, broken_model: "Restrict a free evaluator at an active index to the predicate x = 0", refuted: true}
-    - {name: neg_ctrl_fixed_interpretation, broken_model: "An active index suffices under a fixed evaluator", refuted: true}
-    - {name: neg_ctrl_drop_direction, broken_model: "Combine two split witnesses without directedness", refuted: true}
-    - {name: neg_ctrl_infinite_extension, broken_model: "Pass every numeral and then infer the variable instance", refuted: true}
-    - {name: neg_ctrl_open_sum, broken_model: "Adding an unrestricted variable preserves a finite bound", refuted: true}
-  omc_target_audit:
-    witness: CLEAN
-    publisher: CLEAN
-  capsule_sha256: ebda5b2e38fe9aeda571982dfb7563b881746546574196ec6670505fe169e4fd
-  omh08_x0: "0x9f6fa14a51f7c1d8"
-  root_digest: "0xc8f86ad5dc7a06c5"
-  doi: "10.5281/zenodo.25172647"
-  omp_sha256: "ebda5b2e38fe9aeda571982dfb7563b881746546574196ec6670505fe169e4fd"
-  archive_sha256: "9a2e3158e10e75e59d0d7a4938a87535aab8cc24291c5f73b918520d89771ef3"
-  lean433_import_root: "239a9ca405fcba13c5469456762278a7678a4b5cd7b4d146cb0be4140b8504e6"
-```
-
 - **Paper #31 — *A 45 KiB Zero-ROOT, Zero-CUDA Live CERN Open Data Discovery Engine on 48-SM Blackwell GB10* (`paper/cern_open_discovery.pdf`, `90 KiB`, `0` Overfull `\hbox`):**
   - **Live 5-Stage Discovery Pipeline (`WINDOW_ID=20261130T053506Z-482f0e`, `MICROKERNEL_SASS_PASS`, `payload_bytes=770048`, `sm=48`, `ctas=48`, `bx=160`, `nth=7680`, `NVIDIA_MODS=0`, `DMESG_BASE=1508 -> DMESG_AFTER=1508`, `XID_DELTA=0`, `fault=0x00000000`, `0` GPU↔CPU mismatches):**
     - Stage 1 (`src/omsci_cern_root_reader.om`, `45 KiB`): Native pure-`OM-2` `.root` (`TFile`/`TBasket` + RFC 1951 DEFLATE) & CSV ingestion of `1,609,254` real live CERN events across ATLAS 13 TeV (`4lep`, `GamGam`, `2lep`) + CMS Run 1 (`μ+μ−`, `e+e−`, `W→μν`, `W→eν`) in `1,883 ms` (`854.6k` events/s, zero ROOT C++, zero Python).
@@ -1686,4 +1602,134 @@ audit_metadata:
   omp_sha256: "e13ca90e019f5bb12e66b6332448f8da097c469d063ae5368163e57ba9409862"
   archive_sha256: "9bd7cf3274807064f8c0ec380d59eca2a24dd9ce3e7cf3057b11d712f6d3e7aa"
   evidentia_root: "94ebe91f5cf2fe8dda8803ebc12a347422abfca5d24409607c58dd562a4bda85"
+```
+
+## Paper #601, When one program suffices for a reflected proof
+
+[Published record](https://zenodo.org/records/25172647) · [Public file checks](replication/omega_immortal_wave1_kernel_omia/publication/README.md) · [Inspector receipt](receipts/omega_inspector_omega_immortal_wave1_kernel_omia_checks.md) · [Proof and replay](replication/omega_immortal_wave1_kernel_omia/REPRODUCE.md)
+
+In the original calculus the evaluator is a free field. A single active record for an index suffices. With a fixed evaluator, a finite list of eligible programs covers every reflected conclusion of a derivation. Directedness reduces the list to one program. The two-program induction example refutes that reduction without the hypothesis. These results concern the specified syntax and derivation rules.
+
+The archive contains 58 public theorems, including eight controls, and one private lemma in the main Lean unit. The independent integer check covers eight consequences. Its Evidentia proof has no axioms. The imported Lean proof uses the three standard axioms listed below. Requiring an empty axiom mask rejected the import with exit 73. A one-bit capsule change failed with exit 61 on the three physical hosts and under x86-64 QEMU.
+
+```yaml
+audit_metadata:
+  paper_stem: omega_immortal_wave1_kernel_omia
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/ReflectionSupport.lean
+  lean_verified: true
+  lean_public_theorems: 58
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_unreachable_label, broken_model: "Use any verified record even if its label has no preimage", refuted: true}
+    - {name: neg_ctrl_unverified, broken_model: "Use a record whose verification bit is false", refuted: true}
+    - {name: neg_ctrl_kind, broken_model: "Accept a refusal as a certificate", refuted: true}
+    - {name: neg_ctrl_nonconstant, broken_model: "Restrict a free evaluator at an active index to the predicate x = 0", refuted: true}
+    - {name: neg_ctrl_fixed_interpretation, broken_model: "An active index suffices under a fixed evaluator", refuted: true}
+    - {name: neg_ctrl_drop_direction, broken_model: "Combine two split witnesses without directedness", refuted: true}
+    - {name: neg_ctrl_infinite_extension, broken_model: "Pass every numeral and then infer the variable instance", refuted: true}
+    - {name: neg_ctrl_open_sum, broken_model: "Adding an unrestricted variable preserves a finite bound", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: ebda5b2e38fe9aeda571982dfb7563b881746546574196ec6670505fe169e4fd
+  omh08_x0: "0x9f6fa14a51f7c1d8"
+  root_digest: "0xc8f86ad5dc7a06c5"
+  doi: "10.5281/zenodo.25172647"
+  omp_sha256: "ebda5b2e38fe9aeda571982dfb7563b881746546574196ec6670505fe169e4fd"
+  archive_sha256: "9a2e3158e10e75e59d0d7a4938a87535aab8cc24291c5f73b918520d89771ef3"
+  lean433_import_root: "239a9ca405fcba13c5469456762278a7678a4b5cd7b4d146cb0be4140b8504e6"
+```
+
+## Paper #602, One test for an Artisan composition and two for minimum cost
+
+[Published record](https://zenodo.org/records/25174025) · [Public file checks](replication/artisan_symbolic_probes/publication/README.md) · [Inspector](receipts/omega_inspector_artisan_symbolic_probes_checks.md) · [Replay](replication/artisan_symbolic_probes/REPRODUCE.md) · [Formal proof](proofs/ArtisanProbes.lean)
+
+The symbolic winner is identified by an input exactly when the first coordinate is at least two and the second exceeds half the first rounded up. For arbitrary programs in this grammar, two axis observations determine minimum cost. A single observation can fail even at cost three.
+
+The executable matched all 16,641 original outputs on the test square. The main proof includes 150 theorems with twelve controls. Both proof exports replay under Evidentia revision `7a69d1e8`. The stricter primitive check at `61ed15d6` accepts the Lean 4.33.1 export and rejects the 4.36.0 one. The separate integer certificate covers twelve implications with no axioms.
+
+```yaml
+audit_metadata:
+  paper_stem: artisan_symbolic_probes
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/ArtisanProbes.lean
+  lean_verified: true
+  lean_public_theorems: 150
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_small_x, broken_model: "The point (1,2) identifies the winner", refuted: true}
+    - {name: neg_ctrl_rounding, broken_model: "The point (1,3) identifies the winner", refuted: true}
+    - {name: neg_ctrl_shadow, broken_model: "The point (3,2) activates the second primitive after the first", refuted: true}
+    - {name: neg_ctrl_order, broken_model: "Reverse the ordered pair", refuted: true}
+    - {name: neg_ctrl_parallel, broken_model: "Add residuals in place of ordered execution", refuted: true}
+    - {name: neg_ctrl_too_few, broken_model: "Use row 09 alone for every tree through cost ten", refuted: true}
+    - {name: neg_ctrl_idempotent_par, broken_model: "Treat parallel duplication of A as idempotent", refuted: true}
+    - {name: neg_ctrl_round_to_zero, broken_model: "Round a negative half toward zero in a primitive", refuted: true}
+    - {name: neg_ctrl_two_steps, broken_model: "Accept the reverse program from its cost and nine correct rows", refuted: true}
+    - {name: neg_ctrl_cost_is_not_identity, broken_model: "Use minimum cost alone to identify a function", refuted: true}
+    - {name: neg_ctrl_three_costs, broken_model: "Use (1,1) to distinguish programs through cost three", refuted: true}
+    - {name: neg_ctrl_missing_zeros, broken_model: "Spend only four zeros to support distinct thresholds two and three", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: 3582fe39131df1b723e7eea4d081c4d57f1a0e0496d82a5884159551704e5902
+  omh08_x0: "0xa2a70b23b7b79453"
+  root_digest: "0x43ca4e2e91992d75"
+```
+
+## Paper #603, How many interval counts certify a sorted output?
+
+[Published record](https://zenodo.org/records/25174894) · [Public file checks](replication/sorting_interval_counts/publication/README.md) · [Inspector](receipts/omega_inspector_sorting_interval_counts_checks.md) · [Replay](replication/sorting_interval_counts/REPRODUCE.md) · [Formal proof](proofs/IntervalCounts.lean)
+
+For a fixed sorted prefix with a known total, I prove an exact interval count budget and construct a second histogram when a plan fails. I allow repeated checks and loss of individual answers. The proof treats order and the unchanged tail separately. The added length-four example exposes an omission in the public panel.
+
+The native planner checked 5,100 plans and compared the cut minimum to direct enumeration on 363 small inputs. Fourteen generated programs, twenty plans and all ten malformed inputs replayed on Mac, Spark and Pi 5. The x86 run was emulated under QEMU. It checked the fourteen programs, the twenty plans, the capsule and the three document outputs. The 117 Lean theorems include twelve controls. The native linear certificate checks fourteen implications without axioms. The Lean imports carry their declared dependencies. The guide records the version restriction on the newer kernel.
+
+```yaml
+audit_metadata:
+  paper_stem: sorting_interval_counts
+  audit_floor: "2026-11-28"
+  checked_on: "2026-12-14"
+  status: VERIFIED
+  hardware_scope: CPU_ONLY
+  lean_file: proofs/IntervalCounts.lean
+  lean_verified: true
+  lean_public_theorems: 117
+  sorry_count: 0
+  native_decide_count: 0
+  axioms: [propext, Classical.choice, Quot.sound]
+  broken_model_controls:
+    - {name: neg_ctrl_four, broken_model: "Skip every active prefix of length four", refuted: true}
+    - {name: neg_ctrl_order, broken_model: "Accept a permutation without testing order", refuted: true}
+    - {name: neg_ctrl_count, broken_model: "Use order alone to certify multiplicities", refuted: true}
+    - {name: neg_ctrl_length, broken_model: "Drop the common length hypothesis", refuted: true}
+    - {name: neg_ctrl_suffix, broken_model: "Ignore changes to the suffix", refuted: true}
+    - {name: neg_ctrl_reverse_arc, broken_model: "Treat a one-way empty-bin arc as a two-way equality", refuted: true}
+    - {name: neg_ctrl_redundant, broken_model: "Expect three observations of 0 to protect the single observation of 2", refuted: true}
+    - {name: neg_ctrl_erased, broken_model: "Drop one singleton from the two occupied bins in a three-bin alphabet", refuted: true}
+    - {name: neg_ctrl_touch, broken_model: "Assume that covering every value suffices to identify the prefix", refuted: true}
+    - {name: neg_ctrl_late_bin, broken_model: "Replace a late singleton with further tests of an earlier one", refuted: true}
+    - {name: neg_ctrl_distinct, broken_model: "Deduplicate a multiset of queries before counting answer discrepancies", refuted: true}
+    - {name: neg_ctrl_size_only, broken_model: "Predict the price of an erasure from the number of occupied bins alone", refuted: true}
+  omc_target_audit:
+    witness: CLEAN
+    publisher: CLEAN
+  capsule_sha256: 1236203c32bb8e2602ea7a4c2e540d28a5dde2deb830288614d196f0cdb00b6b
+  omh08_x0: "0xd00e795512a5fa75"
+  root_digest: "0x80be6fe8c9dd343f"
+  doi: "10.5281/zenodo.25174894"
+  omp_sha256: "1236203c32bb8e2602ea7a4c2e540d28a5dde2deb830288614d196f0cdb00b6b"
+  archive_sha256: "0da8248bff22581854ef4ab26d61b4e59a808556b2c503d7479648e08db4df14"
+  lean433_import_root: "8bc32b819842e3ceb86a52d2e7ed229d2b98ab8a77879ae1243150925e58b4e3"
 ```

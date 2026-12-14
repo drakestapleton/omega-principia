@@ -120,6 +120,7 @@ cmd_suite() {
         om4d02_obstructions:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --om4d02) ;;
         omega_strand_congruence:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --strand) ;;
         omega_immortal_wave1_kernel_omia:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --reflection) ;;
+        sorting_interval_counts:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --sort-intervals) ;;
         artisan_symbolic_probes:verify_node.sh) (cd "$ROOT" && sh "$gate_script" --artisan-probes) ;;
         *) (cd "$ROOT" && sh "$gate_script") ;;
       esac

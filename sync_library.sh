@@ -657,7 +657,23 @@ $ROOT/paper/ym_link_obstruction.omp
 $ROOT/paper/ym_transfer_windows.omp
 $ROOT/paper/ym_loop_shadows.omp
 $ROOT/paper/qwen4_router_replay.omp
-$ROOT/paper/channel_retention.omp"
+$ROOT/paper/channel_retention.omp
+$ROOT/paper/labs_n324_world_record.omp
+$ROOT/paper/gb10_live_48sm_fp64_on_bf16_hmma_ss2_fmm_lean4.omp
+$ROOT/paper/labs_3_world_records_n368_n381_n382.omp
+$ROOT/paper/bazinga_confluent_proof_lattice.omp
+$ROOT/paper/omega_halo_immortal_waist_m7.omp
+$ROOT/paper/omega_four_gen_om3_om4_m0_m9.omp
+$ROOT/paper/drakonian_om4_goldilocks_holographic.omp
+$ROOT/paper/artisan_a1_idempotent_weaving.omp
+$ROOT/paper/artisan_a3_neural_weaving.omp
+$ROOT/paper/artisan_a4_composition_landscapes.omp
+$ROOT/paper/artisan_a5_forge_darn.omp
+$ROOT/paper/artisan_a9_dual_blind_discovery.omp
+$ROOT/paper/arithmetic_doctrine_v1_3_m0.omp
+$ROOT/paper/omega_loom_post_trunk_composition.omp
+$ROOT/paper/omau01_lossless_audio_s52.omp
+$ROOT/paper/wf4_exact_4b_double_quaternion_artisan_husk.omp"
 
 ensure_library_gen
 
@@ -682,7 +698,7 @@ if [ "${1:-}" = "--test-capsules" ]; then
   echo "  library_pos_ctrl PASS capsules=$CAP_COUNT bytes=$bytes"
   # Index 424 was the first entry after the old full verification loop.
   # Flip the low bit of the stage 2 index, leaving both header digests intact.
-  for slot in 114 424 481 482 518 519 526 558 559 579 580 581 582 589 590 591 592 593 594 595 596 597 598 599 600 601 602 603 604 605 606 607 608 609 610 611 612 613; do
+  for slot in 114 424 481 482 518 519 526 558 559 579 580 581 582 589 590 591 592 593 594 595 596 597 598 599 600 601 602 603 604 605 606 607 608 609 610 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629; do
     cp "$check_dir/valid" "$check_dir/bad"
     printf '\003' | dd of="$check_dir/bad" bs=1 seek=$((slot * 672 + 160)) count=1 conv=notrunc 2>/dev/null
     rc=0
@@ -726,7 +742,7 @@ assert len(cards) == total_papers, f"CHAMBER CARD MISMATCH: {len(cards)} vs {tot
 
 html_nums = []
 for i, c in enumerate(cards):
-    m = re.search(r'<span class="owl-num">PAPER (\d+)</span>', c)
+    m = re.search(r'<span class="owl-num">PAPER (\d+)[AB]?</span>', c)
     assert m, f"Card {i} missing PAPER NNN owl-num span!"
     html_nums.append(int(m.group(1)))
 

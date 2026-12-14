@@ -1512,11 +1512,11 @@ The nine Lean indices report `sorry_count=0`, `native_decide_count=0` and `axiom
 
 ## Conductor zero baseline, 13 December 2026
 
-**Paper #598** · [Zenodo 10.5281/zenodo.25143022](https://zenodo.org/records/25143022). Discovery `DISC-20261213-007` was already public. All seven files in the Zenodo checksum manifest matched the archived bytes. The pinned Spark rebuild reproduced the capsule and publication projections, and rejected the corrupted input. The capsule SHA-256 is `8c05bcec815f0800e8a5b4d61436359af60e1ca43ad823aac554cc930a0f008a`. The [verification receipt](receipts/omega_inspector_omega_conductor_zero_baseline_rank1_checks.md) covers 21 Lean declarations, including nine counterexamples. The [source evidence](replication/omega_conductor_zero_baseline_rank1/substrate_stepCD_results.md) comes from Omega Conductor revision `150ca650d7a344d8b40e41ee427c6ba2179d865e`.
+**Paper #598** · [Zenodo 10.5281/zenodo.25190356](https://zenodo.org/records/25190356). Discovery `DISC-20261213-007` was already public. All seven files in the Zenodo checksum manifest matched the archived bytes. The pinned Spark rebuild reproduced the capsule and publication projections, and rejected the corrupted input. The capsule SHA-256 is `8c05bcec815f0800e8a5b4d61436359af60e1ca43ad823aac554cc930a0f008a`. The [verification receipt](receipts/omega_inspector_omega_conductor_zero_baseline_rank1_checks.md) covers 21 Lean declarations, including nine counterexamples. The [source evidence](replication/omega_conductor_zero_baseline_rank1/substrate_stepCD_results.md) comes from Omega Conductor revision `150ca650d7a344d8b40e41ee427c6ba2179d865e`.
 
 ## OM4D02 verification and release, 2026-12-13
 
-**Paper #599** · [Zenodo 10.5281/zenodo.25169460](https://zenodo.org/records/25169460) · [Record receipt](paper/om4d02_obstructions.publication.json) · [Download checks](replication/om4d02_obstructions/publication/verification.log)
+**Paper #599** · [Zenodo 10.5281/zenodo.25190368](https://zenodo.org/records/25190368) · [Record receipt](paper/om4d02_obstructions.publication.json) · [Download checks](replication/om4d02_obstructions/publication/verification.log)
 
 For discovery `DISC-20261212-011`, the [new model](proofs/Om4d02Obstructions.lean) has 23 audited public theorems, including four controls. The [OM4D01 companion](proofs/Om4d01Mind4dLaw.lean) has 86, including seven controls. The combined entry counts public theorems per paper and includes the controls. The native kernel verified nine linear steps with no axioms. The proof scope and experimental limits appear in the [receipt](receipts/omega_inspector_om4d02_obstructions_checks.md).
 
@@ -1531,7 +1531,7 @@ audit_metadata:
   checked_on: "2026-12-13"
   status: VERIFIED
   hardware_scope: CPU_ONLY
-  doi: "10.5281/zenodo.25169460"
+  doi: "10.5281/zenodo.25190368"
   lean_verified: true
   lean_version: 4.36.0
   sorry_count: 0
@@ -2028,3 +2028,10 @@ audit_metadata:
   archive_sha256: "5ae801d7e9eef7bd26fd7c4682cc963d39fed01b04b90189c47222902d35d6f8"
   lean433_import_root: "0ac501802461d17ffd617cd48a27eee091177d72e5214ad442391445861fa50e"
 ```
+
+## Library Repair & Milestone 3 Indexing Update (Papers #611-#626, Total 630)
+
+- **Paper #598 (`omega_conductor_zero_baseline_rank1`, `v2.0.0`):** Republished as full 2-column Antigravity preprint (`10.5281/zenodo.25190356`, Concept `25143021`).
+- **Paper #599 (`om4d02_obstructions`, `v1.0.1`):** Republished with compliant layout (`10.5281/zenodo.25190368`, Concept `25169459`).
+- **Papers #611-#613:** Indexed previously unindexed Zenodo publications `10.5281/zenodo.25075113` (`labs_n324_world_record`), `10.5281/zenodo.24957917` (`gb10_live_48sm_fp64_on_bf16_hmma_ss2_fmm_lean4`), and `10.5281/zenodo.24956613` (`labs_3_world_records_n368_n381_n382`).
+- **Papers #614-#626:** Published and indexed all 13 verified Discovery Board papers (`10.5281/zenodo.25190797`, `25190810`, `25190815`, `25190821`, `25190883`, `25190907`, `25190924`, `25190941`, `25191024`, `25191245`, `25191260`, `25191270`, `25191281`).

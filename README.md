@@ -12,7 +12,7 @@
 
 ## 1. Published research portfolio
 
-> Browse [614 sealed papers](docs/index.html) through paper [#610 on paired channel erasure and individual retention](#paired-channel-erasure-and-individual-retention) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
+> Browse [630 sealed papers](docs/index.html) through paper [#610 on paired channel erasure and individual retention](#paired-channel-erasure-and-individual-retention) in the [Library of Liberty](https://interplane.io/library/). Search by title, topic, number or DOI. The [machine-readable catalog](docs/library.json) gives each manuscript a distinct ID, DOI and `omh08_x0`. The [Zenodo feed](https://interplane.io/papers/) provides a second way to find a record. Cryptographic preprints strictly clear the 2026-11-28 floors: `OMFHE01` (`ring_degree=4096`, `log2_q=108`, `depth=2`, HES v1.1 128-bit) and `OMZK01` (`field_bits=64`, `extension_degree=2` to `8`, `conjectured_soundness_bits=128..204`, `proven_johnson_bits=102..104`).
 
 | # | Manuscript | Headline Verified Result | Live Zenodo DOI | Live alphaXiv |
 |---|---|---|---|---|
@@ -732,13 +732,13 @@ The nine Lean indices report `sorry_count=0`, `native_decide_count=0` and `axiom
 
 ## Conductor zero baseline
 
-**#598** · [Paper](paper/omega_conductor_zero_baseline_rank1.pdf) · [Zenodo 10.5281/zenodo.25143022](https://zenodo.org/records/25143022) · [Proof](proofs/OmegaConductorZeroBaselineRank1Law.lean) · [Replay](receipts/omega_inspector_omega_conductor_zero_baseline_rank1_checks.md)
+**#598** · [Paper](paper/omega_conductor_zero_baseline_rank1.pdf) · [Zenodo 10.5281/zenodo.25190356](https://zenodo.org/records/25190356) · [Proof](proofs/OmegaConductorZeroBaselineRank1Law.lean) · [Replay](receipts/omega_inspector_omega_conductor_zero_baseline_rank1_checks.md)
 
 A zero update preserves the baseline under the model's hypotheses. Signed zero, non-finite values and nonzero side paths illustrate why the hypotheses matter. The companion [experiment](replication/omega_conductor_zero_baseline_rank1/substrate_stepCD_results.md) records a separate observation.
 
 ## Shortest nonzero walks and single-edge omissions in OM4D02
 
-**#599** · [Article](paper/om4d02_obstructions.pdf) · [Zenodo 10.5281/zenodo.25169460](https://zenodo.org/records/25169460) · [Proof](proofs/Om4d02Obstructions.lean) · [How to reproduce it](replication/om4d02_obstructions/REPRODUCE.md) · [Inspector receipt](receipts/omega_inspector_om4d02_obstructions_checks.md)
+**#599** · [Article](paper/om4d02_obstructions.pdf) · [Zenodo 10.5281/zenodo.25190368](https://zenodo.org/records/25190368) · [Proof](proofs/Om4d02Obstructions.lean) · [How to reproduce it](replication/om4d02_obstructions/REPRODUCE.md) · [Inspector receipt](receipts/omega_inspector_om4d02_obstructions_checks.md)
 
 A ten-vertex graph passes every shorter walk test and still has no simultaneous labeling modulo four. An integer height certificate proves that the first obstruction needs ten steps. A cut test identifies the three records whose individual omission restores consistency. An independent enumeration confirms the answer across all 262,144 normalized labelings. The graph is synthetic. The [reader](docs/OM4D02.md) can check another graph locally without publishing it.
 

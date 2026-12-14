@@ -14,7 +14,7 @@ Set `ZINGA`, `STORE` and `KERNEL` on the make command line to override PATH. The
 
 * `verify-capsule` checks the downloaded OMSC01 at `0xf653d8a80c2712a5`. [inputs.sha256](inputs.sha256) fixes the exact file, native source, proof, manifest, theorem inventory and mutations.
 * `derive-evp-manifest` checks the source module. `evidentia_store author` must rebuild the entire [slab](../../../proofs/Om4d02Native/Om4d02Ring.omev2) byte for byte. Encoding alone leaves a slab unchecked. Compare the [goal digests](../../../proofs/Om4d02Native/goals.txt) and replay it with both the kernel and Zinga at root `5e5f8907a330a5b56a2769682feff5fe74143b5e6b6d484068762992e58132b1`.
-* The controls change the capsule, its expected fold, the proof bytes, the expected proof root and the source manifest. Three further [edits](mutations/) claim a minimum of eleven, permit row three and invert the joint sign. Each edited proof is re-encoded. Both verifiers reject each false statement with code 76 **at the root of that edited proof**.
+* The kernel and Zinga must both reject a wrong root (74) and [an imported proof with standard axioms](../lean-export/PrefixCRC.omev2.gz) under the native policy (73). The other controls change the capsule, its expected fold, the proof bytes, the expected proof root and the source manifest. Three further [edits](mutations/) claim a minimum of eleven, permit row three and invert the joint sign. Each edited proof is re-encoded. Both verifiers reject each false statement with code 76 **at the root of that edited proof**.
 
 ## What is proved
 

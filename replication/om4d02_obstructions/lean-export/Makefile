@@ -17,7 +17,10 @@ replay:
 	  test "$${#sha}" = 64; printf '%s  %s\n' "$$sha" "$$d/$$n.omev2" | $(SHA256) -c -; \
 	  root=$$(sed -n 's/^OMEV02_INGEST_OK .*slab_merkle_root=\([0-9a-f]*\) .*/\1/p' "$$log"); \
 	  test "$${#root}" = 64; \
-	  env -i PATH=/usr/bin:/bin "$(KERNEL)" --verify-v2 "$$d/$$n.omev2" --require-root "$$root"; \
+	  env -i PATH=/usr/bin:/bin "$(KERNEL)" --verify-v2 "$$d/$$n.omev2" > "$$d/receipt" || { cat "$$d/receipt"; exit 1; }; \
+	  cat "$$d/receipt"; \
+	  actual=$$(sed -n 's/^OMEV02_KERNEL_V2_PASS .*slab_merkle_root=\([0-9a-f]*\) .*/\1/p' "$$d/receipt"); \
+	  test "$$actual" = "$$root" || { echo "Root mismatch in $$n" >&2; exit 1; }; \
 	done
 	@echo OM4D02_EXPORTED_REPLAY_PASS
 

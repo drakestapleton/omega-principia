@@ -40,6 +40,11 @@ reject:
 	printf '\000' | dd of="$$d/bad.omev2" bs=1 seek=0 conv=notrunc 2>/dev/null; \
 	rc=0; $(Z) verify-proofs "$(KERNEL)" "$$d/bad.omev2" $(ROOT) || rc=$$?; test "$$rc" = 74; \
 	rc=0; $(Z) verify-proofs "$(KERNEL)" "$(BASE).omev2" 0e5f8907a330a5b56a2769682feff5fe74143b5e6b6d484068762992e58132b1 || rc=$$?; test "$$rc" = 74; \
+	rc=0; $(K) --verify-v2 "$(BASE).omev2" --no-axioms --require-root 0e5f8907a330a5b56a2769682feff5fe74143b5e6b6d484068762992e58132b1 || rc=$$?; test "$$rc" = 74; \
+	gzip -dc "$(FIXTURE)/../lean-export/PrefixCRC.omev2.gz" > "$$d/standard.omev2"; \
+	rc=0; $(K) --verify-v2 "$$d/standard.omev2" --no-axioms --require-root f1dbe633a4effda48e2bc85e3f91c93ce04589e0b6c7975e96d8fc9073a7da9b || rc=$$?; test "$$rc" = 73; \
+	rc=0; $(Z) verify-proofs "$(KERNEL)" "$$d/standard.omev2" f1dbe633a4effda48e2bc85e3f91c93ce04589e0b6c7975e96d8fc9073a7da9b || rc=$$?; test "$$rc" = 73; \
+	echo OM4D02_POLICY_CONTROLS_PASS; \
 	cp "$(PROOF)/evid.manifest" "$$d/changed.manifest"; \
 	printf 'x' >> "$$d/changed.manifest"; \
 	rc=0; $(Z) derive-evp-manifest omega-principia "$(PROOF)" --check "$$d/changed.manifest" || rc=$$?; test "$$rc" = 68; \

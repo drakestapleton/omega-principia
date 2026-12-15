@@ -383,6 +383,7 @@ native: native-base
 	$(MAKE) -C resolution replay
 	$(MAKE) -C resolution/steps replay
 	$(MAKE) -C resolution/steps/bands replay
+	$(MAKE) -C plaquettes replay
 
 native-base:
 ifeq ($(shell uname -s),Darwin)

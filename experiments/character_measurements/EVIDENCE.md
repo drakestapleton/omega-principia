@@ -6,6 +6,8 @@
 
 The active workflow uses Omega for calculations and for proof checking. See [the native build](om34/README.md#replay) for the one-command replay.
 
+The [seven-square comparison](plaquettes/EVIDENCE.md) separates 14 new arithmetic and sign theorems from 48 constructed transitions. The hosts checked the entire transfer matrices and recovered all 24 labeled graphs from the single and pair observations. A swap preserved every power sum while changing two labeled triples. The example has a finite state space and supplies no continuum conclusion.
+
 The [two-band record](resolution/steps/bands/EVIDENCE.md) separates predictions at familiar positions from a test on new integers and a later study of endpoint effects. It includes two native Evidentia objects with 44 locally added theorems, six OM-4 capsules, the failed original endpoint and every scored estimate. [Compare the complete results](resolution/steps/bands/README.md).
 
 | Check | Files | Observed result |

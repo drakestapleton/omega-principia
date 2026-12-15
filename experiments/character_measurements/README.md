@@ -13,6 +13,10 @@ Any calculation using only the first two answers must give the same result for A
 
 [Start with the physics and the primes](LESSON.md) · [Input formats and mathematics](METHOD.md) · [Evidence and limits](EVIDENCE.md)
 
+## Could even an infinite list of totals miss the answer?
+
+In [Seven squares and a missing label](plaquettes/README.md), two rules for changing squares give exactly the same chance of returning to the starting pattern after any number of steps. The average sign for A, B and C together is 1/256 under one rule and 1/1,024 under the other. This time, asking for another total cannot help. The measurement must keep track of which squares it refers to.
+
 ## Can a heat curve tell us where to look?
 
 [Try the search](sm121/thermal/README.md). A wave that repeats when you multiply the frequency can almost cancel against a particular combination of two thermal spectra. Starting with heights 1 through 24, Omega followed the deepest two dips to 14.13472514175 and 21.02203963875. Both agree with an earlier calculation to nine decimal places. [OM-3 preserves both sides of each sum](om34/README.md). You can see how much disappeared when the two sides cancelled.

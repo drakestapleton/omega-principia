@@ -53,6 +53,7 @@ echo "[1/6] Compiling pure seeded OM-2 binaries (zero C, zero Python)..."
 compile_om "$ROOT/src/omsci_core.om"             "$ROOT/build/omsci_core"
 compile_om "$ROOT/src/omsci_publish.om"          "$ROOT/build/omsci_publish"
 compile_om "$ROOT/src/omsci_zenodo.om"           "$ROOT/build/omsci_zenodo"
+compile_om "$ROOT/src/omsci_paper_lint.om"       "$ROOT/build/omsci_paper_lint"
 compile_om "$ROOT/src/omsci_alphaxiv.om"         "$ROOT/build/omsci_alphaxiv"
 compile_om "$ROOT/src/omsci_vpvnp_audit.om"      "$ROOT/build/omsci_vpvnp_audit"
 compile_om "$ROOT/src/omsci_vpvnp_publish.om"    "$ROOT/build/omsci_vpvnp_publish"
@@ -2234,10 +2235,13 @@ rm -f "$ROOT/build/swapped_sub_int.tex"
 echo "  substrate_intelligence_empirical_neg_ctrl_swapped_capsule PASS rc=61 bytes_emitted=0"
 
 echo "[5/6] Testing Zenodo & alphaXiv gatekeepers (dry-run + unconfirmed LIVE0/PUBX0 refusal rc=67)..."
-# The archived inaugural text contains an exclusion list. It must be
-# refused by the current prose gate before any authorization can be issued.
+# The archived inaugural has no native pair. Check proof and prose refusals separately.
 legacy_rc=0
-"$ROOT/publish_zenodo.sh" --sandbox --dry-run > "$ROOT/build/inaugural-lint.log" 2>&1 || legacy_rc=$?
+"$ROOT/publish_zenodo.sh" --sandbox --dry-run > "$ROOT/build/inaugural-proof.log" 2>&1 || legacy_rc=$?
+[ "$legacy_rc" -eq 64 ] && grep -Fq 'axiom-free Evidentia replay' "$ROOT/build/inaugural-proof.log" || exit 1
+legacy_rc=0
+{ printf 0; cat "$ROOT/paper/paper.tex"; printf '\n'; cat "$ROOT/paper/.zenodo.json"; } |
+  "$ROOT/build/omsci_paper_lint" > "$ROOT/build/inaugural-lint.log" 2>&1 || legacy_rc=$?
 if [ "$legacy_rc" -ne 77 ] || ! grep -Fq 'PAPER_LINT: FAIL rc=77 stack_litany=' "$ROOT/build/inaugural-lint.log" ||
     grep -Fq 'AUTHORIZED=1' "$ROOT/build/inaugural-lint.log"; then
   echo "FAIL: expected the archived inaugural prose to fail the current lint (rc=$legacy_rc)" >&2
@@ -2247,12 +2251,12 @@ echo "  inaugural_prose_neg_ctrl PASS rc=77"
 # Exercise a valid preprint through the sandbox route. This tests the
 # publisher locally. Live uploads also include both archives and all logs.
 sh "$ROOT/publish_bundle.sh" --sandbox --dry-run --zenodo-only \
-  --attach "$ROOT/src/omsci_yang_series.om" ym_thermal_gram YangThermalGram.lean > "$ROOT/build/wilson-sandbox.log"
-grep -Fxq 'AUTHORIZED=1' "$ROOT/build/wilson-sandbox.log"
-grep -Fxq 'ENDPOINT=https://sandbox.zenodo.org/api/deposit/depositions' "$ROOT/build/wilson-sandbox.log"
-grep -Fxq 'ACTION=DRAFT_PRERESERVE_DOI' "$ROOT/build/wilson-sandbox.log"
-grep -q '^PUBLISH_BUNDLE_DRY_RUN: PASS stem=ym_thermal_gram .*sums_verified=1 .*sandbox=1 draft=1$' "$ROOT/build/wilson-sandbox.log"
-echo "  wilson_sandbox_dry_run PASS"
+  proof_carrying_physics_tile_compiler ProofCarryingPhysicsTileCompiler.evp > "$ROOT/build/tile-sandbox.log"
+grep -Fxq 'AUTHORIZED=1' "$ROOT/build/tile-sandbox.log"
+grep -Fxq 'ENDPOINT=https://sandbox.zenodo.org/api/deposit/depositions' "$ROOT/build/tile-sandbox.log"
+grep -Fxq 'ACTION=DRAFT_PRERESERVE_DOI' "$ROOT/build/tile-sandbox.log"
+grep -q '^PUBLISH_BUNDLE_DRY_RUN: PASS stem=proof_carrying_physics_tile_compiler .*sums_verified=1 .*sandbox=1 draft=1$' "$ROOT/build/tile-sandbox.log"
+echo "  tile_sandbox_dry_run PASS"
 set +e
 { printf 'LIVE0'; cat "$ROOT/paper/inaugural.omp"; } | "$ROOT/build/omsci_zenodo" >/dev/null
 LRC="$?"

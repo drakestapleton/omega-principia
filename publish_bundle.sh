@@ -7,7 +7,7 @@
 #     and recursive local .om includes/imports (including src/lib/omsci_prelude.om).
 #   - Fails closed if an OMSC01 paper has 0 .om files unless --allow-no-om is explicitly passed.
 #   - Generates & fail-closed verifies a 100% per-record SHA256SUMS.txt covering EVERY
-#     uploaded non-manifest file (.pdf, .tex, .omp, .lean, all .om, and --attach files),
+#     uploaded non-manifest file (.pdf, .tex, .omp, .evp, .omev2, all .om, and --attach files),
 #     forbidding repo-wide/pre-existing SHA256SUMS.txt, basename collisions, and 0-byte files.
 #   - Normalizes metadata via jq: canonical "Stapleton, M. Drake", ORCID 0009-0002-6890-7111,
 #     publication_type "preprint" (for articles), semantic version, and the canonical Interplane
@@ -22,7 +22,7 @@
 #                        [--new-concept] [--parent-id <id>] [--resume-first-draft <id>] [--allow-no-om] [--allow-stack-litany]
 #                        [--attach <file>]... [--pdf <p>] [--tex <t>] [--capsule <c>]
 #                        [--meta <m>] [--pub-record <r>]
-#                        <stem> <lean_file> [alphaxiv_slug]
+#                        <stem> <proof.evp> [alphaxiv_slug]
 #   sh publish_bundle.sh --helper-build-sums <out_sums> <file1> [file2 ...]
 #   sh publish_bundle.sh --helper-verify-sums <sums_file> <file1> [file2 ...]
 #   sh publish_bundle.sh --helper-normalize-meta <in_json> <out_json> [strip_prereserve]
@@ -517,97 +517,11 @@ render_reproduce_md_from_list() {
     return 73
   fi
 
-  lean_files="$(while IFS= read -r f; do [ -n "$f" ] && basename "$f"; done < "$list_file" | grep '\.lean$' | LC_ALL=C sort | paste -sd ' ' - || true)"
+  proof_file="$(basename "${8:?missing verified proof source}")"
   omp_files="$(while IFS= read -r f; do [ -n "$f" ] && basename "$f"; done < "$list_file" | grep '\.omp$' | LC_ALL=C sort | paste -sd ' ' - || true)"
   om_files="$(while IFS= read -r f; do [ -n "$f" ] && basename "$f"; done < "$list_file" | grep '\.om$' | LC_ALL=C sort | paste -sd ' ' - || true)"
-  [ -n "$lean_files" ] || lean_files="none"
   [ -n "$omp_files" ] || omp_files="none"
   [ -n "$om_files" ] || om_files="none"
-
-  # Build dependency-ordered Lean commands (extracting any .tar.gz archives first and using -o .olean + LEAN_PATH=. when sibling imports exist)
-  lean_build_cmds="$(awk '
-    function bname(p,   n, a) { n = split(p, a, "/"); return a[n] }
-    {
-      if ($0 == "") next
-      b = bname($0)
-      if (b ~ /\.tar\.gz$/) {
-        tars[++nt] = b
-      } else if (b ~ /\.lean$/) {
-        m = b; sub(/\.lean$/, "", m)
-        mods[++nm] = m
-        mpath[m] = $0
-        mbase[m] = b
-        inset[m] = 1
-      }
-    }
-    END {
-      if (nm == 0) {
-        print "# No .lean files attached in this deposit"
-        exit 0
-      }
-      has_dep = 0
-      for (i = 1; i <= nm; i++) {
-        m = mods[i]; p = mpath[m]
-        while ((getline line < p) > 0) {
-          if (line ~ /^import[ \t]+[A-Za-z0-9_]+/) {
-            sub(/^import[ \t]+/, "", line)
-            sub(/[ \t\r\n].*$/, "", line)
-            if (inset[line] && line != m) {
-              if (!seen[m, line]) {
-                seen[m, line] = 1
-                indeg[m]++
-                dep_of[line] = dep_of[line] " " m
-                needed_olean[line] = 1
-                has_dep = 1
-              }
-            }
-          }
-        }
-        close(p)
-      }
-      for (i = 1; i <= nt; i++) {
-        printf "tar -xzf %s\n", tars[i]
-      }
-      if (!has_dep && nt == 0) {
-        for (i = 1; i <= nm; i++) {
-          printf "lean %s\n", mbase[mods[i]]
-        }
-        exit 0
-      }
-      # Deterministic Kahn topological sort
-      done_n = 0
-      while (done_n < nm) {
-        pick = ""
-        for (i = 1; i <= nm; i++) {
-          m = mods[i]
-          if (!emitted[m] && indeg[m] + 0 == 0) {
-            if (pick == "" || m < pick) pick = m
-          }
-        }
-        if (pick == "") {
-          for (i = 1; i <= nm; i++) {
-            m = mods[i]
-            if (!emitted[m]) { pick = m; break }
-          }
-        }
-        emitted[pick] = 1
-        order[++done_n] = pick
-        nch = split(dep_of[pick], ch, " ")
-        for (j = 1; j <= nch; j++) {
-          if (ch[j] != "") indeg[ch[j]]--
-        }
-      }
-      for (i = 1; i <= done_n; i++) {
-        m = order[i]
-        pfx = (has_dep || nt > 0) ? "LEAN_PATH=. " : ""
-        if (needed_olean[m]) {
-          printf "%slean -o %s.olean %s\n", pfx, m, mbase[m]
-        } else {
-          printf "%slean %s\n", pfx, mbase[m]
-        }
-      }
-    }
-  ' "$list_file")"
 
   primary_omp=""
   if [ -n "$primary_omp_hint" ]; then
@@ -624,8 +538,8 @@ render_reproduce_md_from_list() {
   R_REC_ID="$rec_label" \
   R_TITLE="$clean_title" \
   R_SOURCE_REV="$source_rev" \
-  R_LEAN_FILES="$lean_files" \
-  R_LEAN_BUILD_CMDS="$lean_build_cmds" \
+  R_EVP_FILE="$proof_file" \
+  R_CERT_FILE="${proof_file%.evp}.omev2" \
   R_OMP_FILES="$omp_files" \
   R_OM_FILES="$om_files" \
   R_PRIMARY_OMP="$primary_omp" \
@@ -643,8 +557,8 @@ render_reproduce_md_from_list() {
       line = rep(line, "{{RECORD_ID}}",       ENVIRON["R_REC_ID"])
       line = rep(line, "{{TITLE}}",           ENVIRON["R_TITLE"])
       line = rep(line, "{{SOURCE_REV}}",      ENVIRON["R_SOURCE_REV"])
-      line = rep(line, "{{LEAN_FILES}}",      ENVIRON["R_LEAN_FILES"])
-      line = rep(line, "{{LEAN_BUILD_CMDS}}", ENVIRON["R_LEAN_BUILD_CMDS"])
+      line = rep(line, "{{EVP_FILE}}",      ENVIRON["R_EVP_FILE"])
+      line = rep(line, "{{CERT_FILE}}", ENVIRON["R_CERT_FILE"])
       line = rep(line, "{{OMP_FILES}}",       ENVIRON["R_OMP_FILES"])
       line = rep(line, "{{OM_FILES}}",        ENVIRON["R_OM_FILES"])
       line = rep(line, "{{PRIMARY_OMP}}",     ENVIRON["R_PRIMARY_OMP"])
@@ -888,6 +802,33 @@ if [ -n "$HELPER_MODE" ]; then
 fi
 
 # Offline --self-test (comprehensive positive + negative controls; ZERO network access)
+# Freeze the pair we check so the manifest and upload use the same bytes.
+verify_evidentia_pair() {
+  proof_name="$(basename "$1")"
+  case "$proof_name" in
+    *[!a-zA-Z0-9._-]*|.*|-*) return 1 ;;
+    *.evp) ;;
+    *) return 1 ;;
+  esac
+  mkdir "$2/pair" || return 1
+  EVP_PATH="$2/pair/$proof_name"
+  CERT_PATH="${EVP_PATH%.evp}.omev2"
+  cp "$1" "$EVP_PATH" && cp "${1%.evp}.omev2" "$CERT_PATH" || return 1
+  grep -Eq '^[[:space:]]*theorem[[:space:]]+' "$EVP_PATH" || return 1
+  evidentia_store author "$EVP_PATH" "$2/rebuilt.omev2" > "$2/author.log" || return 1
+  cmp -s "$2/rebuilt.omev2" "$CERT_PATH" || return 1
+  evidentia_kernel_v2 --verify-v2 "$CERT_PATH" --no-axioms > "$2/replay.log" || return 1
+  grep -E '^OMEV02_KERNEL_V2_PASS .*slab_merkle_root=[0-9a-f]{64} .*declared_axioms=NONE$' "$2/replay.log"
+}
+
+# Offline interface used by the Harness paper gate.
+if [ "${1:-}" = "--verify-proof" ]; then
+  [ "$#" -eq 2 ] || exit 2
+  TMP_PUB="$(mktemp -d)"
+  verify_evidentia_pair "$2" "$TMP_PUB" || exit 64
+  exit 0
+fi
+
 if [ "$SELF_TEST" = "1" ]; then
   TMP_ST="$(mktemp -d)"
   mkdir -p "$TMP_ST/src/lib" "$TMP_ST/paper" "$TMP_ST/proofs"
@@ -901,7 +842,16 @@ if [ "$SELF_TEST" = "1" ]; then
 See \texttt{src/omsci\_demo\_\allowbreak witness.om} and bare \texttt{omsci\_helper.om}.
 Capsule is \texttt{paper/demo\_collider.omp} (must NOT be matched as .om!).
 EOF
-  printf 'theorem demo_ok : 1 + 1 = 2 := rfl\n' > "$TMP_ST/proofs/DemoLaw.lean"
+  printf 'theorem Claim.identity\n  (forall P Prop (forall h P P))\n  by intro P intro h exact h\n' > "$TMP_ST/proofs/DemoLaw.evp"
+  evidentia_store author "$TMP_ST/proofs/DemoLaw.evp" "$TMP_ST/proofs/DemoLaw.omev2" >/dev/null
+  verify_evidentia_pair "$TMP_ST/proofs/DemoLaw.evp" "$TMP_ST" >/dev/null
+  mkdir "$TMP_ST/bad"
+  cp "$TMP_ST/proofs/DemoLaw.evp" "$TMP_ST/bad/Wrong.evp"
+  printf 'corrupt' > "$TMP_ST/bad/Wrong.omev2"
+  if verify_evidentia_pair "$TMP_ST/bad/Wrong.evp" "$TMP_ST/bad" >/dev/null; then
+    echo "FAIL: corrupted certificate accepted" >&2
+    exit 1
+  fi
   printf 'om2\nnote @prelude omsci\n@include "src/local_inc.om"\nfn main to int\n  ret 0\nend\n' > "$TMP_ST/src/omsci_demo_witness.om"
   printf 'om2\nnote helper\n' > "$TMP_ST/src/omsci_helper.om"
   printf 'om2\nnote prelude\n' > "$TMP_ST/src/lib/omsci_prelude.om"
@@ -932,17 +882,18 @@ EOF
   disc_cnt="$(wc -l < "$DISC_LIST" | tr -d ' ')"
   [ "$disc_cnt" -eq 6 ] || { echo "FAIL: expected 6 discovered .om files, got $disc_cnt" >&2; exit 1; }
 
-  # Test 2: Positive control — build & verify 100% per-record SHA256SUMS.txt (4 core + 6 .om = 10 files)
+  # Test 2: Positive control — build & verify 100% per-record SHA256SUMS.txt (5 core + 6 .om = 11 files)
   FULL_LIST="$TMP_ST/full_list.txt"
   printf '%s\n%s\n%s\n%s\n' \
     "$TMP_ST/paper/demo_collider.pdf" \
     "$TMP_ST/paper/demo_collider.tex" \
     "$TMP_ST/paper/demo_collider.omp" \
-    "$TMP_ST/proofs/DemoLaw.lean" > "$FULL_LIST"
+    "$TMP_ST/proofs/DemoLaw.evp" > "$FULL_LIST"
+  printf '%s\n' "$TMP_ST/proofs/DemoLaw.omev2" >> "$FULL_LIST"
   cat "$DISC_LIST" >> "$FULL_LIST"
   build_and_verify_sums_from_list "$TMP_ST/SHA256SUMS.txt" "$FULL_LIST" 1
   lines="$(wc -l < "$TMP_ST/SHA256SUMS.txt" | tr -d ' ')"
-  [ "$lines" -eq 10 ] || { echo "FAIL: expected 10 lines in SHA256SUMS.txt, got $lines" >&2; exit 1; }
+  [ "$lines" -eq 11 ] || { echo "FAIL: expected 11 lines in SHA256SUMS.txt, got $lines" >&2; exit 1; }
 
   # A correct filename alone must not admit the wrong bytes.
   printf abc > "$TMP_ST/transport.txt"
@@ -1044,7 +995,7 @@ EOF
     --tex "$TMP_ST/paper/no_om_paper.tex" \
     --capsule "$TMP_ST/paper/no_om_paper.omp" \
     --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
-    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null 2>&1
+    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.evp" >/dev/null 2>&1
   no_om_rc=$?
   set -e
   [ "$no_om_rc" -eq 74 ] || { echo "FAIL: negative control F1 expected rc=74 for 0-.om OMSC01 paper, got $no_om_rc" >&2; exit 1; }
@@ -1053,7 +1004,7 @@ EOF
     --tex "$TMP_ST/paper/no_om_paper.tex" \
     --capsule "$TMP_ST/paper/no_om_paper.omp" \
     --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
-    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null
+    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.evp" >/dev/null
 
   # Test 9: Metadata normalization + idempotency (M. Drake, ORCID, preprint, version, canonical Interplane link, prereserve_doi)
   cat > "$TMP_ST/in.json" <<'EOF'
@@ -1097,7 +1048,7 @@ EOF
     --capsule "$TMP_ST/paper/no_om_paper.omp" \
     --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
     --pub-record "$TMP_ST/draft_pub.json" \
-    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null 2>&1
+    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.evp" >/dev/null 2>&1
   draft_rc=$?
   set -e
   [ "$draft_rc" -eq 70 ] || { echo "FAIL: negative control G expected rc=70 for status=draft pub record, got $draft_rc" >&2; exit 1; }
@@ -1127,9 +1078,10 @@ EOF
 
   # Test 11: Automatic REPRODUCE.md rendering with tricky title chars & SHA256SUMS inclusion
   if [ -f "$ROOT/scripts/REPRODUCE_TEMPLATE.md" ]; then
-    render_reproduce_md_from_list "$ROOT/scripts/REPRODUCE_TEMPLATE.md" "$TMP_ST/REPRODUCE.md" "demo_collider" 'Demo & $A/B$ \path | 100%' "abcdef012345" "$FULL_LIST" "$TMP_ST/paper/demo_collider.omp"
+    render_reproduce_md_from_list "$ROOT/scripts/REPRODUCE_TEMPLATE.md" "$TMP_ST/REPRODUCE.md" "demo_collider" 'Demo & $A/B$ \path | 100%' "abcdef012345" "$FULL_LIST" "$TMP_ST/paper/demo_collider.omp" "$TMP_ST/proofs/DemoLaw.evp"
     grep -Fq 'Demo & $A/B$ \path | 100%' "$TMP_ST/REPRODUCE.md" || { echo "FAIL: REPRODUCE.md literal title corrupted" >&2; exit 1; }
     grep -Fq 'demo_collider.omp' "$TMP_ST/REPRODUCE.md" || { echo "FAIL: REPRODUCE.md missing primary omp" >&2; exit 1; }
+    grep -Fq 'evidentia_kernel_v2 --verify-v2 "DemoLaw.omev2" --no-axioms' "$TMP_ST/REPRODUCE.md" || exit 1
     cp "$FULL_LIST" "$TMP_ST/full_with_repro.txt"
     printf '%s\n' "$TMP_ST/REPRODUCE.md" >> "$TMP_ST/full_with_repro.txt"
     build_and_verify_sums_from_list "$TMP_ST/SHA256SUMS_repro.txt" "$TMP_ST/full_with_repro.txt" 1
@@ -1160,7 +1112,7 @@ EOF
     --tex "$TMP_ST/paper/litany_paper.tex" \
     --capsule "$TMP_ST/paper/no_om_paper.omp" \
     --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
-    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null 2>&1
+    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.evp" >/dev/null 2>&1
   lit_pub_rc=$?
   set -e
   [ "$lit_pub_rc" -eq 77 ] || { echo "FAIL: negative control I3 expected rc=77 in publish_bundle dry-run for stack litany, got $lit_pub_rc" >&2; exit 1; }
@@ -1169,7 +1121,7 @@ EOF
     --tex "$TMP_ST/paper/litany_paper.tex" \
     --capsule "$TMP_ST/paper/no_om_paper.omp" \
     --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
-    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null
+    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.evp" >/dev/null
 
   # Negative controls J1..J5: AI-slop dashes (UTF-8 em/en dash, LaTeX ---, LaTeX --, spaced prose hyphen) MUST fail closed with rc=78
   for bad_dash in \
@@ -1191,21 +1143,21 @@ EOF
     --tex "$TMP_ST/paper/dash_paper.tex" \
     --capsule "$TMP_ST/paper/no_om_paper.omp" \
     --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
-    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.lean" >/dev/null 2>&1
+    no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.evp" >/dev/null 2>&1
   d_pub_rc=$?
   set -e
   [ "$d_pub_rc" -eq 78 ] || { echo "FAIL: negative control J6 expected rc=78 in publish_bundle dry-run for AI dash even with --allow-stack-litany, got $d_pub_rc" >&2; exit 1; }
 
-  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, 10/10+REPRODUCE.md per-record SHA256SUMS, 17/17 negative controls incl InvenioRDM latest_draft/latest + omsci_paper_lint stack-litany rc=77 & AI-dash rc=78, M.Drake+ORCID+preprint+Interplane, semver no-downgrade, draft fail-closed)"
+  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, native pair + corrupt control, 11/11+REPRODUCE.md per-record SHA256SUMS, 17/17 negative controls incl InvenioRDM latest_draft/latest + omsci_paper_lint stack-litany rc=77 & AI-dash rc=78, M.Drake+ORCID+preprint+Interplane, semver no-downgrade, draft fail-closed)"
   exit 0
 fi
 
 STEM="${1:-}"
-LEAN_FILE="${2:-}"
+EVP_FILE="${2:-}"
 SLUG="${3:-unused}"
 
-if [ -z "$STEM" ] || [ -z "$LEAN_FILE" ]; then
-  echo "Usage: $0 [--self-test] [--dry-run] [--zenodo-only | --alphaxiv-only] [--sandbox | --draft] [--new-concept] [--parent-id <id>] [--resume-first-draft <id>] [--allow-no-om] [--attach <f>]... <stem> <lean_file> [alphaxiv_slug]" >&2
+if [ -z "$STEM" ] || [ -z "$EVP_FILE" ]; then
+  echo "Usage: $0 [--self-test] [--dry-run] [--zenodo-only | --alphaxiv-only] [--sandbox | --draft] [--new-concept] [--parent-id <id>] [--resume-first-draft <id>] [--allow-no-om] [--attach <f>]... <stem> <proof.evp> [alphaxiv_slug]" >&2
   exit 2
 fi
 
@@ -1218,13 +1170,23 @@ PDF_FILE="${PDF_OVERRIDE:-$ROOT/paper/$STEM.pdf}"
 TEX_FILE="${TEX_OVERRIDE:-$ROOT/paper/$STEM.tex}"
 PUB_RECORD="${PUB_RECORD_OVERRIDE:-$ROOT/paper/$STEM.publication.json}"
 
-if [ -f "$LEAN_FILE" ]; then
-  LEAN_PATH="$LEAN_FILE"
+if [ -f "$EVP_FILE" ]; then
+  EVP_PATH="$EVP_FILE"
 else
-  LEAN_PATH="$ROOT/proofs/$LEAN_FILE"
+  EVP_PATH="$ROOT/proofs/$EVP_FILE"
 fi
 
-for f in "$CAPSULE" "$META_JSON" "$PDF_FILE" "$TEX_FILE" "$LEAN_PATH"; do
+if grep -Eiq '\.(lean|olean)$' "$EXTRA_ATTACH_FILE"; then
+  echo "FAIL: legacy proof attachments are disabled. Supply an Evidentia .evp pair" >&2
+  exit 64
+fi
+TMP_PUB="$(mktemp -d)"
+if ! verify_evidentia_pair "$EVP_PATH" "$TMP_PUB"; then
+  echo "FAIL: expected matching .evp and .omev2 with an axiom-free Evidentia replay" >&2
+  exit 64
+fi
+
+for f in "$CAPSULE" "$META_JSON" "$PDF_FILE" "$TEX_FILE"; do
   if [ ! -f "$f" ]; then
     echo "FAIL: missing required artifact: $f" >&2
     exit 1
@@ -1251,13 +1213,12 @@ if [ "$LINT_RC" -ne 0 ]; then
   exit "$LINT_RC"
 fi
 
-TMP_PUB="$(mktemp -d)"
 SUMS_FILE="$TMP_PUB/SHA256SUMS.txt"
 ATTACH_LIST="$TMP_PUB/attach_files.txt"
 OM_DISCOVERED="$TMP_PUB/om_discovered.txt"
 : > "$ATTACH_LIST"
 
-for f in "$PDF_FILE" "$TEX_FILE" "$CAPSULE" "$LEAN_PATH"; do
+for f in "$PDF_FILE" "$TEX_FILE" "$CAPSULE" "$EVP_PATH" "$CERT_PATH"; do
   printf '%s\n' "$f" >> "$ATTACH_LIST"
 done
 
@@ -1267,6 +1228,15 @@ cat "$OM_DISCOVERED" >> "$ATTACH_LIST"
 
 while IFS= read -r ef; do
   [ -n "$ef" ] || continue
+  case "$ef" in
+    *.omev2)
+      [ -f "$ef" ] || ef="$ROOT/$ef"
+      if [ "$(basename "$ef")" != "$(basename "$CERT_PATH")" ] || ! cmp -s "$ef" "$CERT_PATH"; then
+        echo "FAIL: extra certificate differs from the replayed pair" >&2
+        exit 64
+      fi
+      continue ;;
+  esac
   if [ -f "$ef" ]; then
     printf '%s\n' "$ef" >> "$ATTACH_LIST"
   elif [ -f "$ROOT/$ef" ]; then
@@ -1301,13 +1271,13 @@ if [ "$IS_OMSC01" = "1" ] && [ -f "$REPRO_TPL" ] && ! grep -Eq '(^|/)REPRODUCE\.
     prev_lbl="$(jq -r '.deposition_id // ""' "$PUB_RECORD" 2>/dev/null | tr -d ' \t\r\n' || true)"
     [ -n "$prev_lbl" ] && REPRO_LABEL="$STEM (concept/parent $prev_lbl)"
   fi
-  render_reproduce_md_from_list "$REPRO_TPL" "$TMP_PUB/REPRODUCE.md" "$REPRO_LABEL" "$REPRO_TITLE" "$REPRO_REV" "$ATTACH_LIST" "$CAPSULE"
+  render_reproduce_md_from_list "$REPRO_TPL" "$TMP_PUB/REPRODUCE.md" "$REPRO_LABEL" "$REPRO_TITLE" "$REPRO_REV" "$ATTACH_LIST" "$CAPSULE" "$EVP_PATH"
   printf '%s\n' "$TMP_PUB/REPRODUCE.md" >> "$ATTACH_LIST"
   LC_ALL=C sort -u "$ATTACH_LIST" > "$ATTACH_LIST.u"
   mv -f "$ATTACH_LIST.u" "$ATTACH_LIST"
 fi
 
-# Build & fail-closed verify 100% per-record SHA256SUMS.txt (covering REPRODUCE.md, .pdf, .tex, .omp, .lean, all .om, --attach)
+# Build & fail-closed verify 100% per-record SHA256SUMS.txt (covering REPRODUCE.md, .pdf, .tex, .omp, .evp, .omev2, all .om, --attach)
 build_and_verify_sums_from_list "$SUMS_FILE" "$ATTACH_LIST" 1
 
 # Determine prior Zenodo deposition ID for automatic actions/newversion

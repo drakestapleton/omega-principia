@@ -10,9 +10,10 @@ Every agent (primary agents, subagents, and swarm coordinators) working in this 
 - If a read-only auditor/subagent surfaces zero-risk issues, the coordinator or acting agent must apply and verify those fixes before concluding the task.
 
 ## 2. Full Evidence Compliance in Publication Records
-- **Raw logs, Lean 4 proofs (`.lean`), and supporting evidence files MUST ALWAYS be saved and committed into the publication record** for complete transparency.
+- New proofs use Evidentia OMEV02 exclusively. Never generate Lean proofs or publish Lean files. Preserve required historical replay and existing evidence.
+- Commit raw logs, `.evp` source, matching `.omev2` bytes and supporting evidence. Verify the independent kernel replay, dependencies, axioms, code correspondence and failing controls. Hold unsupported claims.
 - Never propose pruning, dropping, or hiding missing evidence files to make a checksum manifest or audit pass.
-- If any publication record is found out of compliance (missing raw logs, missing referenced `.lean` files, or broken evidence links), correct it immediately by locating/committing the missing files into the repository and publication record. Only escalate if the files do not exist in the local environment and must be pulled from another host (e.g., Spark or MacBook), naming the exact file paths to retrieve and seal.
+- If any publication record is found out of compliance (missing raw logs, missing referenced proof artifacts, or broken evidence links), correct it immediately by locating/committing the missing files into the repository and publication record. Only escalate if the files do not exist in the local environment and must be pulled from another host (e.g., Spark or MacBook), naming the exact file paths to retrieve and seal.
 
 ## 3. Deduplicate Immediately
 - Whenever duplicate files, duplicate directories, duplicate `.publication.json` records, or duplicate Zenodo DOIs are detected (e.g., stale copies in `papers/` duplicating `paper/`, or duplicate DOI metadata across `paper/oz_*.publication.json` and `paper/monographs/`), resolve and deduplicate them immediately.

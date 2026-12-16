@@ -50,4 +50,4 @@ if [ "$DRY_RUN" = "1" ]; then
   set -- --dry-run "$@"
 fi
 
-exec sh "$ROOT/publish_bundle.sh" "$@" inaugural OmsciSoundness.lean
+exec sh "$ROOT/publish_bundle.sh" "$@" inaugural OmsciSoundness.evp

@@ -1,10 +1,14 @@
-# OMSC01 & Omega Inspector Verification Receipt: Paper 627 (proof_carrying_physics_tile_compiler)
+# OMSC01, OM-3, OM-4, and Evidentia v2 Verification Receipt: Paper 627 (proof_carrying_physics_tile_compiler)
 
 - **Claim ID:** DISC-20261216-002 (Paper 627, Bare-Silicon Systems and Formal Verification)
 - **Author:** M. Drake Stapleton (ORCID 0009-0002-6890-7111)
-- **Capsule SHA-256:** `b8a644c2b5d53bedd1c4a363c818394892948d3b86b3caa688061927052850e6`
-- **PDF SHA-256:** `a9c161c5ca2fdf56d5f934e6302fe1a990c5932d07331432fc21eb9636da6b2d`
-- **Publication Gate Status:** Pre-Zenodo build, Lean 4 proof, and cross-target replay complete; live Zenodo deposit `BLOCKED` at IP WAF `HTTP 403` (`ref=377947`).
+- **Capsule SHA-256 (`paper/proof_carrying_physics_tile_compiler.omp`):** `dfdbda75836293890035065bd786af7d387aead062097aa73a7569e9cd0d42fb`
+- **PDF SHA-256 (`paper/proof_carrying_physics_tile_compiler.pdf`):** `c5736298ae5039c6626cb046a96c48d0c0daf30ef2e4db7ef8cdb4d50df0a9df`
+- **Evidentia v2 Slab SHA-256 (`proofs/ProofCarryingPhysicsTileCompiler.omev2`):** `b80c946fe1939d4c5bf85997e05d83a3c692244f5354729a00a320c2abe5fed1` (identical on Spark Linux `a64linux` and MacBook `a64macos`)
+- **OM-4 Capsule SHA-256 (`proofs/ProofCarryingPhysicsTileCompiler.om4c`):** `7849f399e6b195c4fe1d739a6fd2ed5d941e574ede546a01eb1905c9ceb1c4ab` (128 bytes)
+- **OM-4 Contract SHA-256 (`proofs/ProofCarryingPhysicsTileCompiler.om4cap`):** `ac5a90e6c075e780b213b22aa1eb0a49cc9cd64e1b8fec4113251cbf3a5d84da` (1,698 bytes)
+- **Evidentia Goals SHA-256 (`proofs/ProofCarryingPhysicsTileCompiler.goals.txt`):** `2d720527ce6b6042d36b3731d673b566b29aa896657fa366fc862f0c2483df4e` (53 goals)
+- **Publication Gate Status:** Pre-Zenodo build, Evidentia v2 CIC proofs, OM-3/OM-4 contracts, fail-closed binder, and 3-arch `OMSC01` replay complete; live Zenodo deposit `BLOCKED` at IP WAF `HTTP 403` (`ref=377947`).
 - **Hardware Scope:** `HOST_VERIFIED` (DGX Spark Cortex-X925/Grace `a64linux`, Apple Silicon `a64macos`); `EXERCISED_EMULATED` (`qemu-x86_64` `x86linux`); Raspberry Pi 5 `NOT_RUN` (`No route to host`); Physical Intel/AMD GPUs `NOT_RUN`; Physical NVIDIA GB10 `BLOCKED_HARDWARE` (`XID_DELTA=0`).
 
 ## 1. Static Safety Scan (`omega-inspector scan --strict --json`)
@@ -19,56 +23,41 @@
 {"tool":"omega-inspector","command":"scan","engine":"pnp","rc":0,"verdict":"CLEAN","functions":22,"edges":43,"max_regs":11,"reg_warn":0,"reg_over":0,"spill_regs":0,"param_over6":0,"decl_after_fn":0,"nested_new":0,"long_ident":0,"eager_bounds":0,"unbounded_while":0,"witt_xor_guard":0,"call_cycles":0,"zeon_retry_trap":0,"err16_syntax":0,"err11_ambig":0,"err9_params":0,"err25_target":0}
 ```
 
-## 2. Capsule Integrity & Broken-Model Negative Controls
-
-### Valid 672 B OMSC01 Capsule (`omega-inspector verify-capsule --strict --json`)
+### OM-4 Fail-Closed Binder (`src/omsci_proof_carrying_physics_tile_compiler_bind.om`)
 ```json
-{"tool":"omega-inspector","command":"verify-capsule","rc":0,"verdict":"PASS","omh08_x0":"0x0a5851f746584edd","root_digest":"0x4d02f87ad75cd6b9"}
+{"tool":"omega-inspector","command":"scan","engine":"pnp","rc":0,"verdict":"CLEAN","functions":17,"edges":23,"max_regs":12,"reg_warn":1,"reg_over":0,"spill_regs":0,"param_over6":0,"decl_after_fn":0,"nested_new":0,"long_ident":0,"eager_bounds":6,"unbounded_while":0,"witt_xor_guard":2,"call_cycles":0,"zeon_retry_trap":0,"err16_syntax":0,"err11_ambig":0,"err9_params":0,"err25_target":0}
 ```
 
-### Capsule 1-Bit Tamper & Broken-Model Negative Controls (`negative_controls`)
-- `broken_model_controls`:
-  - `tamper_cap` 1-bit flip (`verify-capsule` exit code `61`):
+## 2. Evidentia v2 Formal Proofs (Zero External Verifier, `--no-axioms`)
+
+- **Command:** `evidentia_kernel_v2 --verify-v2 proofs/ProofCarryingPhysicsTileCompiler.omev2 --no-axioms`
+- **Result:** `OMEV02_KERNEL_V2_PASS profile=1 decls=84 slab_merkle_root=66b09d299bd532e3edd31843e817865d40d4ab39ff9953b053236ec3f6bea481 payload_sha256=4a50616da27eca39fc253e2435563c1f6f4027f6c96bd893e9752180acdfa109 kernel_sha256=a660e71cdff2f96a90afdcac826ab643e9eb45d270e970b9facb5808020f60dc io_mode=mapnew axiom_mask=0 declared_axioms=NONE`
+- **Broken-Proof Negative Controls (6/6 Rejected by Kernel):**
+  - `proofs/p627_neg/NegFakeZeroSpill.evp`: exit code `76` (`130 + 0 = 124` fake zero-spill claim refused)
+  - `proofs/p627_neg/NegBadShannon.evp`: exit code `76` (`94*T + 7*T = 100*T` wrong entropy gap refused)
+  - `proofs/p627_neg/NegCorruptE2M1Parity.evp`: exit code `76` (1-nibble NEON LUT corruption refused)
+  - `proofs/p627_neg/NegWeakenedOm3Observer.evp`: exit code `76` (non-NET OM-3 observer bit leak refused)
+  - `proofs/p627_neg/NegCircularCert.evp`: exit code `75` (circular self-reference replacement refused)
+  - `proofs/p627_neg/NegBadCausal.evp`: exit code `76` (causality arithmetic-floor bypass refused)
+
+## 3. OM-3 & OM-4 Contracts and Negative Controls
+
+- **OM-4 Validator (`seed/ng/om4/cap_check.om`):** `OM4_CAP_VALID objs=10/10 fields=14/14 obs=255 evidence_tier=2 claim_tier=2`
+  - Epistemic promotion (`evidence_tier=1`, `claim_tier=2`): exit code `73`
+  - Domain overflow (`claimed_domain_hi=4097 > 4096`): exit code `74`
+  - Self-certification (`self_cert=1`): exit code `76`
+- **OM-4 Capsule (`seed/ng/om4/cap_exec.om`):** `OM4C01_VERIFY_OK bytes=128 obs=255 evidence=2 claim=2` (1-bit tamper exit code `61`)
+- **OM-4 Pure-OM-2 Binder (`src/omsci_proof_carrying_physics_tile_compiler_bind.om`):** `P627_OM4_BIND_PASS theorems=53 axioms=0 om4c=128B obs=255 tiers=2/2` on both Spark `a64linux` and MacBook `a64macos` (claim tamper `rc=61`, OMEV02 tamper `rc=61`, trailing byte `rc=60`, short read `rc=60`)
+- **OM-3 Compiler & Witness (`seed/ng/om3/om3c.om`):** `OM3C_SELFTEST_PASS checks=6/6 unit_cert=OK elim_parity=256/256 om3c01=OK tamper_rc=61 obs_rc=76 dom_rc=75`
+
+## 4. OMSC01 Capsule Integrity & 1-Bit Tamper Controls
+
+### Valid 672 B Capsule
 ```json
-{"tool":"omega-inspector","command":"verify-capsule","rc":61,"verdict":"FAIL","omh08_x0":"0x0a5851f746584edd","root_digest":"0x4d02f87ad75cd6b9"}
+{"tool":"omega-inspector","command":"verify-capsule","rc":0,"verdict":"PASS","omh08_x0":"0x57f3acdda41edde9","root_digest":"0x9b6a7c18157cb456"}
 ```
-  - Stage S9 publisher 1-bit tamper negative control: exit code `61` (`ERR_TAMPER`)
-  - Witness runtime negative controls: `OMSC01_WITNESS_GATE: PASS (7/7 gates, 6/6 negative controls)` across `a64linux`, `a64macos`, and `qemu-x86_64` (`rc=61..66`)
-  - Lean 4 broken-model negative controls (8 refuted invalid models): `neg_ctrl_e2m1_corrupt_bit_fails`, `neg_ctrl_fp8_wrong_subnormal_bias_fails`, `neg_ctrl_reg_spill_refused`, `neg_ctrl_pareto_latency_regression_refused`, `neg_ctrl_pareto_bytes_regression_refused`, `neg_ctrl_causality_cheat_refused`, `neg_ctrl_unsealed_capsule_refused`, `neg_ctrl_skip_stage_refused`.
 
-## 3. Standalone Lean 4.37.0 Verification & Verbatim `#print axioms` Output
-
-- Command: `~/.elan/bin/lean -DwarningAsError=true proofs/ProofCarryingPhysicsTileCompilerLaw.lean`
-- Exit status: `0` (25 theorems verified: 17 positive invariants + 8 `neg_ctrl_*` negative controls, `0 sorry`, `0 native_decide`, standard core axioms only: empty / `[propext, Classical.choice]` / `[propext, Classical.choice, Quot.sound]`).
-
-```text
-'ProofCarryingPhysicsTileCompilerLaw.goldilocks_prime_pos' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.goldilocks_reduction_identity' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.e2m1_lower16_zero_and_alg_parity_all16' depends on axioms: [propext,
- Classical.choice]
-'ProofCarryingPhysicsTileCompilerLaw.e8m0_sentinel_nan' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.e8m0_zero_subnormal' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.e8m0_unit_one' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.mxfp4_pair_space_4096' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.mxfp4_zero_preserved_all256_scales' depends on axioms: [propext, Classical.choice]
-'ProofCarryingPhysicsTileCompilerLaw.fp8_e4m3_parity_all256' depends on axioms: [propext, Classical.choice]
-'ProofCarryingPhysicsTileCompilerLaw.moe_xe2_zero_spill_coloring_124avail' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.moe_sm121_zero_spill_coloring_62avail' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.xe2_b60_vs_ptl_headroom' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.shannon_moe_packed_385024_strictly_below_abi_and_legacy' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.pareto_monotone_transitive' depends on axioms: [propext,
- Classical.choice,
- Quot.sound]
-'ProofCarryingPhysicsTileCompilerLaw.spark_x925_passes_pareto_gate' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.capsule_size_exact' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.valid_omsc01_gate_passes' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.neg_ctrl_e2m1_corrupt_bit_fails' depends on axioms: [propext, Classical.choice]
-'ProofCarryingPhysicsTileCompilerLaw.neg_ctrl_fp8_wrong_subnormal_bias_fails' depends on axioms: [propext,
- Classical.choice]
-'ProofCarryingPhysicsTileCompilerLaw.neg_ctrl_reg_spill_refused' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.neg_ctrl_pareto_latency_regression_refused' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.neg_ctrl_pareto_bytes_regression_refused' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.neg_ctrl_causality_cheat_refused' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.neg_ctrl_unsealed_capsule_refused' does not depend on any axioms
-'ProofCarryingPhysicsTileCompilerLaw.neg_ctrl_skip_stage_refused' does not depend on any axioms
+### 1-Bit Tamper Negative Control (exit code: `61`)
+```json
+{"tool":"omega-inspector","command":"verify-capsule","rc":61,"verdict":"FAIL","omh08_x0":"0x57f3acdda41edde9","root_digest":"0x9b6a7c18157cb456"}
 ```

@@ -3,7 +3,7 @@
 # Exercise the production readers without starting a site build or a network client.
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
-script="$(dirname "$0")/sync_library_sites.sh"
+script="$(cd "$(dirname "$0")" && pwd)/sync_library_sites.sh"
 sandbox="$(mktemp -d "${TMPDIR:-/tmp}/principia-mirror.XXXXXXXX")"
 trap 'rm -rf "$sandbox"' EXIT
 export HOME="$sandbox"
@@ -174,3 +174,56 @@ cmp "$saved" "$HOME/live"
 cmp "$fixtures/response-1.json" "$WORK/zenodo-fx/response-1.json"
 [ ! -e "$fixtures/response-2.json" ]
 echo "PASS live author total, date, snapshot and fixtures advance together"
+
+# Exercise exactly the host projection for the Interplane Library, without the
+# publication or network stages. The two sites have different editorial copy.
+project_library() {
+  python3 - "$WORK/from-principia" "$WORK/to-interplane" 1 1 7 2 3 4 5 2026-12-17 unused <"$WORK/project-library"
+}
+sed -n '/^python3 - "\$WORK\/library.html" "\$WORK\/interplane.io"/,/^open(lib_p, "w")/p' "$script" | sed '1d' >"$WORK/project-library"
+grep -q '^open(lib_p, "w")' "$WORK/project-library"
+mkdir -p "$WORK/to-interplane"/{docs,content/library}
+: >"$WORK/to-interplane/docs/CLAIMS.md"
+: >"$WORK/to-interplane/content/index.html"
+page="$WORK/to-interplane/content/library/index.html"
+cat >"$page" <<'PAGE'
+title: Interplane catalog
+description: Open the published records.
+---
+<p class="owl-kicker">Research &amp; sources</p>
+PAGE
+cp "$page" "$WORK/original"
+{
+  echo '<div class="owl-lib" id="owl-library">'
+  echo '<p class="owl-kicker">Source catalog</p>'
+  echo '<strong>0 / 1</strong><span>Live Zenodo DOIs</span>'
+  for topic in {1..8}; do echo "<section class=\"owl-chamber owl-topic\">$topic</section>"; done
+  echo '<article class="owl-card">Sample entry</article></div><footer class="owl-foot">'
+} >"$WORK/from-principia"
+project_library
+head -n 3 "$WORK/original" >"$WORK/front"
+head -n 3 "$page" | cmp - "$WORK/front"
+grep -Fxq '<p class="owl-kicker">Research &amp; sources</p>' "$page"
+grep -Fq '<strong>1 / 1</strong><span>Live Zenodo DOIs (through Paper #7)</span>' "$page"
+grep -Fq 'Sample entry' "$page"
+cp "$page" "$WORK/first"
+project_library
+cmp "$WORK/first" "$page"
+echo "PASS Interplane copy stays local across two paper refreshes"
+reject_library() {
+  cp "$page" "$WORK/before"
+  if project_library 2>"$WORK/expected-error"; then echo "Damaged Library accepted: $1" >&2; exit 1; fi
+  grep -q 'Interplane Library' "$WORK/expected-error"
+  cmp "$page" "$WORK/before"
+}
+for bad in '/^title:/d' 's/^title:.*/title:   /' '/^description:/d' '/^---$/d' '/owl-kicker/d' '/owl-kicker/p' 's/Research .*sources/  /'; do
+  sed "$bad" "$WORK/original" >"$page"
+  reject_library "site $bad"
+done
+cp "$WORK/original" "$page"
+cp "$WORK/from-principia" "$WORK/catalog"
+for bad in '/owl-kicker/d' '/owl-kicker/p' 's/Source catalog/  /'; do
+  sed "$bad" "$WORK/catalog" >"$WORK/from-principia"
+  reject_library "catalog $bad"
+done
+echo "PASS damaged metadata and missing, empty or duplicate headings stop the Library write"

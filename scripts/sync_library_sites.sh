@@ -490,11 +490,20 @@ assert len(_ip_ch) == 8, f"Expected 8 topic chambers for interplane, got {len(_i
 assert len(_ip_cards) == int(total_papers), f"Expected {total_papers} cards for interplane, got {len(_ip_cards)}"
 
 lib_p = os.path.join(ip_dir, "content/library/index.html")
-front = (
-    "title: Interplane: The Library of Liberty\n"
-    f"description: Cosmic Nocturnal Owl Library of Liberty by M. Drake Stapleton: {total_papers} proof-carrying Omega Principia manuscripts (through Paper #{latest_paper_num}) verified in omega-inspector, Lean 4, and {nodes}-node bit-exact pure Omega.\n"
-    "---\n"
-)
+# The site owns its search copy and heading. The catalog owns the paper
+# entries and counters. Reject incomplete inputs before replacing the page.
+with open(lib_p) as page:
+    current = page.read()
+intro = re.match(r"title: \S[^\n]*\ndescription: \S[^\n]*\n---\n", current)
+label = '<p class="owl-kicker">'
+heading = re.compile(label + r'[^\s<][^<\n]*</p>')
+local = heading.findall(current)
+incoming = heading.findall(owl_lib)
+if (not intro or current.count(label) != 1 or owl_lib.count(label) != 1
+        or len(local) != 1 or len(incoming) != 1):
+    raise ValueError("Interplane Library needs its metadata and one heading on each page")
+front = intro.group()
+owl_lib = owl_lib.replace(incoming[0], local[0], 1)
 open(lib_p, "w").write(front + owl_lib + "\n")
 
 # 3b. Register & update content/library-stats.json (preserve existing updated_utc if stats & commit unchanged to avoid noisy 30m git commits)

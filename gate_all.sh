@@ -99,6 +99,35 @@ cmd_prelude_test() {
   "$out_bin"
 }
 
+cmd_witness_prove_test() {
+  echo "[witness-prove-test] Compiling & running src/omsci_witness_prove.om boundary/overflow regression..."
+  prover_bin="$ROOT/build/omsci_witness_prove"
+  driver_bin="$ROOT/build/omsci_witness_prove_test"
+  compile_om_unit "$ROOT/src/omsci_witness_prove.om" "$prover_bin"
+  compile_om_unit "$ROOT/src/omsci_witness_prove_test.om" "$driver_bin"
+
+  nid_out="$(printf 'NID0' | "$driver_bin" | "$prover_bin")"
+  { printf 'CHKN'; printf '%s\n' "$nid_out"; } | "$driver_bin"
+
+  prv_out="$(printf 'PRV0' | "$driver_bin" | "$prover_bin")"
+  { printf 'CHKP'; printf '%s\n' "$prv_out"; } | "$driver_bin"
+
+  set +e
+  printf 'OVF0' | "$driver_bin" | "$prover_bin" >/dev/null
+  ovf_rc=$?
+  printf 'OOB0' | "$driver_bin" | "$prover_bin" >/dev/null
+  oob_rc=$?
+  printf 'NOVF' | "$driver_bin" | "$prover_bin" >/dev/null
+  novf_rc=$?
+  set -e
+
+  if [ "$ovf_rc" -ne 65 ] || [ "$oob_rc" -ne 63 ] || [ "$novf_rc" -ne 65 ]; then
+    echo "FAIL: omsci_witness_prove boundary/overflow regression (ovf_rc=$ovf_rc oob_rc=$oob_rc novf_rc=$novf_rc)" >&2
+    exit 1
+  fi
+  echo "OMSC01_WITNESS_PROVE_TEST: PASS max_in=1048680 ovf_rc=$ovf_rc oob_rc=$oob_rc novf_rc=$novf_rc"
+}
+
 cmd_suite() {
   target="$1"
   matched=0
@@ -149,6 +178,9 @@ case "${1:-}" in
   --prelude-test)
     cmd_prelude_test
     ;;
+  --witness-prove-test)
+    cmd_witness_prove_test
+    ;;
   --compile)
     if [ "$#" -ne 3 ]; then
       echo "Usage: $0 --compile <src.om> <out_bin>" >&2
@@ -166,9 +198,10 @@ case "${1:-}" in
   "")
     cmd_check_sums
     cmd_prelude_test
+    cmd_witness_prove_test
     ;;
   *)
-    echo "Usage: $0 [--list | --check-sums | --prelude-test | --compile <src.om> <out_bin> | --suite <id|all>]" >&2
+    echo "Usage: $0 [--list | --check-sums | --prelude-test | --witness-prove-test | --compile <src.om> <out_bin> | --suite <id|all>]" >&2
     exit 2
     ;;
 esac

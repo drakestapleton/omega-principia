@@ -1,0 +1,218 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note src/omsci_witness_prove_test.om -- Pure Seeded-OM-2 Boundary & Overflow Regression Driver for omsci_witness_prove.om
+note Modes on stdin (4 ASCII bytes):
+note   NID0 -> emit NID1 + 27-byte deterministic node seed (31 bytes)
+note   PRV0 -> emit exact MAX_IN (1048680 bytes): PRV1 + 32B nonce + 64B node_id + BE offset 1048512 + 1 MiB payload
+note   OVF0 -> emit MAX_IN + 1 (1048681 bytes): PRV0 payload + 1 extra byte (prover must exit 65)
+note   OOB0 -> emit exact MAX_IN (1048680 bytes) with BE offset 1048513 (prover must exit 63)
+note   NOVF -> emit MAX_IN + 1 (1048681 bytes) in NID1 mode (prover must exit 65)
+note   CHKN + <65B> -> verify exact 64-hex SHA-256 + LF for NID0
+note   CHKP + <65B> -> verify exact 64-hex SHA-256 + LF for PRV0
+
+global g_cmd   uchar 4
+global g_hdr   uchar 104
+global g_chunk uchar 4096
+global g_one   uchar 1
+global g_chk   uchar 66
+
+text t_nid_seed "omega-witness-boundary-seed"
+text t_nonce    "0123456789abcdef0123456789abcdef"
+text t_node_id  "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+text t_exp_nid  "6f2be1b52b726e310f70016c24adcd15b22a9ad071de85b6bfd0cfa2f4e61b7b"
+text t_exp_prv  "9057f40b0ca4e2304389bf353c760f9867aa4c522ad0492e248a6807fb7c9620"
+
+fn write_hdr n ulong to void
+  p = ulong 0
+  while lt p n bound 104
+    w = write 1 g_hdr p sub n p
+    if le w 0
+      exit 11
+    end
+    p = add p ulong w
+  end
+end
+
+fn write_chunk n ulong to void
+  p = ulong 0
+  while lt p n bound 4096
+    w = write 1 g_chunk p sub n p
+    if le w 0
+      exit 12
+    end
+    p = add p ulong w
+  end
+end
+
+fn write_one b uchar to void
+  put g_one 0 b
+  w = write 1 g_one 0 1
+  if ne w long 1
+    exit 13
+  end
+end
+
+fn emit_nid0 to void
+  put g_hdr 0 78
+  put g_hdr 1 73
+  put g_hdr 2 68
+  put g_hdr 3 49
+  for i ulong 27
+    put g_hdr add 4 i get t_nid_seed i
+  end
+  write_hdr 31
+end
+
+fn emit_prv_header off ulong to void
+  put g_hdr 0 80
+  put g_hdr 1 82
+  put g_hdr 2 86
+  put g_hdr 3 49
+  for i ulong 32
+    put g_hdr add 4 i get t_nonce i
+  end
+  for i ulong 64
+    put g_hdr add 36 i get t_node_id i
+  end
+  put g_hdr 100 uchar and shr off 24 255
+  put g_hdr 101 uchar and shr off 16 255
+  put g_hdr 102 uchar and shr off 8 255
+  put g_hdr 103 uchar and off 255
+  write_hdr 104
+end
+
+fn emit_1mib_payload to void
+  for i ulong 4096
+    put g_chunk i 46
+  end
+  for blk ulong 255
+    write_chunk 4096
+  end
+  for i ulong 64
+    put g_chunk add 4032 i uchar add 48 i
+  end
+  write_chunk 4096
+end
+
+fn emit_novf to void
+  put g_hdr 0 78
+  put g_hdr 1 73
+  put g_hdr 2 68
+  put g_hdr 3 49
+  write_hdr 4
+  for i ulong 4096
+    put g_chunk i 65
+  end
+  for blk ulong 256
+    write_chunk 4096
+  end
+  for i ulong 101
+    put g_chunk i 65
+  end
+  write_chunk 101
+end
+
+fn read_chk65 to ulong
+  tot = ulong 0
+  while lt tot 66 bound 66
+    r = read 0 g_chk tot sub 66 tot
+    if le r 0
+      break
+    end
+    tot = add tot ulong r
+  end
+  ret tot
+end
+
+fn check_nid to int
+  tot = read_chk65
+  if ne tot 65
+    ret 21
+  end
+  for i ulong 64
+    if ne get g_chk i get t_exp_nid i
+      ret 22
+    end
+  end
+  if ne get g_chk 64 10
+    ret 22
+  end
+  ret 0
+end
+
+fn check_prv to int
+  tot = read_chk65
+  if ne tot 65
+    ret 23
+  end
+  for i ulong 64
+    if ne get g_chk i get t_exp_prv i
+      ret 24
+    end
+  end
+  if ne get g_chk 64 10
+    ret 24
+  end
+  ret 0
+end
+
+fn main to int
+  got = ulong 0
+  while lt got 4 bound 4
+    r = read 0 g_cmd got sub 4 got
+    if le r 0
+      ret 10
+    end
+    got = add got ulong r
+  end
+  c0 = get g_cmd 0
+  c1 = get g_cmd 1
+  c2 = get g_cmd 2
+  c3 = get g_cmd 3
+
+  note NID0
+  if and eq c0 78 and eq c1 73 and eq c2 68 eq c3 48
+    emit_nid0
+    ret 0
+  end
+
+  note PRV0: exact MAX_IN = 1048680 with tail offset 1048512
+  if and eq c0 80 and eq c1 82 and eq c2 86 eq c3 48
+    emit_prv_header 1048512
+    emit_1mib_payload
+    ret 0
+  end
+
+  note OVF0: exact MAX_IN + 1 = 1048681
+  if and eq c0 79 and eq c1 86 and eq c2 70 eq c3 48
+    emit_prv_header 1048512
+    emit_1mib_payload
+    write_one 88
+    ret 0
+  end
+
+  note OOB0: exact MAX_IN = 1048680 with offset 1048513 (off + 64 > 1048576)
+  if and eq c0 79 and eq c1 79 and eq c2 66 eq c3 48
+    emit_prv_header 1048513
+    emit_1mib_payload
+    ret 0
+  end
+
+  note NOVF: exact MAX_IN + 1 = 1048681 in NID1 mode
+  if and eq c0 78 and eq c1 79 and eq c2 86 eq c3 70
+    emit_novf
+    ret 0
+  end
+
+  note CHKN
+  if and eq c0 67 and eq c1 72 and eq c2 75 eq c3 78
+    ret check_nid
+  end
+
+  note CHKP
+  if and eq c0 67 and eq c1 72 and eq c2 75 eq c3 80
+    ret check_prv
+  end
+
+  ret 19
+end

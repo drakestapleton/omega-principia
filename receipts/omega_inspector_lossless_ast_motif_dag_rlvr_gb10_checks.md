@@ -1,10 +1,10 @@
 # Verification Receipt: `lossless_ast_motif_dag_rlvr_gb10` (Track 2)
 
 - **Date (UTC):** 2026-12-20
-- **Branch / Worktree:** `paper/lossless-ast-motif-dag-rlvr-gb10` (from `spark/main` `0b608b12`, isolated worktree `/Users/drakestapleton/workspace/omega-principia-track2`)
+- **Branch / Worktree:** `paper/lossless-ast-motif-dag-rlvr-gb10` (rebased onto `spark/main` `2b2a8a96`, isolated worktree `/Users/drakestapleton/workspace/omega-principia-track2`)
 - **Paper Title:** *Lossless Canonical-AST and Motif-DAG Code Representations Under Controlled 2x2 Pretraining, O(1) Grammar Masking, and Live GB10 RLVR*
 - **Source Commits:** `omega-mv` `49539a5e7`, `4c2401362`; `omega-helix` `1e1f300`
-- **Publish Mode:** `DRY_RUN` (`PUBLISH_BUNDLE_DRY_RUN: PASS`, no live Zenodo upload performed yet, awaiting final authorization)
+- **Publish Mode:** `PUBLISHED` (`10.5281/zenodo.25438515`, concept `10.5281/zenodo.25438514`, URL `https://zenodo.org/records/25438515`, `HTTP 200`)
 
 ## 1. Static Inspector (`omega-inspector scan --strict --json`)
 
@@ -36,6 +36,8 @@
 - `tectonic`: `OVERFULL_HBOX: 0`; Spark `PRINCIPIA_LAYOUT_PASS`; all 3 rendered pages visually inspected (Page 2 Section 7 formatted with `\raggedright`)
 - `publish_bundle.sh --verify-proof`: `OMEV02_KERNEL_V2_PASS` (`rc=0`)
 - `publish_bundle.sh --dry-run --zenodo-only`: `PUBLISH_BUNDLE_DRY_RUN: PASS stem=lossless_ast_motif_dag_rlvr_gb10 files=12 om_files=3 sums_verified=1 newversion_parent=none sandbox=0 draft=0`
+- Live Zenodo release (`publish_bundle.sh --zenodo-only`): `ZENODO PUBLISHED: 10.5281/zenodo.25438515` (`concept=25438514`, `https://zenodo.org/records/25438515`, `HTTP 200`)
+- Post-release download verification: `13` files downloaded from `https://zenodo.org/api/records/25438515` (`HTTP 200`); `pdf`/`tex`/`omp`/`evp`/`omev2` `BIT_EXACT`; `SHA256SUMS.txt` `12/12 OK`; downloaded `.omev2` replayed `OMEV02_KERNEL_V2_PASS profile=1 decls=79 slab_merkle_root=8052890ba481138d7e4870acc9eaf2a49ee2b1d98530d2e6f2f8409cc4e269cb payload_sha256=dc6255698b077c502df325befa9c114ac36cbf74337deb908e71c973ababbdfc axiom_mask=0 declared_axioms=NONE`; downloaded `.omp` verified `{"tool":"omega-inspector","command":"verify-capsule","rc":0,"verdict":"PASS","omh08_x0":"0xf24e1062b2039631","root_digest":"0xf0aeea91d063a461"}`
 - Rule 24 mutants (4/4 caught): `MUTANT_A` (1-bit `.omp` -> S9 `rc=61`, `0` B), `MUTANT_B` (tampered `proofPin` -> binder `rc=61`, `0` B), `MUTANT_C` (em-dash -> `rc=78`), `MUTANT_D` (false `skipFsmOk` -> `rc=76`)
 
 ## 5. Honest Scope Boundaries

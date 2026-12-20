@@ -1,0 +1,138 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.52in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,hyperref,microtype}
+\emergencystretch=3em
+\sloppy
+\raggedbottom
+\ifdefined\pdfinfoomitdate\pdfinfoomitdate=1\fi
+\ifdefined\pdftrailerid\pdftrailerid{}\fi
+\hypersetup{hidelinks,pdftitle={Single-File Host-and-GPU Compilation from a 408-Byte Seed with Independent Emitted-Word Machine-Code Replay},pdfauthor={M. Drake Stapleton}}
+\newcommand{\src}[1]{{\footnotesize\texttt{\detokenize{#1}}}}
+\title{\textbf{Single-File Host-and-GPU Compilation from a 408-Byte Seed with Independent Emitted-Word Machine-Code Replay}}
+\author{M. Drake Stapleton\\AIEN (Omega Principia) \texttt{<drake@aienos.com>} \quad ORCID: 0009-0002-6890-7111}
+\date{19 December 2026 \quad (Version 1.0.0)}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Heterogeneous compiler stacks typically require large external toolchains and check intermediate representations before lowering, leaving the final emitted machine words unverified. I present a single-file host-and-GPU compilation pipeline grown deterministically from a 408-byte seed (\src{seed0.hex}) in Pure Seeded Omega (\texttt{OM-2}). One static compiler binary (\src{seed/out/omc}, bit-identical across macOS ARM64 and Spark Linux AArch64) compiles mixed host and embedded GPU \src{kernel} blocks across seven accelerator targets (eight lowering paths: \src{sm121}, \src{sm90}, \src{intel-xe}, \src{spirv} Tile IR and scalar bodies, \src{wgsl}, \src{tile-a64}, and \src{gfx942}) into one static executable with no static BSS growth, killing 9/9 mutants and passing 4,096-tile Blackwell GB10 execution (\src{FULL_WORKLOAD_GPU_PASS}, 0 wrong, 0 unwritten, \src{XID_DELTA=0}). Paired with independent emitted-word replay (\src{word_replay.om}), which decodes raw 32-bit AArch64 and 128-bit SM121 SASS words without reading IR or genomes, the verifier caught a live GB10 \src{SHFL.BFLY} scoreboard bug (\src{wb=7}) and locked it out statically (8/8 broken-word controls, digest \src{0x01ac7f6ffff4cea8}, 3-kernel \src{MICROKERNEL_SASS_PASS}, \src{XID_DELTA=0}). A standalone \src{omgc}/\src{omgboot} bootstrap extends this path to \src{OMGS01} strands. Physical Intel, AMD, and H200 M6 runs and Raspberry Pi 5 replay remain\ \texttt{NOT\_RUN}. 97 zero-axiom Evidentia v2 declarations, an\ \src{OM-4} 128\,B contract, \src{OM-3} checks, and a 672\,B\ \src{OMSC01} capsule (\src{omh08_x0=0x3c9ca7ed7e96332c}, \src{root=0xad81e37536aeca2d}) seal the stated scope and 4 kernel rejections.
+\end{abstract}
+
+\section{Introduction and Novelty Scope}
+Conventional GPU toolchains separate host and device compilation across large C++ and IR frameworks. Even when a compiler proves properties on an intermediate graph, a defect in the final binary emitter or scoreboard encoder can silently corrupt execution on physical silicon. In this work I close both ends of the trust chain inside\ \src{omega-mv}: deterministic cold growth from a 408-byte seed to a single-file heterogeneous compiler, and independent machine-word replay directly over the emitted bytes.
+
+I state the contribution boundaries clearly. Standard binary encodings, ISA formats, and IEEE-754 arithmetic are existing primitives and are not claimed as new mathematics. The contribution is the unified systems and verification architecture: (1) cold 408-byte seed bootstrapping through Rung-6 M6 single-file mixed host-and-GPU compilation with fail-closed static checks and no BSS growth, (2) independent post-emission machine-word decoding that generates zero-axiom Evidentia\ \src{OMEV02} proofs and caught a real Blackwell scoreboard defect on live silicon, and (3) native\ \src{OMGS01} bootstrapping of\ \src{omgc} and\ \src{omgboot} with standalone model specialization.
+
+\section{Cold 408-Byte Seed to Unified Rung-6 M6}
+In\ \src{omega-mv} commits\ \src{9978548a9} and\ \src{305c74f94},\ \src{sh seed/omega-from-seed.sh} grows the compiler from a 408-byte hex seed through Rung-0 to Rung-4 (\src{seed0}: 408\,B, \src{hex1}: 776\,B, \src{asm2}: 2,464\,B, \src{om4.bin}: 16,200\,B), a 3-stage Rung-5 fixpoint (\src{omc_boot}, SHA-256\ \src{dfa14d05c086d8ec}), and a 3-stage Rung-6 M6 fixpoint (\src{uni_stage1 == uni_stage2 == uni_stage3}). Frozen Rung-5\ \src{seed/omc/omc.om} remains unmodified.
+
+\begin{table}[t]
+\centering
+\caption{Cross-Host Bit-Exact Rung-6 M6 Compiler Binaries.}
+\label{tab:bins}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llrl@{}}
+\toprule
+Binary & Target & Size (B) & SHA-256 Prefix \\
+\midrule
+\src{seed/out/omc} & \src{a64linux} & 2,463,124 & \src{7b9a72400e1e701b} \\
+\src{seed/out/omc-macos} & \src{a64macos} & 2,576,032 & \src{6bd89bf668eedaaa} \\
+\src{seed/out/omc-x86_64} & \src{x86linux} & 5,118,359 & \src{8c1be04509e56faf} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:bins} lists all three emitted compiler binaries, each bit-identical when built on DGX Spark (\src{Linux_aarch64}) and Apple Silicon (\src{Darwin_arm64}). Top-level kernel scanning tracks block depth (\src{depth == 0}) so ordinary programs bypass mixed rewriting with no regression on the 64\,MiB AIEN Crucible (270.54\,ms on Spark; 189.52\,ms and 337.7\,MiB/s on Apple Silicon vs.\ 190.33\,ms baseline).
+
+\section{Seven-Target Single-File Compilation and Exit Lattice}
+A single\ \src{.om} source file may contain host logic alongside one or more embedded\ \src{kernel <name> target <gpu> [chip <id>] ... end} declarations. The unified compiler lowers all seven accelerator targets (eight paths) and bakes read-only lengths, SHA-256 digests, hex payloads, 96\,B\ \src{OM3C01} certificates, and\ \src{HXP1} capsules directly into one static native binary with no sidecar files and no static BSS growth (\src{__DATA} delta 0\,B vs.\ M5):
+\begin{enumerate}\setlength{\itemsep}{0.5pt}\setlength{\parsep}{0pt}
+\item \textbf{NVIDIA Blackwell (\src{sm121}):} 128-bit SASS, 96\,B\ \src{OM3C01}, and\ \src{HXP1} capsule.
+\item \textbf{NVIDIA Hopper (\src{sm90}):} 128-bit SASS and 96\,B\ \src{OM3C01}.
+\item \textbf{Intel Xe (\src{intel-xe}):} EU ISA, SWSB scoreboard check, and 96\,B\ \src{OM3C01}.
+\item \textbf{SPIR-V (\src{spirv}, 2 paths):} Tile IR via\ \src{emit_spv.om} plus scalar\ \src{.om} bodies via\ \src{irspirv_lib.om}.
+\item \textbf{WGSL (\src{wgsl}):} proof-gated compute shaders and 96\,B\ \src{OM3C01}.
+\item \textbf{AArch64 NEON (\src{tile-a64}):} NEON code and 96\,B\ \src{OM3C01}.
+\item \textbf{AMD MI300X (\src{gfx942}):} raw HSA v5 ELF64 from\ \src{.isa} tables via\ \src{hsaco_lib.om}.
+\end{enumerate}
+\noindent Compilation fails closed with empty stdout and no output file whenever any embedded kernel violates observer checks (\src{rc=76}), domain bounds (\src{rc=75}), stall/SWSB/budget limits (\src{rc=72}), malformed syntax (\src{rc=61}), or invalid\ \src{gfx942} tables (\src{rc=4}). All 11/11\ \src{verify-compiler.sh} stages pass on Spark and MacBook (including\ \src{qemu-riscv64} in M4). Nine deliberate mutants (3 author plus 6 independent verifier) are all killed (9/9, 0 surviving).
+
+\section{Independent Emitted-Word Replay and Live Bug Catch}
+In\ \src{omega-mv} commit\ \src{6196d2123},\ \src{gpu/tile/word_replay.om} parses only raw emitted machine bytes (32-bit AArch64 words and 128-bit SM121 SASS words) without reading token genomes or Tile IR. It decodes instruction semantics, verifies Monk Antibody \#17 (\src{stall >= 4} on every non-NOP, non-EXIT word), enforces strict terminators (\src{RET} or\ \src{LDG+STG+EXIT}), and emits a 41-declaration zero-axiom Evidentia\ \src{OMEV02} proof (\src{m3_word_replay.omev2}, slab root\ \src{9bffb418a4071ef9}).
+
+During the first live GB10 silicon run (window\ \src{20261218T041739Z-005ba5}), \src{E2M1_NORM} and\ \src{FP8_E4M3_NORM} passed, while\ \src{WARP_REDUCE_XOR} failed with a real hardware scoreboard hazard (\src{MISMATCH idx=0 got=32 want=528}). The emitted\ \src{SHFL.BFLY} instruction carried\ \src{wb=7} (no write barrier) without waiting before\ \src{IMAD.IADD}. I patched\ \src{hs_sm_shfl_bfly} to arm\ \src{wb=0} with an explicit barrier wait, tightened\ \src{wrDecodeSm121} to require\ \src{wb < 6} and a matching wait mask statically, and added Negative Control 8 rejecting\ \src{wb=7} with\ \src{WR_ERR_STALL}. Across\ \src{a64macos}, Spark\ \src{a64linux}, and\ \src{qemu-x86_64}, all 5/5 kernels and 8/8 broken-word controls match digest\ \src{0x01ac7f6ffff4cea8}.
+
+\section{Live Blackwell GB10 Silicon Verification}
+Table~\ref{tab:gb10} summarizes both physical NVIDIA GB10 runs (driver\ \src{580.173.02}, \src{XID_DELTA=0}). In M6, a single 91,244\,B mixed host-and-GPU binary (SHA-256\ \src{c50a19d1ed06350f}) compiled in one invocation baked 9,728\,B of SM121 SASS (\src{8bd8d3d8e1e98162}) and executed 4,096\ \src{mxfp4_moe_gemm} tiles (128 CTAs $\times$ 32 threads) with 0 wrong and 0 unwritten outputs against\ \src{oracle.om} (\src{be721c85a7f5382d}). In M3, re-running the patched kernels under window\ \src{20261218T042244Z-854f84} passed all 3/3 SM121 micro-kernels (4,096 threads / 128 warps each, \src{DELTA_0x51=0}).
+
+\begin{table}[t]
+\centering
+\caption{Physical NVIDIA GB10 Execution (Driver 580.173.02, \src{XID_DELTA=0}).}
+\label{tab:gb10}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Run / Kernel & SASS (B) & Threads & Med. (ns) & Scope \\
+\midrule
+M6 \src{mxfp4_moe_gemm} & 9,728 & 4,096 & n/a & \src{FULL_WORKLOAD} \\
+M3 \src{E2M1_NORM} & 512 & 4,096 & 311,058 & \src{MICROKERNEL} \\
+M3 \src{FP8_E4M3_NORM} & 512 & 4,096 & 307,683 & \src{MICROKERNEL} \\
+M3 \src{WARP_REDUCE_XOR} & 640 & 4,096 & 307,122 & \src{MICROKERNEL} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Standalone \texttt{omgc} Bootstrap and Model Specialization}
+Two follow-on commits (\src{4d378f011} and\ \src{3cb91f927}) extend single-file compilation to standalone\ \src{OMGS01} strands. \src{omgc} embeds the SM121 chip row and compiles one raw Tile IR section to SM121 SASS or a native host executable, rejecting altered graphs even after checksum recomputation. Its bootstrap target packs\ \src{omgboot.host.om} into a strand, compiles it with\ \src{omgc} native mode, rebuilds\ \src{omgc} itself, and verifies raw binary identity before macOS signing.
+
+In model mode,\ \src{omgc} specializes\ \src{ollm} (CPU), \src{q36}, and\ \src{q36-w4} (GB10 Qwen3.6-35B-A3B native split checkpoints with 65 precompiled SM121 images) into standalone AArch64 executables that check layout headers and combined image digests before opening the GPU. The compiler is licensed under Apache-2.0 WITH LLVM-exception; both model backends include AGPL-3.0-only code. These host checks cover host compilation only; physical model execution is outside this target.
+
+\section{Evidentia v2, OM-4, OM-3, and OMSC01 Chain}
+In\ \src{proofs/}\allowbreak\src{SeededUnifiedHostGpu}\allowbreak\src{Compiler.evp}, Evidentia v2 independently checks 97 declarations from an empty environment with no axioms (\src{OMEV02} SHA-256\ \src{fe7beaabff45c888}\allowbreak\src{76306225445ccc52}\allowbreak\src{bc30a21cea157750}\allowbreak\src{5190799bc8a82042}, slab root\ \src{06488700c54549f7}, byte-identical across MacBook and Spark rebuilds). Proven families cover\ \src{WordReplay.imadUnitIsAdd}, Monk \#17 stall floors across all 5 kernels,\ \src{Barrier.shflArmedSafe} vs.\ \src{Barrier.shflUnarmedRejected}, the 408\,B seed ladder sizes, 7-target / 8-path dispatch, zero BSS delta, the distinct exit-code lattice (0 < 4 < 61 < 72 < 75 < 76), 9/9 mutants killed, 4,096-tile GB10 parity, 6-guard fail-closed admission, and\ \src{OMGS01} single-section uniqueness. Four negative controls fail identically on MacBook and Spark: stall zero (\src{rc=76}), unarmed barrier (\src{rc=76}), circular reference (\src{rc=74}), and 1-byte slab tamper (\src{rc=74}).
+
+An\ \src{OM-4} contract (\src{.om4cap}, 1,970\,B, SHA-256\ \src{1e9ee3f9e5a4dc82}) emits a bit-identical 128\,B\ \src{OM4C01} capsule (\src{cc1c7de76e720144}, 4/4 controls rejected at\ \src{rc=73/74/76}). \src{OM-3} (\src{om3c}) clears 6/6 checks (\src{tamper_rc=61}, \src{obs_rc=76}, \src{dom_rc=75}). A strict\ \src{omega-inspector} CLEAN binder passes on MacBook and Spark and rejects 1-bit stream tampering (\src{rc=61}). Table~\ref{tab:stages} logs the 10-stage\ \src{OMSC01} chain.
+
+\begin{table}[t]
+\centering
+\caption{10-Stage OMSC01 Provenance Chain (672\,B Capsule).}
+\label{tab:stages}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llll@{}}
+\toprule
+S & Stage & Counts & Digest Prefix \\
+\midrule
+S0 & PLAN & 8/1/0 & \texttt{0xdcc38318} \\
+S1 & RESEARCH & 8/2/0 & \texttt{0x866256fb} \\
+S2 & EXPERIMENT & 8/4/0 & \texttt{0x1a4badef} \\
+S3 & NOTATE & 8/4/0 & \texttt{0xd3717d0a} \\
+S4 & AUTHOR & 8/4/0 & \texttt{0x081c5ec5} \\
+S5 & CRITIQUE & 8/4/0 & \texttt{0xd01e8e8b} \\
+S6 & REDTEAM & 8/4/8 & \texttt{0x24b955ea} \\
+S7 & REVIEW & 8/4/8 & \texttt{0xf360e957} \\
+S8 & AUDIT & 8/4/8 & \texttt{0x67f14ac1} \\
+S9 & PUBLISH & 8/4/8 & \texttt{0xad81e375} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Hardware Boundaries and Honest Limits}
+Physical NVIDIA GB10 runs are scoped strictly as\ \src{FULL_WORKLOAD_GPU_PASS} for the M6 4,096-tile\ \src{mxfp4_moe_gemm} binary and\ \src{MICROKERNEL_SASS_PASS} for the M3 3-kernel replay suite. Physical Hopper H200, Intel Arc/Xe, and AMD MI300X execution inside Rung-6 M6 remain\ \texttt{NOT\_RUN}; those backends are host-compiled and parity-checked against standalone emitters. RV64IM is exercised under\ \src{qemu-riscv64} and\ \src{x86linux} capsule replay under\ \src{qemu-x86_64}. Raspberry Pi 5 replay is\ \texttt{NOT\_RUN}. The\ \src{OMEV02} proof establishes the stated arithmetic, policy, barrier, and lattice properties over abstract natural-number models; it does not formalize the full operational semantics of the entire 2.4\,MB compiler or GPU hardware microarchitecture.
+
+\section{Reproduction Commands}
+From\ \src{omega-mv} (commits\ \src{9978548a9}, \src{305c74f94}, \src{6196d2123}, \src{4d378f011}, \src{3cb91f927}):
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parsep}{0pt}
+\item Cold bootstrap: \src{sh seed/omega-from-seed.sh}
+\item 11-stage compiler gate: \src{sh seed/omc/verify-compiler.sh seed/out/omc}
+\item Standalone \src{omgc}: \src{make -f gpu/tile/omgc.mk bootstrap}
+\item {\raggedright Source receipts:\ \src{docs/evidence/}\allowbreak\src{omc-uni-m6-20261218/}\allowbreak\src{RECEIPT.md} and\ \src{docs/evidence/}\allowbreak\src{tile-word-replay-gb10-m3-20261217/}\allowbreak\src{RECEIPT.md}\par}
+\end{itemize}
+
+\noindent From the replication archive, replay the 97-declaration native proof with\ \src{evidentia_kernel_v2} in\ \src{verify-v2} and\ \src{no-axioms} modes on\ \src{SeededUnifiedHostGpuCompiler.omev2}, validate\ \src{SeededUnifiedHostGpuCompiler.om4cap} with\ \src{cap_check}, and verify the 672\,B capsule with\ \src{omega-inspector}.
+
+\textbf{Conclusion and AI Tooling Disclosure:} Unifying cold 408-byte bootstrapping, single-file multi-target compilation, and independent emitted-word replay closes both ends of the compilation trust gap, proven empirically when replay caught a live Blackwell scoreboard hazard. Witness, Evidentia v2, OM-3/OM-4, and\ \LaTeX\ tooling used AI assistance inside Omega Principia; M.~Drake Stapleton is sole author.
+
+\vspace{0.3em}\noindent\footnotesize\texttt{OMSC01 Provenance: x0=0x3c9ca7ed7e96332c | root=0xad81e37536aeca2d | Evidentia decls=97 (axioms=0, neg\_ctrls=4, OM-3/OM-4=PASS)}
+\end{document}

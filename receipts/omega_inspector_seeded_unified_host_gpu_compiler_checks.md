@@ -4,7 +4,9 @@
 - **Branch / Worktree:** `paper/seeded-unified-host-gpu-compiler` (from `spark/main` `676ab57c`, isolated worktree `/Users/drakestapleton/workspace/omega-principia-track1`)
 - **Paper Title:** *Single-File Host-and-GPU Compilation from a 408-Byte Seed with Independent Emitted-Word Machine-Code Replay*
 - **Source Commits (`omega-mv`):** `9978548a9`, `305c74f94`, `6196d2123`, `4d378f011`, `3cb91f927`
-- **Publish Mode:** `DRY_RUN` (`PUBLISH_BUNDLE_DRY_RUN: PASS`, no live Zenodo upload performed yet, awaiting final authorization)
+- **Publish Mode:** `PUBLISHED` (live Zenodo DOI minted and post-release downloaded bytes independently verified)
+- **Version DOI:** `10.5281/zenodo.25438066` (Concept DOI `10.5281/zenodo.25438065`)
+- **Record URL:** https://zenodo.org/records/25438066 (HTTP 200, 13/13 files downloaded, `SHA256SUMS.txt` 12/12 `OK`, `PDF`/`TEX`/`OMP`/`OMEV2`/`EVP`/`OM4C`/`OM4CAP` `BIT_EXACT`, downloaded `.omev2` `OMEV02_KERNEL_V2_PASS profile=1 decls=97 axiom_mask=0`, downloaded `.omp` `verify-capsule PASS`)
 
 ## 1. Static Inspector (`omega-inspector scan --strict --json`)
 

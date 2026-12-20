@@ -1,0 +1,10 @@
+# E12 test plan
+
+Drake Stapleton asked whether operator positivity across resolutions rules out the E11 counterexample. This plan freezes the primary checks before the new matrix calculations. E11 already used the normalized local holdout averages. This is a retrospective study.
+
+1. Rebuild the eight-probe connected matrices from the archived independent chains, with periodic indexing, time reflection symmetrization and a mean over all retained configurations and times. Match local and transported projections to the original holdout outputs. Keep grids separate. Transport Grid 1's frozen normalized vector with each grid's own discovery standard deviations. Use ten leave-one-chain-out replicas per grid and split. Do not use different chains on two grids as paired observations.
+2. Test a proposed dimensionless gap g = 1, the E8 reference cut. Also test 0 as a necessary positivity check and 2 as the edge of E11's gapped example. Match steps of 2, 3 and 4 lattice units using each measured scale. Report single-step and time-translated matrix tests. For periodic time use the midpoint cosh representation. In the degree-one localizer test the fixed filter 4 - z, z = cosh(h x), on the local direction and transported Grid 1 direction. Report raw matrix sign failures even at g = 0. Neither repair nor truncate an indefinite observation silently.
+3. Run the same tests on the explicit forward and periodic E11 spectra. Check gapped controls, near-zero band endpoints and the absolute E11 radius of 0.0175. Distinguish a failed test on a proposed spectrum from evidence that the exact physical correlator passes the test. Challenge any finite exclusion using smaller injected weights or additional positive spectra.
+4. Check the algebra in native Evidentia, test broken statements, independently replay the calculations and compare Mac and Linux CPU outputs. No new physical GPU claim or continuum conclusion.
+
+Additional filters or fits selected after seeing these diagnostics will be marked exploratory.

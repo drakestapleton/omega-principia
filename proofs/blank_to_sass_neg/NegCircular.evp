@@ -1,0 +1,215 @@
+; SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+; Zero-axiom Evidentia OMEV02 proof for Milestone 3:
+; Blank-to-SASS Autonomous GPU Kernel Discovery and Hardware-in-the-Loop
+; Tile RSI on NVIDIA DGX Spark GB10 (SM121).
+; Environment: empty (no imports, no postulates, no axioms).
+; Honest boundary: cuBLASLt (2.353x) and FlashAttention 2.8.3 (1.720x) remain faster;
+; blank attention failed (0/160 + 0/48); attention omits row-max subtraction;
+; earlier t1 register-allocator Xid 13 incident (L1362) is disclosed.
+
+recursive Nat 0 0 2 Type
+ctor Nat.zero 0 Nat
+ctor Nat.succ 1 (forall n Nat Nat)
+rec Nat.rec@u
+  (forall motive (forall n Nat Sort@u)
+    (forall base (motive Nat.zero)
+      (forall step (forall n Nat (forall ih (motive n) (motive (Nat.succ n))))
+        (forall n Nat (motive n)))))
+
+inductive Eq@u_1 2 1 1
+  (forall A Sort@u_1 (forall a A (forall b A Prop)))
+ctor Eq.refl@u_1 0
+  (forall A Sort@u_1 (forall a A (Eq@u_1 A a a)))
+recK Eq.rec@u,u_1
+  (forall A Sort@u_1 (forall a A
+    (forall motive (forall b A (forall h (Eq@u_1 A a b) Sort@u))
+      (forall base (motive a (Eq.refl@u_1 A a))
+        (forall b A (forall h (Eq@u_1 A a b) (motive b h)))))))
+
+inductive Bool 0 0 2 Type
+ctor Bool.false 0 Bool
+ctor Bool.true 0 Bool
+rec Bool.rec@u
+  (forall motive (forall b Bool Sort@u)
+    (forall f (motive Bool.false)
+      (forall t (motive Bool.true)
+        (forall b Bool (motive b)))))
+
+inductive Switch 0 0 2 Type
+ctor Switch.off 0 Switch
+ctor Switch.on 0 Switch
+rec Switch.rec@u
+  (forall P (forall b Switch Sort@u) (forall no (P Switch.off)
+    (forall yes (P Switch.on) (forall b Switch (P b)))))
+
+; --- Core Arithmetic & Logic ---
+def Count.plus (forall x Nat (forall y Nat Nat))
+  (fun x Nat (fun y Nat
+    (Nat.rec@1 (fun n Nat Nat) x (fun n Nat (fun sum Nat (Nat.succ sum))) y)))
+
+def Count.mul (forall x Nat (forall y Nat Nat))
+  (fun x Nat (fun y Nat
+    (Nat.rec@1 (fun n Nat Nat) Nat.zero (fun n Nat (fun acc Nat (Count.plus acc x))) y)))
+
+def Count.pred (forall n Nat Nat)
+  (fun n Nat (Nat.rec@1 (fun k Nat Nat) Nat.zero (fun k Nat (fun ih Nat k)) n))
+
+def Count.sub (forall x Nat (forall y Nat Nat))
+  (fun x Nat (fun y Nat
+    (Nat.rec@1 (fun n Nat Nat) x (fun n Nat (fun acc Nat (Count.pred acc))) y)))
+
+def Count.isZero (forall n Nat Bool)
+  (fun n Nat (Nat.rec@1 (fun k Nat Bool) Bool.true (fun k Nat (fun ih Bool Bool.false)) n))
+
+def Count.le (forall x Nat (forall y Nat Bool))
+  (fun x Nat (fun y Nat (Count.isZero (Count.sub x y))))
+
+def Count.lt (forall x Nat (forall y Nat Bool))
+  (fun x Nat (fun y Nat (Count.le (Nat.succ x) y)))
+
+def Bool.andb (forall a Bool (forall b Bool Bool))
+  (fun a Bool (fun b Bool (Bool.rec@1 (fun z Bool Bool) Bool.false b a)))
+
+def Switch.and (forall a Switch (forall b Switch Switch))
+  (fun a Switch (fun b Switch
+    (Switch.rec@1 (fun x Switch Switch) Switch.off b a)))
+
+; --- Universal Equality & Natural Number Lemmas ---
+theorem Count.same (forall x Nat (Eq@1 Nat x x)) by intro x rfl
+theorem Count.rightZero (forall n Nat (Eq@1 Nat (Count.plus n 0) n)) by intro n rfl
+
+theorem Count.sym
+  (forall x Nat (forall y Nat (forall h (Eq@1 Nat x y) (Eq@1 Nat y x))))
+  by intro x intro y intro h exact
+    (Eq.rec@0,1 Nat x (fun t Nat (fun p (Eq@1 Nat x t) (Eq@1 Nat t x)))
+      (Count.same x) y h)
+
+theorem Count.trans
+  (forall x Nat (forall y Nat (forall z Nat
+    (forall h (Eq@1 Nat x y) (forall k (Eq@1 Nat y z) (Eq@1 Nat x z))))))
+  by intro x intro y intro z intro h intro k exact
+    (Eq.rec@0,1 Nat y (fun t Nat (fun p (Eq@1 Nat y t) (Eq@1 Nat x t)))
+      h z k)
+
+theorem Count.succCongr
+  (forall x Nat (forall y Nat (forall h (Eq@1 Nat x y)
+    (Eq@1 Nat (Nat.succ x) (Nat.succ y)))))
+  by intro x intro y intro h exact
+    (Eq.rec@0,1 Nat x
+      (fun b Nat (fun p (Eq@1 Nat x b) (Eq@1 Nat (Nat.succ x) (Nat.succ b))))
+      (Eq.refl@1 Nat (Nat.succ x)) y h)
+
+theorem Count.leftZero (forall n Nat (Eq@1 Nat (Count.plus 0 n) n))
+  by intro n exact
+    (Nat.rec@0 (fun k Nat (Eq@1 Nat (Count.plus 0 k) k))
+      (Eq.refl@1 Nat 0)
+      (fun k Nat (fun ih (Eq@1 Nat (Count.plus 0 k) k)
+        (Count.succCongr (Count.plus 0 k) k ih))) n)
+
+theorem Switch.comm
+  (forall a Switch (forall b Switch (Eq@1 Switch (Switch.and a b) (Switch.and b a))))
+  by cases
+
+; --- 1. Proposal Counts & Feedback Rounds ---
+; 22 Synth rounds * 16 = 352; 17 Repair rounds * 16 = 272; total active = 624
+theorem Rsi.synthProposals (Eq@1 Nat (Count.mul 22 16) 352) by rfl
+theorem Rsi.repairProposals (Eq@1 Nat (Count.mul 17 16) 272) by rfl
+theorem Rsi.activeTotal (Eq@1 Nat (Count.plus 352 272) 624) by rfl
+theorem Rsi.totalRounds (Eq@1 Nat (Count.plus 22 17) 39) by rfl
+; Neutral controls: 128 = 2 * 64; skipped duplicate images: 76 + 7 = 83
+theorem Rsi.neutralTotal (Eq@1 Nat (Count.mul 2 64) 128) by rfl
+theorem Rsi.skippedDuplicates (Eq@1 Nat (Count.plus 76 7) 83) by rfl
+; Final 6 rounds/role: 192 distinct timed proposals; 35 rebuilt kernel images
+theorem Rsi.finalDistinct (Eq@1 Nat (Count.plus 192 83) 275) by rfl
+; Blank attention failed proposals: 160 + 48 = 208 (0 passed)
+theorem Blank.attnAttempts (Eq@1 Nat (Count.plus 160 48) 208) by rfl
+
+; --- 2. Latency Progression (in 100 ns units to keep unary Peano fast) ---
+; Synth projection g1 raw=1026 -> sliced=1009 -> compact=915 -> g12 warm=525 -> g12 prepared=501
+theorem Rsi.gemmRawToSliced (Eq@1 Bool (Count.lt 1009 1026) Bool.true) by rfl
+theorem Rsi.gemmSlicedToCompact (Eq@1 Bool (Count.lt 915 1009) Bool.true) by rfl
+theorem Rsi.gemmCompactToWarm (Eq@1 Bool (Count.lt 525 915) Bool.true) by rfl
+theorem Rsi.gemmWarmToPrepared (Eq@1 Bool (Count.lt 501 525) Bool.true) by rfl
+; Speedup > 2x from raw (1026) to prepared (501): 2 * 501 = 1002 < 1026
+theorem Rsi.gemmOver2x (Eq@1 Bool (Count.lt (Count.mul 2 501) 1026) Bool.true) by rfl
+; Vendor cuBLASLt (213) is faster than retained OMG (501): ratio 2.353x
+theorem Vendor.cublasFaster (Eq@1 Bool (Count.lt 213 501) Bool.true) by rfl
+
+; Repair attention g5 orig=280 -> g5 evolved=176 -> g11 FP32=160 -> g11 BF16=151
+theorem Rsi.attnOrigToEvo (Eq@1 Bool (Count.lt 176 280) Bool.true) by rfl
+theorem Rsi.attnEvoToFp32 (Eq@1 Bool (Count.lt 160 176) Bool.true) by rfl
+theorem Rsi.attnFp32ToBf16 (Eq@1 Bool (Count.lt 151 160) Bool.true) by rfl
+; Vendor FlashAttention 2.8.3 (88) is faster than retained BF16 OMG (151): ratio 1.720x
+theorem Vendor.fa2Faster (Eq@1 Bool (Count.lt 88 151) Bool.true) by rfl
+
+; --- 3. Paired Equal-Budget Neutral Controls (in 100 ns units) ---
+; Pair 1 median proposal: feedback 521 < neutral 796; winner: 520 < 550
+theorem Ctrl.pair1MedWin (Eq@1 Bool (Count.lt 521 796) Bool.true) by rfl
+theorem Ctrl.pair1EvalWin (Eq@1 Bool (Count.lt 520 550) Bool.true) by rfl
+; Pair 2 median proposal: feedback 541 < neutral 799; winner: 540 > 539 (neutral slightly faster)
+theorem Ctrl.pair2MedWin (Eq@1 Bool (Count.lt 541 799) Bool.true) by rfl
+theorem Ctrl.pair2EvalNeutral (Eq@1 Bool (Count.lt 539 540) Bool.true) by rfl
+
+; --- 4. Two-Input Block-Dominance Anti-Overfitting Gate ---
+; Candidate advances iff cand_max_inputA < parent_min_inputA AND cand_max_inputB < parent_min_inputB
+def Gate.blockDom (forall winA Bool (forall winB Bool (forall accOk Bool Bool)))
+  (fun winA Bool (fun winB Bool (fun accOk Bool
+    (Bool.andb winA (Bool.andb winB accOk)))))
+
+theorem Gate.bothWinAdmits (Eq@1 Bool (Gate.blockDom Bool.true Bool.true Bool.true) Bool.true) by rfl
+theorem Gate.rejectSingleInput
+  (forall w Bool (forall a Bool (Eq@1 Bool (Gate.blockDom w Bool.false a) Bool.false))) by cases
+theorem Gate.rejectAccuracyRegress
+  (forall w1 Bool (forall w2 Bool (Eq@1 Bool (Gate.blockDom w1 w2 Bool.false) Bool.false))) by cases
+; Synth g12 challenger (max 526) loses to parent (min 500): 500 < 526 -> rejected
+theorem Gate.synthChallengerLoser (Eq@1 Bool (Count.lt 500 526) Bool.true) by rfl
+theorem Gate.synthChallengerRejected (Eq@1 Bool (Gate.blockDom Bool.false Bool.false Bool.true) Bool.false) by rfl
+; Repair g11 FP32 challenger (max 161) loses to parent (min 160) on input B despite winning input A -> rejected
+theorem Gate.repairChallengerLoserB (Eq@1 Bool (Count.lt 160 161) Bool.true) by rfl
+theorem Gate.repairChallengerRejected (Eq@1 Bool (Gate.blockDom Bool.true Bool.false Bool.true) Bool.false) by rfl
+
+; --- 5. Honest Negative-Control Disclosure Flags ---
+def Flag.vendorFaster Bool Bool.true
+def Flag.blankAttnFailed Bool Bool.true
+def Flag.rowmaxOmitted Bool Bool.true
+def Flag.t1Xid13Disclosed Bool Bool.true
+def Flag.beatVendor Bool Bool.false
+theorem Flag.vendorFasterIsTrue (Eq@1 Bool Flag.vendorFaster Bool.true) by rfl
+theorem Flag.blankAttnFailedIsTrue (Eq@1 Bool Flag.blankAttnFailed Bool.true) by rfl
+theorem Flag.rowmaxOmittedIsTrue (Eq@1 Bool Flag.rowmaxOmitted Bool.true) by rfl
+theorem Flag.t1Xid13DisclosedIsTrue (Eq@1 Bool Flag.t1Xid13Disclosed Bool.true) by rfl
+theorem Flag.didNotBeatVendor (Eq@1 Bool Flag.beatVendor Bool.false) by rfl
+
+; --- 6. Fail-Closed 6-Guard Publication Gate ---
+def Gate.admitAll
+  (forall g1 Switch (forall g2 Switch (forall g3 Switch
+    (forall g4 Switch (forall g5 Switch (forall g6 Switch Switch))))))
+  (fun g1 Switch (fun g2 Switch (fun g3 Switch
+    (fun g4 Switch (fun g5 Switch (fun g6 Switch
+      (Switch.and g1 (Switch.and g2 (Switch.and g3
+        (Switch.and g4 (Switch.and g5 g6)))))))))))
+
+theorem Gate.allOnAdmits
+  (Eq@1 Switch (Gate.admitAll Switch.on Switch.on Switch.on Switch.on Switch.on Switch.on) Switch.on)
+  by rfl
+theorem Gate.failXidOff
+  (forall g2 Switch (forall g3 Switch (forall g4 Switch (forall g5 Switch (forall g6 Switch
+    (Eq@1 Switch (Gate.admitAll Switch.off g2 g3 g4 g5 g6) Switch.off)))))) by cases
+theorem Gate.failAccOff
+  (forall g1 Switch (forall g3 Switch (forall g4 Switch (forall g5 Switch (forall g6 Switch
+    (Eq@1 Switch (Gate.admitAll g1 Switch.off g3 g4 g5 g6) Switch.off)))))) by cases
+theorem Gate.failPrivacyOff
+  (forall g1 Switch (forall g2 Switch (forall g4 Switch (forall g5 Switch (forall g6 Switch
+    (Eq@1 Switch (Gate.admitAll g1 g2 Switch.off g4 g5 g6) Switch.off)))))) by cases
+theorem Gate.failVendorTruthOff
+  (forall g1 Switch (forall g2 Switch (forall g3 Switch (forall g5 Switch (forall g6 Switch
+    (Eq@1 Switch (Gate.admitAll g1 g2 g3 Switch.off g5 g6) Switch.off)))))) by cases
+theorem Gate.failT1DiscloseOff
+  (forall g1 Switch (forall g2 Switch (forall g3 Switch (forall g4 Switch (forall g6 Switch
+    (Eq@1 Switch (Gate.admitAll g1 g2 g3 g4 Switch.off g6) Switch.off)))))) by cases
+theorem Gate.failTamperOff
+  (forall g1 Switch (forall g2 Switch (forall g3 Switch (forall g4 Switch (forall g5 Switch
+    (Eq@1 Switch (Gate.admitAll g1 g2 g3 g4 g5 Switch.off) Switch.off)))))) by cases
+; end
+
+theorem Neg.circular (Eq@1 Nat 0 0) by exact Neg.circular

@@ -869,3 +869,27 @@ sh run_collider.sh --channel-retention
 ```
 
 I recorded the [public file checks](replication/channel_retention/publication/README.md) and the [inspector results](receipts/omega_inspector_channel_retention_checks.md).
+
+## Subexponential-Discount Endpoint Bounds and Four-Probe Period-8 Operator Ceiling for SU(3) Lattice Yang-Mills (E18)
+
+[Read Paper #627](paper/ym_su3_e18_subexp_endpoints_boundary.pdf) · [Zenodo 10.5281/zenodo.25490691](https://zenodo.org/records/25490691) · [Native OMEV02 proofs](proofs/ym_native_math/README.md) · [Inspector checks](receipts/omega_inspector_ym_su3_e18_subexp_endpoints_boundary_checks.md)
+
+Separates single-threshold and doubled subexponential discount endpoints ($I \ge 128/115$ vs. $\ge 56/53$) and bounds 2-field mixtures on 4 period-8 probes ($5/400$ subsets, ceiling $\le 0.028029$, rank-2 kernel). Scope: `CPU_ONLY`; Tier C ledger `OMEV02` (`85` decls, `axiom_mask=0`) plus Tier M native structural theorems in `ym_native_math` (`192` decls, `142` thms, `axiom_mask=0`); continuum $a \to 0$ open.
+
+## Multi-Step Differentiable APE Score-Covariance Fields and Volume Scaling (L=4,6,8) for SU(3) Lattice Yang-Mills (E19)
+
+[Read Paper #628](paper/ym_su3_e19_multistep_ape_vol_scaling.pdf) · [Zenodo 10.5281/zenodo.25491946](https://zenodo.org/records/25491946) · [Inspector checks](receipts/omega_inspector_ym_su3_e19_multistep_ape_vol_scaling_checks.md)
+
+Scales 4-step reverse-mode APE adjoints across $L=4,6,8$ ($120$ Grace chains, $81{,}920$ rows, $0/480$ ridge, $24/24$ lag-1 $A<B<C$, $18/18$ smeared $A<B<C<C_3$, `APE4` gain $+3.81\%$ to $+9.29\%$). Tier C ledger `OMEV02` (`115` decls, `axiom_mask=0`) plus Tier S live 48-SM GB10 `op=21` (`5,520 B` SASS, `MICROKERNEL_SASS_PASS`, `max_abs_error_nano=0`, `XID_DELTA=0`); continuum $a \to 0$ open.
+
+## Exact 1x2 Rectangle Block Hypergraph, DBW2 Hessian Reversal, and Depth-10 Makeenko-Migdal Bounds for SU(3) Lattice Yang-Mills (E20)
+
+[Read Paper #629](paper/ym_su3_e20_uv_rad2_ir_depth10.pdf) · [Zenodo 10.5281/zenodo.25493437](https://zenodo.org/records/25493437) · [Native OMEV02 proofs](proofs/ym_native_math/README.md) · [Inspector checks](receipts/omega_inspector_ym_su3_e20_uv_rad2_ir_depth10_checks.md)
+
+Enumerates $49{,}152$ $1\times 2$ rectangles separating plaquette-only Hessian SOS (Wilson 25 to DBW2 10) from conservative joint KP (Wilson 25 to DBW2 42, $+32$ penalty gap), and runs $39{,}062{,}500$ Depth-10 $\mathbb{Z}^4$ walks ($\beta=1.47$ open). Scope: `CPU_ONLY`; Tier C ledger `OMEV02` (`109` decls, `axiom_mask=0`) plus Tier M native structural theorems in `ym_native_math` (all $M\ge 2$ $b_3=0$, parametric UV reversal); continuum $a \to 0$ open.
+
+## 4D SU(3) Yang-Mills Mass-Gap Canyon Atlas v6: Nineteen-Milestone Synthesis, Three-Tier Verification, and Three-Regime UV Reconciliation
+
+[Read Paper #630](paper/ym_su3_canyon_atlas_v6.pdf) · [Zenodo 10.5281/zenodo.25493635](https://zenodo.org/records/25493635) · [LaTeX](paper/ym_su3_canyon_atlas_v6.tex) · [Native OMEV02 proofs](proofs/ym_native_math/README.md) · [Inspector checks](receipts/omega_inspector_ym_su3_canyon_atlas_v6_checks.md)
+
+Synthesizes 19 completed $SU(3)$ lattice Yang-Mills milestones (`E1` to `E12`, `E14` to `E20`; `E13` unassigned) under an explicit Three-Tier Verification Taxonomy: Tier M (`yang @ c03e96c` Lean 4.32.0 + Mathlib historical replay, `39/1,337` zero-Lean, `2/1,337` fail-closed `rc=76`, `1,296/1,337` unreplayed; plus native zero-axiom `ym_native_math.omev2`, `192` decls, `142` thms, `axiom_mask=0`, `7/7` negative controls), Tier C (`E14` to `E20` `682` decls and Atlas v6 `109` decls ledger-audit `.evp` + `.om` certifiers), and Tier S (live GB10 `op=21` `MICROKERNEL_SASS_PASS`, `XID_DELTA=0`). Gate 7 `PRINCIPIA_LAYOUT_PASS` (`DF_RC=0`); 3-platform bit-exact 672 B `OMSC01` capsule (`x0=0x9e738bdba7dfb796`, `root=0xb3af3c645d5535bc`; Pi 5 unreachable, CI x86 unrun); continuum $a \to 0$ open (`clay_solved=0`).

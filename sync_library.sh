@@ -673,7 +673,11 @@ $ROOT/paper/artisan_a9_dual_blind_discovery.omp
 $ROOT/paper/arithmetic_doctrine_v1_3_m0.omp
 $ROOT/paper/omega_loom_post_trunk_composition.omp
 $ROOT/paper/omau01_lossless_audio_s52.omp
-$ROOT/paper/wf4_exact_4b_double_quaternion_artisan_husk.omp"
+$ROOT/paper/wf4_exact_4b_double_quaternion_artisan_husk.omp
+$ROOT/paper/ym_su3_e18_subexp_endpoints_boundary.omp
+$ROOT/paper/ym_su3_e19_multistep_ape_vol_scaling.omp
+$ROOT/paper/ym_su3_e20_uv_rad2_ir_depth10.omp
+$ROOT/paper/ym_su3_canyon_atlas_v6.omp"
 
 ensure_library_gen
 
@@ -698,7 +702,7 @@ if [ "${1:-}" = "--test-capsules" ]; then
   echo "  library_pos_ctrl PASS capsules=$CAP_COUNT bytes=$bytes"
   # Index 424 was the first entry after the old full verification loop.
   # Flip the low bit of the stage 2 index, leaving both header digests intact.
-  for slot in 114 424 481 482 518 519 526 558 559 579 580 581 582 589 590 591 592 593 594 595 596 597 598 599 600 601 602 603 604 605 606 607 608 609 610 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629; do
+  for slot in 114 424 481 482 518 519 526 558 559 579 580 581 582 589 590 591 592 593 594 595 596 597 598 599 600 601 602 603 604 605 606 607 608 609 610 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629 630 631 632 633; do
     cp "$check_dir/valid" "$check_dir/bad"
     printf '\003' | dd of="$check_dir/bad" bs=1 seek=$((slot * 672 + 160)) count=1 conv=notrunc 2>/dev/null
     rc=0

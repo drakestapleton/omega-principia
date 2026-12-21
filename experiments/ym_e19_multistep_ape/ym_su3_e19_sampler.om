@@ -1,0 +1,2090 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note E19: Parameterized Multi-Volume (L=4,6,8; T<=16) & 4-Step Differentiable APE Sampler
+note Pure Seeded OM-2. Zero C, zero Python, zero libc, zero Lean.
+note Targets: A0 (bare 1x1), A_APE2 (2-step APE 1x1), A_APE3 (3-step APE 1x1), A_APE4 (4-step APE 1x1)
+note Fields:  X0=grad(A0), X1=grad_e(A1), X2=grad(A_1x2), X3=grad(A_2x2),
+note          X4=grad_raw(A_APE2), X5=grad_raw(A_APE3), X6=grad_raw(A_APE4)
+note Row:     R id cfg t A0 APE2 APE3 APE4 B0 A2x2_APE2 (Sk+ Sk- Nk)x7 C0..C4  (32 obs, 36 tokens)
+note CLI:     L T id seed beta burn kept sep mode
+
+const MAX_N ulong 8192
+const MAX_V3 ulong 512
+const SLICE_STRIDE ulong 27648
+const MAX_LINKS_F64 ulong 589824
+
+global hL0   f64 589824
+global orig  f64 589824
+global hGtmp f64 147456
+
+global gNbr  ulong 65536
+global gPar  ulong 8192
+
+global gM    f64 288
+global gQ    f64 16
+
+global gRng   ulong 1
+global gBeta3 f64 1
+
+global shape     ulong 8
+global mode      uchar 2
+global obuf      uchar 16384
+global used      ulong 1
+global digits    uchar 32
+global errs      f64 12
+global sizepilot ulong 10
+
+global e19_arg  uchar 64
+global e19_cg   f64 144
+note Unified slice bank: 11 * 27648 = 304128
+note   0=w0, 1=w1, 2=w2, 3=w3, 4=v0(raw), 5=v1, 6=v2, 7=v3, 8=v4, 9=br, 10=gr
+global e19_sb   f64 304128
+note 7 fields * 27648 = 193536
+global e19_x    f64 193536
+global e19_sp   f64 27648
+global e19_sm   f64 27648
+global e19_obs  f64 40
+global e19_ref  f64 40
+global e19_fdv  f64 20
+global e19_cnts f64 5
+global e19_sums f64 5
+
+text start "META"
+text header "ROW chain cfg time A0 APE2 APE3 APE4 B0 A2x2_APE2 S0p S0m N0 S1p S1m N1 S2p S2m N2 S3p S3m N3 S4p S4m N4 S5p S5m N5 S6p S6m N6 C0 C1 C2 C3 C4 (1e-12)\n"
+text meta "META_COLUMNS L T beta_milli id seed hot burn kept separation mode\n"
+text trow "R"
+text tests "CHECK fd_sp fd_plus fd_minus fd_x2 fd_x3 fd_ape2 fd_ape3 fd_ape4 gauge reflect unitarity (1e-12)"
+text done "DONE"
+text negctl "REJECT"
+
+fn flush to void
+  p = ulong 0
+  n = get used 0
+  while lt p n bound 16384
+    x = write 1 obuf p sub n p
+    if le x 0
+      exit 90
+    end
+    p = add p ulong x
+  end
+  put used 0 0
+end
+
+fn ch c ulong to void
+  p = get used 0
+  put obuf p uchar c
+  put used 0 add 1 p
+  if eq p 16383
+    flush
+  end
+end
+
+fn say a view uchar * to void
+  for i ulong len a bound 240
+    ch ulong get a i
+  end
+end
+
+fn integer n ulong to void
+  i = ulong 31
+  x = n
+  while true bound 20
+    put digits i uchar add 48 rem x 10
+    i = sub i 1
+    x = div x 10
+    if eq x 0
+      break
+    end
+  end
+  while lt i 31 bound 20
+    i = add i 1
+    ch ulong get digits i
+  end
+end
+
+fn emitid n ulong to void
+  ch 32
+  integer n
+end
+
+fn realout v f64 to void
+  ch 32
+  x = v
+  if lt x 0.0f64
+    x = neg x
+    ch 45
+  end
+  if not lt x 1000.0f64
+    exit 83
+  end
+  integer ulong add 0.5f64 mul x 1000000000000.0f64
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret sub 0.0f64 x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  ret fsqrt x
+end
+
+fn cPi to f64
+  ret bitcast f64 ulong 0x400921fb54442d18
+end
+
+fn cTwoPi to f64
+  ret bitcast f64 ulong 0x401921fb54442d18
+end
+
+fn cHalfPi to f64
+  ret bitcast f64 ulong 0x3ff921fb54442d18
+end
+
+fn cLn2 to f64
+  ret bitcast f64 ulong 0x3fe62e42fefa39ef
+end
+
+fn cInvLn2 to f64
+  ret bitcast f64 ulong 0x3ff71547652b82fe
+end
+
+fn fExp v f64 to f64
+  if gt v 700.0f64
+    ret bitcast f64 ulong 0x7e37e43c8800759c
+  end
+  if lt v neg 700.0f64
+    ret 0.0f64
+  end
+  kf = mul v cInvLn2
+  ki = long 0
+  if ge kf 0.0f64
+    ki = long add kf 0.5f64
+  else
+    ki = long sub kf 0.5f64
+  end
+  r = sub v mul f64 ki cLn2
+  p = f64 1.0f64
+  p = add 1.0f64 mul r div p 12.0f64
+  p = add 1.0f64 mul r div p 11.0f64
+  p = add 1.0f64 mul r div p 10.0f64
+  p = add 1.0f64 mul r div p 9.0f64
+  p = add 1.0f64 mul r div p 8.0f64
+  p = add 1.0f64 mul r div p 7.0f64
+  p = add 1.0f64 mul r div p 6.0f64
+  p = add 1.0f64 mul r div p 5.0f64
+  p = add 1.0f64 mul r div p 4.0f64
+  p = add 1.0f64 mul r div p 3.0f64
+  p = add 1.0f64 mul r div p 2.0f64
+  p = add 1.0f64 mul r p
+  eb = shl ulong add ki 1023 52
+  ret mul p bitcast f64 eb
+end
+
+fn fLog x f64 to f64
+  if le x 0.0f64
+    ret neg 700.0f64
+  end
+  bits = bitcast ulong x
+  e = sub long and shr bits 52 2047 1023
+  mbits = or and bits 0x000fffffffffffff 0x3ff0000000000000
+  m = bitcast f64 mbits
+  if gt m 1.4142135623730951f64
+    m = mul m 0.5f64
+    e = add e 1
+  end
+  t = div sub m 1.0f64 add m 1.0f64
+  t2 = mul t t
+  s = div 1.0f64 15.0f64
+  s = add div 1.0f64 13.0f64 mul t2 s
+  s = add div 1.0f64 11.0f64 mul t2 s
+  s = add div 1.0f64 9.0f64 mul t2 s
+  s = add div 1.0f64 7.0f64 mul t2 s
+  s = add div 1.0f64 5.0f64 mul t2 s
+  s = add div 1.0f64 3.0f64 mul t2 s
+  s = add 1.0f64 mul t2 s
+  ret add mul f64 e cLn2 mul 2.0f64 mul t s
+end
+
+fn fSin theta f64 to f64
+  pi = cPi
+  tp = cTwoPi
+  hp = cHalfPi
+  k = long div theta tp
+  x = sub theta mul f64 k tp
+  while gt x pi bound 8
+    x = sub x tp
+  end
+  while lt x neg pi bound 8
+    x = add x tp
+  end
+  if gt x hp
+    x = sub pi x
+  end
+  if lt x neg hp
+    x = sub neg pi x
+  end
+  x2 = mul x x
+  s = f64 1.0f64
+  s = sub 1.0f64 div mul x2 s 420.0f64
+  s = sub 1.0f64 div mul x2 s 342.0f64
+  s = sub 1.0f64 div mul x2 s 272.0f64
+  s = sub 1.0f64 div mul x2 s 210.0f64
+  s = sub 1.0f64 div mul x2 s 156.0f64
+  s = sub 1.0f64 div mul x2 s 110.0f64
+  s = sub 1.0f64 div mul x2 s 72.0f64
+  s = sub 1.0f64 div mul x2 s 42.0f64
+  s = sub 1.0f64 div mul x2 s 20.0f64
+  s = sub 1.0f64 div mul x2 s 6.0f64
+  ret mul x s
+end
+
+fn fCos theta f64 to f64
+  ret fSin add theta cHalfPi
+end
+
+fn rngSeed s ulong to void
+  put gRng 0 s
+end
+
+fn rngNext to ulong
+  z = add get gRng 0 0x9e3779b97f4a7c15
+  put gRng 0 z
+  z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+  z = mul xor z shr z 27 0x94d049bb133111eb
+  ret xor z shr z 31
+end
+
+fn rngUnit to f64
+  r = shr rngNext 11
+  inv53 = bitcast f64 ulong 0x3ca0000000000000
+  ret mul f64 r inv53
+end
+
+fn rngOpen to f64
+  u = rngUnit
+  while eq u 0.0f64 bound 16
+    u = rngUnit
+  end
+  ret u
+end
+
+note =========================================================================
+note Precomputed 4D Neighbor Table & Site Parity
+note =========================================================================
+fn cIdx c0 ulong c1 ulong c2 ulong c3 ulong L ulong to ulong
+  r = add mul c0 L c1
+  r = add mul r L c2
+  ret add mul r L c3
+end
+
+fn initSiteNbr s ulong L ulong to void
+  c3 = rem s L
+  t = div s L
+  c2 = rem t L
+  t = div t L
+  c1 = rem t L
+  c0 = div t L
+  put gPar s and add add c0 c1 add c2 c3 1
+  b = mul s 8
+  Lm1 = sub L 1
+  T = get shape 1
+  put gNbr b         cIdx rem add c0 1 T c1 c2 c3 L
+  put gNbr add b 1   cIdx c0 rem add c1 1 L c2 c3 L
+  put gNbr add b 2   cIdx c0 c1 rem add c2 1 L c3 L
+  put gNbr add b 3   cIdx c0 c1 c2 rem add c3 1 L L
+  put gNbr add b 4   cIdx rem add c0 sub T 1 T c1 c2 c3 L
+  put gNbr add b 5   cIdx c0 rem add c1 Lm1 L c2 c3 L
+  put gNbr add b 6   cIdx c0 c1 rem add c2 Lm1 L c3 L
+  put gNbr add b 7   cIdx c0 c1 c2 rem add c3 Lm1 L L
+end
+
+fn initNeighbors L ulong to void
+  N = get shape 2
+  for s ulong N bound 8192
+    initSiteNbr s L
+  end
+end
+
+fn nbrFwd s ulong dir ulong to ulong
+  ret get gNbr add mul s 8 dir
+end
+
+fn nbrBwd s ulong dir ulong to ulong
+  ret get gNbr add mul s 8 add dir 4
+end
+
+fn linkOff s ulong mu ulong to ulong
+  ret mul add mul s 4 mu 18
+end
+
+fn loadLink s ulong mu ulong slot ulong to void
+  base = linkOff s mu
+  db = mul slot 18
+  for i ulong 18
+    put gM add db i get hL0 add base i
+  end
+end
+
+fn storeLink s ulong mu ulong slot ulong to void
+  base = linkOff s mu
+  sb = mul slot 18
+  for i ulong 18
+    put hL0 add base i get gM add sb i
+  end
+end
+
+note =========================================================================
+note Division-Free 3x3 Complex Matrix Ops + 4-Cell SU(2) Product Extraction
+note =========================================================================
+fn matIdent slot ulong to void
+  b = mul slot 18
+  for i ulong 18
+    put gM add b i 0.0f64
+  end
+  put gM b 1.0f64
+  put gM add b 8 1.0f64
+  put gM add b 16 1.0f64
+end
+
+fn matZero slot ulong to void
+  b = mul slot 18
+  for i ulong 18
+    put gM add b i 0.0f64
+  end
+end
+
+fn matCopy src ulong dst ulong to void
+  sb = mul src 18
+  db = mul dst 18
+  for i ulong 18
+    put gM add db i get gM add sb i
+  end
+end
+
+fn matDag src ulong dst ulong to void
+  sb = mul src 18
+  db = mul dst 18
+  for r ulong 3
+    for c ulong 3
+      si = add sb mul add mul c 3 r 2
+      di = add db mul add mul r 3 c 2
+      put gM di get gM si
+      put gM add di 1 sub 0.0f64 get gM add si 1
+    end
+  end
+end
+
+fn matMulCell ra ulong cb ulong di ulong to void
+  sr = f64 0.0f64
+  si = f64 0.0f64
+  for k ulong 3
+    ia = add ra mul k 2
+    ib = add cb mul k 6
+    ar = get gM ia
+    ai = get gM add ia 1
+    br = get gM ib
+    bi = get gM add ib 1
+    sr = add sr sub mul ar br mul ai bi
+    si = add si add mul ar bi mul ai br
+  end
+  put gM di sr
+  put gM add di 1 si
+end
+
+fn matMul sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for r ulong 3
+    ra = add ba mul r 6
+    rd = add bd mul r 6
+    for c ulong 3
+      matMulCell ra add bb mul c 2 add rd mul c 2
+    end
+  end
+end
+
+fn matMulDagCell ra ulong rb ulong di ulong to void
+  sr = f64 0.0f64
+  si = f64 0.0f64
+  for k ulong 3
+    ia = add ra mul k 2
+    ib = add rb mul k 2
+    ar = get gM ia
+    ai = get gM add ia 1
+    br = get gM ib
+    bi = get gM add ib 1
+    sr = add sr add mul ar br mul ai bi
+    si = add si sub mul ai br mul ar bi
+  end
+  put gM di sr
+  put gM add di 1 si
+end
+
+fn matMulDag sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for r ulong 3
+    ra = add ba mul r 6
+    rd = add bd mul r 6
+    for c ulong 3
+      matMulDagCell ra add bb mul c 6 add rd mul c 2
+    end
+  end
+end
+
+fn matDagMulCell ca ulong cb ulong di ulong to void
+  sr = f64 0.0f64
+  si = f64 0.0f64
+  for k ulong 3
+    ia = add ca mul k 6
+    ib = add cb mul k 6
+    ar = get gM ia
+    ai = get gM add ia 1
+    br = get gM ib
+    bi = get gM add ib 1
+    sr = add sr add mul ar br mul ai bi
+    si = add si sub mul ar bi mul ai br
+  end
+  put gM di sr
+  put gM add di 1 si
+end
+
+fn matDagMul sa ulong sb ulong sd ulong to void
+  ba = mul sa 18
+  bb = mul sb 18
+  bd = mul sd 18
+  for r ulong 3
+    ca = add ba mul r 2
+    rd = add bd mul r 6
+    for c ulong 3
+      matDagMulCell ca add bb mul c 2 add rd mul c 2
+    end
+  end
+end
+
+fn matAddTo sAcc ulong sSrc ulong to void
+  ba = mul sAcc 18
+  bs = mul sSrc 18
+  for i ulong 18
+    put gM add ba i add get gM add ba i get gM add bs i
+  end
+end
+
+fn matAddScaled sAcc ulong sSrc ulong sc f64 to void
+  ba = mul sAcc 18
+  bs = mul sSrc 18
+  for i ulong 18
+    put gM add ba i add get gM add ba i mul sc get gM add bs i
+  end
+end
+
+fn matScale slot ulong sc f64 to void
+  b = mul slot 18
+  for i ulong 18
+    put gM add b i mul sc get gM add b i
+  end
+end
+
+fn matDot s1 ulong s2 ulong to f64
+  b1 = mul s1 18
+  b2 = mul s2 18
+  v = f64 0.0f64
+  for i ulong 18
+    v = add v mul get gM add b1 i get gM add b2 i
+  end
+  ret v
+end
+
+fn matReTr slot ulong to f64
+  b = mul slot 18
+  ret add add get gM b get gM add b 8 get gM add b 16
+end
+
+fn su3RowNorm slot ulong row ulong to bool
+  b = add mul slot 18 mul row 6
+  n2 = f64 0.0f64
+  for i ulong 6
+    v = get gM add b i
+    n2 = add n2 mul v v
+  end
+  if le n2 0.000000000000000001f64
+    ret false
+  end
+  inv = div 1.0f64 fSqrt n2
+  for j ulong 6
+    put gM add b j mul get gM add b j inv
+  end
+  ret true
+end
+
+fn su3CrossRe base ulong a ulong b ulong to f64
+  s = mul get gM add base a get gM add base add 6 b
+  s = sub s mul get gM add base add a 1 get gM add base add 7 b
+  s = sub s mul get gM add base b get gM add base add 6 a
+  s = add s mul get gM add base add b 1 get gM add base add 7 a
+  ret s
+end
+
+fn su3CrossIm base ulong a ulong b ulong to f64
+  s = mul get gM add base b get gM add base add 7 a
+  s = add s mul get gM add base add b 1 get gM add base add 6 a
+  s = sub s mul get gM add base a get gM add base add 7 b
+  s = sub s mul get gM add base add a 1 get gM add base add 6 b
+  ret s
+end
+
+fn su3CrossRow2 slot ulong to void
+  base = mul slot 18
+  put gM add base 12 su3CrossRe base 2 4
+  put gM add base 13 su3CrossIm base 2 4
+  put gM add base 14 su3CrossRe base 4 0
+  put gM add base 15 su3CrossIm base 4 0
+  put gM add base 16 su3CrossRe base 0 2
+  put gM add base 17 su3CrossIm base 0 2
+end
+
+fn su3DotRe base ulong to f64
+  s = f64 0.0f64
+  for c ulong 3
+    i0 = add base mul c 2
+    i1 = add i0 6
+    s = add s mul get gM i0 get gM i1
+    s = add s mul get gM add i0 1 get gM add i1 1
+  end
+  ret s
+end
+
+fn su3DotIm base ulong to f64
+  s = f64 0.0f64
+  for c ulong 3
+    i0 = add base mul c 2
+    i1 = add i0 6
+    s = add s mul get gM i0 get gM add i1 1
+    s = sub s mul get gM add i0 1 get gM i1
+  end
+  ret s
+end
+
+fn su3SubProj base ulong dr f64 di f64 to void
+  for c ulong 3
+    i0 = add base mul c 2
+    i1 = add i0 6
+    r0 = get gM i0
+    m0 = get gM add i0 1
+    t = sub mul dr r0 mul di m0
+    put gM i1 sub get gM i1 t
+    t = add mul dr m0 mul di r0
+    put gM add i1 1 sub get gM add i1 1 t
+  end
+end
+
+fn su3Reunit slot ulong to void
+  if not su3RowNorm slot 0
+    matIdent slot
+    ret
+  end
+  base = mul slot 18
+  dr = su3DotRe base
+  di = su3DotIm base
+  su3SubProj base dr di
+  if not su3RowNorm slot 1
+    matIdent slot
+    ret
+  end
+  su3CrossRow2 slot
+end
+
+fn su3UnitErr slot ulong to f64
+  matDagMul slot slot 15
+  b = ulong 270
+  put gM b sub get gM b 1.0f64
+  put gM add b 8 sub get gM add b 8 1.0f64
+  put gM add b 16 sub get gM add b 16 1.0f64
+  s = f64 0.0f64
+  for i ulong 18
+    v = get gM add b i
+    s = add s mul v v
+  end
+  ret fSqrt s
+end
+
+fn prodRe ra ulong cb ulong to f64
+  s = f64 0.0f64
+  for k ulong 3
+    ia = add ra mul k 2
+    ib = add cb mul k 6
+    s = add s mul get gM ia get gM ib
+    s = sub s mul get gM add ia 1 get gM add ib 1
+  end
+  ret s
+end
+
+fn prodIm ra ulong cb ulong to f64
+  s = f64 0.0f64
+  for k ulong 3
+    ia = add ra mul k 2
+    ib = add cb mul k 6
+    s = add s mul get gM ia get gM add ib 1
+    s = add s mul get gM add ia 1 get gM ib
+  end
+  ret s
+end
+
+fn quatNorm qSlot ulong to f64
+  qb = mul qSlot 4
+  s = f64 0.0f64
+  for k ulong 4
+    v = get gQ add qb k
+    s = add s mul v v
+  end
+  ret fSqrt s
+end
+
+fn su2ExtractProd sa ulong sb ulong p ulong q ulong qSlot ulong to f64
+  ba = mul sa 18
+  bb = mul sb 18
+  qb = mul qSlot 4
+  v = add prodRe add ba mul p 6 add bb mul p 2 prodRe add ba mul q 6 add bb mul q 2
+  put gQ qb v
+  v = sub prodIm add ba mul q 6 add bb mul q 2 prodIm add ba mul p 6 add bb mul p 2
+  put gQ add qb 3 v
+  v = sub 0.0f64 add prodIm add ba mul p 6 add bb mul q 2 prodIm add ba mul q 6 add bb mul p 2
+  put gQ add qb 1 v
+  v = sub prodRe add ba mul q 6 add bb mul p 2 prodRe add ba mul p 6 add bb mul q 2
+  put gQ add qb 2 v
+  ret quatNorm qSlot
+end
+
+fn su2LeftCol ip ulong iq ulong qb ulong to void
+  pr = get gM ip
+  pi = get gM add ip 1
+  qr = get gM iq
+  qi = get gM add iq 1
+  s = mul get gQ qb pr
+  s = sub s mul get gQ add qb 3 pi
+  s = add s mul get gQ add qb 2 qr
+  s = sub s mul get gQ add qb 1 qi
+  put gM ip s
+  s = mul get gQ qb pi
+  s = add s mul get gQ add qb 3 pr
+  s = add s mul get gQ add qb 2 qi
+  s = add s mul get gQ add qb 1 qr
+  put gM add ip 1 s
+  s = mul neg get gQ add qb 2 pr
+  s = sub s mul get gQ add qb 1 pi
+  s = add s mul get gQ qb qr
+  s = add s mul get gQ add qb 3 qi
+  put gM iq s
+  s = mul neg get gQ add qb 2 pi
+  s = add s mul get gQ add qb 1 pr
+  s = add s mul get gQ qb qi
+  s = sub s mul get gQ add qb 3 qr
+  put gM add iq 1 s
+end
+
+fn su2LeftMul slot ulong p ulong q ulong qSlot ulong to void
+  base = mul slot 18
+  qb = mul qSlot 4
+  for c ulong 3
+    ip = add base mul add mul p 3 c 2
+    iq = add base mul add mul q 3 c 2
+    su2LeftCol ip iq qb
+  end
+end
+
+fn quatMul qa ulong qb ulong qd ulong to void
+  ba = mul qa 4
+  bb = mul qb 4
+  bd = mul qd 4
+  s = mul get gQ ba get gQ bb
+  s = sub s mul get gQ add ba 1 get gQ add bb 1
+  s = sub s mul get gQ add ba 2 get gQ add bb 2
+  s = sub s mul get gQ add ba 3 get gQ add bb 3
+  put gQ bd s
+  s = mul get gQ ba get gQ add bb 1
+  s = add s mul get gQ add ba 1 get gQ bb
+  s = sub s mul get gQ add ba 2 get gQ add bb 3
+  s = add s mul get gQ add ba 3 get gQ add bb 2
+  put gQ add bd 1 s
+  s = mul get gQ ba get gQ add bb 2
+  s = add s mul get gQ add ba 2 get gQ bb
+  s = sub s mul get gQ add ba 3 get gQ add bb 1
+  s = add s mul get gQ add ba 1 get gQ add bb 3
+  put gQ add bd 2 s
+  s = mul get gQ ba get gQ add bb 3
+  s = add s mul get gQ add ba 3 get gQ bb
+  s = sub s mul get gQ add ba 1 get gQ add bb 2
+  s = add s mul get gQ add ba 2 get gQ add bb 1
+  put gQ add bd 3 s
+end
+
+fn su2FromX0 x0 f64 qSlot ulong to void
+  bd = mul qSlot 4
+  s2 = sub 1.0f64 mul x0 x0
+  if lt s2 0.0f64
+    s2 = f64 0.0f64
+  end
+  rad = fSqrt s2
+  ct = sub mul 2.0f64 rngUnit 1.0f64
+  st2 = sub 1.0f64 mul ct ct
+  if lt st2 0.0f64
+    st2 = f64 0.0f64
+  end
+  st = fSqrt st2
+  phi = mul cTwoPi rngUnit
+  put gQ bd x0
+  put gQ add bd 1 mul rad mul st fCos phi
+  put gQ add bd 2 mul rad mul st fSin phi
+  put gQ add bd 3 mul rad ct
+end
+
+fn sampleKP alpha f64 qSlot ulong to void
+  if lt alpha 0.5f64
+    for tr ulong 512
+      x0 = sub mul 2.0f64 rngUnit 1.0f64
+      s2 = sub 1.0f64 mul x0 x0
+      if gt s2 0.0f64
+        w = mul fSqrt s2 fExp mul alpha sub x0 1.0f64
+        if le rngUnit w
+          su2FromX0 x0 qSlot
+          ret
+        end
+      end
+    end
+    exit 61
+  end
+  inv2a = div 1.0f64 mul 2.0f64 alpha
+  for tr2 ulong 512
+    r1 = rngOpen
+    r2 = rngOpen
+    c = fCos mul cTwoPi rngUnit
+    d = add mul neg fLog r1 inv2a mul mul neg fLog r2 inv2a mul c c
+    if lt d 1.0f64
+      u = rngUnit
+      if le mul u u sub 1.0f64 d
+        su2FromX0 sub 1.0f64 mul 2.0f64 d qSlot
+        ret
+      end
+    end
+  end
+  exit 61
+end
+
+fn su3Random slot ulong to void
+  matIdent slot
+  sampleKP 0.0f64 2
+  su2LeftMul slot 0 1 2
+  sampleKP 0.0f64 2
+  su2LeftMul slot 0 2 2
+  sampleKP 0.0f64 2
+  su2LeftMul slot 1 2 2
+  su3Reunit slot
+end
+
+fn buildStapleDir s ulong mu ulong nu ulong to void
+  smu = nbrFwd s mu
+  snu = nbrFwd s nu
+  loadLink smu nu 0
+  loadLink snu mu 1
+  matMulDag 0 1 2
+  loadLink s nu 0
+  matMulDag 2 0 3
+  matAddTo 6 3
+  smnu = nbrBwd s nu
+  smumnu = nbrBwd smu nu
+  loadLink smumnu nu 0
+  loadLink smnu mu 1
+  matDag 0 2
+  matMulDag 2 1 3
+  loadLink smnu nu 0
+  matMul 3 0 2
+  matAddTo 6 2
+end
+
+fn buildStaples s ulong mu ulong to void
+  matZero 6
+  for nu ulong 4
+    if ne nu mu
+      buildStapleDir s mu nu
+    end
+  end
+end
+
+fn cmSubgroupHB p ulong q ulong to void
+  b3 = get gBeta3 0
+  vn = su2ExtractProd 4 6 p q 0
+  if eq vn 0.0f64
+    sampleKP 0.0f64 2
+  else
+    inv = div 1.0f64 vn
+    for i ulong 4
+      put gQ i mul get gQ i inv
+    end
+    sampleKP mul div b3 3.0f64 vn 1
+    quatMul 1 0 2
+  end
+  su2LeftMul 4 p q 2
+end
+
+fn cmSubgroupOR p ulong q ulong to void
+  vn = su2ExtractProd 4 6 p q 0
+  if le vn 0.000000000001f64
+    ret
+  end
+  inv = div 1.0f64 vn
+  for i ulong 4
+    put gQ i mul get gQ i inv
+  end
+  quatMul 0 0 2
+  su2LeftMul 4 p q 2
+end
+
+fn updateLinkHB s ulong mu ulong to void
+  buildStaples s mu
+  loadLink s mu 4
+  cmSubgroupHB 0 1
+  cmSubgroupHB 0 2
+  cmSubgroupHB 1 2
+  su3Reunit 4
+  storeLink s mu 4
+end
+
+fn updateLinkOR s ulong mu ulong to void
+  buildStaples s mu
+  loadLink s mu 4
+  cmSubgroupOR 0 1
+  cmSubgroupOR 0 2
+  cmSubgroupOR 1 2
+  su3Reunit 4
+  storeLink s mu 4
+end
+
+fn sweepLattice L ulong nOr ulong to void
+  N = get shape 2
+  for par ulong 2
+    for mu ulong 4
+      for s ulong N bound 8192
+        if eq get gPar s par
+          updateLinkHB s mu
+        end
+      end
+    end
+  end
+  for orIdx ulong nOr bound 8
+    for par2 ulong 2
+      for mu2 ulong 4
+        for s2 ulong N bound 8192
+          if eq get gPar s2 par2
+            updateLinkOR s2 mu2
+          end
+        end
+      end
+    end
+  end
+end
+
+fn polarSubPass dstSlot ulong vdSlot ulong p ulong q ulong to void
+  vn = su2ExtractProd dstSlot vdSlot p q 0
+  if gt vn 0.000000000001f64
+    inv = div 1.0f64 vn
+    for k ulong 4
+      put gQ k mul get gQ k inv
+    end
+    su2LeftMul dstSlot p q 0
+  end
+end
+
+fn su3PolarProject srcSlot ulong dstSlot ulong to void
+  matCopy srcSlot dstSlot
+  su3Reunit dstSlot
+  matDag srcSlot 11
+  for it ulong 48
+    polarSubPass dstSlot 11 0 1
+    polarSubPass dstSlot 11 0 2
+    polarSubPass dstSlot 11 1 2
+    su3Reunit dstSlot
+  end
+end
+
+fn initLatticeHot L ulong to void
+  N = get shape 2
+  for s ulong N bound 8192
+    for mu ulong 4
+      su3Random 0
+      storeLink s mu 0
+    end
+  end
+end
+
+fn initLatticeCold L ulong to void
+  N = get shape 2
+  matIdent 0
+  for s ulong N bound 8192
+    for mu ulong 4
+      storeLink s mu 0
+    end
+  end
+end
+
+fn checkMaxUnitErr L ulong to f64
+  N = get shape 2
+  mx = f64 0.0f64
+  for s ulong N bound 8192
+    for mu ulong 4
+      loadLink s mu 4
+      e = su3UnitErr 4
+      if gt e mx
+        mx = e
+      end
+    end
+  end
+  ret mx
+end
+
+note =========================================================================
+note Spatial Slice Bank, Field Helpers & Exact Reverse-Mode APE (up to 4 steps)
+note =========================================================================
+fn spIdx i ulong m ulong to ulong
+  ret mul add mul i 3 m 18
+end
+
+fn spFwd i ulong m ulong to ulong
+  ret nbrFwd i add m 1
+end
+
+fn spBwd i ulong m ulong to ulong
+  ret nbrBwd i add m 1
+end
+
+fn projSu3 src ulong dst ulong scale f64 to void
+  matDag src 14
+  m = mul src 18
+  w = mul dst 18
+  tr = div add add get gM add m 1 get gM add m 9 get gM add m 17 3.0f64
+  for j ulong 18
+    x = mul 0.5f64 sub get gM add 252 j get gM add m j
+    if eq rem j 8 1
+      x = add x tr
+    end
+    put gM add w j div x scale
+  end
+end
+
+fn putSlice which ulong idx ulong slot ulong to void
+  sb = mul slot 18
+  wb = add mul which SLICE_STRIDE idx
+  for i ulong 18
+    put e19_sb add wb i get gM add sb i
+  end
+end
+
+fn getSlice which ulong idx ulong slot ulong to void
+  db = mul slot 18
+  wb = add mul which SLICE_STRIDE idx
+  for i ulong 18
+    put gM add db i get e19_sb add wb i
+  end
+end
+
+fn addToBr idx ulong slot ulong sc f64 to void
+  sb = mul slot 18
+  wb = add mul 9 SLICE_STRIDE idx
+  for i ulong 18
+    put e19_sb add wb i add get e19_sb add wb i mul sc get gM add sb i
+  end
+end
+
+fn addToField kf ulong idx ulong slot ulong sc f64 to void
+  fb = add mul kf SLICE_STRIDE idx
+  sb = mul slot 18
+  for i ulong 18
+    put e19_x add fb i add get e19_x add fb i mul sc get gM add sb i
+  end
+end
+
+fn getField kf ulong idx ulong slot ulong to void
+  fb = add mul kf SLICE_STRIDE idx
+  db = mul slot 18
+  for i ulong 18
+    put gM add db i get e19_x add fb i
+  end
+end
+
+fn setField kf ulong idx ulong slot ulong to void
+  fb = add mul kf SLICE_STRIDE idx
+  sb = mul slot 18
+  for i ulong 18
+    put e19_x add fb i get gM add sb i
+  end
+end
+
+fn zeroBr to void
+  sLen = get shape 4
+  wb = mul 9 SLICE_STRIDE
+  for i ulong sLen bound 27648
+    put e19_sb add wb i 0.0f64
+  end
+end
+
+fn zeroField kf ulong to void
+  sLen = get shape 4
+  fb = mul kf SLICE_STRIDE
+  for i ulong sLen bound 27648
+    put e19_x add fb i 0.0f64
+  end
+end
+
+fn copyGrToField kf ulong to void
+  sLen = get shape 4
+  gb = mul 10 SLICE_STRIDE
+  fb = mul kf SLICE_STRIDE
+  for i ulong sLen bound 27648
+    put e19_x add fb i get e19_sb add gb i
+  end
+end
+
+fn copySliceRaw t ulong to void
+  v3 = get shape 3
+  tBase = mul t v3
+  for i ulong v3 bound 512
+    s = add tBase i
+    for m ulong 3
+      loadLink s add m 1 0
+      putSlice 4 spIdx i m 0
+    end
+  end
+end
+
+fn applyLH sH ulong sZ ulong dst ulong to void
+  matMul sH sZ 12
+  matMul sZ sH 13
+  tr_im = div add add get gM 217 get gM 225 get gM 233 3.0f64
+  db = mul dst 18
+  for j ulong 18
+    v = mul 0.5f64 add get gM add 216 j get gM add 234 j
+    if eq rem j 8 1
+      v = sub v tr_im
+    end
+    put gM add db j v
+  end
+end
+
+fn cgPut cslot ulong gslot ulong to void
+  cb = mul cslot 18
+  gb = mul gslot 18
+  for i ulong 18
+    put e19_cg add cb i get gM add gb i
+  end
+end
+
+fn cgGet cslot ulong gslot ulong to void
+  cb = mul cslot 18
+  gb = mul gslot 18
+  for i ulong 18
+    put gM add gb i get e19_cg add cb i
+  end
+end
+
+fn solvePolarCG to void
+  if eq get mode 0 80
+    matCopy 9 10
+    ret
+  end
+  cgPut 4 8
+  cgPut 5 9
+  matZero 10
+  cgPut 0 10
+  cgPut 1 9
+  cgPut 2 9
+  rs = matDot 9 9
+  if lt rs 0.00000000000000000000000001f64
+    matZero 10
+    ret
+  end
+  for it ulong 14
+    cgGet 4 8
+    cgGet 2 11
+    applyLH 8 11 10
+    cgPut 3 10
+    pAp = matDot 11 10
+    if le fAbs pAp 0.00000000000000000000000001f64
+      break
+    end
+    alpha = div rs pAp
+    cgGet 0 11
+    cgGet 2 12
+    matAddScaled 11 12 alpha
+    cgPut 0 11
+    cgGet 1 11
+    cgGet 3 12
+    matAddScaled 11 12 neg alpha
+    cgPut 1 11
+    rs_new = matDot 11 11
+    if lt rs_new 0.0000000000000000000000000001f64
+      break
+    end
+    beta = div rs_new rs
+    cgGet 2 12
+    matScale 12 beta
+    matAddTo 12 11
+    cgPut 2 12
+    rs = rs_new
+  end
+  cgGet 0 10
+end
+
+fn apeFwdStep srcW ulong dstW ulong dstV ulong to void
+  v3 = get shape 3
+  for i ulong v3 bound 512
+    for m ulong 3
+      matZero 5
+      for m2 ulong 3
+        if ne m2 m
+          iF = spFwd i m
+          getSlice srcW spIdx i m2 0
+          getSlice srcW spIdx spFwd i m2 m 1
+          matMul 0 1 2
+          getSlice srcW spIdx iF m2 0
+          matMulDag 2 0 1
+          matAddTo 5 1
+          iB = spBwd i m2
+          getSlice srcW spIdx iB m2 0
+          getSlice srcW spIdx iB m 1
+          matDagMul 0 1 2
+          getSlice srcW spIdx spFwd iB m m2 0
+          matMul 2 0 1
+          matAddTo 5 1
+        end
+      end
+      getSlice srcW spIdx i m 6
+      matAddScaled 6 5 0.5f64
+      putSlice dstW spIdx i m 6
+      su3PolarProject 6 7
+      putSlice dstV spIdx i m 7
+    end
+  end
+end
+
+fn apeBwdStep wU ulong wW ulong wV ulong to void
+  v3 = get shape 3
+  zeroBr
+  for i ulong v3 bound 512
+    for m ulong 3
+      idx = spIdx i m
+      getSlice wW idx 0
+      getSlice wV idx 1
+      getSlice 10 idx 9
+      matMulDag 0 1 2
+      matDag 2 3
+      for k ulong 18
+        put gM add 144 k mul 0.5f64 add get gM add 36 k get gM add 54 k
+      end
+      solvePolarCG
+      getSlice wV idx 1
+      matDagMul 1 10 4
+      matScale 4 neg 1.0f64
+      matDag 4 5
+      addToBr idx 4 1.0f64
+      if ne get mode 0 83
+        for m2 ulong 3
+          if ne m2 m
+            iF = spFwd i m
+            i2 = spFwd i m2
+            idx1 = spIdx i m2
+            idx2 = spIdx i2 m
+            idx3 = spIdx iF m2
+            getSlice wU idx1 0
+            getSlice wU idx2 1
+            getSlice wU idx3 2
+            matMulDag 1 2 6
+            matMul 6 4 7
+            addToBr idx1 7 0.5f64
+            matDagMul 2 4 6
+            matMul 6 0 7
+            addToBr idx2 7 0.5f64
+            matMul 0 1 6
+            matDagMul 6 5 7
+            addToBr idx3 7 0.5f64
+
+            iB = spBwd i m2
+            iB2 = spFwd iB m
+            jdx1 = spIdx iB m2
+            jdx2 = spIdx iB m
+            jdx3 = spIdx iB2 m2
+            getSlice wU jdx1 0
+            getSlice wU jdx2 1
+            getSlice wU jdx3 2
+            matMulDag 5 2 6
+            matMulDag 6 1 7
+            addToBr jdx1 7 0.5f64
+            matMul 2 4 6
+            matMulDag 6 0 7
+            addToBr jdx2 7 0.5f64
+            matMulDag 4 0 6
+            matMul 6 1 7
+            addToBr jdx3 7 0.5f64
+          end
+        end
+      end
+    end
+  end
+  for i ulong v3 bound 512
+    for m ulong 3
+      idx = spIdx i m
+      getSlice wU idx 0
+      getSlice 9 idx 1
+      matMul 0 1 2
+      projSu3 2 3 1.0f64
+      putSlice 10 idx 3
+    end
+  end
+end
+
+fn plaqMeanOnlyFromSlice wV ulong to f64
+  v3 = get shape 3
+  sum = f64 0.0f64
+  for i ulong v3 bound 512
+    for m ulong 3
+      m2 = rem add m 1 3
+      i1 = spFwd i m
+      i2 = spFwd i m2
+      getSlice wV spIdx i m 0
+      getSlice wV spIdx i1 m2 1
+      matMul 0 1 2
+      getSlice wV spIdx i2 m 0
+      matMulDag 2 0 1
+      getSlice wV spIdx i m2 0
+      matMulDag 1 0 2
+      sum = add sum div matReTr 2 3.0f64
+    end
+  end
+  ret div sum mul 3.0f64 f64 v3
+end
+
+fn plaqMeanAndGradFromSlice wV ulong to f64
+  v3 = get shape 3
+  np = mul 3.0f64 f64 v3
+  sum = plaqMeanOnlyFromSlice wV
+  for i ulong v3 bound 512
+    for m ulong 3
+      idx = spIdx i m
+      matZero 5
+      for m2 ulong 3
+        if ne m2 m
+          iF = spFwd i m
+          getSlice wV spIdx i m2 0
+          getSlice wV spIdx spFwd i m2 m 1
+          matMul 0 1 2
+          getSlice wV spIdx iF m2 0
+          matMulDag 2 0 1
+          matAddTo 5 1
+          iB = spBwd i m2
+          getSlice wV spIdx iB m2 0
+          getSlice wV spIdx iB m 1
+          matDagMul 0 1 2
+          getSlice wV spIdx spFwd iB m m2 0
+          matMul 2 0 1
+          matAddTo 5 1
+        end
+      end
+      getSlice wV idx 4
+      matMulDag 4 5 7
+      projSu3 7 8 mul 3.0f64 np
+      putSlice 10 idx 8
+    end
+  end
+  ret sum
+end
+
+fn loop2x2MeanFromSlice wV ulong to f64
+  v3 = get shape 3
+  sum = f64 0.0f64
+  for i ulong v3 bound 512
+    for m ulong 3
+      m2 = rem add m 1 3
+      s1 = spFwd i m
+      s2 = spFwd s1 m
+      s3 = spFwd s2 m2
+      t1 = spFwd i m2
+      t2 = spFwd t1 m2
+      getSlice wV spIdx i m 0
+      getSlice wV spIdx s1 m 1
+      matMul 0 1 2
+      getSlice wV spIdx s2 m2 0
+      matMul 2 0 3
+      getSlice wV spIdx s3 m2 0
+      matMul 3 0 2
+      getSlice wV spIdx spFwd t2 m m 0
+      matMulDag 2 0 3
+      getSlice wV spIdx t2 m 0
+      matMulDag 3 0 2
+      getSlice wV spIdx t1 m2 0
+      matMulDag 2 0 3
+      getSlice wV spIdx i m2 0
+      matMulDag 3 0 2
+      sum = add sum div matReTr 2 3.0f64
+    end
+  end
+  ret div sum mul 3.0f64 f64 v3
+end
+
+fn addRect1x2Grad wU ulong s0 ulong a ulong b ulong to void
+  sc = mul 18.0f64 f64 get shape 3
+  s1 = spFwd s0 a
+  s2 = spFwd s1 a
+  sb = spFwd s0 b
+  sb1 = spFwd sb a
+  getSlice wU spIdx s0 a 0
+  getSlice wU spIdx s1 a 1
+  getSlice wU spIdx s2 b 2
+  getSlice wU spIdx sb1 a 3
+  getSlice wU spIdx sb a 4
+  getSlice wU spIdx s0 b 5
+  matMul 0 1 6
+  matMul 6 2 7
+  matMulDag 7 3 6
+  matMulDag 6 4 7
+  matMulDag 7 5 6
+  projSu3 6 8 sc
+  addToField 2 spIdx s0 a 8 1.0f64
+  matMul 1 2 6
+  matMulDag 6 3 7
+  matMulDag 7 4 6
+  matMulDag 6 5 7
+  matMul 7 0 6
+  projSu3 6 8 sc
+  addToField 2 spIdx s1 a 8 1.0f64
+  matMulDag 2 3 6
+  matMulDag 6 4 7
+  matMulDag 7 5 6
+  matMul 6 0 7
+  matMul 7 1 6
+  projSu3 6 8 sc
+  addToField 2 spIdx s2 b 8 1.0f64
+  matMulDag 3 2 6
+  matMulDag 6 1 7
+  matMulDag 7 0 6
+  matMul 6 5 7
+  matMul 7 4 6
+  projSu3 6 8 sc
+  addToField 2 spIdx sb1 a 8 1.0f64
+  matMul 4 3 6
+  matMulDag 6 2 7
+  matMulDag 7 1 6
+  matMulDag 6 0 7
+  matMul 7 5 6
+  projSu3 6 8 sc
+  addToField 2 spIdx sb a 8 1.0f64
+  matMul 5 4 6
+  matMul 6 3 7
+  matMulDag 7 2 6
+  matMulDag 6 1 7
+  matMulDag 7 0 6
+  projSu3 6 8 sc
+  addToField 2 spIdx s0 b 8 1.0f64
+end
+
+fn addSq2x2Grad wU ulong s0 ulong a ulong b ulong to void
+  sc = mul 9.0f64 f64 get shape 3
+  s1 = spFwd s0 a
+  s2 = spFwd s1 a
+  s2b = spFwd s2 b
+  t1 = spFwd s0 b
+  t2 = spFwd t1 b
+  t2a = spFwd t2 a
+  getSlice wU spIdx s0 a 0
+  getSlice wU spIdx s1 a 1
+  getSlice wU spIdx s2 b 2
+  getSlice wU spIdx s2b b 3
+  matMul 0 1 6
+  matMul 6 2 7
+  matMul 7 3 6
+  getSlice wU spIdx t2a a 0
+  getSlice wU spIdx t2 a 1
+  getSlice wU spIdx t1 b 2
+  getSlice wU spIdx s0 b 3
+  matMulDag 6 0 7
+  matMulDag 7 1 6
+  matMulDag 6 2 7
+  matMulDag 7 3 6
+  projSu3 6 8 sc
+  addToField 3 spIdx s0 a 8 1.0f64
+  getSlice wU spIdx s0 a 0
+  matDagMul 0 6 7
+  matMul 7 0 6
+  projSu3 6 8 sc
+  addToField 3 spIdx s1 a 8 1.0f64
+  getSlice wU spIdx s1 a 0
+  matDagMul 0 6 7
+  matMul 7 0 6
+  projSu3 6 8 sc
+  addToField 3 spIdx s2 b 8 1.0f64
+  getSlice wU spIdx s2 b 0
+  matDagMul 0 6 7
+  matMul 7 0 6
+  projSu3 6 8 sc
+  addToField 3 spIdx s2b b 8 1.0f64
+  getSlice wU spIdx s2b b 0
+  matDagMul 0 6 7
+  matMul 7 0 6
+  matDag 6 7
+  matCopy 7 6
+  getSlice wU spIdx t2a a 0
+  matMul 0 6 7
+  matMulDag 7 0 6
+  projSu3 6 8 sc
+  addToField 3 spIdx t2a a 8 1.0f64
+  getSlice wU spIdx t2 a 0
+  matMul 0 6 7
+  matMulDag 7 0 6
+  projSu3 6 8 sc
+  addToField 3 spIdx t2 a 8 1.0f64
+  getSlice wU spIdx t1 b 0
+  matMul 0 6 7
+  matMulDag 7 0 6
+  projSu3 6 8 sc
+  addToField 3 spIdx t1 b 8 1.0f64
+  getSlice wU spIdx s0 b 0
+  matMul 0 6 7
+  matMulDag 7 0 6
+  projSu3 6 8 sc
+  addToField 3 spIdx s0 b 8 1.0f64
+end
+
+fn computeCrE19 to void
+  L = get shape 0
+  v3 = get shape 3
+  L2 = mul L L
+  halfL = div L 2
+  beta3 = div get gBeta3 0 3.0f64
+  sd0 = f64 0.0f64
+  getField 0 0 8
+  n0 = fSqrt matDot 8 8
+  if gt n0 0.000000000001f64
+    for j ulong 18
+      put gM add 90 j get e19_sp j
+      put gM add 126 j get e19_sm j
+    end
+    matMul 8 5 10
+    p0 = matReTr 10
+    matMul 8 7 10
+    m0 = matReTr 10
+    sd0 = div mul beta3 sub p0 m0 n0
+  end
+  for r ulong 5
+    put e19_cnts r 0.0f64
+    put e19_sums r 0.0f64
+  end
+  for i ulong v3 bound 512
+    x = rem div i L2 L
+    y = rem div i L L
+    z = rem i L
+    if gt x halfL
+      x = sub L x
+    end
+    if gt y halfL
+      y = sub L y
+    end
+    if gt z halfL
+      z = sub L z
+    end
+    r = add add x y z
+    if gt r 4
+      r = 4
+    end
+    for m ulong 3
+      idx = spIdx i m
+      getField 0 idx 8
+      n_e = fSqrt matDot 8 8
+      sde = f64 0.0f64
+      if gt n_e 0.000000000001f64
+        for j ulong 18
+          put gM add 90 j get e19_sp add idx j
+          put gM add 126 j get e19_sm add idx j
+        end
+        matMul 8 5 10
+        pe = matReTr 10
+        matMul 8 7 10
+        me = matReTr 10
+        sde = div mul beta3 sub pe me n_e
+      end
+      put e19_sums r add get e19_sums r mul sd0 sde
+      put e19_cnts r add get e19_cnts r 1.0f64
+    end
+  end
+  for r ulong 5
+    if gt get e19_cnts r 0.0f64
+      put e19_obs add 27 r div get e19_sums r get e19_cnts r
+    end
+  end
+end
+
+fn computeSliceE19 t ulong doApe ulong to void
+  v3 = get shape 3
+  np = mul 3.0f64 f64 v3
+  for k ulong 40
+    put e19_obs k 0.0f64
+  end
+  for kf ulong 7
+    zeroField kf
+  end
+  copySliceRaw t
+  note Bare A0 and X0 = grad(A0)
+  a0 = plaqMeanAndGradFromSlice 4
+  put e19_obs 0 a0
+  copyGrToField 0
+  note Bare single-link origin (1,2) plaquette gradient X1 at (0, mu=1)
+  s0 = mul t v3
+  loadLink s0 1 0
+  loadLink nbrFwd s0 1 2 1
+  matMul 0 1 2
+  loadLink nbrFwd s0 2 1 1
+  matMulDag 2 1 3
+  loadLink s0 2 1
+  matMulDag 3 1 2
+  projSu3 2 9 3.0f64
+  setField 1 0 9
+  note Bare X2 = grad(A_1x2) and X3 = grad(A_2x2)
+  for i ulong v3 bound 512
+    for m ulong 3
+      m2 = rem add m 1 3
+      addRect1x2Grad 4 i m m2
+      addRect1x2Grad 4 i m2 m
+      addSq2x2Grad 4 i m m2
+    end
+  end
+  if ne doApe 0
+    note Forward 4-step APE: v0(4)->(w0=0,v1=5)->(w1=1,v2=6)->(w2=2,v3=7)->(w3=3,v4=8)
+    apeFwdStep 4 0 5
+    apeFwdStep 5 1 6
+    apeFwdStep 6 2 7
+    apeFwdStep 7 3 8
+    note X4 = grad_raw(A_APE2)
+    put e19_obs 1 plaqMeanAndGradFromSlice 6
+    put e19_obs 5 loop2x2MeanFromSlice 6
+    apeBwdStep 5 1 6
+    apeBwdStep 4 0 5
+    copyGrToField 4
+    note X5 = grad_raw(A_APE3)
+    put e19_obs 2 plaqMeanAndGradFromSlice 7
+    apeBwdStep 6 2 7
+    apeBwdStep 5 1 6
+    apeBwdStep 4 0 5
+    copyGrToField 5
+    note X6 = grad_raw(A_APE4)
+    put e19_obs 3 plaqMeanAndGradFromSlice 8
+    apeBwdStep 7 3 8
+    apeBwdStep 6 2 7
+    apeBwdStep 5 1 6
+    apeBwdStep 4 0 5
+    copyGrToField 6
+  end
+  note Compute temporal staples S+ and S- on every spatial link of slice t
+  beta3 = div get gBeta3 0 3.0f64
+  for i ulong v3 bound 512
+    s = add mul t v3 i
+    for m ulong 3
+      mu = add m 1
+      idx = spIdx i m
+      matZero 6
+      buildStapleDir s mu 0
+      for j ulong 18
+        put gM add 54 j sub get gM add 108 j get gM add 36 j
+      end
+      loadLink s mu 4
+      matMul 4 3 5
+      matMul 4 2 7
+      for j ulong 18
+        put e19_sp add idx j get gM add 90 j
+        put e19_sm add idx j get gM add 126 j
+      end
+    end
+  end
+  note Evaluate S_{k,+}, S_{k,-}, |X_k|^2 for k=0..6
+  for i ulong v3 bound 512
+    for m ulong 3
+      idx = spIdx i m
+      for j ulong 18
+        put gM add 90 j get e19_sp add idx j
+        put gM add 126 j get e19_sm add idx j
+      end
+      for kf ulong 7
+        getField kf idx 8
+        n2 = matDot 8 8
+        matMul 8 5 10
+        spv = mul beta3 matReTr 10
+        matMul 8 7 10
+        smv = mul beta3 matReTr 10
+        if and eq get mode 0 88 and eq kf 1 and eq i 0 eq m 0
+          smv = neg smv
+        end
+        ob = add 6 mul kf 3
+        put e19_obs ob add get e19_obs ob spv
+        put e19_obs add ob 1 add get e19_obs add ob 1 smv
+        put e19_obs add ob 2 add get e19_obs add ob 2 n2
+      end
+    end
+  end
+  note Bare divergence B0 = (32/3)*A0 - beta*(3*V3)*|X0|^2
+  put e19_obs 4 sub mul div 32.0f64 3.0f64 get e19_obs 0 mul mul get gBeta3 0 np get e19_obs 8
+  computeCrE19
+end
+
+fn savecopy to void
+  lim = mul get shape 2 72
+  for j ulong lim bound 589824
+    put orig j get hL0 j
+  end
+end
+
+fn restorecopy to void
+  lim = mul get shape 2 72
+  for j ulong lim bound 589824
+    put hL0 j get orig j
+  end
+end
+
+fn applyGauge to void
+  N = get shape 2
+  for s ulong N bound 8192
+    su3Random 0
+    gb = mul s 18
+    for i ulong 18
+      put hGtmp add gb i get gM i
+    end
+  end
+  for s2 ulong N bound 8192
+    for mu ulong 4
+      gb0 = mul s2 18
+      for i2 ulong 18
+        put gM i2 get hGtmp add gb0 i2
+      end
+      loadLink s2 mu 1
+      matMul 0 1 2
+      gb1 = mul nbrFwd s2 mu 18
+      for i3 ulong 18
+        put gM i3 get hGtmp add gb1 i3
+      end
+      matMulDag 2 0 3
+      storeLink s2 mu 3
+    end
+  end
+end
+
+fn reversefield to void
+  T = get shape 1
+  N = get shape 2
+  v3 = get shape 3
+  for s ulong N bound 8192
+    t = rem sub T div s v3 T
+    back = add mul t v3 rem s v3
+    for a ulong 4
+      from = back
+      if eq a 0
+        from = nbrBwd back 0
+      end
+      p = linkOff from a
+      for j ulong 18
+        put gM j get orig add p j
+      end
+      if eq a 0
+        matDag 0 1
+        storeLink s a 1
+      else
+        storeLink s a 0
+      end
+    end
+  end
+end
+
+fn track k ulong delta f64 tol f64 to void
+  v = fAbs delta
+  if gt v get errs k
+    put errs k v
+  end
+  if not lt v tol
+    say negctl
+    emitid k
+    realout delta
+    ch 10
+    flush
+    exit int add 70 k
+  end
+end
+
+fn varySlice t ulong kf ulong scale f64 useExp ulong to void
+  v3 = get shape 3
+  tBase = mul t v3
+  for i ulong v3 bound 512
+    s = add tBase i
+    for m ulong 3
+      mu = add m 1
+      loadLink s mu 1
+      getField kf spIdx i m 0
+      matMul 0 1 2
+      for j ulong 18
+        put gM j add get gM add 18 j mul scale get gM add 36 j
+      end
+      if ne useExp 0
+        su3Reunit 0
+      end
+      storeLink s mu 0
+    end
+  end
+end
+
+fn plaquetteDir s ulong mu ulong nu ulong to f64
+  loadLink s mu 0
+  loadLink nbrFwd s mu nu 1
+  matMul 0 1 2
+  loadLink nbrFwd s nu mu 1
+  matMulDag 2 1 3
+  loadLink s nu 1
+  matMulDag 3 1 2
+  ret div matReTr 2 3.0f64
+end
+
+fn actionAtSlice t ulong k ulong to f64
+  v3 = get shape 3
+  tBase = mul t v3
+  v = f64 0.0f64
+  for i ulong v3 bound 512
+    s = add tBase i
+    for m ulong 3
+      mu = add m 1
+      y = f64 0.0f64
+      if eq k 0
+        y = plaquetteDir s mu add 1 rem add 1 m 3
+      end
+      if eq k 1
+        y = plaquetteDir s 0 mu
+      end
+      if eq k 2
+        y = plaquetteDir nbrBwd s 0 0 mu
+      end
+      v = add v sub 1.0f64 y
+    end
+  end
+  ret mul v get gBeta3 0
+end
+
+fn evalTargetSlice t ulong kf ulong to f64
+  v3 = get shape 3
+  copySliceRaw t
+  if eq kf 2
+    sum = f64 0.0f64
+    for i ulong v3 bound 512
+      for m ulong 3
+        m2 = rem add m 1 3
+        s1 = spFwd i m
+        s2 = spFwd s1 m
+        sb = spFwd i m2
+        sb1 = spFwd sb m
+        getSlice 4 spIdx i m 0
+        getSlice 4 spIdx s1 m 1
+        matMul 0 1 2
+        getSlice 4 spIdx s2 m2 0
+        matMul 2 0 3
+        getSlice 4 spIdx sb1 m 0
+        matMulDag 3 0 2
+        getSlice 4 spIdx sb m 0
+        matMulDag 2 0 3
+        getSlice 4 spIdx i m2 0
+        matMulDag 3 0 2
+        sum = add sum div matReTr 2 3.0f64
+        u1 = spFwd i m2
+        u2 = spFwd u1 m2
+        ub = spFwd i m
+        ub1 = spFwd ub m2
+        getSlice 4 spIdx i m2 0
+        getSlice 4 spIdx u1 m2 1
+        matMul 0 1 2
+        getSlice 4 spIdx u2 m 0
+        matMul 2 0 3
+        getSlice 4 spIdx ub1 m2 0
+        matMulDag 3 0 2
+        getSlice 4 spIdx ub m2 0
+        matMulDag 2 0 3
+        getSlice 4 spIdx i m 0
+        matMulDag 3 0 2
+        sum = add sum div matReTr 2 3.0f64
+      end
+    end
+    ret div sum mul 6.0f64 f64 v3
+  end
+  if eq kf 3
+    ret loop2x2MeanFromSlice 4
+  end
+  apeFwdStep 4 0 5
+  apeFwdStep 5 1 6
+  if eq kf 4
+    ret plaqMeanOnlyFromSlice 6
+  end
+  apeFwdStep 6 2 7
+  if eq kf 5
+    ret plaqMeanOnlyFromSlice 7
+  end
+  apeFwdStep 7 3 8
+  ret plaqMeanOnlyFromSlice 8
+end
+
+fn finiteCheckE19 to void
+  np = mul 3.0f64 f64 get shape 3
+  h = f64 0.0001f64
+  computeSliceE19 0 1
+  for k ulong 7
+    put e19_fdv k get e19_obs add 6 mul k 3
+    put e19_fdv add 7 k get e19_obs add 7 mul k 3
+  end
+  gn0 = get e19_obs 8
+  gn2 = get e19_obs 14
+  gn3 = get e19_obs 17
+  gn4 = get e19_obs 20
+  gn5 = get e19_obs 23
+  gn6 = get e19_obs 26
+  note X0 spatial & temporal scores
+  varySlice 0 0 h 0
+  sp_p = actionAtSlice 0 0
+  tp_p = actionAtSlice 0 1
+  tm_p = actionAtSlice 0 2
+  restorecopy
+  varySlice 0 0 neg h 0
+  d_sp = div sub sp_p actionAtSlice 0 0 mul 2.0f64 h
+  d_tp = div sub tp_p actionAtSlice 0 1 mul 2.0f64 h
+  d_tm = div sub tm_p actionAtSlice 0 2 mul 2.0f64 h
+  restorecopy
+  track 0 add d_sp mul mul np get gBeta3 0 gn0 0.00001f64
+  track 1 add d_tp get e19_fdv 0 0.00001f64
+  track 2 add d_tm get e19_fdv 7 0.00001f64
+  note X1 S- sign check (catches mode=X -> exit 72)
+  computeSliceE19 0 1
+  s1m_obs = get e19_obs 10
+  varySlice 0 1 h 0
+  tm1_p = actionAtSlice 0 2
+  restorecopy
+  varySlice 0 1 neg h 0
+  d_tm1 = div sub tm1_p actionAtSlice 0 2 mul 2.0f64 h
+  restorecopy
+  track 2 add d_tm1 s1m_obs 0.00001f64
+  note X2 bare 1x2 FD check
+  computeSliceE19 0 1
+  varySlice 0 2 h 0
+  vp2 = evalTargetSlice 0 2
+  restorecopy
+  varySlice 0 2 neg h 0
+  vm2 = evalTargetSlice 0 2
+  restorecopy
+  track 3 sub div sub vp2 vm2 mul 2.0f64 h gn2 0.00001f64
+  note X3 bare 2x2 FD check
+  computeSliceE19 0 1
+  varySlice 0 3 h 0
+  vp3 = evalTargetSlice 0 3
+  restorecopy
+  varySlice 0 3 neg h 0
+  vm3 = evalTargetSlice 0 3
+  restorecopy
+  track 4 sub div sub vp3 vm3 mul 2.0f64 h gn3 0.00001f64
+  note X4 2-step APE FD check (catches mode=P -> 73, mode=S -> 74)
+  computeSliceE19 0 1
+  varySlice 0 4 h 1
+  vp4 = evalTargetSlice 0 4
+  restorecopy
+  varySlice 0 4 neg h 1
+  vm4 = evalTargetSlice 0 4
+  restorecopy
+  d_x4 = div sub vp4 vm4 mul 2.0f64 h
+  if eq get mode 0 80
+    if not lt fAbs sub d_x4 gn4 0.00001f64
+      exit 73
+    end
+  end
+  if eq get mode 0 83
+    if not lt fAbs sub d_x4 gn4 0.00001f64
+      exit 74
+    end
+  end
+  track 5 sub d_x4 gn4 0.00001f64
+  note X5 3-step APE FD check
+  computeSliceE19 0 1
+  varySlice 0 5 h 1
+  vp5 = evalTargetSlice 0 5
+  restorecopy
+  varySlice 0 5 neg h 1
+  vm5 = evalTargetSlice 0 5
+  restorecopy
+  track 6 sub div sub vp5 vm5 mul 2.0f64 h gn5 0.00001f64
+  note X6 4-step APE FD check
+  computeSliceE19 0 1
+  varySlice 0 6 h 1
+  vp6 = evalTargetSlice 0 6
+  restorecopy
+  varySlice 0 6 neg h 1
+  vm6 = evalTargetSlice 0 6
+  restorecopy
+  track 7 sub div sub vp6 vm6 mul 2.0f64 h gn6 0.00001f64
+end
+
+fn instrumentE19 L ulong to void
+  rs = get gRng 0
+  savecopy
+  for k ulong 12
+    put errs k 0.0f64
+  end
+  track 10 checkMaxUnitErr L 0.00000000001f64
+  finiteCheckE19
+  note Gauge invariance across all 32 observables
+  computeSliceE19 0 1
+  for k ulong 32
+    put e19_ref k get e19_obs k
+  end
+  applyGauge
+  computeSliceE19 0 1
+  for k ulong 32
+    track 8 sub get e19_obs k get e19_ref k 0.00000001f64
+  end
+  restorecopy
+  note Time reflection invariance S+ <-> S- on X0, X4, X5, X6
+  reversefield
+  computeSliceE19 0 1
+  track 9 sub get e19_obs 6 get e19_ref 7 0.00000001f64
+  track 9 sub get e19_obs 7 get e19_ref 6 0.00000001f64
+  track 9 sub get e19_obs 18 get e19_ref 19 0.00000001f64
+  track 9 sub get e19_obs 19 get e19_ref 18 0.00000001f64
+  track 9 sub get e19_obs 21 get e19_ref 22 0.00000001f64
+  track 9 sub get e19_obs 22 get e19_ref 21 0.00000001f64
+  track 9 sub get e19_obs 24 get e19_ref 25 0.00000001f64
+  track 9 sub get e19_obs 25 get e19_ref 24 0.00000001f64
+  restorecopy
+  put gRng 0 rs
+  say tests
+  for j ulong 11
+    realout get errs j
+  end
+  ch 10
+  flush
+end
+
+fn runE19 id ulong seed ulong beta ulong to void
+  L = get shape 0
+  T = get shape 1
+  burn = get sizepilot 0
+  kept = get sizepilot 1
+  sep = get sizepilot 2
+  hot = rem id 2
+  say start
+  emitid L
+  emitid T
+  emitid beta
+  emitid id
+  emitid seed
+  emitid hot
+  emitid burn
+  emitid kept
+  emitid sep
+  emitid ulong get mode 0
+  ch 10
+  flush
+  rngSeed seed
+  put gBeta3 0 div f64 beta 1000.0f64
+  initNeighbors L
+  if ne hot 0
+    initLatticeHot L
+  else
+    initLatticeCold L
+  end
+  for r ulong burn bound 500
+    sweepLattice L 1
+  end
+  instrumentE19 L
+  for cfg ulong kept bound 256
+    for r ulong sep bound 32
+      sweepLattice L 1
+    end
+    for t ulong T bound 16
+      computeSliceE19 t 1
+      say trow
+      emitid id
+      emitid cfg
+      emitid t
+      for a ulong 32
+        realout get e19_obs a
+      end
+      ch 10
+    end
+    flush
+  end
+  say done
+  emitid id
+  realout checkMaxUnitErr L
+  ch 10
+  flush
+end
+
+fn parseArgU idx ulong defv ulong to ulong
+  if le argcnt long idx
+    ret defv
+  end
+  n = argread idx e19_arg 0 32
+  if le n 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong n bound 20
+    c = ulong get e19_arg i
+    if or lt c 48 gt c 57
+      ret defv
+    end
+    v = add mul v 10 sub c 48
+  end
+  ret v
+end
+
+fn main to int
+  L = parseArgU 1 4
+  T = parseArgU 2 16
+  id = parseArgU 3 1
+  seed = parseArgU 4 7000001
+  beta = parseArgU 5 6000
+  burn = parseArgU 6 10
+  kept = parseArgU 7 4
+  sep = parseArgU 8 2
+  flag = ulong 78
+  if gt argcnt long 9
+    nm = argread 9 e19_arg 0 4
+    if gt nm 0
+      flag = ulong get e19_arg 0
+    end
+  end
+  if or lt L 4 or gt L 8 or lt T 4 gt T 16
+    exit 64
+  end
+  v3 = mul mul L L L
+  N = mul v3 T
+  if gt N MAX_N
+    exit 65
+  end
+  if eq flag 90
+    beta = 0
+  end
+  put mode 0 uchar flag
+  put sizepilot 0 burn
+  put sizepilot 1 kept
+  put sizepilot 2 sep
+  put shape 0 L
+  put shape 1 T
+  put shape 2 N
+  put shape 3 v3
+  put shape 4 mul v3 54
+  say header
+  say meta
+  runE19 id seed beta
+  ret 0
+end

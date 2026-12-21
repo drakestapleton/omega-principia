@@ -1,0 +1,964 @@
+om2
+
+note Pure Seeded OM-2 Aggregator for E17 (ym_su3_e17_diff_ape_score_canyon)
+note Zero Python, zero C, zero libc. Streams 20 chains per beta (10 discovery + 10 untouched holdout).
+note Fits linear score coefficients strictly on discovery chains (id=1..10) and evaluates on holdout (id=11..20)
+note with leave-one-chain-out jackknife SE across the 10 holdout chains.
+
+const NCHAIN ulong 20
+const NDISC ulong 10
+const NCFG ulong 64
+const NT ulong 12
+const NOBS ulong 26
+const TOTAL_SLICES ulong 15360
+const OBS_LEN ulong 399360
+const BUF_SZ ulong 65536
+const LINE_SZ ulong 1024
+
+global g_buf uchar 65536
+global g_line uchar 1024
+global g_path uchar 512
+global g_toks ulong 64
+global g_tlen ulong 64
+global g_vals long 32
+
+global g_obs f64 399360
+global g_seen uchar 15360
+global g_check_max f64 9
+global g_done_max f64 1
+global g_meta_beta ulong 1
+global g_meta_cnt ulong 1
+global g_done_cnt ulong 1
+global g_row_cnt ulong 1
+global g_bad_cnt ulong 1
+
+global g_mean_d f64 4
+global g_mean_h f64 4
+global g_mean_all f64 4
+global g_mean_c f64 80
+global g_Vd f64 25
+global g_Vh f64 25
+global g_Vc f64 250
+global g_cd f64 5
+global g_ch f64 5
+global g_cc f64 50
+global g_Gd f64 1
+global g_Gh f64 1
+global g_Gc f64 10
+global g_G0d f64 1
+global g_G0h f64 1
+global g_Amat f64 30
+global g_sol f64 5
+global g_tmpV f64 25
+global g_tmpc f64 5
+global g_jk_q f64 10
+global g_jk_r f64 10
+global g_jk_c2 f64 10
+global g_jk_g f64 10
+global g_minPiv f64 1
+global g_sbuf f64 5
+global g_acc_s f64 16
+global g_acc_u ulong 8
+global g_outbuf uchar 64
+
+text t_sp " "
+text t_nl "\n"
+text t_meta "META_AG "
+text t_ward "WARD "
+text t_cemp "CEMP "
+text t_tlag "TLAG "
+text t_score "SCORE "
+text t_err_open "ERR_OPEN\n"
+text t_err_rows "ERR_ROWS\n"
+text t_ok "AGG_OK\n"
+
+fn putStr s view uchar * to void
+  n = len s
+  if gt n 0
+    w = write 1 s 0 n
+  end
+end
+
+fn putU64 v ulong to void
+  if eq v 0
+    put g_outbuf 0 uchar 48
+    w = write 1 g_outbuf 0 1
+    ret
+  end
+  idx = ulong 0
+  x = v
+  while gt x 0 bound 24
+    put g_outbuf idx uchar add 48 rem x 10
+    x = div x 10
+    idx = add idx 1
+  end
+  i = ulong 0
+  j = sub idx 1
+  while lt i j bound 12
+    tmp = get g_outbuf i
+    put g_outbuf i get g_outbuf j
+    put g_outbuf j tmp
+    i = add i 1
+    j = sub j 1
+  end
+  w = write 1 g_outbuf 0 idx
+end
+
+fn putI64 v long to void
+  if lt v 0
+    put g_outbuf 0 uchar 45
+    w = write 1 g_outbuf 0 1
+    u = ulong sub 0 v
+    putU64 u
+    ret
+  end
+  putU64 ulong v
+end
+
+fn putScaled x f64 scale f64 to void
+  y = mul x scale
+  if lt y 0.0f64
+    y = sub y 0.5f64
+  else
+    y = add y 0.5f64
+  end
+  putI64 long y
+end
+
+fn putF12 x f64 to void
+  putScaled x 1000000000000.0f64
+end
+
+fn putF9 x f64 to void
+  putScaled x 1000000000.0f64
+end
+
+fn putF6 x f64 to void
+  putScaled x 1000000.0f64
+end
+
+fn fAbs x f64 to f64
+  if lt x 0.0f64
+    ret neg x
+  end
+  ret x
+end
+
+fn fSqrt x f64 to f64
+  if le x 0.0f64
+    ret 0.0f64
+  end
+  r = x
+  if lt r 1.0f64
+    r = 1.0f64
+  end
+  for it ulong 32
+    r = mul 0.5f64 add r div x r
+  end
+  ret r
+end
+
+fn obsIdx ci ulong cfg ulong t ulong k ulong to ulong
+  s = add add mul mul ci NCFG NT mul cfg NT t
+  ret add mul s NOBS k
+end
+
+fn seenIdx ci ulong cfg ulong t ulong to ulong
+  ret add add mul mul ci NCFG NT mul cfg NT t
+end
+
+fn tokenize lLen ulong to ulong
+  nt = ulong 0
+  i = ulong 0
+  while and lt i lLen lt nt 64 bound 1024
+    while and lt i lLen le get g_line i 32 bound 1024
+      i = add i 1
+    end
+    if ge i lLen
+      break
+    end
+    start = i
+    while and lt i lLen gt get g_line i 32 bound 1024
+      i = add i 1
+    end
+    put g_toks nt start
+    put g_tlen nt sub i start
+    nt = add nt 1
+  end
+  ret nt
+end
+
+fn tokIsEq idx ulong c0 ulong to ulong
+  if ne get g_tlen idx 1
+    ret 0
+  end
+  if eq ulong get g_line get g_toks idx c0
+    ret 1
+  end
+  ret 0
+end
+
+fn tokIsWord4 idx ulong c0 ulong c1 ulong c2 ulong c3 ulong to ulong
+  if ne get g_tlen idx 4
+    ret 0
+  end
+  st = get g_toks idx
+  if ne ulong get g_line st c0
+    ret 0
+  end
+  if ne ulong get g_line add st 1 c1
+    ret 0
+  end
+  if ne ulong get g_line add st 2 c2
+    ret 0
+  end
+  if ne ulong get g_line add st 3 c3
+    ret 0
+  end
+  ret 1
+end
+
+fn tokIsCheck idx ulong to ulong
+  if ne get g_tlen idx 5
+    ret 0
+  end
+  st = get g_toks idx
+  if ne ulong get g_line st 67
+    ret 0
+  end
+  if ne ulong get g_line add st 1 72
+    ret 0
+  end
+  if ne ulong get g_line add st 2 69
+    ret 0
+  end
+  if ne ulong get g_line add st 3 67
+    ret 0
+  end
+  if ne ulong get g_line add st 4 75
+    ret 0
+  end
+  ret 1
+end
+
+fn parseI64Tok idx ulong to long
+  st = get g_toks idx
+  ln = get g_tlen idx
+  if eq ln 0
+    ret 0
+  end
+  negFlag = ulong 0
+  i = ulong 0
+  if eq ulong get g_line st 45
+    negFlag = 1
+    i = 1
+  end
+  acc = ulong 0
+  while lt i ln bound 24
+    chv = ulong get g_line add st i
+    if or lt chv 48 gt chv 57
+      break
+    end
+    acc = add mul acc 10 sub chv 48
+    i = add i 1
+  end
+  sv = long acc
+  if ne negFlag 0
+    sv = sub 0 sv
+  end
+  ret sv
+end
+
+fn processLine lLen ulong to void
+  nt = tokenize lLen
+  if eq nt 0
+    ret
+  end
+  if eq tokIsEq 0 82 1
+    if ne nt 30
+      put g_bad_cnt 0 add get g_bad_cnt 0 1
+      ret
+    end
+    id = parseI64Tok 1
+    cfg = parseI64Tok 2
+    t = parseI64Tok 3
+    if or lt id 1 or gt id long NCHAIN or lt cfg 0 or ge cfg long NCFG or lt t 0 ge t long NT
+      put g_bad_cnt 0 add get g_bad_cnt 0 1
+      ret
+    end
+    ci = ulong sub id 1
+    ucfg = ulong cfg
+    ut = ulong t
+    si = seenIdx ci ucfg ut
+    if eq get g_seen si 0
+      put g_seen si uchar 1
+      put g_row_cnt 0 add get g_row_cnt 0 1
+    end
+    base = obsIdx ci ucfg ut 0
+    for k ulong NOBS
+      vi = parseI64Tok add 4 k
+      put g_obs add base k div f64 vi 1000000000000.0f64
+    end
+    ret
+  end
+  if and eq tokIsWord4 0 77 69 84 65 1 ge nt 10
+    bm = ulong parseI64Tok 3
+    put g_meta_beta 0 bm
+    put g_meta_cnt 0 add get g_meta_cnt 0 1
+    ret
+  end
+  if and eq tokIsCheck 0 1 eq nt 20
+    for k ulong 9
+      v = div f64 parseI64Tok add 11 k 1000000000000.0f64
+      if gt v get g_check_max k
+        put g_check_max k v
+      end
+    end
+    ret
+  end
+  if and eq tokIsWord4 0 68 79 78 69 1 ge nt 3
+    uerr = div f64 parseI64Tok 2 1000000000000.0f64
+    if gt uerr get g_done_max 0
+      put g_done_max 0 uerr
+    end
+    put g_done_cnt 0 add get g_done_cnt 0 1
+  end
+end
+
+fn readStream fd int to void
+  lLen = ulong 0
+  nr = long 1
+  while gt nr 0 bound 20000
+    nr = read fd g_buf 0 BUF_SZ
+    if le nr 0
+      break
+    end
+    i = ulong 0
+    unr = ulong nr
+    while lt i unr bound 65536
+      b = get g_buf i
+      if eq b 10
+        processLine lLen
+        lLen = 0
+      else
+        if and ne b 13 lt lLen sub LINE_SZ 1
+          put g_line lLen b
+          lLen = add lLen 1
+        end
+      end
+      i = add i 1
+    end
+  end
+  if gt lLen 0
+    processLine lLen
+  end
+end
+
+fn computeMeans to void
+  for q ulong 4
+    sd = 0.0f64
+    sh = 0.0f64
+    for ci ulong NCHAIN
+      sc = 0.0f64
+      for cfg ulong NCFG
+        for t ulong NT
+          sc = add sc get g_obs obsIdx ci cfg t q
+        end
+      end
+      mc = div sc f64 mul NCFG NT
+      put g_mean_c add mul ci 4 q mc
+      if lt ci NDISC
+        sd = add sd sc
+      else
+        sh = add sh sc
+      end
+    end
+    nHalf = f64 mul NDISC mul NCFG NT
+    put g_mean_d q div sd nHalf
+    put g_mean_h q div sh nHalf
+    put g_mean_all q div add sd sh mul 2.0f64 nHalf
+  end
+end
+
+fn reportWardAndCemp to void
+  beta = div f64 get g_meta_beta 0 1000.0f64
+  ns = f64 TOTAL_SLICES
+  for kf ulong 2
+    sum_hm = 0.0f64
+    sum_hm2 = 0.0f64
+    sum_hmy = 0.0f64
+    sum_hp = 0.0f64
+    sum_hp2 = 0.0f64
+    sum_hpy = 0.0f64
+    sum_b2sy = 0.0f64
+    sum_ysd = 0.0f64
+    sum_c = 0.0f64
+    sum_v = 0.0f64
+    sum_g1 = 0.0f64
+    mq = get g_mean_all kf
+    bcol = add 4 kf
+    scol = add 6 mul kf 3
+    for ci ulong NCHAIN
+      for cfg ulong NCFG
+        for t ulong NT
+          tp = rem add t 1 NT
+          tm = rem sub add t NT 1 NT
+          bi = obsIdx ci cfg t 0
+          yp = sub get g_obs obsIdx ci cfg tp kf mq
+          ym = sub get g_obs obsIdx ci cfg tm kf mq
+          bx = get g_obs add bi bcol
+          sp = get g_obs add bi scol
+          sm = get g_obs add bi add scol 1
+          sdiff = sub sp sm
+          hm = sub sub bx sp sm
+          hp = add add bx sp sm
+          sum_hm = add sum_hm hm
+          sum_hm2 = add sum_hm2 mul hm hm
+          sum_hmy = add sum_hmy mul hm yp
+          sum_hp = add sum_hp hp
+          sum_hp2 = add sum_hp2 mul hp hp
+          sum_hpy = add sum_hpy mul hp yp
+          sum_b2sy = add sum_b2sy mul sub bx mul 2.0f64 sm yp
+          sum_ysd = add sum_ysd mul yp sdiff
+          sum_c = add sum_c mul 0.5f64 mul sub yp ym sdiff
+          sum_v = add sum_v mul 0.5f64 mul sdiff sdiff
+          sum_g1 = add sum_g1 mul yp ym
+        end
+      end
+    end
+    eh_m = div sum_hm ns
+    eh2_m = div sum_hm2 ns
+    ehy_m = div sum_hmy ns
+    eh_p = div sum_hp ns
+    eh2_p = div sum_hp2 ns
+    ehy_p = div sum_hpy ns
+    eb2sy = div sum_b2sy ns
+    eysd = div sum_ysd ns
+    cx = div sum_c ns
+    vx = div sum_v ns
+    g1 = div sum_g1 ns
+    kx = sub eh2_m mul 2.0f64 vx
+    dx = add sub g1 mul 2.0f64 cx kx
+    wres = sub mul 0.8f64 g1 mul 2.0f64 add dx vx
+    putStr t_ward
+    putU64 get g_meta_beta 0
+    putStr t_sp
+    putU64 kf
+    putStr t_sp
+    putF12 eh_m
+    putStr t_sp
+    putF12 eh2_m
+    putStr t_sp
+    putF12 ehy_m
+    putStr t_sp
+    putF12 eh_p
+    putStr t_sp
+    putF12 eh2_p
+    putStr t_sp
+    putF12 ehy_p
+    putStr t_sp
+    putF12 eb2sy
+    putStr t_sp
+    putF12 eysd
+    putStr t_sp
+    putF12 cx
+    putStr t_sp
+    putF12 vx
+    putStr t_sp
+    putF12 kx
+    putStr t_sp
+    putF12 dx
+    putStr t_sp
+    putF12 wres
+    putStr t_sp
+    putF12 g1
+    putStr t_nl
+  end
+  sum_v0 = 0.0f64
+  sum_n0 = 0.0f64
+  sc0 = 0.0f64
+  sc1 = 0.0f64
+  sc2 = 0.0f64
+  sc3 = 0.0f64
+  sc4 = 0.0f64
+  for ci ulong NCHAIN
+    for cfg ulong NCFG
+      for t ulong NT
+        bi = obsIdx ci cfg t 0
+        sd0 = sub get g_obs add bi 6 get g_obs add bi 7
+        sum_v0 = add sum_v0 mul 0.5f64 mul sd0 sd0
+        sum_n0 = add sum_n0 get g_obs add bi 8
+        sc0 = add sc0 get g_obs add bi 21
+        sc1 = add sc1 get g_obs add bi 22
+        sc2 = add sc2 get g_obs add bi 23
+        sc3 = add sc3 get g_obs add bi 24
+        sc4 = add sc4 get g_obs add bi 25
+      end
+    end
+  end
+  v00 = div sum_v0 ns
+  n0m = div sum_n0 ns
+  cemp = 0.0f64
+  if gt n0m 0.0f64
+    cemp = div v00 n0m
+  end
+  den_s = add 1.0f64 mul 8.0f64 beta
+  sig_b = div mul 5.0f64 mul beta beta mul 69984.0f64 mul den_s den_s
+  rat = 0.0f64
+  if gt sig_b 0.0f64
+    rat = div cemp sig_b
+  end
+  mc0 = div sc0 ns
+  mc1 = div sc1 ns
+  mc2 = div sc2 ns
+  mc3 = div sc3 ns
+  mc4 = div sc4 ns
+  putStr t_cemp
+  putU64 get g_meta_beta 0
+  putStr t_sp
+  putF12 v00
+  putStr t_sp
+  putF12 n0m
+  putStr t_sp
+  putF12 cemp
+  putStr t_sp
+  putF12 sig_b
+  putStr t_sp
+  putF6 rat
+  putStr t_sp
+  putF12 mc0
+  putStr t_sp
+  putF12 mc1
+  putStr t_sp
+  putF12 mc2
+  putStr t_sp
+  putF12 mc3
+  putStr t_sp
+  putF12 mc4
+  putStr t_sp
+  if gt fAbs mc0 0.0f64
+    putF6 1.0f64
+    putStr t_sp
+    putF6 div mc1 mc0
+    putStr t_sp
+    putF6 div mc2 mc0
+    putStr t_sp
+    putF6 div mc3 mc0
+    putStr t_sp
+    putF6 div mc4 mc0
+  else
+    putF6 0.0f64
+    putStr t_sp
+    putF6 0.0f64
+    putStr t_sp
+    putF6 0.0f64
+    putStr t_sp
+    putF6 0.0f64
+    putStr t_sp
+    putF6 0.0f64
+  end
+  putStr t_nl
+end
+
+note Solve p x p linear system (V a = c) with partial pivoting. Returns ridge_used (0 or 1).
+fn solveLinear p ulong to ulong
+  tr = 0.0f64
+  for i ulong p
+    tr = add tr get g_tmpV add mul i 5 i
+  end
+  scale = div tr f64 p
+  if le scale 0.0f64
+    scale = 1.0f64
+  end
+  ridgeUsed = ulong 0
+  for i ulong p
+    for j ulong p
+      put g_Amat add mul i 6 j get g_tmpV add mul i 5 j
+    end
+    put g_Amat add mul i 6 5 get g_tmpc i
+  end
+  minPiv = scale
+  for col ulong p
+    pivRow = col
+    pivAbs = fAbs get g_Amat add mul col 6 col
+    for r ulong p
+      if gt r col
+        va = fAbs get g_Amat add mul r 6 col
+        if gt va pivAbs
+          pivAbs = va
+          pivRow = r
+        end
+      end
+    end
+    if ne pivRow col
+      for j ulong 6
+        tval = get g_Amat add mul col 6 j
+        put g_Amat add mul col 6 j get g_Amat add mul pivRow 6 j
+        put g_Amat add mul pivRow 6 j tval
+      end
+    end
+    if lt pivAbs minPiv
+      minPiv = pivAbs
+    end
+    if lt pivAbs mul 0.000000000001f64 scale
+      ridgeUsed = 1
+      for j ulong p
+        put g_Amat add mul j 6 j add get g_Amat add mul j 6 j mul 0.000000001f64 scale
+      end
+    end
+    piv = get g_Amat add mul col 6 col
+    if lt fAbs piv 0.000000000000000000000000001f64
+      for j ulong p
+        put g_sol j 0.0f64
+      end
+      put g_minPiv 0 0.0f64
+      ret 2
+    end
+    for r ulong p
+      if gt r col
+        fac = div get g_Amat add mul r 6 col piv
+        for j ulong 6
+          if ge j col
+            put g_Amat add mul r 6 j sub get g_Amat add mul r 6 j mul fac get g_Amat add mul col 6 j
+          end
+        end
+      end
+    end
+  end
+  for ii ulong p
+    i = sub sub p 1 ii
+    acc = get g_Amat add mul i 6 5
+    for j ulong p
+      if gt j i
+        acc = sub acc mul get g_Amat add mul i 6 j get g_sol j
+      end
+    end
+    piv = get g_Amat add mul i 6 i
+    if lt fAbs piv 0.000000000000000000000000001f64
+      put g_sol i 0.0f64
+    else
+      put g_sol i div acc piv
+    end
+  end
+  put g_minPiv 0 minPiv
+  ret ridgeUsed
+end
+
+fn accumOneSlice ci ulong cfg ulong t ulong to void
+  q = get g_acc_u 0
+  lag = get g_acc_u 1
+  mq = get g_acc_s 0
+  tp = rem add t lag NT
+  tm = rem sub add t NT lag NT
+  bi = obsIdx ci cfg t 0
+  put g_acc_u 4 bi
+  yc = sub get g_obs add bi q mq
+  put g_acc_s 2 add get g_acc_s 2 mul yc yc
+  yp = sub get g_obs obsIdx ci cfg tp q mq
+  ym = sub get g_obs obsIdx ci cfg tm q mq
+  put g_acc_s 1 add get g_acc_s 1 mul yp ym
+  put g_acc_s 3 sub yp ym
+  bi2 = get g_acc_u 4
+  for kf ulong 5
+    sc = add 6 mul kf 3
+    sp = get g_obs add bi2 sc
+    sm = get g_obs add bi2 add sc 1
+    put g_sbuf kf sub sp sm
+  end
+  isHold = get g_acc_u 2
+  hi = get g_acc_u 3
+  yd = get g_acc_s 3
+  for a ulong 5
+    sa = get g_sbuf a
+    cv = mul 0.5f64 mul yd sa
+    if eq isHold 0
+      put g_cd a add get g_cd a cv
+    else
+      put g_ch a add get g_ch a cv
+      ciA = add mul hi 5 a
+      put g_cc ciA add get g_cc ciA cv
+    end
+    for b ulong 5
+      vv = mul 0.5f64 mul sa get g_sbuf b
+      ij = add mul a 5 b
+      if eq isHold 0
+        put g_Vd ij add get g_Vd ij vv
+      else
+        put g_Vh ij add get g_Vh ij vv
+        cij = add mul hi 25 ij
+        put g_Vc cij add get g_Vc cij vv
+      end
+    end
+  end
+end
+
+fn accumTargetLag q ulong lag ulong to void
+  for i ulong 25
+    put g_Vd i 0.0f64
+    put g_Vh i 0.0f64
+  end
+  for i ulong 250
+    put g_Vc i 0.0f64
+  end
+  for i ulong 5
+    put g_cd i 0.0f64
+    put g_ch i 0.0f64
+  end
+  for i ulong 50
+    put g_cc i 0.0f64
+  end
+  put g_Gd 0 0.0f64
+  put g_Gh 0 0.0f64
+  put g_G0d 0 0.0f64
+  put g_G0h 0 0.0f64
+  for hi ulong 10
+    put g_Gc hi 0.0f64
+  end
+  put g_acc_u 0 q
+  put g_acc_u 1 lag
+  nPerC = f64 mul NCFG NT
+  for ci ulong NCHAIN
+    isHold = ulong 0
+    if ge ci NDISC
+      isHold = 1
+    end
+    mq = get g_mean_d q
+    if ne isHold 0
+      mq = get g_mean_h q
+    end
+    hi = ulong 0
+    if ne isHold 0
+      hi = sub ci NDISC
+    end
+    put g_acc_u 2 isHold
+    put g_acc_u 3 hi
+    put g_acc_s 0 mq
+    put g_acc_s 1 0.0f64
+    put g_acc_s 2 0.0f64
+    for cfg ulong NCFG
+      for t ulong NT
+        accumOneSlice ci cfg t
+      end
+    end
+    gsum = get g_acc_s 1
+    g0sum = get g_acc_s 2
+    if eq isHold 0
+      put g_Gd 0 add get g_Gd 0 gsum
+      put g_G0d 0 add get g_G0d 0 g0sum
+    else
+      put g_Gh 0 add get g_Gh 0 gsum
+      put g_G0h 0 add get g_G0h 0 g0sum
+      put g_Gc hi div gsum nPerC
+    end
+  end
+  nHalf = f64 mul NDISC mul NCFG NT
+  put g_Gd 0 div get g_Gd 0 nHalf
+  put g_Gh 0 div get g_Gh 0 nHalf
+  put g_G0d 0 div get g_G0d 0 nHalf
+  put g_G0h 0 div get g_G0h 0 nHalf
+  for a ulong 5
+    put g_cd a div get g_cd a nHalf
+    put g_ch a div get g_ch a nHalf
+    for b ulong 5
+      ij = add mul a 5 b
+      put g_Vd ij div get g_Vd ij nHalf
+      put g_Vh ij div get g_Vh ij nHalf
+    end
+  end
+  for hi ulong 10
+    for a ulong 5
+      ciA = add mul hi 5 a
+      put g_cc ciA div get g_cc ciA nPerC
+      for b ulong 5
+        cij = add mul hi 25 add mul a 5 b
+        put g_Vc cij div get g_Vc cij nPerC
+      end
+    end
+  end
+end
+
+fn evalBasis q ulong lag ulong basisId ulong p ulong to void
+  for a ulong 5
+    put g_tmpc a get g_cd a
+    put g_sol a 0.0f64
+    for b ulong 5
+      put g_tmpV add mul a 5 b get g_Vd add mul a 5 b
+    end
+  end
+  ridge = solveLinear p
+  aVc_d = 0.0f64
+  aVa_d = 0.0f64
+  aVc_h = 0.0f64
+  aVa_h = 0.0f64
+  for a ulong p
+    sa = get g_sol a
+    aVc_d = add aVc_d mul sa get g_cd a
+    aVc_h = add aVc_h mul sa get g_ch a
+    for b ulong p
+      sb = get g_sol b
+      ij = add mul a 5 b
+      aVa_d = add aVa_d mul sa mul get g_Vd ij sb
+      aVa_h = add aVa_h mul sa mul get g_Vh ij sb
+    end
+  end
+  Gd = get g_Gd 0
+  Gh = get g_Gh 0
+  rhoQ_d = 0.0f64
+  if gt fAbs Gd 0.000000000000000001f64
+    rhoQ_d = div sub mul 2.0f64 aVc_d aVa_d Gd
+  end
+  rhoQ_h = 0.0f64
+  if gt fAbs Gh 0.000000000000000001f64
+    rhoQ_h = div sub mul 2.0f64 aVc_h aVa_h Gh
+  end
+  rhoR_h = 0.0f64
+  rhoC2_h = 0.0f64
+  denomR = mul aVa_h Gh
+  if gt denomR 0.00000000000000000000000001f64
+    rhoR_h = div aVc_h fSqrt denomR
+    rhoC2_h = div mul aVc_h aVc_h denomR
+  end
+  note Leave-one-chain-out jackknife SE across 10 untouched holdout chains
+  sumQ = 0.0f64
+  sumR = 0.0f64
+  for hi ulong 10
+    ac_i = 0.0f64
+    aa_i = 0.0f64
+    for a ulong p
+      sa = get g_sol a
+      ac_i = add ac_i mul sa get g_cc add mul hi 5 a
+      for b ulong p
+        sb = get g_sol b
+        aa_i = add aa_i mul sa mul get g_Vc add mul hi 25 add mul a 5 b sb
+      end
+    end
+    ac_loo = div sub mul 10.0f64 aVc_h ac_i 9.0f64
+    aa_loo = div sub mul 10.0f64 aVa_h aa_i 9.0f64
+    g_loo = div sub mul 10.0f64 Gh get g_Gc hi 9.0f64
+    qi = 0.0f64
+    if gt fAbs g_loo 0.000000000000000001f64
+      qi = div sub mul 2.0f64 ac_loo aa_loo g_loo
+    end
+    ri = 0.0f64
+    dl = mul aa_loo g_loo
+    if gt dl 0.00000000000000000000000001f64
+      ri = div ac_loo fSqrt dl
+    end
+    put g_jk_q hi qi
+    put g_jk_r hi ri
+    sumQ = add sumQ qi
+    sumR = add sumR ri
+  end
+  mq = div sumQ 10.0f64
+  mr = div sumR 10.0f64
+  vq = 0.0f64
+  vr = 0.0f64
+  for hi ulong 10
+    dq = sub get g_jk_q hi mq
+    dr = sub get g_jk_r hi mr
+    vq = add vq mul dq dq
+    vr = add vr mul dr dr
+  end
+  seQ = fSqrt mul 0.9f64 vq
+  seR = fSqrt mul 0.9f64 vr
+  putStr t_score
+  putU64 get g_meta_beta 0
+  putStr t_sp
+  putU64 q
+  putStr t_sp
+  putU64 lag
+  putStr t_sp
+  putU64 basisId
+  putStr t_sp
+  putF6 rhoQ_d
+  putStr t_sp
+  putF6 rhoQ_h
+  putStr t_sp
+  putF6 seQ
+  putStr t_sp
+  putF6 rhoR_h
+  putStr t_sp
+  putF6 seR
+  putStr t_sp
+  putF6 rhoC2_h
+  putStr t_sp
+  putU64 ridge
+  putStr t_sp
+  putF12 get g_minPiv 0
+  putStr t_sp
+  putF12 aVc_h
+  putStr t_sp
+  putF12 aVa_h
+  putStr t_sp
+  putF12 Gh
+  putStr t_nl
+end
+
+fn main to int
+  fd = int 0
+  if ge argcnt 2
+    plen = argread 1 g_path 0 511
+    if le plen 0
+      putStr t_err_open
+      ret 1
+    end
+    fd = int fopen g_path 0 ulong plen 0 0
+    if lt fd 0
+      putStr t_err_open
+      ret 2
+    end
+  end
+  readStream fd
+  if ne fd 0
+    cf = fclose fd
+  end
+  putStr t_meta
+  putU64 get g_meta_beta 0
+  putStr t_sp
+  putU64 get g_meta_cnt 0
+  putStr t_sp
+  putU64 get g_done_cnt 0
+  putStr t_sp
+  putU64 get g_row_cnt 0
+  putStr t_sp
+  putU64 get g_bad_cnt 0
+  for k ulong 9
+    putStr t_sp
+    putF12 get g_check_max k
+  end
+  putStr t_sp
+  putF12 get g_done_max 0
+  putStr t_nl
+  if or ne get g_done_cnt 0 NCHAIN ne get g_row_cnt 0 TOTAL_SLICES
+    putStr t_err_rows
+    ret 3
+  end
+  computeMeans
+  reportWardAndCemp
+  for q ulong 4
+    for lag ulong 3
+      ll = add lag 1
+      accumTargetLag q ll
+      putStr t_tlag
+      putU64 get g_meta_beta 0
+      putStr t_sp
+      putU64 q
+      putStr t_sp
+      putU64 ll
+      putStr t_sp
+      putF12 get g_G0d 0
+      putStr t_sp
+      putF12 get g_G0h 0
+      putStr t_sp
+      putF12 get g_Gd 0
+      putStr t_sp
+      putF12 get g_Gh 0
+      putStr t_nl
+      evalBasis q ll 0 2
+      evalBasis q ll 1 4
+      evalBasis q ll 2 5
+    end
+  end
+  putStr t_ok
+  ret 0
+end

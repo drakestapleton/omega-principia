@@ -1,13 +1,13 @@
-# Track 4 Pre-Deploy Audit (`interplane.io/frontier/`)
+# Track 4 Pre-Deploy Audit (`forge-site/frontier/`)
 
 - **Auditor:** `auditor-publisher`
 - **Date:** 2026-12-03
-- **Source worktree:** `/tmp/interplane-frontier-showcase` (`spark/main` `c1c8cb3`)
+- **Source worktree:** `/tmp/forge-frontier-showcase` (`spark/main` `c1c8cb3`)
 - **Reference repo commit:** `omega-principia` `66ca89b726b67fde1d7e7af5c755fa2da0c52ff6`
 - **Verdict:** **PASS (CLEARED FOR DEPLOYMENT)**
 
 ## Independent Adversarial Verification
-1. **External URLs (`receipt-lint-cli.js urls dist/frontier/index.html`):** `28/28` existing external URLs returned HTTP `200` (all 20 Zenodo DOIs, GitHub & Interplane `omega-principia` mirrors, `interplane.io` assets/links, `aienos.com/blog/`). The single `404` is the canonical self-link `https://interplane.io/frontier/` prior to deployment.
+1. **External URLs (`receipt-lint-cli.js urls dist/frontier/index.html`):** `28/28` existing external URLs returned HTTP `200` (all 20 Zenodo DOIs, GitHub & forge `omega-principia` mirrors, the forge site assets/links, `aienos.com/blog/`). The single `404` is the canonical self-link the forge site `/frontier/` prior to deployment.
 2. **DOI & Claim Cross-Check against `omega-principia` `66ca89b` `README.md`:** All `20/20` Zenodo DOIs match their exact paper numbers (`#176`, `#189`, `#190`, `#198`, `#227`, `#231`, `#239`, `#245`, `#248`, `#250`, `#251`, `#254`, `#256`, `#259`, `#260`, `#261`, `#262`, `#263`, `#264`, `#266`) and titles.
 3. **Offline Verification Commands & SHA-256 Fingerprints:**
    - All 5 Lean 4 proof SHA-256 prefixes match `66ca89b` bit-for-bit (`44e4d254...4168f91`, `a2859df9...51fecc5`, `51ff1319...34f7db`, `d0aa3da2...fc04d74`, `3bcacdcf...23523f4`).

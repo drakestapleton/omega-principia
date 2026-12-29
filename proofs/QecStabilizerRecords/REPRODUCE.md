@@ -3,7 +3,7 @@
 **Title:** Three Pure Binary Quantum Stabilizer Codes with Exact Lean-Certified Distances ([[101, 68, 7]], [[104, 71, 7]], [[244, 218, 5]]): Pure-Omega Expurgation and Zero-Gap Lean 4.36.0 Formalization  
 **Version:** `1.0.1` (Concept DOI `10.5281/zenodo.24732847`)  
 **Author:** M. Drake Stapleton (ORCID: `0009-0002-6890-7111`)  
-**Source Repository:** https://github.com/drakestapleton/omega-principia (canonical mirror: https://interplane.io/drakestapleton/omega-principia, branch `main`)  
+**Source Repository:** https://github.com/drakestapleton/omega-principia (branch `main`)  
 **Self-Contained Archive:** Every file required to verify all theorems, exact distances `d = 7, 7, 5`, 672-byte capsule, all 3 discovery logs, and all 72 sorted-syndrome chunk files is attached directly in this Zenodo deposit; all commands below execute locally in the unpacked Zenodo download directory with zero external fetches.  
 **Dual License:** Manuscript text and figures are licensed under `CC-BY-4.0` (Zenodo metadata); attached `.om` and `.lean` source code files carry `SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception`.
 
@@ -61,7 +61,7 @@ grep -hE '\b(sorry|admit|native_decide)\b' QEC*.lean || echo "CLEAN: 0 hits"
 
 ## 4. Verify All 6 Pure Seeded `OM-2` Sources, 3/3 Byte-Exact Discovery Logs & `.omp` Capsule
 
-Using pinned seeded `omc` (`https://interplane.io/omega/downloads/`):
+Using pinned seeded `omc` (https://github.com/drakestapleton/omega-principia/releases/tag/toolchain-dbc6fed8c):
 
 On **macOS Apple Silicon (`Darwin/arm64`)**:
 ```sh

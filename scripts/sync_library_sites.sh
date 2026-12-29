@@ -3,7 +3,7 @@
 # sync_library_sites.sh (installed on Spark as ~/.local/bin/omega-library-autosync)
 # Automatically computes live Zenodo DOI counts, Lean 4 theorem totals, negative controls,
 # verified node parity, and live ORCID Zenodo paper totals, then updates, verifies, and
-# publishes both interplane.io and www.aienos.com plus the Forge omega-principia mirror.
+# publishes both forge-site and www.aienos.com plus the Forge omega-principia mirror.
 set -euo pipefail
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
@@ -24,9 +24,9 @@ if ! flock -n 9; then
 fi
 
 PRINCIPIA_GIT="${PRINCIPIA_GIT:-$HOME/git/omega-principia.git}"
-INTERPLANE_GIT="${INTERPLANE_GIT:-$HOME/git/interplane.io.git}"
+FORGE_SITE_GIT="${FORGE_SITE_GIT:-$HOME/git/forge-site.git}"
 AIENOS_GIT="${AIENOS_GIT:-$HOME/git/aienos.com.git}"
-FORGE_GIT="${FORGE_GIT:-$HOME/git/interplane-forge.git}"
+FORGE_GIT="${FORGE_GIT:-$HOME/git/omega-forge.git}"
 OMEGA_MV_GIT="${OMEGA_MV_GIT:-$HOME/git/omega-mv.git}"
 
 # The library takes minutes to build. A post-update may have published
@@ -72,11 +72,11 @@ principia_rows_match() {
   local expected="$1" project="$2" row="$3" hub ref own catalog remote
   ref="$(git --git-dir="$project/repo.git" rev-parse --verify refs/heads/main)" || return 2
   own="$(cat "$project/catalog.row")" || return 2
-  catalog="$(grep '^omega-principia[[:space:]]' "$HOME/interplane-store-owner/catalog.tsv")" || return 2
+  catalog="$(grep '^omega-principia[[:space:]]' "$HOME/omega-store-owner/catalog.tsv")" || return 2
   principia_public_row "$own" "$row" && principia_public_row "$catalog" "$row" || return 2
   hub="$(ssh -n -o BatchMode=yes -o ConnectTimeout=8 hub '
     set -e
-    cd /var/lib/interplane-forge/store
+    cd /var/lib/omega-forge/store
     git --git-dir=projects/omega-principia/repo.git rev-parse --verify refs/heads/main
     cat projects/omega-principia/catalog.row
     grep "^omega-principia[[:space:]]" catalog.tsv
@@ -90,7 +90,7 @@ principia_rows_match() {
 }
 
 reconcile_principia_forge() {
-  local project="$HOME/interplane-store-owner/projects/omega-principia"
+  local project="$HOME/omega-store-owner/projects/omega-principia"
   local id row current published
   [ -d "$project/repo.git" ] || return 0
   current="$(principia_head)" || return 1
@@ -122,10 +122,10 @@ reconcile_principia_forge() {
 # Only a successful refresh may contribute live DOI evidence or replace
 # the committed fixtures. The library is just a subset of the author's work.
 principia_author_snapshot() {
-  local saved="$WORK/interplane.io/content/papers.snapshot" selected source count
+  local saved="$WORK/forge-site/content/papers.snapshot" selected source count
   selected="$saved"
   source=saved
-  if sh "$WORK/interplane.io/scripts/fetch-papers.sh" --save "$WORK/fetched-pages" "$WORK/papers.snapshot" 2>&1; then
+  if sh "$WORK/forge-site/scripts/fetch-papers.sh" --save "$WORK/fetched-pages" "$WORK/papers.snapshot" 2>&1; then
     selected="$WORK/papers.snapshot"
     source=live
   fi
@@ -141,8 +141,8 @@ principia_author_snapshot() {
     [ -s "$WORK/fetched-pages/response-1.json" ] || return 1
     mv "$WORK/fetched-pages" "$WORK/zenodo-fx" || return 1
     cp "$selected" "$saved" || return 1
-    rm -f "$WORK/interplane.io/tests/fixtures/zenodo"/response-*.json || return 1
-    cp "$WORK/zenodo-fx"/response-*.json "$WORK/interplane.io/tests/fixtures/zenodo/" || return 1
+    rm -f "$WORK/forge-site/tests/fixtures/zenodo"/response-*.json || return 1
+    cp "$WORK/zenodo-fx"/response-*.json "$WORK/forge-site/tests/fixtures/zenodo/" || return 1
   fi
   echo "ORCID_ZENODO_PAPERS=$ORCID_PAPERS FETCHED_DATE=$FETCHED_DATE SOURCE=$source"
 }
@@ -181,7 +181,7 @@ echo "=== [1/5] Reading canonical omega-principia manifest & checking live Zenod
 principia_snapshot || return 1
 TODAY_UTC="$(date -u +%Y-%m-%d)"
 
-git clone -q "$INTERPLANE_GIT" "$WORK/interplane.io" || return 1
+git clone -q "$FORGE_SITE_GIT" "$WORK/forge-site" || return 1
 principia_author_snapshot || { echo "Invalid Zenodo author snapshot" >&2; return 1; }
 
 # Verify live HTTP 200 on every Zenodo DOI in library.json:
@@ -208,7 +208,7 @@ print(f"TOTAL_CTRLS={total_ctrls}")
 print(f"LIB_NODES={lib_nodes}")
 PYCNT
 )"
-OPEN_WITNESS_NODES="$(curl -fsSL --max-time 10 https://interplane.io/strands/witness.json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(d.get("verified_nodes", 0)))' 2>/dev/null || echo 0)"
+OPEN_WITNESS_NODES="$(curl -fsSL --max-time 10 ${WITNESS_URL:-http://127.0.0.1:9}/witness.json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(d.get("verified_nodes", 0)))' 2>/dev/null || echo 0)"
 if [ "$OPEN_WITNESS_NODES" -gt "$LIB_NODES" ]; then
   VERIFIED_NODES="$OPEN_WITNESS_NODES"
 else
@@ -351,9 +351,9 @@ if [ -n "$NEW_CSHA" ] && [ "$NEW_CSHA" != "$CUR_CSHA" ]; then
   echo "WITNESS_CANON_SYNC_OK sha256=${NEW_CSHA:0:12}"
 fi
 
-echo "=== [3/5] Auto-syncing interplane.io (/library/, /, /papers/) ==="
+echo "=== [3/5] Auto-syncing forge-site (/library/, /, /papers/) ==="
 
-python3 - "$WORK/library.html" "$WORK/interplane.io" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$FETCHED_DATE" "$WORK/library-stats.json" <<'PYEOF'
+python3 - "$WORK/library.html" "$WORK/forge-site" "$LIVE_DOIS" "$TOTAL_PAPERS" "$LATEST_PAPER_NUM" "$TOTAL_LEAN" "$TOTAL_CTRLS" "$VERIFIED_NODES" "$ORCID_PAPERS" "$FETCHED_DATE" "$WORK/library-stats.json" <<'PYEOF'
 import json, os, re, sys
 
 src_html = open(sys.argv[1]).read()
@@ -374,15 +374,15 @@ open(claims_p, "w").write(claims)
 idx_p = os.path.join(ip_dir, "content/index.html")
 idx = open(idx_p).read()
 idx = re.sub(r"Library of Liberty \(\d+ DOIs\)", f"Library of Liberty ({live_dois} DOIs)", idx)
-if "https://interplane.io/strands/witness" not in idx:
+if "https://github.com/drakestapleton/omega-principia/blob/main/verify_node.sh" not in idx:
     idx = idx.replace(
         '<a class="btn btn-ghost btn-lg" href="/library/">Library of Liberty</a>',
-        f'<a class="btn btn-ghost btn-lg" href="/library/">Library of Liberty</a><a class="btn btn-ghost btn-lg" href="https://interplane.io/strands/witness">Witness Network ({nodes} Nodes)</a>',
+        f'<a class="btn btn-ghost btn-lg" href="/library/">Library of Liberty</a><a class="btn btn-ghost btn-lg" href="https://github.com/drakestapleton/omega-principia/blob/main/verify_node.sh">Witness Network ({nodes} Nodes)</a>',
         1,
     )
     idx = idx.replace(
         f'<a href="/library/">Library of Liberty ({live_dois} DOIs)</a>',
-        f'<a href="/library/">Library of Liberty ({live_dois} DOIs)</a> &middot; <a href="https://interplane.io/strands/witness">Open Witness Network ({nodes} Nodes)</a>',
+        f'<a href="/library/">Library of Liberty ({live_dois} DOIs)</a> &middot; <a href="https://github.com/drakestapleton/omega-principia/blob/main/verify_node.sh">Open Witness Network ({nodes} Nodes)</a>',
         1,
     )
 else:
@@ -410,8 +410,8 @@ owl_lib = re.sub(r'placeholder="Search \d+ papers ', f'placeholder="Search {tota
 owl_lib = re.sub(r'>Full Library \(\d+\)</button>', f'>Full Library ({total_papers})</button>', owl_lib)
 owl_lib = re.sub(r'>Showing \d+ of \d+ papers</p>', f'>Showing {total_papers} of {total_papers} papers</p>', owl_lib)
 owl_lib = re.sub(
-    r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href="https://interplane\.io/strands/witness">Open Witness Network</a>)</span>',
-    f'<strong>{nodes} Nodes</strong><span><a href="https://interplane.io/strands/witness">Open Witness Network</a></span>',
+    r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href="https://github\.com/drakestapleton/omega-principia/blob/main/verify_node\.sh">Open Witness Network</a>)</span>',
+    f'<strong>{nodes} Nodes</strong><span><a href="https://github.com/drakestapleton/omega-principia/blob/main/verify_node.sh">Open Witness Network</a></span>',
     owl_lib,
 )
 
@@ -477,8 +477,8 @@ def sanitize_ip_html(html):
     res = "".join(out)
     res = re.sub(r'<form\b', '<div', res)
     res = res.replace('</form>', '</div>')
-    assert not re.search(r'<form\b|<script\b|\bstyle\s*=|\bon[a-z]+\s*=', res, re.I), "Forbidden HTML tag/attr in interplane .owl-lib"
-    assert all(ord(c) < 128 for c in res), "Non-ASCII char left in interplane .owl-lib"
+    assert not re.search(r'<form\b|<script\b|\bstyle\s*=|\bon[a-z]+\s*=', res, re.I), "Forbidden HTML tag/attr in forge .owl-lib"
+    assert all(ord(c) < 128 for c in res), "Non-ASCII char left in forge .owl-lib"
     return res
 
 owl_lib = sanitize_ip_html(owl_lib)
@@ -486,8 +486,8 @@ owl_lib = sanitize_ip_html(owl_lib)
 # Verify 8 topics & all cards present
 _ip_ch = re.findall(r'<section class="owl-chamber owl-topic"[^>]*>.*?</section>', owl_lib, re.S)
 _ip_cards = re.findall(r'<article class="owl-card"[^>]*>.*?</article>', owl_lib, re.S)
-assert len(_ip_ch) == 8, f"Expected 8 topic chambers for interplane, got {len(_ip_ch)}"
-assert len(_ip_cards) == int(total_papers), f"Expected {total_papers} cards for interplane, got {len(_ip_cards)}"
+assert len(_ip_ch) == 8, f"Expected 8 topic chambers for forge, got {len(_ip_ch)}"
+assert len(_ip_cards) == int(total_papers), f"Expected {total_papers} cards for forge, got {len(_ip_cards)}"
 
 lib_p = os.path.join(ip_dir, "content/library/index.html")
 # The site owns its search copy and heading. The catalog owns the paper
@@ -501,7 +501,7 @@ local = heading.findall(current)
 incoming = heading.findall(owl_lib)
 if (not intro or current.count(label) != 1 or owl_lib.count(label) != 1
         or len(local) != 1 or len(incoming) != 1):
-    raise ValueError("Interplane Library needs its metadata and one heading on each page")
+    raise ValueError("Forge Library needs its metadata and one heading on each page")
 front = intro.group()
 owl_lib = owl_lib.replace(incoming[0], local[0], 1)
 open(lib_p, "w").write(front + owl_lib + "\n")
@@ -540,7 +540,7 @@ if marker_s.strip() in copy_js:
     copy_js = re.sub(r"\n?/\* owl-library-search-start \*/.*?/\* owl-library-search-end \*/\n?", "", copy_js, flags=re.S)
 open(copy_p, "w").write(copy_js.rstrip() + marker_s + owl_js + marker_e)
 
-# 5. Unified :root-token CSS for interplane.io (ZERO #hex/rgb/rgba/hsl literals, ZERO backslashes)
+# 5. Unified :root-token CSS for forge-site (ZERO #hex/rgb/rgba/hsl literals, ZERO backslashes)
 style_p = os.path.join(ip_dir, "public/style.css")
 style = open(style_p).read()
 # Strip legacy .owl-* rules & old marker blocks cleanly so zero legacy specificity collisions remain
@@ -672,18 +672,18 @@ ip_css = (
     "@media(forced-colors:active){.owl-view-btn[aria-pressed=\"true\"],.owl-lab-tab[aria-selected=\"true\"],.owl-pill[aria-pressed=\"true\"]{outline:2px solid Highlight}}\n"
 )
 # Enforce zero raw color literals and zero backslashes in ip_css
-assert "#" not in ip_css and "\\" not in ip_css, "Illegal # or backslash in interplane CSS"
-assert not re.search(r"\b(?:rgba?|hsla?)\s*\(", ip_css, re.I), "Illegal rgb/hsl literal in interplane CSS"
+assert "#" not in ip_css and "\\" not in ip_css, "Illegal # or backslash in forge CSS"
+assert not re.search(r"\b(?:rgba?|hsla?)\s*\(", ip_css, re.I), "Illegal rgb/hsl literal in forge CSS"
 open(style_p, "w").write(style.rstrip() + ip_css_s + ip_css + ip_css_e)
 PYEOF
 
 if WORK="$WORK" OMEGA_MV_GIT="$OMEGA_MV_GIT" LIVE_DOIS="$LIVE_DOIS" TOTAL_PAPERS="$TOTAL_PAPERS" LATEST_PAPER_NUM="$LATEST_PAPER_NUM" VERIFIED_NODES="$VERIFIED_NODES" ORCID_PAPERS="$ORCID_PAPERS" bash -euo pipefail -c '
-  cd "$WORK/interplane.io"
+  cd "$WORK/forge-site"
   if [ -n "$(git status --porcelain)" ]; then
     SHA="$(head -n1 native/omc.sha256 | awk "{print \$1}")"
     PIN_COMMIT="$(sed -n "2s/^omega-mv //p" native/omc.sha256 || true)"
-    mkdir -p "$HOME/.cache/interplane"
-    OMC="$HOME/.cache/interplane/omc-$SHA"
+    mkdir -p "$HOME/.cache/forge"
+    OMC="$HOME/.cache/forge/omc-$SHA"
     if [ ! -x "$OMC" ] || [ "$(sha256sum "$OMC" 2>/dev/null | awk "{print \$1}")" != "$SHA" ]; then
       if [ -n "$PIN_COMMIT" ] && [ -d "$OMEGA_MV_GIT" ] && git --git-dir="$OMEGA_MV_GIT" cat-file -e "$PIN_COMMIT:seed/out/omc" 2>/dev/null; then
         git --git-dir="$OMEGA_MV_GIT" show "$PIN_COMMIT:seed/out/omc" > "$OMC.tmp.$$"
@@ -750,17 +750,17 @@ PYCLAIMS
     git add content/library/index.html content/library-stats.json content/routes.txt content/index.html content/papers.snapshot public/style.css public/copy.js tests/fixtures/zenodo/ docs/CLAIMS.md
     git commit -m "chore(autosync): sync Library (${LIVE_DOIS}/${TOTAL_PAPERS} DOIs, through Paper #${LATEST_PAPER_NUM}, ${VERIFIED_NODES} nodes) & ${ORCID_PAPERS} Zenodo papers"
     git push origin HEAD:main
-    "$HOME/.local/lib/bazinga-git/sync.sh" interplane.io || true
-    rsync -rc --delete --chmod=D755,F644 --exclude=.well-known --exclude=live-soak.json dist/ hub:/var/www/interplane.io/
-    [ -x "$HOME/.local/lib/interplane-forge-ops/edge-mirror.sh" ] && "$HOME/.local/lib/interplane-forge-ops/edge-mirror.sh"
-    echo "INTERPLANE_AUTOSYNC_PUBLISHED $(git rev-parse --short HEAD)"
+    "$HOME/.local/lib/bazinga-git/sync.sh" forge-site || true
+    rsync -rc --delete --chmod=D755,F644 --exclude=.well-known --exclude=live-soak.json dist/ hub:/var/www/forge-site/
+    [ -x "$HOME/.local/lib/omega-forge-ops/edge-mirror.sh" ] && "$HOME/.local/lib/omega-forge-ops/edge-mirror.sh"
+    echo "FORGE_SITE_AUTOSYNC_PUBLISHED $(git rev-parse --short HEAD)"
   else
-    echo "INTERPLANE_AUTOSYNC_UNCHANGED"
+    echo "FORGE_SITE_AUTOSYNC_UNCHANGED"
   fi
 '; then
   :
 else
-  echo "ERROR: Step [3/5] interplane.io autosync failed; continuing to Step [4/5] www.aienos.com" >&2
+  echo "ERROR: Step [3/5] forge-site autosync failed; continuing to Step [4/5] www.aienos.com" >&2
   SYNC_FAIL=1
 fi
 
@@ -795,8 +795,8 @@ owl_lib = re.sub(r'placeholder="Search \d+ papers ', f'placeholder="Search {tota
 owl_lib = re.sub(r'>Full Library \(\d+\)</button>', f'>Full Library ({total_papers})</button>', owl_lib)
 owl_lib = re.sub(r'>Showing \d+ of \d+ papers</p>', f'>Showing {total_papers} of {total_papers} papers</p>', owl_lib)
 owl_lib = re.sub(
-    r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href="https://interplane\.io/strands/witness">Open Witness Network</a>)</span>',
-    f'<strong>{nodes} Nodes</strong><span><a href="https://interplane.io/strands/witness">Open Witness Network</a></span>',
+    r'<strong>\d+ Nodes</strong><span>(?:Bit-Exact \.omp Parity|<a href="https://github\.com/drakestapleton/omega-principia/blob/main/verify_node\.sh">Open Witness Network</a>)</span>',
+    f'<strong>{nodes} Nodes</strong><span><a href="https://github.com/drakestapleton/omega-principia/blob/main/verify_node.sh">Open Witness Network</a></span>',
     owl_lib,
 )
 
@@ -921,11 +921,11 @@ def sanitize_ai_html(html):
     def _fix_p(pm):
         attrs = pm.group(1)
         inner = pm.group(2)
-        if re.search(r"interplane\.io/drakestapleton/", inner):
+        if re.search(r"github\.com/drakestapleton/", inner):
             return pm.group(0)
         if COMP_TRIGGER.search(inner) or "owl-sci-summary" in attrs or "owl-lead" in attrs:
             body = re.sub(r"\.\s+", "; ", inner).rstrip(".")
-            body += f' ({today_utc}, <a href="https://interplane.io/drakestapleton/omega-principia">omega-principia</a>).'
+            body += f' ({today_utc}, <a href="https://github.com/drakestapleton/omega-principia">omega-principia</a>).'
             return f"<p{attrs}>{body}</p>"
         return pm.group(0)
     res = re.sub(r"<p([^>]*)>(.*?)</p>", _fix_p, res, flags=re.S)
@@ -957,10 +957,10 @@ for ci, ch in enumerate(chunks):
 footer_html = (
     '<footer class="owl-foot"><div>Authored by <strong>M. Drake Stapleton</strong> '
     '(ORCID 0009-0002-6890-7111) &middot; Pure Seeded OM-2 Archive</div>'
-    '<div><a href="https://interplane.io/library/">interplane.io/library</a> &middot; '
-    '<a href="https://interplane.io/ideas/">Ideas Explorer</a> &middot; '
-    '<a href="https://interplane.io/papers/">interplane.io/papers</a> &middot; '
-    '<a href="https://interplane.io/drakestapleton/omega-principia">omega-principia source</a> &middot; '
+    '<div><a href="https://github.com/drakestapleton/omega-principia">Library on GitHub</a> &middot; '
+    '<a href="https://github.com/drakestapleton">Ideas Explorer</a> &middot; '
+    '<a href="https://github.com/drakestapleton/omega-principia">Papers on GitHub</a> &middot; '
+    '<a href="https://github.com/drakestapleton/omega-principia">omega-principia source</a> &middot; '
     '<a href="/wave-lab/">4D Wave Lab</a> &middot; <a href="/">Live Floor</a></div></footer>'
 )
 om_lines.append("")
@@ -1041,15 +1041,15 @@ fl_p = os.path.join(ai_dir, "om/site/floor.om")
 fl = open(fl_p).read()
 fl = re.sub(r'>\d+ Papers</a>', f'>{orcid_papers} Papers</a>', fl)
 fl = re.sub(r'read all \d+ Zenodo papers', f'read all {orcid_papers} Zenodo papers', fl)
-if "https://interplane.io/strands/witness" not in fl:
+if "https://github.com/drakestapleton/omega-principia/blob/main/verify_node.sh" not in fl:
     fl = fl.replace(
         r'<a class=\"button button-secondary home-btn-lg\" href=\"/library/\">Library of Liberty</a>',
-        rf'<a class=\"button button-secondary home-btn-lg\" href=\"/library/\">Library of Liberty</a><a class=\"button button-secondary home-btn-lg\" href=\"https://interplane.io/strands/witness\">Witness Network ({nodes} Nodes)</a>',
+        rf'<a class=\"button button-secondary home-btn-lg\" href=\"/library/\">Library of Liberty</a><a class=\"button button-secondary home-btn-lg\" href=\"https://github.com/drakestapleton/omega-principia/blob/main/verify_node.sh\">Witness Network ({nodes} Nodes)</a>',
         1,
     )
     fl = fl.replace(
         r'<a href=\"/library/\">Library of Liberty</a>',
-        rf'<a href=\"/library/\">Library of Liberty</a> &middot; <a href=\"https://interplane.io/strands/witness\">Open Witness Network ({nodes} Nodes)</a>',
+        rf'<a href=\"/library/\">Library of Liberty</a> &middot; <a href=\"https://github.com/drakestapleton/omega-principia/blob/main/verify_node.sh\">Open Witness Network ({nodes} Nodes)</a>',
         1,
     )
 else:
@@ -1112,23 +1112,23 @@ if WORK="$WORK" PRINCIPIA_GIT="$PRINCIPIA_GIT" PRINCIPIA_HEAD="$PRINCIPIA_HEAD" 
   [ -x "$OMC_IDEAS" ] || { echo "IDEAS_AUTOSYNC_SKIP: missing $OMC_IDEAS" >&2; exit 1; }
   git clone -q --no-checkout "$PRINCIPIA_GIT" "$WORK/omega-principia"
   git -C "$WORK/omega-principia" checkout -q --detach "$PRINCIPIA_HEAD"
-  git clone -q --depth 1 "$FORGE_GIT" "$WORK/interplane-forge"
+  git clone -q --depth 1 "$FORGE_GIT" "$WORK/omega-forge"
   mkdir -p "$WORK/ideas-out"
-  OMC="$OMC_IDEAS" sh "$WORK/interplane-forge/ideas/publish.sh" \
-    "$WORK/ideas-out" "$WORK/omega-principia" "$WORK/interplane.io" "$WORK/interplane-forge"
+  OMC="$OMC_IDEAS" sh "$WORK/omega-forge/ideas/publish.sh" \
+    "$WORK/ideas-out" "$WORK/omega-principia" "$WORK/forge-site" "$WORK/omega-forge"
 
   # Auto-mint any new/updated per-idea repos (preserving hive-not-swarm & excluded repos) BEFORE flipping ideas/current
-  MINTER="$WORK/interplane-forge/ideas/mint_idea_repos.sh"
+  MINTER="$WORK/omega-forge/ideas/mint_idea_repos.sh"
   if [ -x "$MINTER" ]; then
     # The minter rewrites the whole local catalog from its startup copy.
     # Unlock before calling the helpers that acquire this same lock.
     exec 8>>"${XDG_RUNTIME_DIR:-/tmp}/bazinga-forge-store.lock"
     flock -w 120 8
     BEFORE_CAT="$WORK/spark-catalog-before.tsv"
-    cp -p "$HOME/interplane-store-owner/catalog.tsv" "$BEFORE_CAT"
+    cp -p "$HOME/omega-store-owner/catalog.tsv" "$BEFORE_CAT"
     MINT_OUT="$("$MINTER" --ideas-dir "$WORK/ideas-out/current" --principia-dir "$WORK/omega-principia" --no-hub-sync)"
     echo "$MINT_OUT"
-    mapfile -t CHANGED_SLUGS < <(python3 - "$BEFORE_CAT" "$HOME/interplane-store-owner/catalog.tsv" <<'"'"'PYDIFF'"'"'
+    mapfile -t CHANGED_SLUGS < <(python3 - "$BEFORE_CAT" "$HOME/omega-store-owner/catalog.tsv" <<'"'"'PYDIFF'"'"'
 import sys
 def load(p):
     d = {}
@@ -1145,7 +1145,7 @@ for k, v in sorted(new.items()):
         print(k)
 PYDIFF
     )
-    NEW_ROWS="$(wc -l < "$HOME/interplane-store-owner/catalog.tsv")"
+    NEW_ROWS="$(wc -l < "$HOME/omega-store-owner/catalog.tsv")"
     exec 8>&-
     if [ "${#CHANGED_SLUGS[@]}" -gt 0 ]; then
       SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=15"
@@ -1157,29 +1157,29 @@ PYDIFF
       (
         exec 8>>"${XDG_RUNTIME_DIR:-/tmp}/bazinga-forge-store.lock"
         flock -w 120 8
-        NEW_ROWS="$(wc -l < "$HOME/interplane-store-owner/catalog.tsv")"
+        NEW_ROWS="$(wc -l < "$HOME/omega-store-owner/catalog.tsv")"
         if [ "$NEW_ROWS" -ge 100 ] && [ "$NEW_ROWS" -le 2000 ]; then
-          scp -q $SSH_OPTS "$HOME/interplane-store-owner/catalog.tsv" "hub:/var/lib/interplane-forge/store/catalog.tsv.autosync.$$"
-          ssh -n $SSH_OPTS hub "mv -f /var/lib/interplane-forge/store/catalog.tsv.autosync.$$ /var/lib/interplane-forge/store/catalog.tsv"
+          scp -q $SSH_OPTS "$HOME/omega-store-owner/catalog.tsv" "hub:/var/lib/omega-forge/store/catalog.tsv.autosync.$$"
+          ssh -n $SSH_OPTS hub "mv -f /var/lib/omega-forge/store/catalog.tsv.autosync.$$ /var/lib/omega-forge/store/catalog.tsv"
         fi
       )
-      ssh -n $SSH_OPTS hub "curl -sS -o /dev/null -H \"Host: interplane.io\" http://127.0.0.1:18480/explore || true"
+      ssh -n $SSH_OPTS hub "curl -sS -o /dev/null -H \"Host: forge-site\" http://127.0.0.1:18480/explore || true"
       echo "IDEAS_MINTER_SYNC_OK changed=${#CHANGED_SLUGS[@]} total_rows=$NEW_ROWS"
     fi
   fi
 
   TAG="$(basename "$(readlink "$WORK/ideas-out/current")")"
   NEW_DIG="$(cat "$WORK/ideas-out/current/catalog.tsv" "$WORK/ideas-out/current/meta.tsv" | sha256sum | awk "{print \$1}")"
-  HUB_DIG="$(ssh -o BatchMode=yes -o ConnectTimeout=8 hub "cat /var/lib/interplane-forge/data/ideas/current/catalog.tsv /var/lib/interplane-forge/data/ideas/current/meta.tsv 2>/dev/null | sha256sum | awk \"{print \\\$1}\"" || echo "")"
+  HUB_DIG="$(ssh -o BatchMode=yes -o ConnectTimeout=8 hub "cat /var/lib/omega-forge/data/ideas/current/catalog.tsv /var/lib/omega-forge/data/ideas/current/meta.tsv 2>/dev/null | sha256sum | awk \"{print \\\$1}\"" || echo "")"
   if [ "$NEW_DIG" = "$HUB_DIG" ] && [ -n "$HUB_DIG" ]; then
     echo "IDEAS_AUTOSYNC_UNCHANGED sha256=${NEW_DIG:0:12}"
   else
-    ssh -o BatchMode=yes -o ConnectTimeout=8 hub "mkdir -p /var/lib/interplane-forge/data/ideas/gen/$TAG"
-    rsync -a --chmod=D755,F644 "$WORK/ideas-out/gen/$TAG/" "hub:/var/lib/interplane-forge/data/ideas/gen/$TAG/"
+    ssh -o BatchMode=yes -o ConnectTimeout=8 hub "mkdir -p /var/lib/omega-forge/data/ideas/gen/$TAG"
+    rsync -a --chmod=D755,F644 "$WORK/ideas-out/gen/$TAG/" "hub:/var/lib/omega-forge/data/ideas/gen/$TAG/"
     ssh -o BatchMode=yes -o ConnectTimeout=8 hub bash -s "$TAG" <<'"'"'EOS'"'"'
       set -eu
       TAG=$1
-      BASE=/var/lib/interplane-forge/data/ideas
+      BASE=/var/lib/omega-forge/data/ideas
       TMP_CUR="$BASE/.current.$$"
       ln -s "gen/$TAG" "$TMP_CUR"
       mv -Tf "$TMP_CUR" "$BASE/current"

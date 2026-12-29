@@ -2,7 +2,7 @@
 
 **Title:** {{TITLE}}  
 **Author:** M. Drake Stapleton (ORCID: `0009-0002-6890-7111`)  
-**Source Repository:** https://github.com/drakestapleton/omega-principia (canonical mirror: https://interplane.io/drakestapleton/omega-principia, branch `main`; parent commit `{{SOURCE_REV}}` at archive build time)  
+**Source Repository:** https://github.com/drakestapleton/omega-principia (branch `main`; parent commit `{{SOURCE_REV}}` at archive build time)  
 The deposit contains the manuscript, capsule, Evidentia source and certificate, Omega sources and checksums. The parent revision may predate the paper.
 **Dual License:** Manuscript text and figures are licensed under `CC-BY-4.0` (Zenodo metadata); attached `.om` and `.evp` source code files carry `SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception`.
 
@@ -38,7 +38,7 @@ shasum -a 256 -c SHA256SUMS.txt
   Pinned binary SHA-256: `6ac2b1e7bd9b37f8800a0199960f9cb8170707d9fc58f51f3f00125a2d070173`
 - **Linux x86_64 (native & WSL 2):** `omega-compiler-dbc6fed8c-linux-x86_64.tar.gz`  
   Pinned binary SHA-256: `3b145ba1d8a82453fec5b542d2ae6ed8faf744eeb1d82cf19b41186249f73fcc`
-- Verified downloads & `.sha256` manifests: https://interplane.io/omega/#downloads (in-repo pins in `TOOLCHAIN_PIN.sha256`; run `sh verify_node.sh` from the repository).
+- Verified downloads: https://github.com/drakestapleton/omega-principia/releases/tag/toolchain-dbc6fed8c (in-repo pins in `TOOLCHAIN_PIN.sha256`; run `sh verify_node.sh` from the repository).
 
 ### Evidentia OMEV02
 Use `evidentia_store` and the independent `evidentia_kernel_v2` from `omega-evidentia`.

@@ -3,7 +3,7 @@
 # verify_node.sh -- 1-command cross-platform OMSC01 (.omp) independent witness node verifier
 # Supports: macOS Apple Silicon (arm64), Linux AArch64 (Spark / Pi 5), Linux x86_64 (native & WSL 2)
 # Optional: pass --attest to submit a zero-IP cryptographic challenge-response attestation to
-#           https://interplane.io/strands/witness (or $WITNESS_URL).
+#           the witness server named in $WITNESS_URL.
 set -eu
 
 ATTEST=0
@@ -101,51 +101,32 @@ find_or_fetch_omc() {
       return 0
     fi
   done
-  BASE="https://interplane.io/omega/downloads"
+  BASE="https://github.com/drakestapleton/omega-principia/releases/download/toolchain-dbc6fed8c"
   PIN_FILE="$ROOT/TOOLCHAIN_PIN.sha256"
   if [ ! -f "$PIN_FILE" ]; then
     echo "FAIL: missing in-repo compiler pin manifest $PIN_FILE" >&2
     exit 61
   fi
   if [ "$OS" = "Linux" ] && { [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; }; then
-    TAR="omega-compiler-dbc6fed8c-linux-x86_64.tar.gz"
-    SUM="omega-dbc6fed8c-linux-x86_64.sha256"
     PIN_BIN="omc-dbc6fed8c-linux-x86_64"
   elif [ "$OS" = "Linux" ] && { [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; }; then
-    TAR="omega-compiler-dbc6fed8c-linux-aarch64.tar.gz"
-    SUM="omega-dbc6fed8c.sha256"
     PIN_BIN="omc-dbc6fed8c-linux-aarch64"
   elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-    TAR="omega-compiler-dbc6fed8c-macos-arm64.tar.gz"
-    SUM="omega-dbc6fed8c-macos-arm64.sha256"
     PIN_BIN="omc-dbc6fed8c-macos-arm64"
   else
     echo "FAIL: unsupported host $OS/$ARCH and no OMC set" >&2
     exit 2
   fi
-  PIN_TAR_SHA="$(awk -v k="$TAR" '$1 !~ /^#/ && $2 == k {print $1; exit}' "$PIN_FILE")"
   PIN_BIN_SHA="$(awk -v k="$PIN_BIN" '$1 !~ /^#/ && $2 == k {print $1; exit}' "$PIN_FILE")"
-  if [ -z "$PIN_TAR_SHA" ] || [ -z "$PIN_BIN_SHA" ]; then
-    echo "FAIL: missing pin entries in $PIN_FILE for $TAR / $PIN_BIN" >&2
+  if [ -z "$PIN_BIN_SHA" ]; then
+    echo "FAIL: missing pin entry in $PIN_FILE for $PIN_BIN" >&2
     exit 61
   fi
-  curl -fsSL "$BASE/$TAR" -o "$WORK/$TAR"
-  curl -fsSL "$BASE/$SUM" -o "$WORK/$SUM"
-  EXP="$(grep "$TAR" "$WORK/$SUM" | awk '{print $1}' | head -n 1)"
-  GOT="$(hash_file "$WORK/$TAR")"
-  if [ -z "$EXP" ] || [ "$EXP" != "$GOT" ] || [ "$GOT" != "$PIN_TAR_SHA" ]; then
-    echo "FAIL: omc archive SHA-256 mismatch (pin=$PIN_TAR_SHA remote=$EXP got=$GOT)" >&2
-    exit 61
-  fi
-  tar -xzf "$WORK/$TAR" -C "$WORK"
-  BIN="$(find "$WORK" -maxdepth 3 -name omc -type f | head -n 1)"
-  if [ -z "$BIN" ]; then
-    echo "FAIL: omc binary not found in $TAR" >&2
-    exit 61
-  fi
+  BIN="$WORK/omc"
+  curl -fsSL "$BASE/$PIN_BIN" -o "$BIN"
   GOT_BIN="$(hash_file "$BIN")"
   if [ "$GOT_BIN" != "$PIN_BIN_SHA" ]; then
-    echo "FAIL: extracted omc binary SHA-256 mismatch (pin=$PIN_BIN_SHA got=$GOT_BIN)" >&2
+    echo "FAIL: downloaded omc binary SHA-256 mismatch (pin=$PIN_BIN_SHA got=$GOT_BIN)" >&2
     exit 61
   fi
   chmod +x "$BIN"
@@ -1370,7 +1351,7 @@ AGG_SHA="$(hash_file "$WORK/all_capsules.bin")"
 echo "OMP_NODE_WITNESS_PASS os=$OS arch=$ARCH capsules=$CNT regen_parity=87/87 tamper_rc=$TAMPER_RC agg_sha256=$AGG_SHA"
 
 if [ "$ATTEST" -eq 1 ]; then
-  WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"
+  WITNESS_URL="${WITNESS_URL:?set WITNESS_URL to a witness server}"
   compile_native "$ROOT/src/omsci_witness_prove.om" "$WORK/omsci_witness_prove"
   OS_ARCH="${OS}-${ARCH}"
   if [ "${GITHUB_ACTIONS:-}" = "true" ]; then

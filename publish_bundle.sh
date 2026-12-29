@@ -10,7 +10,7 @@
 #     uploaded non-manifest file (.pdf, .tex, .omp, .evp, .omev2, all .om, and --attach files),
 #     forbidding repo-wide/pre-existing SHA256SUMS.txt, basename collisions, and 0-byte files.
 #   - Normalizes metadata via jq: canonical "Stapleton, M. Drake", ORCID 0009-0002-6890-7111,
-#     publication_type "preprint" (for articles), semantic version, and the canonical Interplane
+#     publication_type "preprint" (for articles), semantic version, and the GitHub
 #     isSupplementedBy repository link. Preserve existing historical identifiers.
 #   - Automatically uses Zenodo actions/newversion when a prior publication receipt exists
 #     (or --parent-id is passed), reusing any existing draft and verifying Concept ID preservation.
@@ -30,7 +30,7 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-INTERPLANE_REPO_URL="https://interplane.io/drakestapleton/omega-principia"
+REPO_URL="https://github.com/drakestapleton/omega-principia"
 ORCID="0009-0002-6890-7111"
 
 ALPHAXIV_ONLY="0"
@@ -274,7 +274,7 @@ normalize_meta_json() {
   jq \
     --arg strip "$strip_prereserve" \
     --arg orcid "$ORCID" \
-    --arg ip_repo "$INTERPLANE_REPO_URL" '
+    --arg repo_url "$REPO_URL" '
     .metadata |= (
       .creators = ((.creators // []) | map(
         if ((.orcid // "") == $orcid) or ((.name // "") | test("Stapleton"; "i")) then
@@ -297,8 +297,8 @@ normalize_meta_json() {
         else . end
       | .related_identifiers = (
           (.related_identifiers // [])
-          | (if any(.identifier == $ip_repo and .relation == "isSupplementedBy") then .
-             else . + [{"identifier": $ip_repo, "relation": "isSupplementedBy", "scheme": "url"}]
+          | (if any(.identifier == $repo_url and .relation == "isSupplementedBy") then .
+             else . + [{"identifier": $repo_url, "relation": "isSupplementedBy", "scheme": "url"}]
              end)
         )
       | if ($strip == "1") then del(.prereserve_doi) else . end
@@ -1006,7 +1006,7 @@ EOF
     --meta "$TMP_ST/paper/no_om_paper.zenodo.json" \
     no_om_paper_unique_stem_xyz "$TMP_ST/proofs/DemoLaw.evp" >/dev/null
 
-  # Test 9: Metadata normalization + idempotency (M. Drake, ORCID, preprint, version, canonical Interplane link, prereserve_doi)
+  # Test 9: Metadata normalization + idempotency (M. Drake, ORCID, preprint, version, GitHub repository link, prereserve_doi)
   cat > "$TMP_ST/in.json" <<'EOF'
 {"metadata":{"upload_type":"publication","publication_type":"article","title":"Test","creators":[{"name":"Stapleton, Drake","orcid":"0009-0002-6890-7111"}],"prereserve_doi":true}}
 EOF
@@ -1018,14 +1018,14 @@ EOF
   vr="$(jq -r '.metadata.version' "$TMP_ST/out2.json")"
   pr="$(jq -r '.metadata | has("prereserve_doi")' "$TMP_ST/out2.json")"
   related_count="$(jq -r '.metadata.related_identifiers | length' "$TMP_ST/out2.json")"
-  ip_rl="$(jq -r --arg r "$INTERPLANE_REPO_URL" '[.metadata.related_identifiers[]? | select(.identifier == $r and .relation == "isSupplementedBy")] | length' "$TMP_ST/out2.json")"
+  repo_links="$(jq -r --arg r "$REPO_URL" '[.metadata.related_identifiers[]? | select(.identifier == $r and .relation == "isSupplementedBy")] | length' "$TMP_ST/out2.json")"
   [ "$nm" = "Stapleton, M. Drake" ] || { echo "FAIL: bad creator name '$nm'" >&2; exit 1; }
   [ "$oc" = "$ORCID" ] || { echo "FAIL: bad orcid '$oc'" >&2; exit 1; }
   [ "$pt" = "preprint" ] || { echo "FAIL: bad publication_type '$pt'" >&2; exit 1; }
   [ "$vr" = "1.0.0" ] || { echo "FAIL: bad default version '$vr'" >&2; exit 1; }
   [ "$pr" = "false" ] || { echo "FAIL: prereserve_doi not stripped" >&2; exit 1; }
   [ "$related_count" -eq 1 ] || { echo "FAIL: unexpected default repository link count $related_count" >&2; exit 1; }
-  [ "$ip_rl" -eq 1 ] || { echo "FAIL: Interplane isSupplementedBy count=$ip_rl (expected 1)" >&2; exit 1; }
+  [ "$repo_links" -eq 1 ] || { echo "FAIL: repository isSupplementedBy count=$repo_links (expected 1)" >&2; exit 1; }
 
   # Test 10: Version bumping, downgrade prevention & draft-status fail-closed negative control
   [ "$(bump_patch_version "1.0.0")" = "1.0.1" ] || { echo "FAIL: bump 1.0.0" >&2; exit 1; }
@@ -1148,7 +1148,7 @@ EOF
   set -e
   [ "$d_pub_rc" -eq 78 ] || { echo "FAIL: negative control J6 expected rc=78 in publish_bundle dry-run for AI dash even with --allow-stack-litany, got $d_pub_rc" >&2; exit 1; }
 
-  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, native pair + corrupt control, 11/11+REPRODUCE.md per-record SHA256SUMS, 17/17 negative controls incl InvenioRDM latest_draft/latest + omsci_paper_lint stack-litany rc=77 & AI-dash rc=78, M.Drake+ORCID+preprint+Interplane, semver no-downgrade, draft fail-closed)"
+  echo "PUBLISH_BUNDLE_SELFTEST: PASS (6/6 .om discovery incl LaTeX/prelude/capsule, native pair + corrupt control, 11/11+REPRODUCE.md per-record SHA256SUMS, 17/17 negative controls incl InvenioRDM latest_draft/latest + omsci_paper_lint stack-litany rc=77 & AI-dash rc=78, M.Drake+ORCID+preprint+GitHub, semver no-downgrade, draft fail-closed)"
   exit 0
 fi
 

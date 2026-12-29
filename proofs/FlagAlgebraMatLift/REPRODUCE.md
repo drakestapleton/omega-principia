@@ -2,7 +2,7 @@
 
 **Title:** Universal Finite-$n$ Matrix Flag-Algebra Lifting and Exact 128-Bit SDD-Cholesky $N=8$ Ramsey $K_5$ Certification: Standalone Lean 4.36.0 Soundness and Pure-Omega Verification  
 **Author:** M. Drake Stapleton (ORCID: `0009-0002-6890-7111`)  
-**Source Repository:** https://github.com/drakestapleton/omega-principia (canonical mirror: https://interplane.io/drakestapleton/omega-principia, branch `main`)  
+**Source Repository:** https://github.com/drakestapleton/omega-principia (branch `main`)  
 
 ## 1. Fresh From-Scratch Standalone Lean 4.36.0 Build (11 Files, Zero Mathlib)
 

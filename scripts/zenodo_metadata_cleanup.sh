@@ -3,7 +3,7 @@
 # scripts/zenodo_metadata_cleanup.sh -- Metadata-only Zenodo cleanup (ZERO new DOIs minted)
 # Normalizes creator name ("Stapleton, M. Drake", ORCID 0009-0002-6890-7111), fills missing version ("1.0.0"),
 # unifies publication_type ("preprint" when upload_type=="publication" and publication_type is "article" or empty),
-# adds GitHub + Interplane isSupplementedBy links on OMSC01 records, and cross-links split Concept DOI pairs.
+# adds GitHub isSupplementedBy links on OMSC01 records, and cross-links split Concept DOI pairs.
 # Uses ONLY /actions/edit -> PUT -> /actions/publish (NEVER creates deposits or new versions; 0 new DOIs).
 #
 # Usage:
@@ -20,7 +20,6 @@ ADD_REPO_CANARY="auto"
 ONLY_NON_OMSC01="0"
 ORCID="0009-0002-6890-7111"
 GITHUB_REPO_URL="https://github.com/drakestapleton/omega-principia"
-INTERPLANE_REPO_URL="https://interplane.io/drakestapleton/omega-principia"
 ZEN_EP="https://zenodo.org/api/deposit/depositions"
 
 if [ "$MODE" != "--self-test" ] && [ "$MODE" != "--dry-run" ] && [ "$MODE" != "--canary" ] && [ "$MODE" != "--all" ]; then
@@ -104,8 +103,7 @@ build_clean_metadata_payload() {
     --arg rtype "$rel_type" \
     --arg rdoi "$rel_doi" \
     --arg add_repo "$add_repo" \
-    --arg gh_repo "$GITHUB_REPO_URL" \
-    --arg ip_repo "$INTERPLANE_REPO_URL" '
+    --arg gh_repo "$GITHUB_REPO_URL" '
     {
       metadata: (
         .metadata
@@ -133,9 +131,6 @@ build_clean_metadata_payload() {
               (.related_identifiers // [])
               | (if any(.identifier == $gh_repo and .relation == "isSupplementedBy") then .
                  else . + [{"identifier": $gh_repo, "relation": "isSupplementedBy", "scheme": "url"}]
-                 end)
-              | (if any(.identifier == $ip_repo and .relation == "isSupplementedBy") then .
-                 else . + [{"identifier": $ip_repo, "relation": "isSupplementedBy", "scheme": "url"}]
                  end)
             )
           else . end
@@ -232,7 +227,7 @@ record_needs_cleanup() {
 }
 
 if [ "$MODE" = "--self-test" ]; then
-  # 1. Test jq metadata transform (author, ORCID, version, article->preprint, pair link, GitHub+Interplane links, idempotent)
+  # 1. Test jq metadata transform (author, ORCID, version, article->preprint, pair link, GitHub links, idempotent)
   cat > "$TMP/dep.json" <<'EOF'
 {
   "id": 24711245,
@@ -259,7 +254,7 @@ EOF
   [ "$(jq -r '.metadata.creators[0].name' "$TMP/put2.json")" = "Stapleton, M. Drake" ] || { echo "FAIL: creator" >&2; exit 1; }
   [ "$(jq -r '.metadata.version' "$TMP/put2.json")" = "1.0.0" ] || { echo "FAIL: version" >&2; exit 1; }
   [ "$(jq -r '.metadata.publication_type' "$TMP/put2.json")" = "preprint" ] || { echo "FAIL: pubtype" >&2; exit 1; }
-  [ "$(jq -r '.metadata.related_identifiers | length' "$TMP/put2.json")" -eq 3 ] || { echo "FAIL: expected 3 related_identifiers (pair+GitHub+Interplane)" >&2; exit 1; }
+  [ "$(jq -r '.metadata.related_identifiers | length' "$TMP/put2.json")" -eq 2 ] || { echo "FAIL: expected 2 related_identifiers (pair+GitHub)" >&2; exit 1; }
 
   # 1b. Verify restricted record (e.g. 24236254) preserves access_right & access_conditions verbatim and technicalnote
   cat > "$TMP/dep_restr.json" <<'EOF'
@@ -305,7 +300,7 @@ EOF
   done < "$TMP/parsed.tsv"
   [ "$r1_fields_ok" -eq 1 ] || { echo "FAIL: empty-field shift detected in CSV->US parser!" >&2; exit 1; }
   [ "$r1_need" -eq 1 ] && [ "$r2_need" -eq 0 ] || { echo "FAIL: cleanup predicate r1=$r1_need r2=$r2_need" >&2; exit 1; }
-  echo "ZENODO_METADATA_CLEANUP_SELFTEST: PASS (idempotent jq M.Drake+ORCID+preprint+GitHub+Interplane+16-pairs, 30-col RFC4180 CSV+US parser zero-shift, 0 new DOI guarantee)"
+  echo "ZENODO_METADATA_CLEANUP_SELFTEST: PASS (idempotent jq M.Drake+ORCID+preprint+GitHub+16-pairs, 30-col RFC4180 CSV+US parser zero-shift, 0 new DOI guarantee)"
   exit 0
 fi
 
@@ -502,14 +497,12 @@ if [ "$MODE" = "--canary" ]; then
   v_ver="$(jq -r '.metadata.version // ""' "$TMP/ver.json")"
   v_type="$(jq -r '.metadata.resource_type.subtype // .metadata.resource_type.type // ""' "$TMP/ver.json")"
   v_gh="$(jq -r --arg r "$GITHUB_REPO_URL" '[.metadata.related_identifiers[]? | select(.identifier == $r)] | length' "$TMP/ver.json")"
-  v_ip="$(jq -r --arg r "$INTERPLANE_REPO_URL" '[.metadata.related_identifiers[]? | select(.identifier == $r)] | length' "$TMP/ver.json")"
-  echo "CANARY_VERIFY: id=$ARG doi=$v_doi creator='$v_name' version='$v_ver' type='$v_type' gh_links=$v_gh ip_links=$v_ip"
+  echo "CANARY_VERIFY: id=$ARG doi=$v_doi creator='$v_name' version='$v_ver' type='$v_type' gh_links=$v_gh"
   [ "$v_doi" = "10.5281/zenodo.$ARG" ] || { echo "FAIL: DOI changed to $v_doi" >&2; exit 1; }
   [ "$v_name" = "Stapleton, M. Drake" ] || { echo "FAIL: creator not updated ('$v_name')" >&2; exit 1; }
   [ -n "$v_ver" ] || { echo "FAIL: version still empty" >&2; exit 1; }
   if [ "$add_repo_flag" = "1" ]; then
     [ "$v_gh" -ge 1 ] || { echo "FAIL: GitHub isSupplementedBy link missing" >&2; exit 1; }
-    [ "$v_ip" -ge 1 ] || { echo "FAIL: Interplane isSupplementedBy link missing" >&2; exit 1; }
   fi
   echo "ZENODO_CANARY_GATE: PASS (0 new DOIs minted)"
   exit 0

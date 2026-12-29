@@ -2,7 +2,7 @@
 
 - **Author:** M. Drake Stapleton (ORCID `0009-0002-6890-7111`)
 - **Date Frozen (UTC):** `2026-12-09` (committed, hashed, and publicly tagged **prior** to any fresh GPU data generation or inspection)
-- **Repository:** `drakestapleton/omega-principia` (Interplane primary `spark:git/omega-principia.git` + GitHub mirror `github.com/drakestapleton/omega-principia.git`)
+- **Repository:** `drakestapleton/omega-principia` (Forge primary `spark:git/omega-principia.git` + GitHub mirror `github.com/drakestapleton/omega-principia.git`)
 - **Prior Anchors (Committed on `main`):**
   - **Stage 1 — Blinded 8-Probe Discovery & Holdout ($\beta = 5.85, L = 12$, `640 + 640` configs):** commit `ce1634a55248f27b9304ef8e7b10c45d64dfb2e4`
   - **Stage 2 — Long-Warmup Frozen `P03` vs. `P05` ($\beta = 5.85, L = 12$, `3,200` configs):** commit `dc09e2c37b49aa465bc408a96d6436c8994fd3dc`
@@ -110,5 +110,5 @@ Before generating any of the 26 production chains, `su3_path1_gb10_vfio --gate-s
 ## 6. Publication Commitment & Interpretation Scope
 
 - **Deterministic Replay & Oracle:** All results MUST replay via `sh scripts/run_su3_path1_replay.sh` and match the independent pure-Python oracle `scripts/verify_path1_oracle.py` within `<= 3e-5` (`a*m`, `SE`, `delta_am`), `<= 3e-4` (`r0`-scaled), and `<= 6e-4` (`z_pair`).
-- **Mandatory Public Publication:** Upon completion of the `26,000`-configuration run, `RESULTS_TEST2.md`, `raw_logs/chain_{0..25}.txt`, `raw_logs/SHA256SUMS.txt`, and GPU telemetry (`XID_DELTA=0`) MUST be published publicly to both Interplane and GitHub **regardless of whether the verdict is `WIN`, `LOSS`, or `INCONCLUSIVE`**.
+- **Mandatory Public Publication:** Upon completion of the `26,000`-configuration run, `RESULTS_TEST2.md`, `raw_logs/chain_{0..25}.txt`, `raw_logs/SHA256SUMS.txt`, and GPU telemetry (`XID_DELTA=0`) MUST be published publicly to both Forge and GitHub **regardless of whether the verdict is `WIN`, `LOSS`, or `INCONCLUSIVE`**.
 - **Explicit Scope Boundary:** A `WIN` outcome supports `P05` as a superior early-time spatial measurement probe relative to `B1` and `B2` at $\beta = 6.00, L = 16$, while **explicitly leaving the continuum Yang–Mills mass-gap question OPEN**.

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02  
 **Host:** Raspberry Pi 5 standalone pure-OM-2 edge (`hub`, `192.168.1.192`, WAN IPv4 `74.167.68.53`)  
-**Endpoints Audited:** `https://www.aienos.com/library/` (`292,524 B`, `131` Zenodo library links) and `https://interplane.io/library/` (`197,631 B`, `131` Zenodo library links, `136` papers in `omega-principia` `HEAD=63a2246`)  
+**Endpoints Audited:** `https://www.aienos.com/library/` (`292,524 B`, `131` Zenodo library links) and the forge site `/library/` (`197,631 B`, `131` Zenodo library links, `136` papers in `omega-principia` `HEAD=63a2246`)  
 **Production Binary Updated:** `/usr/local/bin/omega-edge-v3-pi` (`442,500 B`, SHA-256 `00ea3e24ebd80fe7cbfac3605f12b0e71d6405b6cee2276615c8172e316a0681`, compiled from pure seeded OM-2 `~/work/pi-standalone/om/omega_edge_v3_pi.om` with zero C/gcc/libc/OpenSSL)
 
 ---
@@ -30,11 +30,11 @@ When modern external clients (OpenSSL 3.5+ defaulting to post-quantum hybrid `X2
 
 | Check | Pre-Fix Observation | Status |
 |---|---|---|
-| DNS `A` / `AAAA` (`www.aienos.com`, `aienos.com`, `interplane.io`) | `A = 74.167.68.53`, no `AAAA` (IPv4-only, no broken IPv6 path) | Clean |
+| DNS `A` / `AAAA` (`www.aienos.com`, `aienos.com`, the forge site) | `A = 74.167.68.53`, no `AAAA` (IPv4-only, no broken IPv6 path) | Clean |
 | Pi 5 `ufw status` | `80/tcp` and `443/tcp` `ALLOW Anywhere` (IPv4 + IPv6) | Clean |
 | `omega-sni` (`0.0.0.0:443`, 4 workers) | Handles fragmented 1,364-byte `MLKEM768+X25519` ClientHello split at `@1200` and `@10` bytes cleanly | Clean |
-| `omega-edge-aienos` / `omega-edge-interplane` | `NRestarts=0` (aienos), `NRestarts=5` (interplane; zero OOM kills in `dmesg`); `4× SO_REUSEPORT` workers | Healthy |
-| Static library docroots | `aienos.com/library/index.html` (`292,524 B`, 131 Zenodo links); `interplane.io/library/index.html` (`197,631 B`, 131 Zenodo links, Cards up to Paper 136) | Verified |
+| `omega-edge-aienos` / `omega-edge-forge` | `NRestarts=0` (aienos), `NRestarts=5` (forge; zero OOM kills in `dmesg`); `4× SO_REUSEPORT` workers | Healthy |
+| Static library docroots | `aienos.com/library/index.html` (`292,524 B`, 131 Zenodo links); `forge-site/library/index.html` (`197,631 B`, 131 Zenodo links, Cards up to Paper 136) | Verified |
 | `openssl s_client -tls1_3` (default X25519) | `rc=0`, `TLS_CHACHA20_POLY1305_SHA256`, `X25519` | PASS |
 | `openssl s_client -tls1_3 -groups X25519MLKEM768:X25519` | **`rc=1`, `SSL alert number 40 (handshake_failure)`** | **FAIL (ROOT CAUSE #1)** |
 | `openssl s_client -tls1_3 -groups P-256` | **`rc=1`, `SSL alert number 40 (handshake_failure)`** | **FAIL (ROOT CAUSE #2)** |
@@ -62,11 +62,11 @@ Per `pi5-omega-edge` §6, the patched source (`~/work/omega-edge-hardening/om/om
 
 ## 4. Live Production Deployment & Post-Fix Verification (0 503s)
 
-Backup preserved at `/usr/local/bin/omega-edge-v3-pi.bak.pre-hrr` and `~/work/pi-standalone/om/omega_edge_v3_pi.om.bak.pre-hrr`. Binary replaced atomically (`cp -> .tmp -> chmod 0755 -> mv -f`) and only the 4 TLS vhost units (`omega-edge-aienos`, `omega-edge-interplane`, `omega-edge-apex`, `omega-edge-hopbot`) were rolling-restarted (`active`, zero downtime for `omega-sni` / `headscale` / `forged`).
+Backup preserved at `/usr/local/bin/omega-edge-v3-pi.bak.pre-hrr` and `~/work/pi-standalone/om/omega_edge_v3_pi.om.bak.pre-hrr`. Binary replaced atomically (`cp -> .tmp -> chmod 0755 -> mv -f`) and only the 4 TLS vhost units (`omega-edge-aienos`, `omega-edge-forge`, `omega-edge-apex`, `omega-edge-hopbot`) were rolling-restarted (`active`, zero downtime for `omega-sni` / `headscale` / `forged`).
 
-### Post-Fix Live Matrix (`www.aienos.com:443` and `interplane.io:443` over `74.167.68.53`)
+### Post-Fix Live Matrix (`www.aienos.com:443` and `forge-site:443` over `74.167.68.53`)
 
-| Test Profile | `www.aienos.com` | `interplane.io` | Negotiated Group / Cipher |
+| Test Profile | `www.aienos.com` | the forge site | Negotiated Group / Cipher |
 |---|---|---|---|
 | Default `X25519` | **PASS (`rc=0`)** | **PASS (`rc=0`)** | `X25519`, `TLS_CHACHA20_POLY1305_SHA256` |
 | `X25519MLKEM768:X25519` (HRR) | **PASS (`rc=0`)** | **PASS (`rc=0`)** | `X25519`, `TLS_CHACHA20_POLY1305_SHA256` |

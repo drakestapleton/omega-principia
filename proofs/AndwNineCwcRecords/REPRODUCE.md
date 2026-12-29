@@ -131,5 +131,5 @@ All `7` standalone pure seeded `OM-2` Exact-Penalty Per-Color Barrier Simulated 
 ## 6. Upstream Source Mirror
 
 Canonical repository mirrors (not required for offline reproduction):
-- Interplane: `https://interplane.io/drakestapleton/omega-principia`
+- Forge: `https://github.com/drakestapleton/omega-principia`
 - GitHub: `https://github.com/drakestapleton/omega-principia`

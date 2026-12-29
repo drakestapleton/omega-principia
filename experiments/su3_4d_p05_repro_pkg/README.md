@@ -25,7 +25,7 @@ sh verify_repro.sh
 
 What `sh verify_repro.sh` does (strictly bundle-relative, zero pre-built binaries):
 1. **Integrity check:** Verifies bundle-root `SHA256SUMS.txt` across every source, input chain log, expected output, and manifest in the package.
-2. **Compiler resolution & pin check:** Resolves `omc` via `${OMC:-}` -> `$HOME/.local/bin/omc` -> `$HOME/canon/omega-mv/seed/out/omc` -> `command -v omc` (or downloads the pinned `dbc6fed8c` release tarball from `https://interplane.io/omega/downloads` and checks both tarball + binary against `TOOLCHAIN_PIN.sha256`). Requires the resolved `omc` SHA-256 to match the verified allowlist.
+2. **Compiler resolution & pin check:** Resolves `omc` via `${OMC:-}` -> `$HOME/.local/bin/omc` -> `$HOME/canon/omega-mv/seed/out/omc` -> `command -v omc` (or downloads the pinned `dbc6fed8c` release tarball from `https://omegese.com/` and checks both tarball + binary against `TOOLCHAIN_PIN.sha256`). Requires the resolved `omc` SHA-256 to match the verified allowlist.
 3. **Fresh source build:** Compiles all 7 pure seeded `OM-2` sources from `src/` into `build/`.
 4. **Engine self-tests:** Runs `self-test` on all 3 compiled engines (link unitarity, spatial APE gauge invariance, exact $\le 10^{-14}$ temporal locality, and Haar $\beta=0$ plaquette control).
 5. **Full Stage 1–3 replay & byte-exact diff:** Replays all 3 stages from `inputs/` into `build/out/` and asserts `diff -u` = `0` bytes against every reference output in `expected/` (never modifying `expected/`).

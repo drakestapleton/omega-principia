@@ -16,7 +16,7 @@
 #   sh run_collider.sh --artisan-probes <postfix> [postfix]  # compare to ABS or the second tree
 #   sh run_collider.sh --om4d02 <slab>        # verify a Mind4D v2 graph and emit a JSON report
 #   sh run_collider.sh --om4d02-control       # run the built-in counterexamples
-#   sh run_collider.sh --attest               # also attest node to https://interplane.io/strands/witness
+#   sh run_collider.sh --attest               # also attest node to the server in $WITNESS_URL
 set -eu
 
 case "${1:-}" in
@@ -151,51 +151,32 @@ find_or_fetch_omc() {
       return 0
     fi
   done
-  BASE="https://interplane.io/omega/downloads"
+  BASE="https://github.com/drakestapleton/omega-principia/releases/download/toolchain-dbc6fed8c"
   PIN_FILE="$ROOT/TOOLCHAIN_PIN.sha256"
   if [ ! -f "$PIN_FILE" ]; then
     echo "FAIL: missing in-repo compiler pin manifest $PIN_FILE" >&2
     exit 61
   fi
   if [ "$OS" = "Linux" ] && { [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; }; then
-    TAR="omega-compiler-dbc6fed8c-linux-x86_64.tar.gz"
-    SUM="omega-dbc6fed8c-linux-x86_64.sha256"
     PIN_BIN="omc-dbc6fed8c-linux-x86_64"
   elif [ "$OS" = "Linux" ] && { [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; }; then
-    TAR="omega-compiler-dbc6fed8c-linux-aarch64.tar.gz"
-    SUM="omega-dbc6fed8c.sha256"
     PIN_BIN="omc-dbc6fed8c-linux-aarch64"
   elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-    TAR="omega-compiler-dbc6fed8c-macos-arm64.tar.gz"
-    SUM="omega-dbc6fed8c-macos-arm64.sha256"
     PIN_BIN="omc-dbc6fed8c-macos-arm64"
   else
     echo "FAIL: unsupported host $OS/$ARCH and no OMC set" >&2
     exit 2
   fi
-  PIN_TAR_SHA="$(awk -v k="$TAR" '$1 !~ /^#/ && $2 == k {print $1; exit}' "$PIN_FILE")"
   PIN_BIN_SHA="$(awk -v k="$PIN_BIN" '$1 !~ /^#/ && $2 == k {print $1; exit}' "$PIN_FILE")"
-  if [ -z "$PIN_TAR_SHA" ] || [ -z "$PIN_BIN_SHA" ]; then
-    echo "FAIL: missing pin entries in $PIN_FILE for $TAR / $PIN_BIN" >&2
+  if [ -z "$PIN_BIN_SHA" ]; then
+    echo "FAIL: missing pin entry in $PIN_FILE for $PIN_BIN" >&2
     exit 61
   fi
-  curl -fsSL "$BASE/$TAR" -o "$WORK/$TAR"
-  curl -fsSL "$BASE/$SUM" -o "$WORK/$SUM"
-  EXP="$(grep "$TAR" "$WORK/$SUM" | awk '{print $1}' | head -n 1)"
-  GOT="$(hash_file "$WORK/$TAR")"
-  if [ -z "$EXP" ] || [ "$EXP" != "$GOT" ] || [ "$GOT" != "$PIN_TAR_SHA" ]; then
-    echo "FAIL: omc archive SHA-256 mismatch (pin=$PIN_TAR_SHA remote=$EXP got=$GOT)" >&2
-    exit 61
-  fi
-  tar -xzf "$WORK/$TAR" -C "$WORK"
-  BIN="$(find "$WORK" -maxdepth 3 -name omc -type f | head -n 1)"
-  if [ -z "$BIN" ]; then
-    echo "FAIL: omc binary not found in $TAR" >&2
-    exit 61
-  fi
+  BIN="$WORK/omc"
+  curl -fsSL "$BASE/$PIN_BIN" -o "$BIN"
   GOT_BIN="$(hash_file "$BIN")"
   if [ "$GOT_BIN" != "$PIN_BIN_SHA" ]; then
-    echo "FAIL: extracted omc binary SHA-256 mismatch (pin=$PIN_BIN_SHA got=$GOT_BIN)" >&2
+    echo "FAIL: downloaded omc binary SHA-256 mismatch (pin=$PIN_BIN_SHA got=$GOT_BIN)" >&2
     exit 61
   fi
   chmod +x "$BIN"
@@ -285,8 +266,8 @@ if [ "$DO_ATTEST" -eq 1 ]; then
 fi
 
 if [ "$DO_SUBMIT" -eq 1 ] && [ -f "$WORK/su2_out.txt" ]; then
-  COLLIDER_URL="${COLLIDER_URL:-https://interplane.io/strands/collider}"
-  WITNESS_URL="${WITNESS_URL:-https://interplane.io/strands/witness}"
+  COLLIDER_URL="${COLLIDER_URL:?set COLLIDER_URL to a collider server}"
+  WITNESS_URL="${WITNESS_URL:?set WITNESS_URL to a witness server}"
   compile_om "$ROOT/src/omsci_witness_prove.om" "$WORK/omsci_witness_prove"
   # Build canonical all_capsules.bin from verify_node.sh CAPSULES list
   CAPS_LIST="$(sed -n '/^CAPSULES="/,/^"$/p' "$ROOT/verify_node.sh" | grep '^\$ROOT/' | sed "s|\$ROOT|$ROOT|g")"

@@ -64,56 +64,37 @@ resolve_omc() {
     fi
   done
 
-  BASE="https://interplane.io/omega/downloads"
+  BASE="https://github.com/drakestapleton/omega-principia/releases/download/toolchain-dbc6fed8c"
   PIN_FILE="$ROOT/TOOLCHAIN_PIN.sha256"
   if [ ! -f "$PIN_FILE" ]; then
     echo "FAIL: missing compiler pin manifest $PIN_FILE" >&2
     exit 61
   fi
   if [ "$OS" = "Linux" ] && { [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; }; then
-    TAR="omega-compiler-dbc6fed8c-linux-x86_64.tar.gz"
-    SUM="omega-dbc6fed8c-linux-x86_64.sha256"
     PIN_BIN="omc-dbc6fed8c-linux-x86_64"
   elif [ "$OS" = "Linux" ] && { [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; }; then
-    TAR="omega-compiler-dbc6fed8c-linux-aarch64.tar.gz"
-    SUM="omega-dbc6fed8c.sha256"
     PIN_BIN="omc-dbc6fed8c-linux-aarch64"
   elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-    TAR="omega-compiler-dbc6fed8c-macos-arm64.tar.gz"
-    SUM="omega-dbc6fed8c-macos-arm64.sha256"
     PIN_BIN="omc-dbc6fed8c-macos-arm64"
   else
     echo "FAIL: unsupported host $OS/$ARCH and no OMC set" >&2
     exit 2
   fi
 
-  PIN_TAR_SHA="$(awk -v k="$TAR" '$1 !~ /^#/ && $2 == k {print $1; exit}' "$PIN_FILE")"
   PIN_BIN_SHA="$(awk -v k="$PIN_BIN" '$1 !~ /^#/ && $2 == k {print $1; exit}' "$PIN_FILE")"
-  if [ -z "$PIN_TAR_SHA" ] || [ -z "$PIN_BIN_SHA" ]; then
-    echo "FAIL: missing pin entries in $PIN_FILE for $TAR / $PIN_BIN" >&2
+  if [ -z "$PIN_BIN_SHA" ]; then
+    echo "FAIL: missing pin entry in $PIN_FILE for $PIN_BIN" >&2
     exit 61
   fi
 
   DL_DIR="$BUILD/toolchain"
   mkdir -p "$DL_DIR"
-  echo "Downloading pinned omc ($TAR) from $BASE..." >&2
-  curl -fsSL "$BASE/$TAR" -o "$DL_DIR/$TAR"
-  curl -fsSL "$BASE/$SUM" -o "$DL_DIR/$SUM"
-  EXP="$(grep "$TAR" "$DL_DIR/$SUM" | awk '{print $1}' | head -n 1)"
-  GOT="$(hash_file "$DL_DIR/$TAR")"
-  if [ -z "$EXP" ] || [ "$EXP" != "$GOT" ] || [ "$GOT" != "$PIN_TAR_SHA" ]; then
-    echo "FAIL: omc archive SHA-256 mismatch (pin=$PIN_TAR_SHA remote=$EXP got=$GOT)" >&2
-    exit 61
-  fi
-  tar -xzf "$DL_DIR/$TAR" -C "$DL_DIR"
-  BIN="$(find "$DL_DIR" -maxdepth 3 -name omc -type f | head -n 1)"
-  if [ -z "$BIN" ]; then
-    echo "FAIL: omc binary not found in $TAR" >&2
-    exit 61
-  fi
+  echo "Downloading pinned omc ($PIN_BIN) from $BASE..." >&2
+  BIN="$DL_DIR/omc"
+  curl -fsSL "$BASE/$PIN_BIN" -o "$BIN"
   GOT_BIN="$(hash_file "$BIN")"
   if [ "$GOT_BIN" != "$PIN_BIN_SHA" ]; then
-    echo "FAIL: extracted omc binary SHA-256 mismatch (pin=$PIN_BIN_SHA got=$GOT_BIN)" >&2
+    echo "FAIL: downloaded omc binary SHA-256 mismatch (pin=$PIN_BIN_SHA got=$GOT_BIN)" >&2
     exit 61
   fi
   chmod +x "$BIN"

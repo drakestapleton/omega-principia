@@ -7,7 +7,7 @@
 #   - Preserving ALL existing non-SHA256SUMS.txt files (.pdf, .tex, .omp, .lean, etc.) byte-for-byte
 #   - Resolving & uploading missing .om source files (local:<rel>, git:<sha>:<rel>, ext:<abs>)
 #   - Deleting stale/partial SHA256SUMS.txt and uploading a freshly verified 100% self-covering SHA256SUMS.txt
-#   - Normalizing metadata via jq (Stapleton, M. Drake; ORCID; bumped semver; preprint; GitHub+Interplane links; pair links)
+#   - Normalizing metadata via jq (Stapleton, M. Drake; ORCID; bumped semver; preprint; GitHub links; pair links)
 #   - Publishing, verifying identical Concept ID + HTTP 200 + 100% live SHA256SUMS.txt coverage, and logging to ledger CSV
 #
 # Usage:
@@ -20,7 +20,6 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ORCID="0009-0002-6890-7111"
 GITHUB_REPO_URL="https://github.com/drakestapleton/omega-principia"
-INTERPLANE_REPO_URL="https://interplane.io/drakestapleton/omega-principia"
 ZEN_EP="https://zenodo.org/api/deposit/depositions"
 LEDGER_PATH="$ROOT/receipts/zenodo_remediation_ledger.csv"
 AUDIT_CSV_DEFAULT="$ROOT/receipts/zenodo_111_audit_before.csv"
@@ -535,7 +534,6 @@ build_newversion_metadata() {
     --arg new_ver "$new_version" \
     --arg add_repo "$add_repo" \
     --arg gh_repo "$GITHUB_REPO_URL" \
-    --arg ip_repo "$INTERPLANE_REPO_URL" \
     --arg rtype "$rel_type" \
     --arg rdoi "$rel_doi" \
     --arg today "$today_utc" '
@@ -566,9 +564,6 @@ build_newversion_metadata() {
               (.related_identifiers // [])
               | (if any(.identifier == $gh_repo and .relation == "isSupplementedBy") then .
                  else . + [{"identifier": $gh_repo, "relation": "isSupplementedBy", "scheme": "url"}]
-                 end)
-              | (if any(.identifier == $ip_repo and .relation == "isSupplementedBy") then .
-                 else . + [{"identifier": $ip_repo, "relation": "isSupplementedBy", "scheme": "url"}]
                  end)
             )
           else . end
@@ -736,7 +731,7 @@ EOF
     echo "FAIL: 0-.om stage was accepted with require_om=1!" >&2; exit 1
   fi
 
-  # 6. Metadata transform test (M. Drake, ORCID, bumped semver, preprint, GitHub+Interplane, pair link, stripped prereserve_doi+doi)
+  # 6. Metadata transform test (M. Drake, ORCID, bumped semver, preprint, GitHub, pair link, stripped prereserve_doi+doi)
   cat > "$ST/dep.json" <<'EOF'
 {
   "id": 24711245,
@@ -767,7 +762,7 @@ EOF
   [ "$(jq -r '.metadata.publication_type' "$ST/put.json")" = "preprint" ] || { echo "FAIL: pubtype" >&2; exit 1; }
   [ "$(jq -r '.metadata | has("prereserve_doi")' "$ST/put.json")" = "false" ] || { echo "FAIL: prereserve_doi not stripped" >&2; exit 1; }
   [ "$(jq -r '.metadata | has("doi")' "$ST/put.json")" = "false" ] || { echo "FAIL: stale doi not stripped" >&2; exit 1; }
-  [ "$(jq -r '.metadata.related_identifiers | length' "$ST/put.json")" -eq 3 ] || { echo "FAIL: expected 3 related_identifiers" >&2; exit 1; }
+  [ "$(jq -r '.metadata.related_identifiers | length' "$ST/put.json")" -eq 2 ] || { echo "FAIL: expected 2 related_identifiers" >&2; exit 1; }
 
   # 6b. Per-record REPRODUCE.md rendering with special characters (&, $, \, /, |) + inclusion in SHA256SUMS.txt
   render_reproduce_md "$REPRODUCE_TEMPLATE" "$ST/rec_stage/REPRODUCE.md" "24711245" 'Title & $A/B$ \test | 100%' "deadbeef1234" "$ST/rec_stage" "paper/demo.tex"

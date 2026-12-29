@@ -108,7 +108,7 @@ lean -DwarningAsError=true OmegaRoleEdits.lean >checked.txt
 cmp checked.txt axioms.txt
 ```
 
-For the link back to execution, compare `replication/regraded/scores.txt` to `scores.txt` after regrading. The repository gate expects the Interplane checkout layout. The commands above work with Zenodo's flat layout.
+For the link back to execution, compare `replication/regraded/scores.txt` to `scores.txt` after regrading. The repository gate expects the Forge checkout layout. The commands above work with Zenodo's flat layout.
 
 Rows in outcomes.txt are zero-based. In order they are A B C D E, xA xB, original parent edit noise, baseline diagnostic, A1 A2 B1 H1 B2 B2b B3 C1. The first five are C5, B3, SGD, B3 plus SGD and random respectively. The next two compare C5 and B3. Role comparisons use B3 as the reference. The last eight runs use their corresponding unedited selection reference. Each scores.txt line contains verdict codes then strict bits in task order. Here 1 passed, 3 compiled and failed, 4 failed compilation. The Collider recomputes counts from these recorded vectors. Pair eligibility requires two retained members. It does not run the neural network.
 

@@ -10,7 +10,7 @@ export HOME="$sandbox"
 export GIT_CONFIG_NOSYSTEM=1
 export PRINCIPIA_GIT="$HOME/git/omega-principia.git"
 export WORK="$HOME/build" DIRTY="$HOME/dirty"
-export store="$HOME/interplane-store-owner"
+export store="$HOME/omega-store-owner"
 export project="$store/projects/omega-principia"
 mkdir -p "$HOME/git" "$HOME/.local/lib/bazinga-git" "$project/records" "$WORK"
 sed -n '/^principia_head() {/,/^run_sync_once() {/p' "$script" | sed '$d' >"$HOME/readers"
@@ -119,10 +119,10 @@ echo "PASS source changed during refresh queued a new snapshot"
 
 # Keep the Principia library count distinct from the author's public set
 # when a refresh fails partway through, even if a partial page exists.
-mkdir -p "$WORK/interplane.io"/{content,scripts,tests/fixtures/zenodo}
-saved="$WORK/interplane.io/content/papers.snapshot"
-fixtures="$WORK/interplane.io/tests/fixtures/zenodo"
-cat >"$WORK/interplane.io/scripts/fetch-papers.sh" <<'FETCH'
+mkdir -p "$WORK/forge-site"/{content,scripts,tests/fixtures/zenodo}
+saved="$WORK/forge-site/content/papers.snapshot"
+fixtures="$WORK/forge-site/tests/fixtures/zenodo"
+cat >"$WORK/forge-site/scripts/fetch-papers.sh" <<'FETCH'
 set -eu
 [ "$1" = --save ]
 mkdir -p "$2"
@@ -175,19 +175,19 @@ cmp "$fixtures/response-1.json" "$WORK/zenodo-fx/response-1.json"
 [ ! -e "$fixtures/response-2.json" ]
 echo "PASS live author total, date, snapshot and fixtures advance together"
 
-# Exercise exactly the host projection for the Interplane Library, without the
+# Exercise exactly the host projection for the Forge Library, without the
 # publication or network stages. The two sites have different editorial copy.
 project_library() {
-  python3 - "$WORK/from-principia" "$WORK/to-interplane" 1 1 7 2 3 4 5 2026-12-17 unused <"$WORK/project-library"
+  python3 - "$WORK/from-principia" "$WORK/to-forge" 1 1 7 2 3 4 5 2026-12-17 unused <"$WORK/project-library"
 }
-sed -n '/^python3 - "\$WORK\/library.html" "\$WORK\/interplane.io"/,/^open(lib_p, "w")/p' "$script" | sed '1d' >"$WORK/project-library"
+sed -n '/^python3 - "\$WORK\/library.html" "\$WORK\/forge-site"/,/^open(lib_p, "w")/p' "$script" | sed '1d' >"$WORK/project-library"
 grep -q '^open(lib_p, "w")' "$WORK/project-library"
-mkdir -p "$WORK/to-interplane"/{docs,content/library}
-: >"$WORK/to-interplane/docs/CLAIMS.md"
-: >"$WORK/to-interplane/content/index.html"
-page="$WORK/to-interplane/content/library/index.html"
+mkdir -p "$WORK/to-forge"/{docs,content/library}
+: >"$WORK/to-forge/docs/CLAIMS.md"
+: >"$WORK/to-forge/content/index.html"
+page="$WORK/to-forge/content/library/index.html"
 cat >"$page" <<'PAGE'
-title: Interplane catalog
+title: Forge catalog
 description: Open the published records.
 ---
 <p class="owl-kicker">Research &amp; sources</p>
@@ -209,11 +209,11 @@ grep -Fq 'Sample entry' "$page"
 cp "$page" "$WORK/first"
 project_library
 cmp "$WORK/first" "$page"
-echo "PASS Interplane copy stays local across two paper refreshes"
+echo "PASS Forge copy stays local across two paper refreshes"
 reject_library() {
   cp "$page" "$WORK/before"
   if project_library 2>"$WORK/expected-error"; then echo "Damaged Library accepted: $1" >&2; exit 1; fi
-  grep -q 'Interplane Library' "$WORK/expected-error"
+  grep -q 'Forge Library' "$WORK/expected-error"
   cmp "$page" "$WORK/before"
 }
 for bad in '/^title:/d' 's/^title:.*/title:   /' '/^description:/d' '/^---$/d' '/owl-kicker/d' '/owl-kicker/p' 's/Research .*sources/  /'; do

@@ -2,7 +2,7 @@
 
 **Title:** Two Global World-Record Dyadic Z[1/2] Matrix Multiplication Decompositions (<9x21x23:2486> and <6x15x17:978>): Pure-Omega Oblique Projection and Zero-Gap Lean 4.36.0 Formalization  
 **Author:** M. Drake Stapleton (ORCID: `0009-0002-6890-7111`)  
-**Source Repository:** https://github.com/drakestapleton/omega-principia (canonical mirror: https://interplane.io/drakestapleton/omega-principia, branch `main`)  
+**Source Repository:** https://github.com/drakestapleton/omega-principia (branch `main`)  
 **Self-Contained Archive:** Every file required to verify all theorems, capsules, `.om` engines, and expanded `.json.gz` witnesses is attached directly in this Zenodo deposit; all commands below execute locally in the unpacked Zenodo download directory with zero external fetches.  
 **Dual License:** Manuscript text and figures are licensed under `CC-BY-4.0` (Zenodo metadata); attached `.om` and `.lean` source code files carry `SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception`.
 
@@ -53,7 +53,7 @@ grep -hE '\b(sorry|admit|native_decide)\b' MatMul*.lean || echo "CLEAN: 0 hits"
 
 ## 4. Verify Pure Seeded `OM-2` Units & 672-Byte `OMSC01` Capsule (`.omp`)
 
-Using pinned seeded `omc` (`https://interplane.io/omega/downloads/`):
+Using pinned seeded `omc` (https://github.com/drakestapleton/omega-principia/releases/tag/toolchain-dbc6fed8c):
 
 On **macOS Apple Silicon (`Darwin/arm64`)**:
 ```sh

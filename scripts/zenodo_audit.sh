@@ -85,7 +85,6 @@ with open(tok_file, "r", encoding="utf-8") as fp:
 AUTH_MODE = "authenticated" if token else "unauthenticated"
 REPO_URLS = {
     "https://github.com/drakestapleton/omega-principia",
-    "https://interplane.io/drakestapleton/omega-principia",
 }
 
 rl_lock = threading.Lock()
@@ -366,8 +365,7 @@ any_prefixed_manifests_records = 0
 flat_exact_pass_records = 0
 reproduce_md_records = 0
 gh_repo_records = 0
-ip_repo_records = 0
-both_repo_omsc01 = 0
+repo_omsc01 = 0
 concept_doi_pair_links_ok = 0
 
 rows = []
@@ -416,14 +414,11 @@ for r in latest_records:
     rels = md.get("related_identifiers") or []
     rel_ids_set = {str(x.get("identifier") or "") for x in rels}
     has_gh = "https://github.com/drakestapleton/omega-principia" in rel_ids_set
-    has_ip = "https://interplane.io/drakestapleton/omega-principia" in rel_ids_set
     if has_gh:
         gh_repo_records += 1
-    if has_ip:
-        ip_repo_records += 1
-    if has_omp and has_gh and has_ip:
-        both_repo_omsc01 += 1
-    has_repo_link = 1 if (has_gh or has_ip) else 0
+    if has_omp and has_gh:
+        repo_omsc01 += 1
+    has_repo_link = 1 if has_gh else 0
     rel_ver_links = sum(
         1 for x in rels if x.get("relation") in ("isNewVersionOf", "isPreviousVersionOf")
     )
@@ -586,7 +581,7 @@ print(f"LICENSES: {lic_str}")
 print(f"VERSION: missing={stats['missing_ver']} (omsc01={omsc01_missing_ver}, earlier={earlier_missing_ver}) present={stats['total'] - stats['missing_ver']}")
 print(f"RESOURCE_TYPES: {rtype_str}")
 print(f"ATTACHMENTS: pdf={stats['has_pdf']} tex={stats['has_tex']} omp={stats['has_omp']} lean={stats['has_lean']} (files={stats['total_lean']}) om={stats['has_om']} (files={stats['total_om']} {om_detail}) reproduce_md={reproduce_md_records}/{stats['omsc01']} zero_file_records={','.join(zero_file_ids) or 'none'} empty_file_records={','.join(empty_file_ids) or 'none'}")
-print(f"REPO_LINKS: has_repo_link={stats['has_repo_link']}/{stats['total']} (gh={gh_repo_records}, ip={ip_repo_records}, both_omsc01={both_repo_omsc01}/{stats['omsc01']}, omsc01_missing={stats['omsc01'] - both_repo_omsc01})")
+print(f"REPO_LINKS: has_repo_link={stats['has_repo_link']}/{stats['total']} (gh={gh_repo_records}, omsc01={repo_omsc01}/{stats['omsc01']}, omsc01_missing={stats['omsc01'] - repo_omsc01})")
 print(f"RELATED_VER_LINKS: linked_records={stats['linked_records']} concept_doi_links_ok={concept_doi_pair_links_ok}/{len(cleanup_concept_pairs)} cleanup_pairs_matched={cleanup_pairs_matched}/{len(seen_cl)} cleanup_pairs_missing={len(cleanup_pairs_missing)} extra_unlinked_pairs={len(extra_pair_list)}")
 if extra_pair_list:
     for older, newer, jac, t in extra_pair_list:

@@ -30,24 +30,21 @@ I froze the Yang project at `c17027d9b81765e67e59e514b3e719c5ae423250`. The arch
 
 ## 2. Replay the calculations
 
-Use a matching ARM64 compiler. The following are two verified release options. The commands check the SHA-256 before extracting or running a binary. If you already have a verified compiler, you can instead set `OMC_BIN` to its absolute path.
+Use a matching ARM64 compiler. The following are two verified release options. The commands check the SHA-256 before running a binary. If you already have a verified compiler, you can instead set `OMC_BIN` to its absolute path.
 
 ```bash
 case "$(uname -s)/$(uname -m)" in
   Linux/aarch64)
-    url=https://interplane.io/omega/downloads/omega-compiler-dbc6fed8c-linux-aarch64.tar.gz
-    arc=2bbd8cc9afd74af907960f180706a850fd687e8cb9eca481e4a0a8b34e63e2e4
+    pkg=omc-dbc6fed8c-linux-aarch64
     bin=6ac2b1e7bd9b37f8800a0199960f9cb8170707d9fc58f51f3f00125a2d070173 ;;
   Darwin/arm64)
-    url=https://interplane.io/omega/downloads/omega-compiler-dbc6fed8c-macos-arm64.tar.gz
-    arc=b41f9e415336db6f4bf7fd3cc0ddb1d2e33a33ac86f932730d68c236b6ef70e6
+    pkg=omc-dbc6fed8c-macos-arm64
     bin=abff506006ed4b6f92312f9bcfbac644f2ba6ef9da1053ec012693a7f440377c ;;
   *) echo 'These instructions use ARM64 Linux or Apple Silicon.' >&2; exit 2 ;;
 esac
-curl -fsSL "$url" -o replay/compiler.tar.gz
-echo "$arc  replay/compiler.tar.gz" | shasum -a 256 -c -
-tar -xzf replay/compiler.tar.gz -C replay omc
+curl -fsSL "https://github.com/drakestapleton/omega-principia/releases/download/toolchain-dbc6fed8c/$pkg" -o replay/omc
 echo "$bin  replay/omc" | shasum -a 256 -c -
+chmod +x replay/omc
 export OMC_BIN="$PWD/replay/omc"
 ```
 
